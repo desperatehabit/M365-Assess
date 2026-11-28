@@ -713,15 +713,24 @@ export function withFindingsIngestion(runWorker: RunWorkerFn, options: FindingsI
     const summaryText = await readOptional(refs, ASSESSMENT_SUMMARY_CSV, outputFolder);
     const sectionStatuses = summaryText ? parseAssessmentSummary(summaryText) : [];
 
-    // Section progress events may already have written rows; only fill the gaps so a
-    // run whose worker never streamed progress still has per-section status (T-0929).
+    // Section progress events may already have written rows (T-0943). Those keep their
+    // live timing but take the summary's status, which alone can say partial; sections
+    // with no row are filled in so a run that never streamed progress still has
+    // per-section status (T-0929).
     if (sectionStatuses.length > 0) {
-      const existing = new Set(
-        (await repo.listRunSections(envelope.tenantId, envelope.runId)).map((section) => section.section),
-      );
+      const existing = new Map<string, { id: string; status: string }>();
+      for (const row of await repo.listRunSections(envelope.tenantId, envelope.runId)) {
+        existing.set(row.section, { id: row.id, status: row.status });
+      }
       const now = new Date().toISOString();
       for (const section of sectionStatuses) {
-        if (existing.has(section.section)) continue;
+        const row = existing.get(section.section);
+        if (row) {
+          if (row.status !== section.status) {
+            await repo.updateRunSectionStatus(envelope.tenantId, row.id, section.status, now);
+          }
+          continue;
+        }
         await repo.createRunSection({
           id: randomUUID(),
           runId: envelope.runId,

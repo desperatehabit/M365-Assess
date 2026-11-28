@@ -1507,6 +1507,18 @@ export class SqliteRepository implements Repository {
     return section;
   }
 
+  async updateRunSectionStatus(
+    tenantId: string,
+    sectionId: string,
+    status: string,
+    updatedAt?: string,
+  ): Promise<boolean> {
+    const result = this.db
+      .prepare("UPDATE run_sections SET status = ?, updatedAt = ? WHERE tenantId = ? AND id = ?")
+      .run(status, updatedAt ?? nowIso(), tenantId, sectionId);
+    return result.changes > 0;
+  }
+
   async listRunSections(tenantId: string, runId: string): Promise<RunSection[]> {
     return (
       this.db

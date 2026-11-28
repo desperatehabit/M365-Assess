@@ -13,6 +13,8 @@
         'Get-WorkerArtifacts',
         'Write-WorkerResult',
         'Invoke-WorkerAssessment',
+        'Register-RunProgressBridge',
+        'Complete-RunProgressBridge',
         'ConvertTo-QuarantineTab',
         'ConvertTo-QuarantineRow',
         'Get-Quarantine',
