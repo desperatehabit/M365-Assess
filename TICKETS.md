@@ -154,7 +154,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0948](ISSUES/T-0948.md) | low | open | 2 | SOC2 Graph failures report the request URL but not the HTTP status or reason |
 | [T-0949](ISSUES/T-0949.md) | low | open | 2 | A missing ActiveDirectory module logs one identical issue per collector |
 | [T-0954](ISSUES/T-0954.md) | low | open | 1 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
-| [T-0956](ISSUES/T-0956.md) | low | fixed-unverified | 4 | Status and wording fixes from the live result validation |
+| [T-0956](ISSUES/T-0956.md) | low | fixed-unverified | 5 | Status and wording fixes from the live result validation |
 
 ## Closed
 
