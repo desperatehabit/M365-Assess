@@ -125,10 +125,9 @@ The largest hidden risk. Releases already require a human live-tenant run
 
 Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-11-17-phase-2-live-verification.md).
 
-- [ ] Gate: PRs #14 and #15 merged, and the Phase 1 work committed and through CI. _PRs #14,
-      #15 and #16 (Phase 1) are merged with CI green as of 2026-11-18. Remaining: PR #17
-      (T-0913), which adds the portal job to the required CI check. Its first run found a
-      timezone-dependent web test that only failed in UTC, fixed on the same PR._
+- [x] Gate: PRs #14 and #15 merged, and the Phase 1 work committed and through CI. _PRs #14,
+      #15 and #16 (Phase 1) are merged with CI green as of 2026-11-18. PR #17 (T-0913) added the
+      portal job to CI; T-0913 closed 2026-11-22._
 - [x] Pre-flight without a tenant. _Done 2026-11-17: all 120 nav routes render, and every web
       `/v1` call was probed against a running BFF. The Phase 1 exit claim that every nav route
       has a backend did not hold. Filed T-0909 (restore preview), T-0910 (tenant detail tabs),
@@ -137,9 +136,19 @@ Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-
       (T-0913); the production `next build` was broken by about 80 pages missing a Suspense
       boundary, fixed in the Phase 1 PR. T-0909 to T-0912 fixed 2026-11-18 (PR #18,
       `fixed-unverified`); verify them in the nav walk._
-- [ ] Stand up the portal against a real test tenant with a working credential.
-- [ ] Walk every nav section once and record failures as tickets.
-- [ ] Verify and close the 29 `fixed-unverified` tickets:
+- [x] Stand up the portal against a real test tenant with a working credential. _Done by
+      2026-11-24: the test tenant is onboarded with certificate-based reader and operator apps,
+      and full assessment runs complete from the portal._
+- [ ] Walk every nav section once and record failures as tickets. _API half done 2026-11-28:
+      every GET route that needs no id or only the tenant id (152) was called against the live
+      tenant. 119 return data; the 26 server errors trace to the build (T-0962), worker bugs
+      (T-0963 to T-0970) and known gaps (T-0849, T-0917, T-0941), and every worker error shows
+      only its location (T-0961). Remaining: routes that need an object id, and the visual walk of
+      each page._
+- [ ] Verify and close the 29 `fixed-unverified` tickets: _Verified and closed so far (outside
+      this list, from the 2026-11-23 to 2026-11-28 live runs): T-0943, T-0947, T-0948, T-0950,
+      T-0951, T-0954, T-0956, T-0958. T-0849's CVE and onboarding pages fail on Graph resources
+      that do not exist (see the ticket)._
   - [ ] Security and auth: T-0899 (API client authorization), T-0876, T-0902, T-0903, T-0904
         (schedules and system timers)
   - [ ] Incidents and alerting: T-0858, T-0859
