@@ -28,6 +28,7 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 - **Bridge JSON findings carry their descriptive fields**: each finding in `_Assessment*.json` now also has `category`, `setting`, `recommendedValue`, `section`, and `collector`. The fields are additive; existing readers ignore them.
 
 ### Fixed
+- **A missing ActiveDirectory module is reported once** (T-0949): the assessment checks for the module once, before the ActiveDirectory section runs. Without it, the section's collectors are recorded as skipped with a single issue, instead of four identical ones. The portal's New Run dialog marks ActiveDirectory as not available in the portal (the worker host has no RSAT), and "Select All" leaves it out.
 - **Bridge JSON `frameworks` is always an array**: a finding mapped to exactly one framework was written as a bare string. Framework ids are now sorted and the domain summary counts keep a fixed key order, so the file no longer changes between identical runs.
 - **Collector checks that could not pass after a correct remediation**:
   - `EXO-ADDINS-001` no longer treats the baseline `MyBaseOptions` role as an add-in role. It now flags only the Marketplace, Custom, and ReadWriteMailbox add-in roles.
