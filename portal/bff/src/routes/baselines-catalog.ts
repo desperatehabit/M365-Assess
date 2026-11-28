@@ -72,10 +72,24 @@ const DEFAULT_CATALOG_PATH = join(
 );
 
 export function loadBaselinesCatalog(catalogPath: string = DEFAULT_CATALOG_PATH): BaselinesCatalog {
+  let raw: string;
+  try {
+    raw = readFileSync(catalogPath, "utf8");
+  } catch (error) {
+    // A missing file is a build or deployment problem (T-0962), not a malformed catalog.
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    throw new AppError(
+      BASELINE_CATALOG_INVALID,
+      missing
+        ? `Baseline catalog not found at ${catalogPath}; the BFF build must copy src/**/*.json into dist`
+        : `Baseline catalog at ${catalogPath} could not be read: ${(error as Error).message}`,
+      500,
+    );
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(catalogPath, "utf8")) as unknown;
-  } catch (error) {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
     throw new AppError(
       BASELINE_CATALOG_INVALID,
       `Baseline catalog at ${catalogPath} is not valid JSON`,
