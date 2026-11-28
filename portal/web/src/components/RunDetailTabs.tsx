@@ -53,6 +53,21 @@ export interface RunSectionDetail {
   readonly checks?: readonly { id: string; message: string; at?: string }[];
 }
 
+const FINISHED_SECTION_STATUSES = new Set(["succeeded", "partial", "failed", "skipped", "cancelled"]);
+
+/**
+ * Run-level progress for the Progress tab (T-0943): how many sections have finished, and
+ * which section is running now. Null when the run has no sections yet.
+ */
+export function summarizeSectionProgress(
+  sections: readonly Pick<RunSectionDetail, "section" | "status">[] | undefined,
+): { completed: number; total: number; current: string | null } | null {
+  if (!sections || sections.length === 0) return null;
+  const completed = sections.filter((s) => FINISHED_SECTION_STATUSES.has(s.status)).length;
+  const current = sections.find((s) => s.status === "running")?.section ?? null;
+  return { completed, total: sections.length, current };
+}
+
 export interface RunFindingDetail {
   readonly id: string;
   readonly runId: string;
@@ -1465,6 +1480,19 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
             <h3 style={{ margin: "0 0 16px 0", fontSize: "16px", fontWeight: 600 }}>
               Section Progress ({run.sections?.length ?? 0} sections)
             </h3>
+            {(() => {
+              const summary = summarizeSectionProgress(run.sections);
+              if (!summary) return null;
+              return (
+                <div
+                  data-testid="progress-summary"
+                  style={{ margin: "-8px 0 16px 0", fontSize: "13px", color: "var(--text-soft)" }}
+                >
+                  {summary.completed} of {summary.total} sections complete
+                  {summary.current ? ` · Running: ${summary.current}` : ""}
+                </div>
+              );
+            })()}
 
             {!run.sections || run.sections.length === 0 ? (
               <div style={{ color: "var(--muted)", fontSize: "14px" }}>No section progress recorded yet.</div>

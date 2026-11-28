@@ -243,6 +243,93 @@ function Write-RunProgress {
     }
 }
 
+function Get-RunProgressBridgeSequence {
+    <#
+    .SYNOPSIS
+        Returns the bridge's next event sequence number and advances it.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.Specialized.OrderedDictionary]$State
+    )
+    $next = [int]$State.Sequence
+    $State.Sequence = $next + 1
+    return $next
+}
+
+function Invoke-RunProgressHookEvent {
+    <#
+    .SYNOPSIS
+        Turns one assessment progress hook call into T-0014 section events (T-0943).
+    .DESCRIPTION
+        Called by the global Invoke-M365AssessProgressHook that Register-RunProgressBridge
+        defines. The hook runs inside the assessment script, where $script: would name that
+        script's scope, so the bridge state arrives as a parameter instead.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.Specialized.OrderedDictionary]$State,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('AssessmentStarted', 'SectionStarted', 'SectionCompleted')]
+        [string]$EventName,
+
+        [Parameter()]
+        [string]$Section = '',
+
+        [Parameter()]
+        [string]$Status = '',
+
+        [Parameter()]
+        [string[]]$Sections = @()
+    )
+
+    $state = $State
+    $emit = @{
+        RunId         = $state.RunId
+        TenantId      = $state.TenantId
+        JobId         = $state.JobId
+        RequestId     = $state.RequestId
+        CorrelationId = $state.CorrelationId
+        JobType       = $state.JobType
+        State         = 'running'
+        Channel       = $state.Channel
+    }
+
+    switch ($EventName) {
+        'AssessmentStarted' {
+            $state.SectionMode = $true
+            $state.Completed = 0
+            if ($Sections.Count -gt 0) { $state.Total = $Sections.Count }
+            $state.PendingSections = [System.Collections.Generic.List[string]]::new()
+            foreach ($name in $Sections) { $state.PendingSections.Add($name) }
+            # Seed every section as pending so the portal can show what remains.
+            foreach ($name in $Sections) {
+                Write-RunProgress @emit -Sequence (Get-RunProgressBridgeSequence -State $state) -Section $name -SectionState 'pending' -Completed $state.Completed -Total $state.Total | Out-Null
+            }
+        }
+        'SectionStarted' {
+            if (-not $Section) { return }
+            $state.CurrentSection = $Section
+            $state.SectionsSeen.Add($Section) | Out-Null
+            if ($state.PendingSections) { $state.PendingSections.Remove($Section) | Out-Null }
+            Write-RunProgress @emit -Sequence (Get-RunProgressBridgeSequence -State $state) -Section $Section -SectionState 'running' -Completed $state.Completed -Total $state.Total -Message "Running $Section" | Out-Null
+        }
+        'SectionCompleted' {
+            if (-not $Section) { return }
+            $sectionState = if ($Status -in @('succeeded', 'failed', 'skipped', 'cancelled')) { $Status } else { 'succeeded' }
+            $state.Completed++
+            if ($state.Completed -gt $state.Total) { $state.Total = $state.Completed }
+            if ($state.CurrentSection -eq $Section) { $state.CurrentSection = $null }
+            if ($state.PendingSections) { $state.PendingSections.Remove($Section) | Out-Null }
+            Write-RunProgress @emit -Sequence (Get-RunProgressBridgeSequence -State $state) -Section $Section -SectionState $sectionState -Completed $state.Completed -Total $state.Total | Out-Null
+        }
+    }
+}
+
 function Register-RunProgressBridge {
     <#
     .SYNOPSIS
@@ -303,7 +390,37 @@ function Register-RunProgressBridge {
         SectionsSeen    = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         EmitCheckDetail = [bool]$EmitCheckDetail
         Channel         = $Channel
+        # Section mode: Completed/Total count sections, driven by the assessment's
+        # Invoke-M365AssessProgressHook calls (T-0943). Requested sections seed Total so
+        # "x of y sections" is meaningful before the assessment announces its own list.
+        SectionMode     = $Sections.Count -gt 0
+        PendingSections = $null
+        Sequence        = 0
     }
+    if ($Sections.Count -gt 0) {
+        $script:RunProgressState.Total = $Sections.Count
+    }
+
+    # Invoke-M365Assessment calls this hook at run start and at each section's start and end.
+    # The assessment's own console progress replaces Update-CheckProgress when it starts, so
+    # this hook, not the check callback, is what carries live progress from a real run.
+    # The hook closes over the state and the handler: it is called from inside the
+    # assessment script, where a $script: lookup would find that script's scope instead.
+    $bridgeState = $script:RunProgressState
+    $bridgeHandler = ${function:Invoke-RunProgressHookEvent}
+    $hook = {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [ValidateSet('AssessmentStarted', 'SectionStarted', 'SectionCompleted')]
+            [string]$EventName,
+            [string]$Section = '',
+            [string]$Status = '',
+            [string[]]$Sections = @()
+        )
+        & $bridgeHandler -State $bridgeState -EventName $EventName -Section $Section -Status $Status -Sections $Sections
+    }.GetNewClosure()
+    Set-Item -Path 'Function:\global:Invoke-M365AssessProgressHook' -Value $hook
 
     function global:Update-CheckProgress {
         [CmdletBinding()]
@@ -315,6 +432,8 @@ function Register-RunProgressBridge {
 
         if (-not $script:RunProgressState) { return }
         $state = $script:RunProgressState
+        # In section mode the counter is sections, advanced by the progress hook.
+        if ($state.SectionMode) { return }
         $state.Completed++
 
         $section = Get-RunProgressSection -CheckId $CheckId
@@ -322,7 +441,7 @@ function Register-RunProgressBridge {
         # If section changed, close previous section and start new section
         if ($section -and ($section -ne $state.CurrentSection)) {
             if ($state.CurrentSection) {
-                Write-RunProgress -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
+                Write-RunProgress -Sequence (Get-RunProgressBridgeSequence -State $state) -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
                     -RequestId $state.RequestId -CorrelationId $state.CorrelationId -JobType $state.JobType `
                     -State 'running' -Section $state.CurrentSection -SectionState 'succeeded' `
                     -Completed $state.Completed -Total $state.Total -Channel $state.Channel | Out-Null
@@ -330,7 +449,7 @@ function Register-RunProgressBridge {
             $state.CurrentSection = $section
             $state.SectionsSeen.Add($section) | Out-Null
 
-            Write-RunProgress -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
+            Write-RunProgress -Sequence (Get-RunProgressBridgeSequence -State $state) -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
                 -RequestId $state.RequestId -CorrelationId $state.CorrelationId -JobType $state.JobType `
                 -State 'running' -Section $section -SectionState 'running' `
                 -Completed $state.Completed -Total $state.Total -Channel $state.Channel | Out-Null
@@ -339,7 +458,7 @@ function Register-RunProgressBridge {
         # Check-level event emitted only when opt-in flag is enabled
         if ($state.EmitCheckDetail) {
             $msg = if ($Setting) { "$($CheckId): $Setting ($Status)" } else { "$CheckId ($Status)" }
-            Write-RunProgress -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
+            Write-RunProgress -Sequence (Get-RunProgressBridgeSequence -State $state) -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
                 -RequestId $state.RequestId -CorrelationId $state.CorrelationId -JobType $state.JobType `
                 -State 'running' -Section $section -SectionState 'running' `
                 -Completed $state.Completed -Total $state.Total -Message $msg -EmitCheckDetail `
@@ -417,13 +536,26 @@ function Complete-RunProgressBridge {
     # If an active section remains open, mark it finished
     if ($state.CurrentSection) {
         $secState = if ($Status -eq 'succeeded') { 'succeeded' } else { 'failed' }
-        Write-RunProgress -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
+        if ($state.SectionMode) { $state.Completed++ }
+        Write-RunProgress -Sequence (Get-RunProgressBridgeSequence -State $state) -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
             -RequestId $state.RequestId -CorrelationId $state.CorrelationId -JobType $state.JobType `
             -State 'running' -Section $state.CurrentSection -SectionState $secState `
             -Completed $state.Completed -Total $state.Total -Channel $state.Channel | Out-Null
         $state.CurrentSection = $null
     }
 
+    # Sections announced but never started did not run; leave none reading 'pending' (T-0943).
+    if ($state.PendingSections) {
+        foreach ($name in @($state.PendingSections)) {
+            Write-RunProgress -Sequence (Get-RunProgressBridgeSequence -State $state) -RunId $state.RunId -TenantId $state.TenantId -JobId $state.JobId `
+                -RequestId $state.RequestId -CorrelationId $state.CorrelationId -JobType $state.JobType `
+                -State 'running' -Section $name -SectionState 'cancelled' `
+                -Completed $state.Completed -Total $state.Total -Channel $state.Channel | Out-Null
+        }
+        $state.PendingSections.Clear()
+    }
+
+    Remove-Item -Path 'Function:\Invoke-M365AssessProgressHook' -ErrorAction SilentlyContinue
     Remove-Item -Path 'Function:\Update-CheckProgress'  -ErrorAction SilentlyContinue
     Remove-Item -Path 'Function:\Update-ProgressStatus' -ErrorAction SilentlyContinue
     $script:RunProgressState = $null
