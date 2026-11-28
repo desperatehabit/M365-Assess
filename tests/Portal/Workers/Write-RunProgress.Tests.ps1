@@ -179,6 +179,87 @@ Describe 'Write-RunProgress worker cmdlet and progress bridge (T-0045)' {
         }
     }
 
+    Context 'Assessment section hook (T-0943)' {
+        BeforeEach {
+            $script:emitted = [System.Collections.Generic.List[string]]::new()
+            $script:channel = { param($json) $script:emitted.Add($json) }
+        }
+
+        AfterEach {
+            Complete-RunProgressBridge -Status 'succeeded'
+        }
+
+        It 'defines the hook the assessment calls, and removes it when the bridge completes' {
+            Register-RunProgressBridge -RunId $script:stubRunId -TenantId $script:stubTenantId -JobId $script:stubJobId -Channel $script:channel
+            Get-Command -Name 'Invoke-M365AssessProgressHook' -CommandType Function -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+            Complete-RunProgressBridge -Status 'succeeded'
+            Get-Command -Name 'Invoke-M365AssessProgressHook' -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        }
+
+        It 'seeds sections as pending, then counts sections as they start and finish' {
+            Register-RunProgressBridge -RunId $script:stubRunId -TenantId $script:stubTenantId -JobId $script:stubJobId `
+                -Sections @('Tenant', 'Identity', 'Email', 'Security') -Channel $script:channel
+
+            Invoke-M365AssessProgressHook -EventName 'AssessmentStarted' -Sections @('Tenant', 'Identity', 'Email')
+            Invoke-M365AssessProgressHook -EventName 'SectionStarted' -Section 'Tenant'
+            Invoke-M365AssessProgressHook -EventName 'SectionCompleted' -Section 'Tenant' -Status 'succeeded'
+            Invoke-M365AssessProgressHook -EventName 'SectionStarted' -Section 'Identity'
+            Invoke-M365AssessProgressHook -EventName 'SectionCompleted' -Section 'Identity' -Status 'failed'
+
+            $events = @($script:emitted | ForEach-Object { $_ | ConvertFrom-Json })
+            $events.Count | Should -Be 7
+
+            # The assessment's own list replaces the requested sections as the total.
+            @($events[0..2] | ForEach-Object { "$($_.section):$($_.sectionState)" }) | Should -Be @('Tenant:pending', 'Identity:pending', 'Email:pending')
+            foreach ($e in $events) {
+                [int]$e.total | Should -Be 3
+                $e.state | Should -Be 'running'
+                $e.jobType | Should -Be 'assessment'
+            }
+
+            $events[3].section | Should -Be 'Tenant'
+            $events[3].sectionState | Should -Be 'running'
+            [int]$events[3].completed | Should -Be 0
+            $events[4].sectionState | Should -Be 'succeeded'
+            [int]$events[4].completed | Should -Be 1
+            $events[6].section | Should -Be 'Identity'
+            $events[6].sectionState | Should -Be 'failed'
+            [int]$events[6].completed | Should -Be 2
+
+            for ($i = 0; $i -lt $events.Count; $i++) {
+                $events[$i].sequence | Should -Be $i
+            }
+        }
+
+        It 'marks sections that never started as cancelled when the run ends early' {
+            Register-RunProgressBridge -RunId $script:stubRunId -TenantId $script:stubTenantId -JobId $script:stubJobId -Channel $script:channel
+            Invoke-M365AssessProgressHook -EventName 'AssessmentStarted' -Sections @('Tenant', 'Identity', 'Email')
+            Invoke-M365AssessProgressHook -EventName 'SectionStarted' -Section 'Tenant'
+
+            Complete-RunProgressBridge -Status 'failed'
+
+            $tail = @($script:emitted | ForEach-Object { $_ | ConvertFrom-Json } | Select-Object -Skip 4)
+            @($tail | ForEach-Object { "$($_.section):$($_.sectionState)" }) | Should -Be @('Tenant:failed', 'Identity:cancelled', 'Email:cancelled')
+            [int]$tail[0].completed | Should -Be 1
+        }
+
+        It 'ignores check callbacks once sections drive the count' {
+            Register-RunProgressBridge -RunId $script:stubRunId -TenantId $script:stubTenantId -JobId $script:stubJobId -Channel $script:channel
+            Invoke-M365AssessProgressHook -EventName 'AssessmentStarted' -Sections @('Identity')
+            $before = $script:emitted.Count
+            Update-CheckProgress -CheckId 'ENTRA-ADMIN-001' -Setting 'Admins' -Status 'Pass'
+            $script:emitted.Count | Should -Be $before
+        }
+
+        It 'treats an unknown section status as succeeded' {
+            Register-RunProgressBridge -RunId $script:stubRunId -TenantId $script:stubTenantId -JobId $script:stubJobId -Channel $script:channel
+            Invoke-M365AssessProgressHook -EventName 'AssessmentStarted' -Sections @('Identity')
+            Invoke-M365AssessProgressHook -EventName 'SectionStarted' -Section 'Identity'
+            Invoke-M365AssessProgressHook -EventName 'SectionCompleted' -Section 'Identity' -Status 'weird'
+            ($script:emitted[-1] | ConvertFrom-Json).sectionState | Should -Be 'succeeded'
+        }
+    }
+
     Context 'Step-RunSectionProgress' {
         It 'explicitly steps section progress' {
             $emitted = [System.Collections.Generic.List[string]]::new()

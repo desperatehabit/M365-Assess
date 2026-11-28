@@ -116,7 +116,33 @@ if (Get-Module -Name 'M365Portal.Workers') {
                     }
                 }
             }
-            Invoke-WorkerAssessment @invokeParams
+            # Live section progress (T-0943): the assessment reports each section through
+            # the bridge's hook, which writes one JSON progress line per event to stdout.
+            # The supervisor forwards those lines and ignores the console text around them.
+            $progressParams = @{
+                RunId         = $RunId
+                TenantId      = $tenantId
+                JobId         = $JobId
+                RequestId     = $RequestId
+                CorrelationId = $CorrelationId
+                Sections      = @($ctx.Scope.Sections | Where-Object { $_ })
+                Channel       = {
+                    param($json)
+                    # A console line written with -NoNewline must not prefix the event.
+                    [System.Console]::Out.WriteLine()
+                    [System.Console]::Out.WriteLine($json)
+                    [System.Console]::Out.Flush()
+                }
+            }
+            Register-RunProgressBridge @progressParams
+            $progressOutcome = 'failed'
+            try {
+                Invoke-WorkerAssessment @invokeParams
+                $progressOutcome = 'succeeded'
+            }
+            finally {
+                Complete-RunProgressBridge -Status $progressOutcome
+            }
             $artifacts = Get-WorkerArtifacts -OutputFolder $OutputFolder
             $status = 'succeeded'
             $exitCode = 0

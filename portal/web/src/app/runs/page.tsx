@@ -49,13 +49,16 @@ const primaryLinkStyle: CSSProperties = {
   cursor: "pointer",
 };
 
+/** How often the Runs list refreshes while a run is active. */
+const RUNS_REFRESH_MS = 5000;
+
 export default function RunsPage(): ReactElement {
   const [runs, setRuns] = useState<RunItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchRuns = async (): Promise<void> => {
-    setLoading(true);
+  const fetchRuns = async (options: { silent?: boolean } = {}): Promise<void> => {
+    if (!options.silent) setLoading(true);
     setError(null);
     try {
       const res = await fetch("/v1/runs");
@@ -74,6 +77,17 @@ export default function RunsPage(): ReactElement {
   useEffect(() => {
     void fetchRuns();
   }, []);
+
+  // While a run is queued or running, refresh the list so its section count advances
+  // (T-0943). The list derives progress from the sections the worker reports live.
+  const hasActiveRun = runs.some((run) => run.status === "running" || run.status === "queued");
+  useEffect(() => {
+    if (!hasActiveRun) return undefined;
+    const timer = setInterval(() => {
+      void fetchRuns({ silent: true });
+    }, RUNS_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [hasActiveRun]);
 
   const handleView = (run: RunItem): void => {
     window.location.href = `/runs/${run.id}`;
