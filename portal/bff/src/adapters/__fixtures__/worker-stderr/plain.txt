@@ -1,0 +1,6 @@
+[31;1mException: [0mC:\Projects\M365-Assess\portal\workers\M365Portal.Workers\Get-Contacts.ps1:1
+[36;1mLine |[0m
+[36;1m[36;1m   1 | [0m [36;1mthrow "Contacts job has unsupported schemaVersion: "[0m
+[36;1m     | [31;1m ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~[0m
+[36;1m[31;1m[31;1m[36;1m     | [31;1mContacts job has unsupported schemaVersion: [0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[0m
