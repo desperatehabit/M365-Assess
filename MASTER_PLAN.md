@@ -146,7 +146,7 @@ Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-
   - [ ] Defender and devices: T-0849, T-0885
   - [ ] Email: T-0851, T-0854, T-0894, T-0901
   - [ ] Collaboration: T-0856, T-0857
-  - [ ] Tenant operations: T-0861, T-0862, T-0863, T-0864
+  - [ ] Tenant operations: T-0861, T-0862, T-0863, T-0864 
   - [ ] Standards and compliance: T-0866, T-0879
   - [ ] Identity: T-0880, T-0881, T-0884
   - [ ] Platform: T-0867, T-0869, T-0870, T-0887, T-0891
