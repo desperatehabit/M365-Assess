@@ -4,16 +4,16 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**129 open · 469 closed**
+**139 open · 470 closed**
 
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 77 |
-| open | 3 |
+| fixed-unverified | 76 |
+| open | 14 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -61,6 +61,11 @@ the same commit. The ticket file is the source of truth._
 | [T-0944](ISSUES/T-0944.md) | high | fixed-unverified | 5 | A partial or failed run is rendered as 100% and "Completed" |
 | [T-0945](ISSUES/T-0945.md) | high | fixed-unverified | 3 | Run detail and report builder show only the first 100 findings |
 | [T-0955](ISSUES/T-0955.md) | high | fixed-unverified | 1 | App credential checks read only service principals and miss app registration secrets and certificates |
+| [T-0961](ISSUES/T-0961.md) | high | open | 1 | A failed worker shows the operator only the error location, not the reason |
+| [T-0962](ISSUES/T-0962.md) | high | open | 3 | The BFF build leaves out its JSON data files, so the baseline catalog and Secure Score return 500 |
+| [T-0963](ISSUES/T-0963.md) | high | open | 1 | The SharePoint site list selects sharingCapability, which Graph rejects, so four pages fail |
+| [T-0964](ISSUES/T-0964.md) | high | open | 3 | Purview workers fail to connect: the initial domain is not resolved, so five pages fail |
+| [T-0965](ISSUES/T-0965.md) | high | open | 2 | Safe Links and transport rules always fail: the adapters omit schemaVersion the workers require |
 | [EPIC-010](ISSUES/epics/EPIC-010.md) | medium | epic | 0 | Baselines & Rollouts |
 | [EPIC-014](ISSUES/epics/EPIC-014.md) | medium | epic | 0 | Groups |
 | [EPIC-017](ISSUES/epics/EPIC-017.md) | medium | closed | 0 | Intune Apps & Autopilot |
@@ -136,6 +141,11 @@ the same commit. The ticket file is the source of truth._
 | [T-0952](ISSUES/T-0952.md) | medium | fixed-unverified | 1 | DEFENDER-ZAP-001 reports NotLicensed because it reads Teams ZAP from the wrong policy |
 | [T-0953](ISSUES/T-0953.md) | medium | fixed-unverified | 1 | COMPLIANCE-COMMS-001 can never run: it calls a cmdlet that does not exist |
 | [T-0957](ISSUES/parked/T-0957.md) | medium | not-dispatchable | 3 | Ingest NinjaOne endpoint data into reports and the CMMC SSP |
+| [T-0966](ISSUES/T-0966.md) | medium | open | 1 | Group usage fails: the query expands owners and members in one request |
+| [T-0967](ISSUES/T-0967.md) | medium | open | 1 | Authentication methods policy fails: the read uses a collection path Graph does not have |
+| [T-0968](ISSUES/T-0968.md) | medium | open | 1 | Deleted mailboxes fail: Get-EXOMailbox is asked for WhenDeleted |
+| [T-0969](ISSUES/T-0969.md) | medium | open | 1 | Contacts fail: Get-MailContact and Get-MailUser are called with -Properties |
+| [T-0970](ISSUES/T-0970.md) | medium | open | 1 | Directory audits fail: the converter throws on a null entry |
 | [EPIC-023](ISSUES/epics/EPIC-023.md) | low | epic | 0 | Contacts & Resources |
 | [EPIC-035](ISSUES/epics/EPIC-035.md) | low | epic | 0 | Backup & Restore |
 | [EPIC-041](ISSUES/epics/EPIC-041.md) | low | closed | 0 | Integrations, Copilot & Shadow AI |
@@ -147,9 +157,9 @@ the same commit. The ticket file is the source of truth._
 | [T-0934](ISSUES/T-0934.md) | low | fixed-unverified | 1 | SPO-ACCESS-001 reports zero CA policies as "CA policies unavailable" |
 | [T-0938](ISSUES/T-0938.md) | low | fixed-unverified | 1 | XLSX pass rates use three different formulas |
 | [T-0939](ISSUES/T-0939.md) | low | fixed-unverified | 6 | Small check-logic and label problems in Entra and CA findings |
-| [T-0948](ISSUES/T-0948.md) | low | fixed-unverified | 4 | SOC2 Graph failures report the request URL but not the HTTP status or reason |
 | [T-0949](ISSUES/T-0949.md) | low | fixed-unverified | 2 | A missing ActiveDirectory module logs one identical issue per collector |
 | [T-0959](ISSUES/T-0959.md) | low | open | 1 | QueueTracker is never mounted, so finished runs do not stay visible in a queue |
+| [T-0960](ISSUES/T-0960.md) | low | open | 2 | An aborted Graph request fails the Teams inventory with no retry |
 
 ## Closed
 
@@ -619,6 +629,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0913](ISSUES_CLOSED/T-0913.md) | 2026-11-22 | CI does not build or test the portal |
 | [T-0943](ISSUES_CLOSED/T-0943.md) | 2026-11-28 | Run progress never receives live section events, so the bar is static and shows no step counts |
 | [T-0947](ISSUES_CLOSED/T-0947.md) | 2026-11-28 | An onboarded tenant is named after the app registration |
+| [T-0948](ISSUES_CLOSED/T-0948.md) | 2026-11-28 | SOC2 Graph failures report the request URL but not the HTTP status or reason |
 | [T-0950](ISSUES_CLOSED/T-0950.md) | 2026-11-28 | A single-item Graph result unrolls to a hashtable, so counts and indexing are wrong |
 | [T-0951](ISSUES_CLOSED/T-0951.md) | 2026-11-28 | ENTRA-DEVICE-004 always passes because it reads a property Graph does not return |
 | [T-0954](ISSUES_CLOSED/T-0954.md) | 2026-11-28 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
