@@ -520,6 +520,41 @@ function Test-ExoPartnerManagedRoleGroupError {
     return $Message -match "Partner_Managed|partner managed role group|Membership of a partner managed role group|out of the current user's write scope"
 }
 
+function Get-M365AssessOrganizationIdentity {
+    <#
+    .SYNOPSIS
+        Reads the tenant organization's display name, default domain and initial domain.
+    .DESCRIPTION
+        Uses the connected Microsoft Graph session (GET /v1.0/organization). Best effort: any
+        failure returns $null, so it never stops the consent run. The portal uses the result to
+        name an onboarded tenant instead of falling back to the app registration's name.
+    .EXAMPLE
+        $org = Get-M365AssessOrganizationIdentity
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
+    try {
+        $response = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization?$select=displayName,verifiedDomains' -ErrorAction Stop
+        $orgs = @(if ($response -and $response['value']) { $response['value'] })
+        if ($orgs.Count -eq 0) { return $null }
+        $org = $orgs[0]
+        $domains = @(if ($org['verifiedDomains']) { $org['verifiedDomains'] })
+        $default = @($domains | Where-Object { $_['isDefault'] -eq $true }) | Select-Object -First 1
+        $initial = @($domains | Where-Object { $_['isInitial'] -eq $true }) | Select-Object -First 1
+        return [pscustomobject]@{
+            DisplayName   = [string]$org['displayName']
+            DefaultDomain = if ($default) { [string]$default['name'] } else { '' }
+            InitialDomain = if ($initial) { [string]$initial['name'] } else { '' }
+        }
+    }
+    catch {
+        Write-Verbose "Could not read the organization identity: $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Grant-M365AssessConsent {
     <#
     .SYNOPSIS
@@ -1311,6 +1346,9 @@ function Grant-M365AssessConsent {
     Write-OK "SP Object : $($sp.Id)"
 
     $spDisplayName = $app.DisplayName
+
+    # The organization's own name and domains, for callers that name the tenant (portal onboarding).
+    $orgIdentity = Get-M365AssessOrganizationIdentity
 
     # ==================================================================
     # STEP 3 - MICROSOFT GRAPH API PERMISSIONS
@@ -2419,6 +2457,9 @@ function Grant-M365AssessConsent {
         CertificatePath       = $certificatePath
         AppDisplayName        = $spDisplayName
         TenantId              = $TenantId
+        OrganizationDisplayName = if ($orgIdentity) { $orgIdentity.DisplayName } else { $null }
+        DefaultDomain           = if ($orgIdentity) { $orgIdentity.DefaultDomain } else { $null }
+        InitialDomain           = if ($orgIdentity) { $orgIdentity.InitialDomain } else { $null }
         BootstrapCreated      = $bootstrapCreated
         GraphPermissions      = $graphResults
         ComplianceRoles       = $complianceResults

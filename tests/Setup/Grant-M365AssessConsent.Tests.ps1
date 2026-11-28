@@ -709,3 +709,37 @@ Describe 'Operator write permissions (T-0917)' {
         $source | Should -Match 'OperatorCertificateThumbprint\s*='
     }
 }
+
+Describe 'Get-M365AssessOrganizationIdentity (T-0947)' {
+    BeforeAll {
+        function global:Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) }
+    }
+
+    It 'returns the display name, default domain and initial domain' {
+        Mock Invoke-MgGraphRequest {
+            return @{ value = @( @{
+                displayName     = 'Contoso Ltd'
+                verifiedDomains = @(
+                    @{ name = 'contoso.onmicrosoft.com'; isDefault = $false; isInitial = $true }
+                    @{ name = 'contoso.com'; isDefault = $true; isInitial = $false }
+                )
+            } ) }
+        }
+
+        $org = Get-M365AssessOrganizationIdentity
+
+        $org.DisplayName | Should -Be 'Contoso Ltd'
+        $org.DefaultDomain | Should -Be 'contoso.com'
+        $org.InitialDomain | Should -Be 'contoso.onmicrosoft.com'
+    }
+
+    It 'returns null instead of throwing when the read fails' {
+        Mock Invoke-MgGraphRequest { throw 'Insufficient privileges' }
+
+        Get-M365AssessOrganizationIdentity | Should -BeNullOrEmpty
+    }
+
+    AfterAll {
+        Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+    }
+}

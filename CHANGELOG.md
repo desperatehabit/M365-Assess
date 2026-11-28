@@ -28,6 +28,7 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 - **Bridge JSON findings carry their descriptive fields**: each finding in `_Assessment*.json` now also has `category`, `setting`, `recommendedValue`, `section`, and `collector`. The fields are additive; existing readers ignore them.
 
 ### Fixed
+- **Portal onboarding names the tenant after the organization, not the app registration** (T-0947): `Grant-M365AssessConsent` now also returns `OrganizationDisplayName`, `DefaultDomain` and `InitialDomain`, read from `/v1.0/organization` during consent. When the operator leaves the name blank, the portal uses the organization's name (falling back to the tenant ID) and fills both domains. Re-onboarding repairs a tenant previously named `M365-Assess-Reader`.
 - **Bridge JSON `frameworks` is always an array**: a finding mapped to exactly one framework was written as a bare string. Framework ids are now sorted and the domain summary counts keep a fixed key order, so the file no longer changes between identical runs.
 - **Collector checks that could not pass after a correct remediation**:
   - `EXO-ADDINS-001` no longer treats the baseline `MyBaseOptions` role as an add-in role. It now flags only the Marketplace, Custom, and ReadWriteMailbox add-in roles.
