@@ -253,11 +253,40 @@ try {
     $enabledPolicies = @($policies | Where-Object { $_.State -eq 'enabled' })
 
     if ($enabledPolicies.Count -eq 0) {
-        Add-Setting -Category 'CA Policy Exclusions' -Setting 'Admins excluded from CA policies' `
-            -CurrentValue 'No enabled Conditional Access policies found' `
-            -RecommendedValue 'No privileged admins excluded from CA policies' `
-            -Status 'Warning' -CheckId 'CA-EXCLUSION-001' `
-            -Remediation 'Create Conditional Access policies to protect admin access.'
+        # With no enabled CA policy there is nothing to exclude anyone from. If security defaults
+        # are on, admins are still protected by them, so this is informational, not a warning.
+        $securityDefaultsOn = $false
+        try {
+            $sdPolicy = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/policies/identitySecurityDefaultsEnforcementPolicy' -ErrorAction Stop
+            $securityDefaultsOn = ($sdPolicy -and $sdPolicy['isEnabled'] -eq $true)
+        }
+        catch {
+            Write-Verbose "Could not read security defaults for CA-EXCLUSION-001: $($_.Exception.Message)"
+        }
+
+        if ($securityDefaultsOn) {
+            $exclusionParams = @{
+                Category         = 'CA Policy Exclusions'
+                Setting          = 'Admins excluded from CA policies'
+                CurrentValue     = 'No enabled Conditional Access policies, so no exclusions; security defaults are enabled and protect admin sign-ins'
+                RecommendedValue = 'No privileged admins excluded from CA policies'
+                Status           = 'Info'
+                CheckId          = 'CA-EXCLUSION-001'
+                Remediation      = 'No action needed while security defaults are on. Re-run after moving to Conditional Access to check for admin exclusions.'
+            }
+        }
+        else {
+            $exclusionParams = @{
+                Category         = 'CA Policy Exclusions'
+                Setting          = 'Admins excluded from CA policies'
+                CurrentValue     = 'No enabled Conditional Access policies found and security defaults are not enabled'
+                RecommendedValue = 'No privileged admins excluded from CA policies'
+                Status           = 'Warning'
+                CheckId          = 'CA-EXCLUSION-001'
+                Remediation      = 'Create Conditional Access policies to protect admin access, or enable security defaults.'
+            }
+        }
+        Add-Setting @exclusionParams
     }
     else {
         $adminMap = Get-AdminMap -RoleTemplateIds $coreRoleTemplateIds

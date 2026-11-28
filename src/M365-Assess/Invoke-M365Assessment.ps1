@@ -331,6 +331,84 @@ function Write-CollectorOutcome {
     })
 }
 
+function Send-AssessmentProgress {
+    <#
+    .SYNOPSIS
+        Reports run and section progress to an optional host hook.
+    .DESCRIPTION
+        A host that runs the assessment (the portal worker) can define a function named
+        Invoke-M365AssessProgressHook to receive progress. Without one, this does nothing.
+        A failing hook is logged at Verbose and never stops the assessment.
+    .PARAMETER EventName
+        AssessmentStarted (with -Sections), SectionStarted, or SectionCompleted (with -Status).
+    .PARAMETER Section
+        The section the event is about.
+    .PARAMETER Status
+        The section outcome for SectionCompleted: succeeded, failed, or skipped.
+    .PARAMETER Sections
+        Every section that will run, in order, for AssessmentStarted.
+    .EXAMPLE
+        Send-AssessmentProgress -EventName 'SectionStarted' -Section 'Identity'
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('AssessmentStarted', 'SectionStarted', 'SectionCompleted')]
+        [string]$EventName,
+
+        [Parameter()]
+        [string]$Section = '',
+
+        [Parameter()]
+        [string]$Status = '',
+
+        [Parameter()]
+        [string[]]$Sections = @()
+    )
+
+    $hook = Get-Command -Name 'Invoke-M365AssessProgressHook' -CommandType Function -ErrorAction SilentlyContinue
+    if (-not $hook) { return }
+    try {
+        & $hook -EventName $EventName -Section $Section -Status $Status -Sections $Sections
+    }
+    catch {
+        Write-Verbose "Progress hook failed on $EventName $Section`: $($_.Exception.Message)"
+    }
+}
+
+function Get-SectionProgressStatus {
+    <#
+    .SYNOPSIS
+        Summarises a section's collector results as succeeded, failed, or skipped.
+    .DESCRIPTION
+        Every collector skipped is skipped; any collector failed is failed; anything else
+        is succeeded. A mix of complete and skipped collectors reads succeeded here; the
+        portal's ingestion of the summary CSV refines that to partial afterwards.
+    .PARAMETER SummaryResults
+        The run's collector summary rows.
+    .PARAMETER Section
+        The section to summarise.
+    .EXAMPLE
+        Get-SectionProgressStatus -SummaryResults $summaryResults -Section 'Email'
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]]$SummaryResults,
+
+        [Parameter(Mandatory)]
+        [string]$Section
+    )
+
+    $statuses = @($SummaryResults | Where-Object { $_.Section -eq $Section } | ForEach-Object { [string]$_.Status })
+    if ($statuses.Count -eq 0) { return 'succeeded' }
+    if (@($statuses | Where-Object { $_ -notlike 'Skipped*' }).Count -eq 0) { return 'skipped' }
+    if (@($statuses | Where-Object { $_ -like 'Failed*' }).Count -gt 0) { return 'failed' }
+    return 'succeeded'
+}
+
 function Get-SectionPrerequisiteFailure {
     <#
     .SYNOPSIS
@@ -1100,11 +1178,25 @@ if ($DryRun) {
     return
 }
 
+# Section progress for a host hook (the portal worker). A section is closed when the next
+# one starts or the loop ends, so every early 'continue' below still reports an outcome.
+Send-AssessmentProgress -EventName 'AssessmentStarted' -Sections @($Section)
+$progressSection = $null
+
 foreach ($sectionName in $Section) {
+    if ($progressSection) {
+        Send-AssessmentProgress -EventName 'SectionCompleted' -Section $progressSection -Status (Get-SectionProgressStatus -SummaryResults @($summaryResults) -Section $progressSection)
+        $progressSection = $null
+    }
+
     if (-not $collectorMap.Contains($sectionName)) {
         Write-AssessmentLog -Level WARN -Message "Unknown section '$sectionName' — skipping."
+        Send-AssessmentProgress -EventName 'SectionCompleted' -Section $sectionName -Status 'skipped'
         continue
     }
+
+    $progressSection = $sectionName
+    Send-AssessmentProgress -EventName 'SectionStarted' -Section $sectionName
 
     $collectors = $collectorMap[$sectionName]
 
@@ -1619,6 +1711,11 @@ foreach ($sectionName in $Section) {
             }
         }
     }
+}
+
+if ($progressSection) {
+    Send-AssessmentProgress -EventName 'SectionCompleted' -Section $progressSection -Status (Get-SectionProgressStatus -SummaryResults @($summaryResults) -Section $progressSection)
+    $progressSection = $null
 }
 
 

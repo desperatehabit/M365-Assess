@@ -213,3 +213,71 @@ Describe 'Get-ComplianceSecurityConfig - no communication compliance policies (T
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'Get-ComplianceSecurityConfig - DLP simulation mode (T-0954)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function Get-DlpCompliancePolicy {
+            return @(
+                [PSCustomObject]@{ Name = 'Enforced Exchange'; Enabled = $true; Mode = 'Enable'; ExchangeLocation = @('All'); TeamsLocation = $null }
+                [PSCustomObject]@{ Name = 'Enforced SharePoint'; Enabled = $true; Mode = 'Enable'; SharePointLocation = @('All'); TeamsLocation = $null }
+                [PSCustomObject]@{ Name = 'Copilot interactions'; Enabled = $true; Mode = 'TestWithNotifications'; TeamsLocation = @('All') }
+                [PSCustomObject]@{ Name = 'Off'; Enabled = $false; Mode = 'Disable'; TeamsLocation = @('All') }
+            )
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-ComplianceSecurityConfig.ps1"
+    }
+
+    It 'counts only Mode Enable as enforced and lists simulation separately' {
+        $dlp = $settings | Where-Object { $_.Setting -eq 'DLP Policies' }
+        $dlp.Status | Should -Be 'Pass'
+        $dlp.CurrentValue | Should -Be '2 enforced, 1 in simulation (of 4 total)'
+    }
+
+    It 'does not treat a simulation-mode Teams policy as Teams coverage' {
+        $teams = $settings | Where-Object { $_.Setting -eq 'DLP Covers Teams' }
+        $teams.Status | Should -Be 'Warning'
+        $teams.CurrentValue | Should -Be 'No enforced policy covers Teams (1 in simulation)'
+    }
+
+    It 'computes workload coverage from enforced policies' {
+        $coverage = $settings | Where-Object { $_.Setting -eq 'DLP Workload Coverage' }
+        $coverage.Status | Should -Be 'Pass'
+    }
+
+    AfterAll {
+        Remove-Item -Path 'Function:\Update-CheckProgress', 'Function:\Get-DlpCompliancePolicy' -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Get-ComplianceSecurityConfig - DLP policies only in simulation (T-0954)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function Get-DlpCompliancePolicy {
+            return @(
+                [PSCustomObject]@{ Name = 'Trial'; Enabled = $true; Mode = 'TestWithoutNotifications'; ExchangeLocation = @('All') }
+                [PSCustomObject]@{ Name = 'Off'; Enabled = $false; Mode = 'Disable'; ExchangeLocation = @('All') }
+            )
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-ComplianceSecurityConfig.ps1"
+    }
+
+    It 'warns instead of passing when no policy enforces' {
+        $dlp = $settings | Where-Object { $_.Setting -eq 'DLP Policies' }
+        $dlp.Status | Should -Be 'Warning'
+        $dlp.CurrentValue | Should -Be '0 enforced, 1 in simulation (of 2 total)'
+    }
+
+    It 'fails workload coverage when only simulation policies cover Exchange' {
+        $coverage = $settings | Where-Object { $_.Setting -eq 'DLP Workload Coverage' }
+        $coverage.Status | Should -Be 'Fail'
+    }
+
+    AfterAll {
+        Remove-Item -Path 'Function:\Update-CheckProgress', 'Function:\Get-DlpCompliancePolicy' -ErrorAction SilentlyContinue
+    }
+}

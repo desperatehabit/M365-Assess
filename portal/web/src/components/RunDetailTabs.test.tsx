@@ -11,6 +11,7 @@ import {
   isRunCancellable,
   sectionBadgeTone,
   isRunRetryable,
+  summarizeSectionProgress,
   type RunDetailData,
   type RunFindingDetail,
   type RunArtifactDetail,
@@ -287,6 +288,45 @@ const SAMPLE_ISSUES: RunIssueDetail[] = [
     exception: "HttpRequestException: Connection timed out after 30000ms",
   },
 ];
+
+describe("summarizeSectionProgress (T-0943)", () => {
+  it("counts finished sections and names the one running", () => {
+    expect(
+      summarizeSectionProgress([
+        { section: "Tenant", status: "succeeded" },
+        { section: "Identity", status: "failed" },
+        { section: "Email", status: "running" },
+        { section: "Security", status: "pending" },
+      ]),
+    ).toEqual({ completed: 2, total: 4, current: "Email" });
+  });
+
+  it("returns null when the run has no sections yet", () => {
+    expect(summarizeSectionProgress(undefined)).toBeNull();
+    expect(summarizeSectionProgress([])).toBeNull();
+  });
+
+  it("shows the count and current section on the Progress tab", () => {
+    render(
+      <RunDetailTabs
+        run={{
+          ...SAMPLE_RUN_SUCCESS,
+          status: "running",
+          sections: [
+            { section: "Tenant", status: "succeeded" },
+            { section: "Identity", status: "running" },
+            { section: "Email", status: "pending" },
+          ],
+        }}
+        defaultTab="progress"
+        streamEvents={false}
+      />,
+    );
+    expect(screen.getByTestId("progress-summary").textContent).toBe(
+      "1 of 3 sections complete · Running: Identity",
+    );
+  });
+});
 
 describe("RunDetailTabs", () => {
   describe("tab rendering and KPI strip / score card (§3.3)", () => {

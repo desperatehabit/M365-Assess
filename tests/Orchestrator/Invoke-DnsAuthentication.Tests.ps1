@@ -148,6 +148,44 @@ Describe 'Invoke-DnsAuthentication' {
         }
     }
 
+    Context 'when the only accepted domain is .onmicrosoft.com and EXO is disconnected (T-0956)' {
+        BeforeAll {
+            # The live path: the Email section cached the tenant's only domain, and Exchange is
+            # disconnected by the time the deferred DNS checks run.
+            $script:runDnsAuthentication = $true
+            $script:cachedAcceptedDomains = @(
+                [PSCustomObject]@{ DomainName = 'contoso.onmicrosoft.com'; DomainType = 'Authoritative'; Default = $true }
+            )
+            $script:cachedDkimConfigs = $null
+            $script:dnsPrefetchJobs = $null
+            $summaryResults = [System.Collections.Generic.List[PSCustomObject]]::new()
+            $issues = [System.Collections.Generic.List[PSCustomObject]]::new()
+            $dnsCollector = @{ Name = '12-DNS-Email-Authentication'; Label = 'DNS Email Authentication' }
+            $projectRoot = Join-Path $PSScriptRoot '../../src/M365-Assess'
+
+            $script:exported = @{}
+            Mock Export-AssessmentCsv { $script:exported[$Label] = @($Data); return @($Data).Count }
+            Mock Resolve-DnsRecord { $null }
+            Mock Get-AcceptedDomain { throw 'EXO not connected' }
+
+            Invoke-DnsAuthentication -AssessmentFolder $TestDrive -ProjectRoot $projectRoot -SummaryResults $summaryResults -Issues $issues -DnsCollector $dnsCollector -WarningAction SilentlyContinue
+        }
+
+        It 'reports SPF, DKIM and DMARC as not applicable (Info), not unreadable (Review)' {
+            $rows = $script:exported['DNS Security Config']
+            $rows | Should -Not -BeNullOrEmpty
+            foreach ($name in 'SPF Records', 'DKIM Signing', 'DMARC Records') {
+                $row = $rows | Where-Object { $_.Setting -eq $name }
+                $row.Status | Should -Be 'Info' -Because "$name has no custom domain to check"
+                $row.CurrentValue | Should -Match '^Not applicable: no custom authoritative domain'
+            }
+        }
+
+        It 'does not fall back to Get-AcceptedDomain inside the collector' {
+            Should -Invoke Get-AcceptedDomain -Times 0 -Exactly -Scope Context
+        }
+    }
+
     Context 'when Get-AcceptedDomain throws (fallback from cache)' {
         BeforeAll {
             $script:runDnsAuthentication = $true

@@ -61,9 +61,12 @@ $settings = $ctx.Settings
 # Fetch authoritative domains
 # ------------------------------------------------------------------
 $authDomains = @()
+# Number of accepted domains of any kind that were read; 0 means the list could not be read.
+$retrievedDomainCount = 0
 if ($AcceptedDomains -and $AcceptedDomains.Count -gt 0) {
     # Use pre-cached domains passed by the orchestrator
     Write-Verbose "Using $($AcceptedDomains.Count) pre-cached accepted domain(s)"
+    $retrievedDomainCount = @($AcceptedDomains).Count
     $authDomains = @($AcceptedDomains | Where-Object {
         $_.DomainType -eq 'Authoritative' -and $_.DomainName -notlike '*.onmicrosoft.com'
     })
@@ -72,6 +75,7 @@ else {
     try {
         Write-Verbose "Fetching accepted domains..."
         $allDomains = Get-AcceptedDomain -ErrorAction Stop
+        $retrievedDomainCount = @($allDomains).Count
         $authDomains = @($allDomains | Where-Object {
             $_.DomainType -eq 'Authoritative' -and $_.DomainName -notlike '*.onmicrosoft.com'
         })
@@ -84,11 +88,33 @@ if ($authDomains.Count -gt 0) {
     Write-Verbose "Found $($authDomains.Count) authoritative domain(s)"
 }
 
-if ($authDomains.Count -eq 0) {
+if ($authDomains.Count -eq 0 -and $retrievedDomainCount -gt 0) {
+    # Only *.onmicrosoft.com (or non-authoritative) domains: Microsoft manages their DNS and there
+    # is no custom domain to check, so the three checks are not applicable rather than Review.
+    $noCustomDomain = 'Not applicable: no custom authoritative domain (only *.onmicrosoft.com, whose DNS Microsoft manages)'
+    $dnsChecks = @(
+        @{ Setting = 'SPF Records'; RecommendedValue = 'SPF for all domains'; CheckId = 'DNS-SPF-001' }
+        @{ Setting = 'DKIM Signing'; RecommendedValue = 'DKIM for all domains'; CheckId = 'DNS-DKIM-001' }
+        @{ Setting = 'DMARC Records'; RecommendedValue = 'DMARC for all domains'; CheckId = 'DNS-DMARC-001' }
+    )
+    foreach ($dnsCheck in $dnsChecks) {
+        $settingParams = @{
+            Category         = 'DNS Authentication'
+            Setting          = $dnsCheck.Setting
+            CurrentValue     = $noCustomDomain
+            RecommendedValue = $dnsCheck.RecommendedValue
+            Status           = 'Info'
+            CheckId          = $dnsCheck.CheckId
+            Remediation      = 'No action needed until a custom domain is added. Then publish SPF, enable DKIM and publish DMARC for it.'
+        }
+        Add-Setting @settingParams
+    }
+}
+elseif ($authDomains.Count -eq 0) {
     $settingParams = @{
         Category         = 'DNS Authentication'
         Setting          = 'SPF Records'
-        CurrentValue     = 'No authoritative domains found'
+        CurrentValue     = 'Accepted domains could not be read'
         RecommendedValue = 'SPF for all domains'
         Status           = 'Review'
         CheckId          = 'DNS-SPF-001'
@@ -98,7 +124,7 @@ if ($authDomains.Count -eq 0) {
     $settingParams = @{
         Category         = 'DNS Authentication'
         Setting          = 'DKIM Signing'
-        CurrentValue     = 'No authoritative domains found'
+        CurrentValue     = 'Accepted domains could not be read'
         RecommendedValue = 'DKIM for all domains'
         Status           = 'Review'
         CheckId          = 'DNS-DKIM-001'
@@ -108,7 +134,7 @@ if ($authDomains.Count -eq 0) {
     $settingParams = @{
         Category         = 'DNS Authentication'
         Setting          = 'DMARC Records'
-        CurrentValue     = 'No authoritative domains found'
+        CurrentValue     = 'Accepted domains could not be read'
         RecommendedValue = 'DMARC for all domains'
         Status           = 'Review'
         CheckId          = 'DNS-DMARC-001'

@@ -307,6 +307,10 @@ Add-Setting @settingParams
 # ------------------------------------------------------------------
 # 8. Password Protection (Banned Passwords)
 # ------------------------------------------------------------------
+# True when the directory settings were read and no 'Password Rule Settings' object exists
+# (the tenant uses Entra defaults). Section 27 reuses it for ENTRA-PASSWORD-005.
+$pwSettingsNotConfigured = $false
+$pwDefaultsValue = 'Directory settings not configured (using Entra defaults)'
 try {
     Write-Verbose "Checking password protection..."
     $graphParams = @{
@@ -318,6 +322,7 @@ try {
     $pwSettings = $passwordProtection['value'] | Where-Object {
         $_['displayName'] -eq 'Password Rule Settings'
     }
+    if (-not $pwSettings) { $pwSettingsNotConfigured = $true }
 
     if ($pwSettings) {
         $bannedListEntry = if ($pwSettings['values']) { $pwSettings['values'] | Where-Object { $_['name'] -eq 'BannedPasswordList' } } else { $null }
@@ -365,22 +370,25 @@ try {
 catch {
     if ($_.ToString() -match '400 Bad Request|BadRequest|Resource not found for the segment') {
         # Tenant has no configured directory settings — normal for tenants that have never
-        # customized Entra password protection. Add a single Info item so the check appears
-        # in the report rather than silently disappearing.
-        $settingParams = @{
-            Category         = 'Password Management'
-            Setting          = 'Custom Banned Password Protection'
-            CurrentValue     = 'Directory settings not configured (using Entra defaults)'
-            RecommendedValue = 'Configured'
-            Status           = 'Info'
-            CheckId          = 'ENTRA-PASSWORD-002'
-            Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection. Configure a custom banned password list and smart lockout threshold.'
-        }
-        Add-Setting @settingParams
+        # customized Entra password protection.
+        $pwSettingsNotConfigured = $true
     }
     else {
         Write-Warning "Could not check password protection: $_"
     }
+}
+if ($pwSettingsNotConfigured) {
+    # Add a single Info item so the check appears in the report rather than silently disappearing.
+    $settingParams = @{
+        Category         = 'Password Management'
+        Setting          = 'Custom Banned Password Protection'
+        CurrentValue     = $pwDefaultsValue
+        RecommendedValue = 'Configured'
+        Status           = 'Info'
+        CheckId          = 'ENTRA-PASSWORD-002'
+        Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection. Configure a custom banned password list and smart lockout threshold.'
+    }
+    Add-Setting @settingParams
 }
 
 # ------------------------------------------------------------------
@@ -515,12 +523,26 @@ try {
     Write-Verbose "Checking password protection on-premises setting..."
 
     # Check if tenant uses directory sync (hybrid) -- on-prem check is irrelevant for cloud-only
-    # Reuse $orgSettings from section 14 (LinkedIn check) which fetches /beta/organization/{tenantId}
+    # $orgSettings is filled by section 14 (EntraUserGroupChecks.ps1), which Get-EntraSecurityConfig
+    # dot-sources after this file, so it is normally still $null here. Read the organization
+    # directly in that case (the same call section 33 makes).
+    $syncOrg = $orgSettings
+    if (-not $syncOrg) {
+        try {
+            $orgResponse = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization' -ErrorAction Stop
+            $orgValues = @(if ($orgResponse -and $orgResponse['value']) { $orgResponse['value'] })
+            if ($orgValues.Count -gt 0) { $syncOrg = $orgValues[0] }
+        }
+        catch {
+            Write-Verbose "Could not read organization sync state for ENTRA-PASSWORD-005: $($_.Exception.Message)"
+        }
+    }
+
     $isCloudOnly = $true
-    if ($orgSettings -and $orgSettings['onPremisesSyncEnabled'] -eq $true) {
+    if ($syncOrg -and $syncOrg['onPremisesSyncEnabled'] -eq $true) {
         $isCloudOnly = $false
     }
-    elseif (-not $orgSettings) {
+    elseif (-not $syncOrg) {
         $isCloudOnly = $null  # Org data not available -- fall through to normal check
     }
 
@@ -551,11 +573,24 @@ try {
         }
         Add-Setting @settingParams
     }
+    elseif ($pwSettingsNotConfigured) {
+        # Same state and wording as ENTRA-PASSWORD-002 for a tenant with no directory settings.
+        $settingParams = @{
+            Category         = 'Password Management'
+            Setting          = 'Password Protection On-Premises'
+            CurrentValue     = $pwDefaultsValue
+            RecommendedValue = 'True'
+            Status           = 'Info'
+            CheckId          = 'ENTRA-PASSWORD-005'
+            Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection > Enable password protection on Windows Server Active Directory > Yes.'
+        }
+        Add-Setting @settingParams
+    }
     else {
         $settingParams = @{
             Category         = 'Password Management'
             Setting          = 'Password Protection On-Premises'
-            CurrentValue     = 'Password Rule Settings not available'
+            CurrentValue     = 'Password Rule Settings could not be read'
             RecommendedValue = 'True'
             Status           = 'Review'
             CheckId          = 'ENTRA-PASSWORD-005'

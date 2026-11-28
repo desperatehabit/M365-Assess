@@ -93,7 +93,12 @@ try {
     # Administrator count is intentionally not tested here; ENTRA-ADMIN-001 owns it.
     $separated = ($praCount -ge 1) -and ($overlapCount -eq 0)
 
-    $currentValue = "Global Admins: $gaCount, Priv Role Admins: $praCount, Overlap: $overlapCount"
+    $countSummary = "Global Admins: $gaCount, Priv Role Admins: $praCount, Overlap: $overlapCount"
+    # State why the check failed; the bare counts read like a pass.
+    $failReasons = @()
+    if ($praCount -lt 1) { $failReasons += 'No Privileged Role Administrator assigned' }
+    if ($overlapCount -gt 0) { $failReasons += "$overlapCount user(s) hold both Global Admin and Privileged Role Admin" }
+    $currentValue = if ($failReasons.Count -gt 0) { "$($failReasons -join '; ') ($countSummary)" } else { $countSummary }
 
     $settingParams = @{
         Category         = 'Separation of Duties'
