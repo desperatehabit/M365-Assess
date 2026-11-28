@@ -415,3 +415,92 @@ Describe 'Get-SOC2SecurityControls - No Graph Connection' {
         Should -Invoke Invoke-MgGraphRequest -Times 0 -Scope Describe
     }
 }
+
+Describe 'Get-SOC2SecurityControls - Graph 403 on Defender alerts (T-0948)' {
+    BeforeAll {
+        function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) }
+        function Get-MgContext { }
+        function Get-AdminAuditLogConfig { }
+        function Get-Command { param($Name, $ErrorAction) }
+
+        Mock Get-MgContext { return [PSCustomObject]@{ TenantId = '00000000-0000-0000-0000-000000000001'; Account = 'admin@contoso.com' } }
+        Mock Get-Command { return $null }
+        Mock Get-AdminAuditLogConfig { throw 'Get-AdminAuditLogConfig : The term is not recognized' }
+        # The multi-line error Invoke-MgGraphRequest throws for a missing app role.
+        Mock Invoke-MgGraphRequest {
+            if ($Uri -match 'security/alerts_v2') {
+                throw (@(
+                    "GET https://graph.microsoft.com$Uri"
+                    'HTTP/1.1 403 Forbidden'
+                    'Content-Type: application/json'
+                    ''
+                    '{"error":{"code":"Forbidden","message":"Missing application roles. API required roles: SecurityAlert.Read.All."}}'
+                ) -join "`n")
+            }
+            return @{ value = @() }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/SOC2/Get-SOC2SecurityControls.ps1" -WarningVariable soc2Warnings -WarningAction SilentlyContinue
+    }
+
+    It 'S-07 names the status and the missing permission' {
+        $s07 = $results | Where-Object { $_.ControlId -eq 'S-07' }
+        $s07.CurrentValue | Should -Match '^Error: 403 Forbidden: Missing application roles'
+        $s07.CurrentValue | Should -Match 'requires the SecurityAlert\.Read\.All application permission'
+        $s07.Status | Should -Be 'Review'
+    }
+
+    It 'writes the S-07 warning as one line with the status' {
+        $warning = @($soc2Warnings | Where-Object { "$_" -like 'S-07:*' })[0]
+        "$warning" | Should -Not -Match "`n"
+        "$warning" | Should -Match '403 Forbidden'
+    }
+
+    It 'S-08 names the missing permission' {
+        $s08 = $results | Where-Object { $_.ControlId -eq 'S-08' }
+        $s08.CurrentValue | Should -Match 'requires the SecurityAlert\.Read\.All application permission'
+    }
+}
+
+Describe 'Get-SOC2SecurityControls - Defender XDR not provisioned, live error shape (T-0948)' {
+    BeforeAll {
+        function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) }
+        function Get-MgContext { }
+        function Get-AdminAuditLogConfig { }
+        function Get-Command { param($Name, $ErrorAction) }
+
+        Mock Get-MgContext { return [PSCustomObject]@{ TenantId = '00000000-0000-0000-0000-000000000001'; Account = 'admin@contoso.com' } }
+        Mock Get-Command { return $null }
+        Mock Get-AdminAuditLogConfig { throw 'Get-AdminAuditLogConfig : The term is not recognized' }
+        # As Microsoft.Graph.Authentication throws it: a one-line exception message, with the
+        # request, status, headers and JSON body in ErrorDetails. The app has the role; the tenant
+        # has no Defender XDR, so Graph answers "Account is not provisioned".
+        Mock Invoke-MgGraphRequest {
+            if ($Uri -match 'security/alerts_v2') {
+                $details = @(
+                    "GET https://graph.microsoft.com$Uri"
+                    'HTTP/2.0 403 Forbidden'
+                    'x-ms-ags-diagnostic: {"ServerInfo":{"DataCenter":"East US 2"}}'
+                    ''
+                    '{"error":{"code":"Unauthorized","message":"Unauthorized request - Account is not provisioned."}}'
+                ) -join "`r`n"
+                $exception = [System.Exception]::new('Response status code does not indicate success: Forbidden (Forbidden).')
+                $record = [System.Management.Automation.ErrorRecord]::new($exception, 'HttpResponseException', 'InvalidOperation', $null)
+                $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($details)
+                throw $record
+            }
+            return @{ value = @() }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/SOC2/Get-SOC2SecurityControls.ps1" -WarningAction SilentlyContinue
+    }
+
+    It 'S-07 reports Graph''s reason instead of a permission hint' {
+        $s07 = $results | Where-Object { $_.ControlId -eq 'S-07' }
+        $s07.CurrentValue | Should -Match '^Error: 403 Forbidden: Unauthorized request - Account is not provisioned\.'
+        $s07.CurrentValue | Should -Not -Match 'requires the'
+        $s07.Status | Should -Be 'Review'
+    }
+}
