@@ -4,7 +4,7 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 fixed 2026-11-28). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
 **139 open · 470 closed**
@@ -12,8 +12,8 @@ the same commit. The ticket file is the source of truth._
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 76 |
-| open | 14 |
+| fixed-unverified | 77 |
+| open | 13 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -61,7 +61,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0944](ISSUES/T-0944.md) | high | fixed-unverified | 5 | A partial or failed run is rendered as 100% and "Completed" |
 | [T-0945](ISSUES/T-0945.md) | high | fixed-unverified | 3 | Run detail and report builder show only the first 100 findings |
 | [T-0955](ISSUES/T-0955.md) | high | fixed-unverified | 1 | App credential checks read only service principals and miss app registration secrets and certificates |
-| [T-0961](ISSUES/T-0961.md) | high | open | 1 | A failed worker shows the operator only the error location, not the reason |
+| [T-0961](ISSUES/T-0961.md) | high | fixed-unverified | 2 | A failed worker shows the operator only the error location, not the reason |
 | [T-0962](ISSUES/T-0962.md) | high | open | 3 | The BFF build leaves out its JSON data files, so the baseline catalog and Secure Score return 500 |
 | [T-0963](ISSUES/T-0963.md) | high | open | 1 | The SharePoint site list selects sharingCapability, which Graph rejects, so four pages fail |
 | [T-0964](ISSUES/T-0964.md) | high | open | 3 | Purview workers fail to connect: the initial domain is not resolved, so five pages fail |

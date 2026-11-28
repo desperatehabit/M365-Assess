@@ -20,6 +20,7 @@ import {
   type OnboardWorkerResult,
 } from "../routes/onboard.js";
 import type { TestConnectionResult, TestConnectionRunner } from "../routes/test-connection.js";
+import { summarizeWorkerDiagnostics } from "./worker-error.js";
 
 export const NO_CREDENTIAL = "tenant.credential_missing";
 export const NO_OPERATOR_CREDENTIAL = "tenant.operator_credential_missing";
@@ -126,8 +127,8 @@ export type TenantWorkerCall = <T>(
 
 /**
  * Runs entrypoints for one tenant, adding the tenant's credential block for
- * Connect-WorkerTenant (T-0826) and mapping a failed worker to a 502 carrying its first
- * diagnostic line; the worker has already scrubbed secrets from it. Write adapters
+ * Connect-WorkerTenant (T-0826) and mapping a failed worker to a 502 carrying the reason read
+ * from its stderr (T-0961); the worker has already scrubbed secrets from it. Write adapters
  * pass `{ purpose: "operator" }`; everything else keeps the reader credential.
  */
 export function createTenantWorker(run: WorkerRunner, credentials: CredentialStoreRow): TenantWorkerCall {
@@ -143,7 +144,7 @@ export function createTenantWorker(run: WorkerRunner, credentials: CredentialSto
       return await run<T>(entrypoint, job);
     } catch (error) {
       if (error instanceof FeatureWorkerError) {
-        const detail = error.diagnostics.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim();
+        const detail = summarizeWorkerDiagnostics(error.diagnostics);
         throw new AppError(WORKER_FAILED, detail ? `${error.message}: ${detail}` : error.message, 502);
       }
       throw error;
