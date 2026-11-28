@@ -7,6 +7,7 @@ import type { TenantAuditInput, TenantRecord, TenantStore } from "./tenants.js";
 import {
   createOnboardRoutes,
   parseOnboardProgressLine,
+  resolveOnboardedDisplayName,
   ONBOARD_CONFIRMATION_REQUIRED,
   ONBOARD_FAILED,
   ONBOARD_OPENAPI,
@@ -736,5 +737,86 @@ describe("Onboarding device-code relay (T-0916)", () => {
     const event = h.tenants.events[0];
     expect(event.result).toBe("failure");
     expect(JSON.stringify(event)).not.toMatch(/worker for job/);
+  });
+});
+
+describe("Onboarded tenant name (T-0947)", () => {
+  const base: OnboardWorkerResult = {
+    tenantId: TENANT_ID,
+    status: "succeeded",
+    clientId: "00000000-0000-0000-0000-000000000009",
+    certificateThumbprint: "AABBCCDDEEFF0011223344556677889900112233",
+    appDisplayName: "M365-Assess-Reader",
+    organizationDisplayName: "Contoso Ltd",
+    defaultDomain: "contoso.com",
+    initialDomain: "contoso.onmicrosoft.com",
+    totalFailed: 0,
+    completedAt: NOW,
+  };
+
+  it("resolves the name as input, existing row, organization, then tenant ID", () => {
+    const withOrg = { organizationDisplayName: "Contoso Ltd", appDisplayName: "M365-Assess-Reader" };
+    expect(resolveOnboardedDisplayName(TENANT_ID, { displayName: "Typed" }, withOrg, "Kept")).toBe("Typed");
+    expect(resolveOnboardedDisplayName(TENANT_ID, { displayName: "  " }, withOrg, "Kept")).toBe("Kept");
+    expect(resolveOnboardedDisplayName(TENANT_ID, {}, withOrg, null)).toBe("Contoso Ltd");
+    expect(resolveOnboardedDisplayName(TENANT_ID, {}, { appDisplayName: "M365-Assess-Reader" }, null)).toBe(TENANT_ID);
+  });
+
+  it("never uses an app registration's name, and replaces an existing name that is one", () => {
+    expect(
+      resolveOnboardedDisplayName(TENANT_ID, {}, { appDisplayName: "Custom Reader App" }, "custom reader app"),
+    ).toBe(TENANT_ID);
+    expect(
+      resolveOnboardedDisplayName(TENANT_ID, {}, { organizationDisplayName: "Contoso Ltd" }, "M365-Assess-Reader"),
+    ).toBe("Contoso Ltd");
+    expect(
+      resolveOnboardedDisplayName(
+        TENANT_ID,
+        {},
+        { organizationDisplayName: "Contoso Ltd", operatorAppDisplayName: "M365-Assess-Operator" },
+        "M365-Assess-Operator",
+      ),
+    ).toBe("Contoso Ltd");
+  });
+
+  it("stores the organization's name and domains when the operator typed none", async () => {
+    const h = createHarness(base);
+    const res = await h.routes[0].handler(
+      makeContext({ id: TENANT_ID }, { confirmed: true, adminUpn: "admin@contoso.onmicrosoft.com" }),
+    );
+
+    expect(res.status).toBe(201);
+    const saved = await h.tenants.getTenant(TENANT_ID);
+    expect(saved?.displayName).toBe("Contoso Ltd");
+    expect(saved?.defaultDomain).toBe("contoso.com");
+    expect(saved?.initialDomain).toBe("contoso.onmicrosoft.com");
+  });
+
+  it("repairs a row that was named after the reader app", async () => {
+    const h = createHarness(base);
+    await h.tenants.upsertTenant({
+      id: TENANT_ID,
+      displayName: "M365-Assess-Reader",
+      defaultDomain: null,
+      initialDomain: null,
+      source: "direct",
+      status: "active",
+      excluded: false,
+      excludeReason: null,
+      excludeDate: null,
+      environment: "commercial",
+      lastRunAt: null,
+      errorCount: 0,
+      lastError: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+    });
+
+    await h.routes[0].handler(makeContext({ id: TENANT_ID }, { confirmed: true }));
+
+    const saved = await h.tenants.getTenant(TENANT_ID);
+    expect(saved?.displayName).toBe("Contoso Ltd");
+    expect(saved?.defaultDomain).toBe("contoso.com");
   });
 });

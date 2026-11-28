@@ -128,6 +128,10 @@ export interface OnboardWorkerResult {
   /** Set when the certificate lives in a PFX file (no certificate store, e.g. Linux/macOS). */
   readonly certificatePath?: string | null;
   readonly appDisplayName?: string | null;
+  /** The organization's own display name and domains, read during consent (T-0947). */
+  readonly organizationDisplayName?: string | null;
+  readonly defaultDomain?: string | null;
+  readonly initialDomain?: string | null;
   readonly bootstrapCreated?: boolean;
   /** Operator app results when write access was opted in (T-0917). */
   readonly operatorAppDisplayName?: string | null;
@@ -139,6 +143,46 @@ export interface OnboardWorkerResult {
   readonly totalFailed?: number;
   readonly error?: string | null;
   readonly completedAt?: string;
+}
+
+/** A trimmed, non-empty string, or undefined. */
+function present(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/** Default app registration names, so an old row named after one is repaired on re-onboard. */
+const DEFAULT_APP_NAMES = ["M365-Assess-Reader", "M365-Assess-Operator"];
+
+/**
+ * The tenant's display name after onboarding (T-0947). Order: the operator's input, the existing
+ * row's name, the organization's name, the tenant ID. Never an app registration's name: an
+ * existing name that matches one came from the old fallback and is replaced.
+ */
+export function resolveOnboardedDisplayName(
+  tenantId: string,
+  input: Pick<OnboardInput, "displayName" | "appDisplayName">,
+  workerResult: Pick<OnboardWorkerResult, "organizationDisplayName" | "appDisplayName" | "operatorAppDisplayName">,
+  existingDisplayName: string | null | undefined,
+): string {
+  const appNames = new Set(
+    [
+      ...DEFAULT_APP_NAMES,
+      input.appDisplayName,
+      workerResult.appDisplayName,
+      workerResult.operatorAppDisplayName,
+    ]
+      .map((name) => present(name)?.toLowerCase())
+      .filter((name): name is string => name !== undefined),
+  );
+  const existing = present(existingDisplayName);
+  const keptExisting = existing && !appNames.has(existing.toLowerCase()) ? existing : undefined;
+  return (
+    present(input.displayName) ??
+    keptExisting ??
+    present(workerResult.organizationDisplayName) ??
+    tenantId
+  );
 }
 
 export type OnboardRunner = (
@@ -436,10 +480,19 @@ export function createOnboardRoutes(options: OnboardRouteOptions): Route[] {
         // Success path: upsert tenant row and credential reference
         const tenantRecord: TenantRecord = {
           id: tenantId,
-          displayName:
-            input.displayName ?? workerResult.appDisplayName ?? existing?.displayName ?? null,
-          defaultDomain: input.defaultDomain ?? existing?.defaultDomain ?? null,
-          initialDomain: input.initialDomain ?? existing?.initialDomain ?? null,
+          displayName: resolveOnboardedDisplayName(tenantId, input, workerResult, existing?.displayName),
+          // Domains are facts about the tenant: the operator's input, then what the organization
+          // reports now, then what was stored before.
+          defaultDomain:
+            present(input.defaultDomain) ??
+            present(workerResult.defaultDomain) ??
+            existing?.defaultDomain ??
+            null,
+          initialDomain:
+            present(input.initialDomain) ??
+            present(workerResult.initialDomain) ??
+            existing?.initialDomain ??
+            null,
           source: "direct",
           status: "active",
           excluded: false,

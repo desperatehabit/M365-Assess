@@ -35,6 +35,7 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
   - `CA-EXCLUSION-001` reports `Info` when no Conditional Access policy is enabled but security defaults are on.
   - `ENTRA-SOD-001` states why it failed ("No Privileged Role Administrator assigned"), not only the counts.
   - `ENTRA-PASSWORD-005` reports `Info`, "using Entra defaults", when no directory settings exist, matching `ENTRA-PASSWORD-002`. Its cloud-only "not applicable" result now works. Before, it depended on data that a later collector file loads, so it never fired.
+- **Portal onboarding names the tenant after the organization, not the app registration** (T-0947): `Grant-M365AssessConsent` now also returns `OrganizationDisplayName`, `DefaultDomain` and `InitialDomain`, read from `/v1.0/organization` during consent. When the operator leaves the name blank, the portal uses the organization's name (falling back to the tenant ID) and fills both domains. Re-onboarding repairs a tenant previously named `M365-Assess-Reader`.
 - **Bridge JSON `frameworks` is always an array**: a finding mapped to exactly one framework was written as a bare string. Framework ids are now sorted and the domain summary counts keep a fixed key order, so the file no longer changes between identical runs.
 - **Collector checks that could not pass after a correct remediation**:
   - `EXO-ADDINS-001` no longer treats the baseline `MyBaseOptions` role as an add-in role. It now flags only the Marketplace, Custom, and ReadWriteMailbox add-in roles.
