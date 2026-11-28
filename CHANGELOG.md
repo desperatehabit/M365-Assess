@@ -28,6 +28,7 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 - **Bridge JSON findings carry their descriptive fields**: each finding in `_Assessment*.json` now also has `category`, `setting`, `recommendedValue`, `section`, and `collector`. The fields are additive; existing readers ignore them.
 
 ### Fixed
+- **DLP checks no longer count simulation-mode policies as enforced** (T-0954): `COMPLIANCE-DLP-001` counts a policy only when its `Mode` is `Enable` and lists simulation-mode policies separately ("2 enforced, 1 in simulation (of 3 total)"). It reports `Warning` when policies exist only in simulation. `COMPLIANCE-DLP-002` (Teams) and `COMPLIANCE-DLP-003` (workload coverage) count enforced policies only.
 - **Bridge JSON `frameworks` is always an array**: a finding mapped to exactly one framework was written as a bare string. Framework ids are now sorted and the domain summary counts keep a fixed key order, so the file no longer changes between identical runs.
 - **Collector checks that could not pass after a correct remediation**:
   - `EXO-ADDINS-001` no longer treats the baseline `MyBaseOptions` role as an add-in role. It now flags only the Marketplace, Custom, and ReadWriteMailbox add-in roles.
