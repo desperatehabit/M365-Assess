@@ -29,6 +29,7 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 
 ### Fixed
 - **Portal run progress moves during a run** (T-0943): the assessment now reports each section's start and outcome to an optional host hook (`Invoke-M365AssessProgressHook`), and the portal worker turns these into live progress events. The Runs list shows `n / N sections` as the run advances and refreshes while a run is active, and the run detail Progress tab names the running section. After the run, each section keeps its live timing and takes its final status (including partial) from the summary. A standalone run with no hook is unchanged.
+- **DLP checks no longer count simulation-mode policies as enforced** (T-0954): `COMPLIANCE-DLP-001` counts a policy only when its `Mode` is `Enable` and lists simulation-mode policies separately ("2 enforced, 1 in simulation (of 3 total)"). It reports `Warning` when policies exist only in simulation. `COMPLIANCE-DLP-002` (Teams) and `COMPLIANCE-DLP-003` (workload coverage) count enforced policies only.
 - **Bridge JSON `frameworks` is always an array**: a finding mapped to exactly one framework was written as a bare string. Framework ids are now sorted and the domain summary counts keep a fixed key order, so the file no longer changes between identical runs.
 - **Collector checks that could not pass after a correct remediation**:
   - `EXO-ADDINS-001` no longer treats the baseline `MyBaseOptions` role as an add-in role. It now flags only the Marketplace, Custom, and ReadWriteMailbox add-in roles.

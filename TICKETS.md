@@ -4,7 +4,7 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
 **134 open · 463 closed**
@@ -12,8 +12,8 @@ the same commit. The ticket file is the source of truth._
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 78 |
-| open | 7 |
+| fixed-unverified | 79 |
+| open | 6 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -153,7 +153,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0939](ISSUES/T-0939.md) | low | fixed-unverified | 6 | Small check-logic and label problems in Entra and CA findings |
 | [T-0948](ISSUES/T-0948.md) | low | open | 2 | SOC2 Graph failures report the request URL but not the HTTP status or reason |
 | [T-0949](ISSUES/T-0949.md) | low | open | 2 | A missing ActiveDirectory module logs one identical issue per collector |
-| [T-0954](ISSUES/T-0954.md) | low | open | 1 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
+| [T-0954](ISSUES/T-0954.md) | low | fixed-unverified | 1 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
 | [T-0956](ISSUES/T-0956.md) | low | open | 4 | Status and wording fixes from the live result validation |
 
 ## Closed
