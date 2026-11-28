@@ -1,4 +1,7 @@
 // T-0190 — local baseline catalog.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALL_TENANTS } from "../rbac/scope.js";
 import { type Caller } from "../rbac/authorize.js";
@@ -34,6 +37,22 @@ describe("local baseline catalog (T-0190)", () => {
       expect(entry.stages.length).toBeGreaterThan(0);
       const orders = entry.stages.map((stage) => stage.order);
       expect([...orders].sort((a, b) => a - b)).toEqual(orders);
+    }
+  });
+
+  it("reports a missing catalog file as missing, not as invalid JSON (T-0962)", () => {
+    const absent = join(tmpdir(), `no-such-catalog-${process.pid}.json`);
+    expect(() => loadBaselinesCatalog(absent)).toThrow(/Baseline catalog not found at .*copy src\/\*\*\/\*\.json into dist/);
+  });
+
+  it("still reports a malformed catalog as invalid JSON (T-0962)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "catalog-"));
+    const file = join(dir, "baseline-catalog.json");
+    writeFileSync(file, "{ not json");
+    try {
+      expect(() => loadBaselinesCatalog(file)).toThrow(/is not valid JSON/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
