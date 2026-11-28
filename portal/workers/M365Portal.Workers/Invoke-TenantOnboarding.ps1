@@ -454,6 +454,10 @@ function Invoke-TenantOnboarding {
             certificateThumbprint = [string]$rawResult.CertificateThumbprint
             certificatePath       = [string]$rawResult.CertificatePath
             appDisplayName        = [string]$rawResult.AppDisplayName
+            # The organization's own name and domains (T-0947); the BFF names the tenant from these.
+            organizationDisplayName = [string]$rawResult.OrganizationDisplayName
+            defaultDomain           = [string]$rawResult.DefaultDomain
+            initialDomain           = [string]$rawResult.InitialDomain
             bootstrapCreated      = [bool]$rawResult.BootstrapCreated
             graphPermissions      = $rawResult.GraphPermissions
             complianceRoles       = $rawResult.ComplianceRoles
@@ -481,6 +485,9 @@ function Invoke-TenantOnboarding {
             certificateThumbprint = [string]$splat['CertificateThumbprint']
             certificatePath       = ''
             appDisplayName        = [string]$splat['AppDisplayName']
+            organizationDisplayName = ''
+            defaultDomain           = ''
+            initialDomain           = ''
             bootstrapCreated      = $false
             graphPermissions      = @()
             complianceRoles       = @()

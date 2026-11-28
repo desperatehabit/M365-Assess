@@ -4,7 +4,7 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0948 fixed 2026-11-28). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
 **134 open · 463 closed**
@@ -12,8 +12,8 @@ the same commit. The ticket file is the source of truth._
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 78 |
-| open | 7 |
+| fixed-unverified | 82 |
+| open | 3 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -58,7 +58,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0928](ISSUES/T-0928.md) | high | fixed-unverified | 2 | Remediation jobs overwrite the assessment run's status and timestamps |
 | [T-0929](ISSUES/T-0929.md) | high | fixed-unverified | 4 | A run with failed sections reports `succeeded`, and the portal never shows its issues |
 | [T-0940](ISSUES/T-0940.md) | high | fixed-unverified | 23 | Remaining portal write routes still use the reader credential |
-| [T-0943](ISSUES/T-0943.md) | high | open | 8 | Run progress never receives live section events, so the bar is static and shows no step counts |
+| [T-0943](ISSUES/T-0943.md) | high | fixed-unverified | 12 | Run progress never receives live section events, so the bar is static and shows no step counts |
 | [T-0944](ISSUES/T-0944.md) | high | fixed-unverified | 5 | A partial or failed run is rendered as 100% and "Completed" |
 | [T-0945](ISSUES/T-0945.md) | high | fixed-unverified | 3 | Run detail and report builder show only the first 100 findings |
 | [T-0950](ISSUES/T-0950.md) | high | fixed-unverified | 9 | A single-item Graph result unrolls to a hashtable, so counts and indexing are wrong |
@@ -136,7 +136,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0941](ISSUES/T-0941.md) | medium | open | 6 | Prove the runbook W rows with the operator app |
 | [T-0942](ISSUES/T-0942.md) | medium | fixed-unverified | 20 | Manage portal write access for an already-onboarded tenant |
 | [T-0946](ISSUES/T-0946.md) | medium | fixed-unverified | 3 | Run artifacts list is empty because the assessment writes into a subfolder |
-| [T-0947](ISSUES/T-0947.md) | medium | open | 2 | An onboarded tenant is named after the app registration |
+| [T-0947](ISSUES/T-0947.md) | medium | fixed-unverified | 3 | An onboarded tenant is named after the app registration |
 | [T-0952](ISSUES/T-0952.md) | medium | fixed-unverified | 1 | DEFENDER-ZAP-001 reports NotLicensed because it reads Teams ZAP from the wrong policy |
 | [T-0953](ISSUES/T-0953.md) | medium | fixed-unverified | 1 | COMPLIANCE-COMMS-001 can never run: it calls a cmdlet that does not exist |
 | [T-0957](ISSUES/parked/T-0957.md) | medium | not-dispatchable | 3 | Ingest NinjaOne endpoint data into reports and the CMMC SSP |
@@ -153,8 +153,8 @@ the same commit. The ticket file is the source of truth._
 | [T-0939](ISSUES/T-0939.md) | low | fixed-unverified | 6 | Small check-logic and label problems in Entra and CA findings |
 | [T-0948](ISSUES/T-0948.md) | low | fixed-unverified | 4 | SOC2 Graph failures report the request URL but not the HTTP status or reason |
 | [T-0949](ISSUES/T-0949.md) | low | open | 2 | A missing ActiveDirectory module logs one identical issue per collector |
-| [T-0954](ISSUES/T-0954.md) | low | open | 1 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
-| [T-0956](ISSUES/T-0956.md) | low | open | 4 | Status and wording fixes from the live result validation |
+| [T-0954](ISSUES/T-0954.md) | low | fixed-unverified | 1 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
+| [T-0956](ISSUES/T-0956.md) | low | fixed-unverified | 5 | Status and wording fixes from the live result validation |
 
 ## Closed
 

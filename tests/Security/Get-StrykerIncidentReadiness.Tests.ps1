@@ -359,3 +359,56 @@ Describe 'ENTRA-ADMIN-003 and ENTRA-BREAKGLASS-002 (1 break-glass, no detection 
 
     AfterAll { Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue }
 }
+
+Describe 'CA-EXCLUSION-001 with no enabled Conditional Access policies (T-0956)' {
+    BeforeAll {
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+
+        function Get-MgContext { return @{ TenantId = 'test-tenant-id'; AuthType = 'Delegated' } }
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function Get-MgDirectoryRole { param($Filter) }
+        function Get-MgDirectoryRoleMemberAsUser { param($DirectoryRoleId, [switch]$All) }
+        function Get-MgIdentityConditionalAccessPolicy { param([switch]$All) }
+        function Get-MgServicePrincipal { param($Filter, [switch]$All) }
+        function Invoke-MgGraphRequest { param($Method, $Uri, $Body, $ErrorAction) }
+
+        Mock Import-Module { }
+        Mock Get-MgDirectoryRole { return @() }
+        Mock Get-MgDirectoryRoleMemberAsUser { return @() }
+        Mock Get-MgServicePrincipal { return @() }
+        # Only a report-only policy: nothing is enabled.
+        Mock Get-MgIdentityConditionalAccessPolicy {
+            return @( [PSCustomObject]@{ DisplayName = 'Report-only MFA'; State = 'enabledForReportingButNotEnforced' } )
+        }
+
+        $script:securityDefaultsEnabled = $true
+        Mock Invoke-MgGraphRequest {
+            if ($Uri -like '*identitySecurityDefaultsEnforcementPolicy') {
+                return @{ isEnabled = $script:securityDefaultsEnabled }
+            }
+            return @{ value = @() }
+        }
+
+        $scriptPath = "$PSScriptRoot/../../src/M365-Assess/Security/Get-StrykerIncidentReadiness.ps1"
+        . $scriptPath
+        $withDefaults = $settings | Where-Object { $_.CheckId -like 'CA-EXCLUSION-001*' }
+
+        $script:securityDefaultsEnabled = $false
+        . $scriptPath
+        $withoutDefaults = $settings | Where-Object { $_.CheckId -like 'CA-EXCLUSION-001*' }
+    }
+
+    It 'reports Info and points at security defaults when they are enabled' {
+        $withDefaults.Status | Should -Be 'Info'
+        $withDefaults.CurrentValue | Should -Match 'no exclusions; security defaults are enabled'
+    }
+
+    It 'keeps Warning when security defaults are off' {
+        $withoutDefaults.Status | Should -Be 'Warning'
+        $withoutDefaults.CurrentValue | Should -Be 'No enabled Conditional Access policies found and security defaults are not enabled'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}

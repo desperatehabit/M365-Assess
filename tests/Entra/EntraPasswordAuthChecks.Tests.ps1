@@ -676,3 +676,75 @@ Describe 'EntraPasswordAuthChecks - Modern schema with default states' {
         Remove-Item Function:\Add-Setting -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'EntraPasswordAuthChecks - ENTRA-PASSWORD-005 without directory settings (T-0956)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function global:Get-MgContext { return @{ TenantId = 'test-tenant-id' } }
+
+        Mock Import-Module { }
+
+        # Hybrid tenant whose directory has no 'Password Rule Settings' object.
+        $script:syncEnabled = $true
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri, $Headers, $ErrorAction)
+            switch -Wildcard ($Uri) {
+                '*/identitySecurityDefaultsEnforcementPolicy' { return @{ isEnabled = $false } }
+                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/organization' {
+                    return @{ value = @( @{ onPremisesSyncEnabled = $script:syncEnabled } ) }
+                }
+                default { return @{ value = @() } }
+            }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Common/SecurityConfigHelper.ps1"
+
+        function Invoke-PasswordChecks {
+            $ctx            = Initialize-SecurityConfig
+            $settings       = $ctx.Settings
+            $checkIdCounter = $ctx.CheckIdCounter
+            function Add-Setting {
+                param([string]$Category, [string]$Setting, [string]$CurrentValue,
+                      [string]$RecommendedValue, [string]$Status,
+                      [string]$CheckId = '', [string]$Remediation = '')
+                Add-SecuritySetting -Settings $settings -CheckIdCounter $checkIdCounter -Category $Category -Setting $Setting -CurrentValue $CurrentValue -RecommendedValue $RecommendedValue -Status $Status -CheckId $CheckId -Remediation $Remediation
+            }
+            # Matches Get-EntraSecurityConfig: section 14 has not run yet, so $orgSettings is $null.
+            $sspr        = $null
+            $orgSettings = $null
+            $pwSettings  = $null
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraPasswordAuthChecks.ps1" -WarningAction SilentlyContinue
+            return , $settings
+        }
+
+        $hybrid = Invoke-PasswordChecks
+        $script:syncEnabled = $false
+        $cloudOnly = Invoke-PasswordChecks
+    }
+
+    It 'reports PASSWORD-005 as Info with the PASSWORD-002 wording on a hybrid tenant' {
+        $check = $hybrid | Where-Object { $_.Setting -eq 'Password Protection On-Premises' }
+        $check.Status | Should -Be 'Info'
+        $check.CurrentValue | Should -Be 'Directory settings not configured (using Entra defaults)'
+    }
+
+    It 'reports PASSWORD-002 as Info when the settings list has no Password Rule Settings' {
+        $check = $hybrid | Where-Object { $_.Setting -eq 'Custom Banned Password Protection' }
+        $check.Status | Should -Be 'Info'
+        $check.CurrentValue | Should -Be 'Directory settings not configured (using Entra defaults)'
+    }
+
+    It 'reads the organization itself and reports PASSWORD-005 not applicable on a cloud-only tenant' {
+        $check = $cloudOnly | Where-Object { $_.Setting -eq 'Password Protection On-Premises' }
+        $check.Status | Should -Be 'Info'
+        $check.CurrentValue | Should -Be 'Not applicable (cloud-only tenant)'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
+        Remove-Item Function:\Invoke-PasswordChecks -ErrorAction SilentlyContinue
+    }
+}

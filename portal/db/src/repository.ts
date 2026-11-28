@@ -1484,6 +1484,8 @@ export interface Repository {
 
   createRunSection(input: RunSectionInput): Promise<RunSection>;
   listRunSections(tenantId: string, runId: string): Promise<RunSection[]>;
+  /** Sets one section row's status, keeping its timing; false when no row matched. */
+  updateRunSectionStatus(tenantId: string, sectionId: string, status: string, updatedAt?: string): Promise<boolean>;
 
   createFinding(input: FindingInput): Promise<Finding>;
   /** Replaces a run's findings in one transaction, so re-ingesting a run is idempotent. */
