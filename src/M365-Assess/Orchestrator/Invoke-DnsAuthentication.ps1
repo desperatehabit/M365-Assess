@@ -21,6 +21,11 @@ if ($script:runDnsAuthentication) {
 
     if ($acceptedDomains -and $acceptedDomains.Count -gt 0) {
 
+    # The DNS Security Config collector gets the full list: it filters .onmicrosoft.com itself,
+    # and needs to see that domains were read to report "no custom domain" (Info) rather than
+    # "accepted domains could not be read" (Review) on an onmicrosoft-only tenant (T-0956).
+    $allAcceptedDomains = @($acceptedDomains)
+
     # Exclude Microsoft-managed .onmicrosoft.com domains -- no DNS records can be published for them
     $msftCount = @($acceptedDomains | Where-Object { $_.DomainName -like '*.onmicrosoft.com' }).Count
     $acceptedDomains = @($acceptedDomains | Where-Object { $_.DomainName -notlike '*.onmicrosoft.com' })
@@ -50,7 +55,7 @@ if ($script:runDnsAuthentication) {
     try {
         $dnsSecScriptPath = Join-Path -Path $projectRoot -ChildPath 'Exchange-Online\Get-DnsSecurityConfig.ps1'
         $dnsSecDkimData = if ($script:cachedDkimConfigs) { $script:cachedDkimConfigs } else { $null }
-        $dnsSecResults = & $dnsSecScriptPath -AcceptedDomains $acceptedDomains -DkimConfigs $dnsSecDkimData
+        $dnsSecResults = & $dnsSecScriptPath -AcceptedDomains $allAcceptedDomains -DkimConfigs $dnsSecDkimData
         if ($dnsSecResults) {
             $dnsSecItemCount = Export-AssessmentCsv -Path $dnsSecCsvPath -Data @($dnsSecResults) -Label $dnsSecConfigCollector.Label
             $dnsSecStatus = 'Complete'
