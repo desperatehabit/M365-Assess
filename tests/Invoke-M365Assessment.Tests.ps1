@@ -2,6 +2,70 @@ BeforeDiscovery {
     # Nothing needed at discovery time
 }
 
+Describe 'Invoke-M365Assessment - section prerequisite (T-0949)' {
+    BeforeAll {
+        $prereqPath = [System.IO.Path]::GetFullPath("$PSScriptRoot/../src/M365-Assess/Invoke-M365Assessment.ps1")
+        $prereqAst = [System.Management.Automation.Language.Parser]::ParseFile($prereqPath, [ref]$null, [ref]$null)
+        $script:prereqContent = Get-Content -LiteralPath $prereqPath -Raw
+        foreach ($name in @('Get-SectionPrerequisiteFailure', 'Add-SectionPrerequisiteSkip')) {
+            $node = $prereqAst.FindAll(
+                {
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+                },
+                $true
+            ) | Select-Object -First 1
+            $node | Should -Not -BeNullOrEmpty -Because "the orchestrator must define $name"
+            . ([scriptblock]::Create($node.Extent.Text))
+        }
+
+        function Write-AssessmentLog { param($Level, $Message, $Detail, $Section, $Collector) }
+        function Show-CollectorResult { param($Label, $Status, $Items, $DurationSeconds, $ErrorMessage) }
+        function Get-RecommendedAction { param($ErrorMessage) 'Install RSAT' }
+
+        $script:adCollectors = @(
+            @{ Name = '23-AD-Domain-Report'; Label = 'AD Domain & Forest' }
+            @{ Name = '24-AD-DC-Health'; Label = 'AD DC Health' }
+            @{ Name = '25-AD-Replication'; Label = 'AD Replication' }
+            @{ Name = '26-AD-Security'; Label = 'AD Security' }
+        )
+    }
+
+    It 'reports the missing ActiveDirectory module' {
+        Mock Get-Module { $null }
+        Get-SectionPrerequisiteFailure -Section 'ActiveDirectory' | Should -Match 'ActiveDirectory module is not installed'
+    }
+
+    It 'returns nothing when the module is available, or for other sections' {
+        Mock Get-Module { [PSCustomObject]@{ Name = 'ActiveDirectory' } }
+        Get-SectionPrerequisiteFailure -Section 'ActiveDirectory' | Should -BeNullOrEmpty
+        Get-SectionPrerequisiteFailure -Section 'Identity' | Should -BeNullOrEmpty
+    }
+
+    It 'records one issue for the section and a Skipped row per collector' {
+        $summary = [System.Collections.Generic.List[PSCustomObject]]::new()
+        $issues = [System.Collections.Generic.List[PSCustomObject]]::new()
+        Add-SectionPrerequisiteSkip -Section 'ActiveDirectory' -Collectors $script:adCollectors -Reason 'The ActiveDirectory module is not installed.' -SummaryResults $summary -IssueList $issues
+
+        $issues.Count | Should -Be 1
+        $issues[0].Severity | Should -Be 'WARNING'
+        $issues[0].Section | Should -Be 'ActiveDirectory'
+        $issues[0].Description | Should -Be 'Prerequisite not met'
+        $summary.Count | Should -Be 4
+        @($summary | Where-Object { $_.Status -eq 'Skipped' }).Count | Should -Be 4
+        $summary[0].FileName | Should -Be '23-AD-Domain-Report.csv'
+    }
+
+    It 'checks the prerequisite before running the section''s collectors' {
+        $checkIndex = $script:prereqContent.IndexOf('$prerequisiteFailure = Get-SectionPrerequisiteFailure -Section $sectionName')
+        $loopIndex = $script:prereqContent.IndexOf('foreach ($collector in $collectors) {' + [Environment]::NewLine + '        # Per-collector service requirement')
+        if ($loopIndex -lt 0) { $loopIndex = $script:prereqContent.IndexOf('# Per-collector service requirement') }
+        $checkIndex | Should -BeGreaterThan 0
+        $checkIndex | Should -BeLessThan $loopIndex
+        $script:prereqContent | Should -Match 'Add-SectionPrerequisiteSkip -Section \$sectionName [^\r\n]*-IssueList \$ctx\.Issues'
+    }
+}
+
 BeforeAll {
     $script:scriptPath = "$PSScriptRoot/../src/M365-Assess/Invoke-M365Assessment.ps1"
     # Normalize to absolute path

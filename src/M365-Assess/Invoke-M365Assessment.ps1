@@ -409,6 +409,101 @@ function Get-SectionProgressStatus {
     return 'succeeded'
 }
 
+function Get-SectionPrerequisiteFailure {
+    <#
+    .SYNOPSIS
+        Returns why a section cannot run on this host, or $null when it can (T-0949).
+    .DESCRIPTION
+        Some sections need a local prerequisite that every one of their collectors would
+        otherwise check and fail on separately. Checking once per section lets the orchestrator
+        skip the whole section with a single issue.
+    .PARAMETER Section
+        Assessment section name.
+    .EXAMPLE
+        Get-SectionPrerequisiteFailure -Section 'ActiveDirectory'
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Section
+    )
+
+    if ($Section -eq 'ActiveDirectory') {
+        if (-not (Get-Module -ListAvailable -Name 'ActiveDirectory' -ErrorAction SilentlyContinue)) {
+            return 'The ActiveDirectory module is not installed. Install RSAT or run from a domain controller.'
+        }
+    }
+    return $null
+}
+
+function Add-SectionPrerequisiteSkip {
+    <#
+    .SYNOPSIS
+        Records every collector in a section as Skipped, with one issue for the section (T-0949).
+    .DESCRIPTION
+        Adds a Skipped summary row per collector (so the section still shows each collector),
+        and a single WARNING issue naming the missing prerequisite, instead of one identical
+        issue per collector.
+    .PARAMETER Section
+        Assessment section name.
+    .PARAMETER Collectors
+        The section's collector definitions (hashtables with Name and Label).
+    .PARAMETER Reason
+        Why the section cannot run.
+    .PARAMETER SummaryResults
+        The run's collector summary list.
+    .PARAMETER IssueList
+        The run context's issue list.
+    .EXAMPLE
+        Add-SectionPrerequisiteSkip -Section 'ActiveDirectory' -Collectors $collectors -Reason $reason -SummaryResults $summaryResults -IssueList $ctx.Issues
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Section,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]]$Collectors,
+
+        [Parameter(Mandatory)]
+        [string]$Reason,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[PSCustomObject]]$SummaryResults,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[PSCustomObject]]$IssueList
+    )
+
+    foreach ($collector in $Collectors) {
+        $SummaryResults.Add([PSCustomObject]@{
+            Section   = $Section
+            Collector = $collector.Label
+            FileName  = "$($collector.Name).csv"
+            Status    = 'Skipped'
+            Items     = 0
+            Duration  = '00:00'
+            Error     = $Reason
+        })
+        Show-CollectorResult -Label $collector.Label -Status 'Skipped' -Items 0 -DurationSeconds 0 -ErrorMessage $Reason
+        Write-AssessmentLog -Level INFO -Message "Skipped: $($collector.Label) -- prerequisite not met" -Section $Section -Collector $collector.Label
+    }
+
+    Write-AssessmentLog -Level WARN -Message 'Prerequisite not met' -Section $Section -Detail $Reason
+    $IssueList.Add([PSCustomObject]@{
+        Severity     = 'WARNING'
+        Section      = $Section
+        Collector    = "All $Section collectors"
+        Description  = 'Prerequisite not met'
+        ErrorMessage = $Reason
+        Action       = Get-RecommendedAction -ErrorMessage $Reason
+    })
+}
+
 function Invoke-M365Assessment {
 [CmdletBinding(DefaultParameterSetName = 'Interactive')]
 param(
@@ -1194,6 +1289,14 @@ foreach ($sectionName in $Section) {
             Show-CollectorResult -Label $dnsCollector.Label -Status 'Skipped' -Items 0 -DurationSeconds 0 -ErrorMessage $skipReason
             Write-AssessmentLog -Level WARN -Message "Skipped: $($dnsCollector.Label) — $skipReason" -Section 'Email' -Collector $dnsCollector.Label
         }
+        continue
+    }
+
+    # A local prerequisite every collector in the section needs (the ActiveDirectory module):
+    # check it once and skip the section with one issue, not one per collector (T-0949).
+    $prerequisiteFailure = Get-SectionPrerequisiteFailure -Section $sectionName
+    if ($prerequisiteFailure) {
+        Add-SectionPrerequisiteSkip -Section $sectionName -Collectors @($collectors) -Reason $prerequisiteFailure -SummaryResults $summaryResults -IssueList $ctx.Issues
         continue
     }
 

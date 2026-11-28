@@ -14,9 +14,9 @@ Get-ChildItem -Path 'src/M365-Assess' -Recurse -Filter '*.ps1' |
 | Status | Emissions | What it should mean |
 |---|---|---|
 | `Review` | 98 | Data was collected but a human needs to interpret the result. |
-| `Skipped` | 34 | The check did not run (license-gated, permission-gated, or env-not-applicable). |
+| `Skipped` | 35 | The check did not run (license-gated, permission-gated, or env-not-applicable). |
 | `Unknown` | 1 | Data could not be collected; this is different from "Skipped". |
-| **Total** | **133** | |
+| **Total** | **134** | |
 
 Per-collector breakdown:
 
@@ -32,7 +32,7 @@ Per-collector breakdown:
 | `Collaboration/Get-TeamsSecurityConfig.ps1` | 2 | 3 | 0 |
 | `Entra/Get-CASecurityConfig.ps1` | 3 | 0 | 0 |
 | `Security/Get-ComplianceSecurityConfig.ps1` | 6 | 0 | 0 |
-| `Invoke-M365Assessment.ps1` | 0 | 7 | 0 |
+| `Invoke-M365Assessment.ps1` | 0 | 8 | 0 |
 | `Orchestrator/Invoke-DnsAuthentication.ps1` | 0 | 3 | 0 |
 | `Setup/Grant-M365AssessConsent.ps1` | 0 | 2 | 0 |
 | various Intune, Compliance, Defender collectors | 27 | 0 | 0 |
@@ -68,6 +68,7 @@ For each emission site, the question is one of three things:
 - **ENTRA-DEVICE-004 registering-user local admin Review emissions** (T-0951, ceiling 86 -> 88) - the check previously read a property Graph does not return and passed on every tenant. It now evaluates `azureADJoin.localAdmins.registeringUsers`: None is Pass and All is Fail. Two outcomes emit Review (+2 static sites): "Selected" users/groups, because whether that set is appropriate is an operator judgment, and a response without `registeringUsers`, so a missing setting is never scored as compliant. Genuine limitation in both cases.
 - **CIS M365 v6 and CMMC L2 coverage emissions** (PR #12 work, Review ceiling 88 -> 98, Skipped 33 -> 34) - new checks for recommendations and practices that had no collector. +10 static Review sites: `Get-StrykerIncidentReadiness.ps1` (4: ENTRA-ADMIN-003 when break-glass detection failed; ENTRA-BREAKGLASS-002 when there are no break-glass accounts or detection failed, when no Defender XDR custom detection names them (Azure Monitor / Sentinel alerts are not readable), and when the detection-rules API fails), `Get-DefenderSecureMonConfig.ps1` (3: DEFENDER-CLOUDAPPS-001 when licensed and enabled, because the app-connector state is not readable through Graph, and when the SKU read fails; DEFENDER-SECURESCORE-001 when Secure Score cannot be read), `Get-SharePointSecurityConfig.ps1` (1: SPO-SWAY-001, which has no API and carries manual steps), `Get-M365BackupConfig.ps1` (1: BACKUP-ENABLED-001 on an unexpected API error) and `Get-IntuneEndpointHardeningConfig.ps1` (1 shared helper: INTUNE-ENCRYPTION-001 / MOBILECODE-001 / FIREWALL-001 when Intune reads fail). +1 static Skipped site in `EntraPasswordAuthChecks.ps1` (ENTRA-SESSION-001 when the company branding read fails). All are genuine limitations: the data is not exposed by an API this collector can call, or the read failed.
 - **CA-MFA-ADMIN-001 All-Users-with-exclusions Review emission** (#1000, ceiling 69 -> 70) — the "MFA Required for Admin Roles" check now accepts an All-Users MFA policy as admin coverage (community request #1000). When such a policy carries `excludeUsers` / `excludeGroups`, group/user membership is not resolved here (that would need a per-group directory lookup), so the collector cannot prove the administrators are not carved out. Rather than guess Pass (a false negative if admins are excluded) or Fail (a false positive for a benign break-glass exclusion), it emits Review naming the policy and asking the operator to verify. Genuine limitation: confirming exclusion membership is out of scope for this collector; explicit admin-role-targeted coverage and clean All-Users coverage still resolve to Pass.
+- **Section prerequisite Skipped emission** (T-0949, Skipped ceiling 34 -> 35) - `Invoke-M365Assessment.ps1` now checks a section's local prerequisite once (today only the ActiveDirectory module) and, when it is missing, `Add-SectionPrerequisiteSkip` records each of the section's collectors as Skipped with one issue for the section, instead of letting each collector fail and add an identical issue. +1 static Skipped site. Genuine limitation: the host cannot run the section without the module.
 
 ### Triage pending (representative — not exhaustive)
 
@@ -77,7 +78,7 @@ For each emission site, the question is one of three things:
 
 ## Lock-down regression
 
-`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (98 / 34 / 1 = 133 total). When a new emission is added the test fails, forcing the contributor to:
+`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (98 / 35 / 1 = 134 total). When a new emission is added the test fails, forcing the contributor to:
 
 1. Justify the new emission (genuine limitation? collector bug?)
 2. Update this doc to add the new site to the audit catalogue
