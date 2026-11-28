@@ -539,6 +539,45 @@ describe("findings ingestion (T-0833)", () => {
     });
   });
 
+  it("keeps live section timing but takes the summary's status at ingestion (T-0943)", async () => {
+    const { repo, store, root, env, outputFolder } = await ingestSetup();
+    // Live progress events already wrote these rows while the run was going.
+    await store.recordRunSection!({
+      id: "live-identity", runId: "r-1", tenantId: "t-a", section: "Identity", collector: null,
+      status: "succeeded", startedAt: "2026-09-27T00:01:00.000Z", finishedAt: "2026-09-27T00:02:00.000Z",
+      createdAt: "2026-09-27T00:01:00.000Z", updatedAt: "2026-09-27T00:02:00.000Z",
+    });
+    await store.recordRunSection!({
+      id: "live-email", runId: "r-1", tenantId: "t-a", section: "Email", collector: null,
+      status: "succeeded", startedAt: "2026-09-27T00:02:00.000Z", finishedAt: "2026-09-27T00:03:00.000Z",
+      createdAt: "2026-09-27T00:02:00.000Z", updatedAt: "2026-09-27T00:03:00.000Z",
+    });
+    const folder = path.join(outputFolder, "Assessment_20260927");
+    mkdirSync(folder, { recursive: true });
+    copyFileSync(FIXTURE, path.join(folder, "_Assessment_fixture.json"));
+    writeFileSync(
+      path.join(folder, "_Assessment-Summary.csv"),
+      [
+        '"Section","Collector","FileName","Status","Items","Duration","Error"',
+        '"Identity","Entra","Get-TenantInfo.csv","Complete","12","00:10",""',
+        '"Email","Exchange Online","Get-EmailSecurityReport.csv","Complete","3","00:10",""',
+        '"Email","DNS","Get-DnsSecurityConfig.csv","Skipped","0","00:00","no domains"',
+        '"Collaboration","SharePoint","Get-SharePointSecurityConfig.csv","Complete","8","00:05",""',
+      ].join("\n"),
+    );
+    const refs = ["Assessment_20260927/_Assessment_fixture.json", "Assessment_20260927/_Assessment-Summary.csv"];
+    const worker = withFindingsIngestion(async (e) => result(e, "succeeded", refs), { repo, storageRoot: root });
+
+    await worker(env, new AbortController().signal);
+
+    const sections = await store.listRunSections("t-a", "r-1");
+    expect(sections.map((s) => [s.section, s.status, s.startedAt])).toEqual([
+      ["Identity", "succeeded", "2026-09-27T00:01:00.000Z"],
+      ["Email", "partial", "2026-09-27T00:02:00.000Z"],
+      ["Collaboration", "succeeded", null],
+    ]);
+  });
+
   it("does not mark a run partial when the skips come from the operator's own options", async () => {
     const { repo, root, env, outputFolder } = await ingestSetup();
     await repo.updateRun("t-a", "r-1", { options: { skipPurview: true } });

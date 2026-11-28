@@ -516,3 +516,78 @@ Describe 'Invoke-M365Assessment - -BaselineRoot (portal AutoBaseline)' {
         }
     }
 }
+
+Describe 'Invoke-M365Assessment - section progress hook (T-0943)' {
+    BeforeAll {
+        $script:content = Get-Content -Path $script:scriptPath -Raw
+        foreach ($name in @('Send-AssessmentProgress', 'Get-SectionProgressStatus')) {
+            $node = $script:ast.FindAll(
+                {
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                        $node.Name -eq $name
+                },
+                $true
+            ) | Select-Object -First 1
+            $node | Should -Not -BeNullOrEmpty -Because "the orchestrator must define $name"
+            . ([scriptblock]::Create($node.Extent.Text))
+        }
+    }
+
+    AfterEach {
+        Remove-Item -Path 'Function:\Invoke-M365AssessProgressHook' -ErrorAction SilentlyContinue
+    }
+
+    AfterAll {
+        Remove-Item -Path 'Function:\Send-AssessmentProgress' -ErrorAction SilentlyContinue
+        Remove-Item -Path 'Function:\Get-SectionProgressStatus' -ErrorAction SilentlyContinue
+    }
+
+    It 'does nothing when no host hook is defined' {
+        { Send-AssessmentProgress -EventName 'SectionStarted' -Section 'Identity' } | Should -Not -Throw
+    }
+
+    It 'passes events to a host hook' {
+        $script:hookCalls = [System.Collections.Generic.List[string]]::new()
+        function Invoke-M365AssessProgressHook {
+            param($EventName, $Section, $Status, $Sections)
+            $script:hookCalls.Add("$EventName|$Section|$Status|$($Sections -join ',')")
+        }
+        Send-AssessmentProgress -EventName 'AssessmentStarted' -Sections @('Tenant', 'Identity')
+        Send-AssessmentProgress -EventName 'SectionStarted' -Section 'Tenant'
+        Send-AssessmentProgress -EventName 'SectionCompleted' -Section 'Tenant' -Status 'succeeded'
+
+        $script:hookCalls | Should -Be @(
+            'AssessmentStarted|||Tenant,Identity',
+            'SectionStarted|Tenant||',
+            'SectionCompleted|Tenant|succeeded|'
+        )
+    }
+
+    It 'never lets a failing hook stop the assessment' {
+        function Invoke-M365AssessProgressHook { param($EventName, $Section, $Status, $Sections) throw 'hook broke' }
+        { Send-AssessmentProgress -EventName 'SectionStarted' -Section 'Email' } | Should -Not -Throw
+    }
+
+    It 'summarises a section from its collector rows' {
+        $rows = @(
+            [PSCustomObject]@{ Section = 'Identity'; Status = 'Complete' }
+            [PSCustomObject]@{ Section = 'Identity'; Status = 'Skipped' }
+            [PSCustomObject]@{ Section = 'Email'; Status = 'Complete' }
+            [PSCustomObject]@{ Section = 'Email'; Status = 'Failed' }
+            [PSCustomObject]@{ Section = 'PowerBI'; Status = 'Skipped' }
+        )
+        Get-SectionProgressStatus -SummaryResults $rows -Section 'Identity' | Should -Be 'succeeded'
+        Get-SectionProgressStatus -SummaryResults $rows -Section 'Email' | Should -Be 'failed'
+        Get-SectionProgressStatus -SummaryResults $rows -Section 'PowerBI' | Should -Be 'skipped'
+        Get-SectionProgressStatus -SummaryResults $rows -Section 'Tenant' | Should -Be 'succeeded'
+        Get-SectionProgressStatus -SummaryResults @() -Section 'Tenant' | Should -Be 'succeeded'
+    }
+
+    It 'announces the sections, then starts and closes each one in the section loop' {
+        $script:content | Should -Match "Send-AssessmentProgress -EventName 'AssessmentStarted' -Sections @\(\`$Section\)"
+        $script:content | Should -Match "Send-AssessmentProgress -EventName 'SectionStarted' -Section \`$sectionName"
+        # One close at the top of the loop for the previous section, one after the loop.
+        @([regex]::Matches($script:content, "Send-AssessmentProgress -EventName 'SectionCompleted' -Section \`$progressSection")).Count | Should -Be 2
+    }
+}

@@ -181,6 +181,46 @@ Describe 'run-tenant.ps1 per-tenant worker entrypoint (T-0006)' {
         }
     }
 
+    Context 'live section progress (T-0943)' {
+        It 'writes the assessment''s section events to stdout as JSON progress lines' {
+            $scratch = New-WorkerScratch
+            $contextFile = New-WorkerContextFile -Directory $scratch
+            $stub = Join-Path -Path $scratch -ChildPath 'stub-assessment-progress.ps1'
+            @'
+param(
+    [string]$OutputFolder = '',
+    [Parameter(ValueFromRemainingArguments = $true)]
+    $Remaining
+)
+$ErrorActionPreference = 'Stop'
+New-Item -Path $OutputFolder -ItemType Directory -Force | Out-Null
+Write-Host 'console text with no newline' -NoNewline
+Invoke-M365AssessProgressHook -EventName 'AssessmentStarted' -Sections @('Tenant', 'Identity')
+Invoke-M365AssessProgressHook -EventName 'SectionStarted' -Section 'Tenant'
+Invoke-M365AssessProgressHook -EventName 'SectionCompleted' -Section 'Tenant' -Status 'succeeded'
+'stub' | Set-Content -Path (Join-Path -Path $OutputFolder -ChildPath 'stub-artifact.json') -Encoding UTF8
+'@ | Set-Content -Path $stub -Encoding UTF8
+            $output = Join-Path -Path $scratch -ChildPath 'tenant'
+
+            $stdout = @(& pwsh -NoProfile -File $script:runTenant -ContextFile $contextFile -OutputFolder $output -JobId 'job-prog' -RunId 'run-prog' -RequestId 'req-prog' -CorrelationId 'corr-prog' -AssessmentScript $stub)
+            $LASTEXITCODE | Should -Be 0
+
+            $events = @($stdout | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
+            @($events | ForEach-Object { "$($_.section):$($_.sectionState):$($_.completed)/$($_.total)" }) | Should -Be @(
+                'Tenant:pending:0/2',
+                'Identity:pending:0/2',
+                'Tenant:running:0/2',
+                'Tenant:succeeded:1/2',
+                'Identity:cancelled:1/2'
+            )
+            foreach ($e in $events) {
+                $e.runId | Should -Be 'run-prog'
+                $e.jobId | Should -Be 'job-prog'
+                $e.tenantId | Should -Be $script:stubTenantId
+            }
+        }
+    }
+
     Context 'a failed child run' {
         It 'writes a failed result envelope and exits 1 when the assessment throws' {
             $scratch = New-WorkerScratch
