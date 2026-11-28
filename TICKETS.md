@@ -4,16 +4,16 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0963 fixed 2026-11-28; T-0971 and T-0972 added 2026-11-28). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**139 open · 470 closed**
+**141 open · 470 closed**
 
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 78 |
-| open | 12 |
+| fixed-unverified | 79 |
+| open | 13 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -63,9 +63,10 @@ the same commit. The ticket file is the source of truth._
 | [T-0955](ISSUES/T-0955.md) | high | fixed-unverified | 1 | App credential checks read only service principals and miss app registration secrets and certificates |
 | [T-0961](ISSUES/T-0961.md) | high | fixed-unverified | 2 | A failed worker shows the operator only the error location, not the reason |
 | [T-0962](ISSUES/T-0962.md) | high | fixed-unverified | 3 | The BFF build leaves out its JSON data files, so the baseline catalog and Secure Score return 500 |
-| [T-0963](ISSUES/T-0963.md) | high | open | 1 | The SharePoint site list selects sharingCapability, which Graph rejects, so four pages fail |
+| [T-0963](ISSUES/T-0963.md) | high | fixed-unverified | 1 | The SharePoint site list selects sharingCapability, which Graph rejects, so four pages fail |
 | [T-0964](ISSUES/T-0964.md) | high | open | 3 | Purview workers fail to connect: the initial domain is not resolved, so five pages fail |
 | [T-0965](ISSUES/T-0965.md) | high | open | 2 | Safe Links and transport rules always fail: the adapters omit schemaVersion the workers require |
+| [T-0971](ISSUES/T-0971.md) | high | open | 2 | External users and the permissions report read app grants, not site access, and are denied |
 | [EPIC-010](ISSUES/epics/EPIC-010.md) | medium | epic | 0 | Baselines & Rollouts |
 | [EPIC-014](ISSUES/epics/EPIC-014.md) | medium | epic | 0 | Groups |
 | [EPIC-017](ISSUES/epics/EPIC-017.md) | medium | closed | 0 | Intune Apps & Autopilot |
@@ -146,6 +147,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0968](ISSUES/T-0968.md) | medium | open | 1 | Deleted mailboxes fail: Get-EXOMailbox is asked for WhenDeleted |
 | [T-0969](ISSUES/T-0969.md) | medium | open | 1 | Contacts fail: Get-MailContact and Get-MailUser are called with -Properties |
 | [T-0970](ISSUES/T-0970.md) | medium | open | 1 | Directory audits fail: the converter throws on a null entry |
+| [T-0972](ISSUES/T-0972.md) | medium | open | 2 | Site edit and create read and patch sharingCapability and lockState, which Graph's site does not have |
 | [EPIC-023](ISSUES/epics/EPIC-023.md) | low | epic | 0 | Contacts & Resources |
 | [EPIC-035](ISSUES/epics/EPIC-035.md) | low | epic | 0 | Backup & Restore |
 | [EPIC-041](ISSUES/epics/EPIC-041.md) | low | closed | 0 | Integrations, Copilot & Shadow AI |

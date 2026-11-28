@@ -64,23 +64,43 @@ function ConvertFrom-SharePointSitesCursor {
     }
 }
 
-function Test-SharePointSiteIsTeam {
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$SiteId
-    )
+function Get-SharePointGroupSiteMap {
+    <#
+    .SYNOPSIS
+        Maps each Microsoft 365 group's root site id to the group's sensitivity label.
+    .DESCRIPTION
+        Graph's site resource says neither whether a site is group-connected nor which
+        sensitivity label it carries (T-0963). A group-connected site is a team site,
+        and its label is the group's, so this lists the Unified groups once and resolves
+        each group's root site. A group whose site is not provisioned yet answers 404
+        and is skipped. Keys are site ids, compared case-insensitively; values are the
+        label display name, or '' for an unlabeled group.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
 
-    try {
-        $null = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/sites/$SiteId/team"
-        return $true
-    }
-    catch {
-        if ($_.Exception.Message -match '404|NotFound|Not Found') {
-            return $false
+    $map = @{}
+    $uri = "/v1.0/groups?`$filter=groupTypes/any(c:c eq 'Unified')&`$select=id,assignedLabels&`$top=999"
+    do {
+        $response = Invoke-MgGraphRequest -Method GET -Uri $uri
+        foreach ($group in @($response.value)) {
+            if ($null -eq $group -or [string]::IsNullOrWhiteSpace([string]$group.id)) { continue }
+            try {
+                $site = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/groups/$($group.id)/sites/root?`$select=id"
+            }
+            catch {
+                if ($_.Exception.Message -match '404|NotFound|Not Found') { continue }
+                throw
+            }
+            if ($null -eq $site -or [string]::IsNullOrWhiteSpace([string]$site.id)) { continue }
+            $label = @($group.assignedLabels | Where-Object { $null -ne $_ -and $_.displayName }) | Select-Object -First 1
+            $map[([string]$site.id).ToLowerInvariant()] = if ($label) { [string]$label.displayName } else { '' }
         }
-        throw
-    }
+        $uri = if ($response.'@odata.nextLink') { $response.'@odata.nextLink' } else { $null }
+    } while ($uri)
+
+    return $map
 }
 
 function ConvertTo-SharePointSiteRow {
@@ -92,7 +112,10 @@ function ConvertTo-SharePointSiteRow {
         [object]$DriveInfo,
 
         [Parameter(Mandatory)]
-        [bool]$IsTeam
+        [bool]$IsTeam,
+
+        [Parameter()]
+        [string]$SensitivityLabel = ''
     )
 
     $owners = [System.Collections.Generic.List[string]]::new()
@@ -119,18 +142,20 @@ function ConvertTo-SharePointSiteRow {
         }
     }
 
-    $sensitivity = ''
-    if ($null -ne $Site.sensitivityLabel -and -not [string]::IsNullOrWhiteSpace([string]$Site.sensitivityLabel)) {
-        $sensitivity = [string]$Site.sensitivityLabel
-    }
-
+    # Graph's site resource has no sensitivity label or sharing capability (T-0963):
+    # selecting either is a 400. The label comes from the site's group, when it has
+    # one. Per-site sharing is a SharePoint admin setting Graph does not expose, so it
+    # stays '' (unknown) rather than borrowing the tenant-wide ceiling.
+    $sensitivity = if ([string]::IsNullOrWhiteSpace($SensitivityLabel)) { '' } else { $SensitivityLabel }
     $sharing = ''
-    if ($null -ne $Site.sharingCapability -and -not [string]::IsNullOrWhiteSpace([string]$Site.sharingCapability)) {
-        $sharing = [string]$Site.sharingCapability
-    }
 
     $lastActivity = $null
-    if ($null -ne $Site.lastModifiedDateTime -and -not [string]::IsNullOrWhiteSpace([string]$Site.lastModifiedDateTime)) {
+    if ($Site.lastModifiedDateTime -is [datetime] -or $Site.lastModifiedDateTime -is [datetimeoffset]) {
+        # The Graph SDK parses timestamps; [string] would give a culture-formatted
+        # local time ("10/02/2026 15:07:43"), so emit ISO 8601 UTC.
+        $lastActivity = $Site.lastModifiedDateTime.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [cultureinfo]::InvariantCulture)
+    }
+    elseif ($null -ne $Site.lastModifiedDateTime -and -not [string]::IsNullOrWhiteSpace([string]$Site.lastModifiedDateTime)) {
         $lastActivity = [string]$Site.lastModifiedDateTime
     }
 
@@ -231,7 +256,7 @@ function Get-SharePointSites {
     )
 
     $allRawSites = [System.Collections.Generic.List[object]]::new()
-    $uri = "/v1.0/sites/getAllSites?`$select=id,displayName,webUrl,createdDateTime,lastModifiedDateTime,isPersonalSite,sharingCapability,sensitivityLabel&`$top=999"
+    $uri = "/v1.0/sites/getAllSites?`$select=id,displayName,webUrl,createdDateTime,lastModifiedDateTime,isPersonalSite&`$top=999"
 
     do {
         $response = Invoke-MgGraphRequest -Method GET -Uri $uri
@@ -245,6 +270,8 @@ function Get-SharePointSites {
         $uri = if ($response.'@odata.nextLink') { $response.'@odata.nextLink' } else { $null }
     } while ($uri)
 
+    $groupSites = if ($allRawSites.Count -gt 0) { Get-SharePointGroupSiteMap } else { @{} }
+
     $rows = [System.Collections.Generic.List[object]]::new()
     foreach ($entry in $allRawSites) {
         $siteId = [string]$entry.id
@@ -256,8 +283,10 @@ function Get-SharePointSites {
             Write-Verbose "Could not retrieve drive info for site '$siteId': $($_.Exception.Message)"
             $driveInfo = @{}
         }
-        $isTeam = Test-SharePointSiteIsTeam -SiteId $siteId
-        $row = ConvertTo-SharePointSiteRow -Site $entry -DriveInfo $driveInfo -IsTeam $isTeam
+        $siteKey = $siteId.ToLowerInvariant()
+        $isTeam = $groupSites.ContainsKey($siteKey)
+        $label = if ($isTeam) { [string]$groupSites[$siteKey] } else { '' }
+        $row = ConvertTo-SharePointSiteRow -Site $entry -DriveInfo $driveInfo -IsTeam $isTeam -SensitivityLabel $label
         if (Test-SharePointSiteFilter -Row $row -Type $Type -Sharing $Sharing -StoragePercent $StoragePercent -LastActivity $LastActivity -Sensitivity $Sensitivity) {
             $rows.Add($row)
         }
