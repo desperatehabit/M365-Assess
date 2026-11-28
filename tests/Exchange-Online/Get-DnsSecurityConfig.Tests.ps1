@@ -573,3 +573,60 @@ Describe 'Get-DnsSecurityConfig - Partial lockdown (null MX but no null SPF)' {
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'Get-DnsSecurityConfig - only .onmicrosoft.com domains (T-0956)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function Resolve-DnsRecord { }
+        Mock Resolve-DnsRecord { return $null }
+
+        $onlyManaged = @(
+            [PSCustomObject]@{ DomainName = 'contoso.onmicrosoft.com'; DomainType = 'Authoritative' }
+        )
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-DnsSecurityConfig.ps1" -AcceptedDomains $onlyManaged
+    }
+
+    It 'reports SPF, DKIM and DMARC as Info, not Review' {
+        foreach ($name in 'SPF Records', 'DKIM Signing', 'DMARC Records') {
+            $check = $settings | Where-Object { $_.Setting -eq $name }
+            $check | Should -Not -BeNullOrEmpty -Because "$name should be emitted"
+            $check.Status | Should -Be 'Info' -Because "$name has no custom domain to check"
+        }
+    }
+
+    It 'states that there is no custom domain' {
+        $check = $settings | Where-Object { $_.Setting -eq 'SPF Records' }
+        $check.CurrentValue | Should -Match '^Not applicable: no custom authoritative domain'
+    }
+
+    It 'does not query DNS' {
+        Should -Invoke Resolve-DnsRecord -Times 0 -Exactly
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Get-DnsSecurityConfig - accepted domains unreadable (T-0956)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function Get-AcceptedDomain { }
+        Mock Get-AcceptedDomain { throw 'Not connected to Exchange Online' }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-DnsSecurityConfig.ps1" -WarningAction SilentlyContinue
+    }
+
+    It 'keeps Review and says the domains could not be read' {
+        $check = $settings | Where-Object { $_.Setting -eq 'SPF Records' }
+        $check.Status | Should -Be 'Review'
+        $check.CurrentValue | Should -Be 'Accepted domains could not be read'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}

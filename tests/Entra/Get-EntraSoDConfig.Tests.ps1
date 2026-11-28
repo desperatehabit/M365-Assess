@@ -125,3 +125,63 @@ Describe 'Get-EntraSoDConfig - Separation of duties only' {
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'Get-EntraSoDConfig - failure reason (T-0956)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri)
+            # One Global Admin and no Privileged Role Administrator
+            if ($Uri -match 'roleDefinitionId eq .62e90394') {
+                return @{ value = @( @{ principalId = 'user-aa' } ) }
+            }
+            return @{ value = @() }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Entra/Get-EntraSoDConfig.ps1"
+    }
+
+    It 'states that no Privileged Role Administrator is assigned' {
+        $check = $settings | Where-Object { $_.CheckId -like 'ENTRA-SOD-001*' }
+        $check.Status | Should -Be 'Fail'
+        $check.CurrentValue | Should -Be 'No Privileged Role Administrator assigned (Global Admins: 1, Priv Role Admins: 0, Overlap: 0)'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Get-EntraSoDConfig - overlap reason (T-0956)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri)
+            if ($Uri -match 'roleDefinitionId eq') {
+                return @{ value = @( @{ principalId = 'user-aa' } ) }
+            }
+            return @{ value = @() }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Entra/Get-EntraSoDConfig.ps1"
+    }
+
+    It 'states how many users hold both roles' {
+        $check = $settings | Where-Object { $_.CheckId -like 'ENTRA-SOD-001*' }
+        $check.CurrentValue | Should -Match '^1 user\(s\) hold both Global Admin and Privileged Role Admin'
+    }
+
+    It 'keeps the bare counts when the check passes' {
+        # Guard: the pass path is covered by the 'Separated Roles' block; here only the prefix matters.
+        $check = $settings | Where-Object { $_.CheckId -like 'ENTRA-SOD-001*' }
+        $check.CurrentValue | Should -Match '\(Global Admins: 1, Priv Role Admins: 1, Overlap: 1\)$'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}

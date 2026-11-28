@@ -28,6 +28,11 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 - **Bridge JSON findings carry their descriptive fields**: each finding in `_Assessment*.json` now also has `category`, `setting`, `recommendedValue`, `section`, and `collector`. The fields are additive; existing readers ignore them.
 
 ### Fixed
+- **Clearer status and wording for four checks** (T-0956):
+  - `DNS-SPF-001`, `DNS-DKIM-001` and `DNS-DMARC-001` report `Info` (not applicable) for a tenant with only `*.onmicrosoft.com` domains, instead of `Review`. They stay `Review`, worded "Accepted domains could not be read", when the domain list could not be read.
+  - `CA-EXCLUSION-001` reports `Info` when no Conditional Access policy is enabled but security defaults are on.
+  - `ENTRA-SOD-001` states why it failed ("No Privileged Role Administrator assigned"), not only the counts.
+  - `ENTRA-PASSWORD-005` reports `Info`, "using Entra defaults", when no directory settings exist, matching `ENTRA-PASSWORD-002`. Its cloud-only "not applicable" result now works. Before, it depended on data that a later collector file loads, so it never fired.
 - **Bridge JSON `frameworks` is always an array**: a finding mapped to exactly one framework was written as a bare string. Framework ids are now sorted and the domain summary counts keep a fixed key order, so the file no longer changes between identical runs.
 - **Collector checks that could not pass after a correct remediation**:
   - `EXO-ADDINS-001` no longer treats the baseline `MyBaseOptions` role as an add-in role. It now flags only the Marketplace, Custom, and ReadWriteMailbox add-in roles.
