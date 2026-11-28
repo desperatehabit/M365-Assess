@@ -48,6 +48,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# One-line Graph error text (status, Graph code and message) for warnings and results
+. (Join-Path -Path $PSScriptRoot -ChildPath '..\Common\Format-GraphError.ps1')
+
 # Verify Graph connection
 if (-not (Assert-GraphConnection)) { return }
 
@@ -117,10 +120,11 @@ try {
         -SampleEvents $sampleData
 }
 catch {
-    Write-Warning "E-01: Failed to query sign-in logs: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "E-01: Failed to query sign-in logs: $graphError"
     Add-EvidenceSummary -TrustPrinciple 'Security' -TSCReference 'CC7.2' -EvidenceId 'E-01' `
         -EvidenceType 'Failed Sign-in Attempts' -EventCount 0 `
-        -TimeWindow $timeWindowLabel -Summary "Error: $_" -Status 'Error'
+        -TimeWindow $timeWindowLabel -Summary "Error: $graphError" -Status 'Error'
 }
 
 # ------------------------------------------------------------------
@@ -153,11 +157,12 @@ try {
         -SampleEvents $sampleData
 }
 catch {
-    Write-Warning "E-02: Failed to query risk detections (may require P2 license): $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_ -RequiredPermission 'IdentityRiskEvent.Read.All'
+    Write-Warning "E-02: Failed to query risk detections (may require P2 license): $graphError"
     $status = if ("$_" -match 'Forbidden|403|license') { 'NotLicensed' } else { 'Error' }
     Add-EvidenceSummary -TrustPrinciple 'Security' -TSCReference 'CC7.2' -EvidenceId 'E-02' `
         -EvidenceType 'Risky Sign-in Detections' -EventCount 0 `
-        -TimeWindow $timeWindowLabel -Summary "Unavailable: $_ (Requires Entra ID P2 license)" -Status $status
+        -TimeWindow $timeWindowLabel -Summary "Unavailable: $graphError (Requires Entra ID P2 license)" -Status $status
 }
 
 # ------------------------------------------------------------------
@@ -192,10 +197,11 @@ try {
         -SampleEvents $sampleData
 }
 catch {
-    Write-Warning "E-04: Failed to query security alerts: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_ -RequiredPermission 'SecurityAlert.Read.All'
+    Write-Warning "E-04: Failed to query security alerts: $graphError"
     Add-EvidenceSummary -TrustPrinciple 'Security' -TSCReference 'CC7.3' -EvidenceId 'E-04' `
         -EvidenceType 'Alert Response Activity' -EventCount 0 `
-        -TimeWindow $timeWindowLabel -Summary "Error: $_" -Status 'Error'
+        -TimeWindow $timeWindowLabel -Summary "Error: $graphError" -Status 'Error'
 }
 
 # ------------------------------------------------------------------
@@ -229,10 +235,11 @@ try {
         -SampleEvents $sampleData
 }
 catch {
-    Write-Warning "E-08: Failed to query role change audits: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "E-08: Failed to query role change audits: $graphError"
     Add-EvidenceSummary -TrustPrinciple 'Security' -TSCReference 'CC6.3' -EvidenceId 'E-08' `
         -EvidenceType 'Privileged Role Changes' -EventCount 0 `
-        -TimeWindow $timeWindowLabel -Summary "Error: $_" -Status 'Error'
+        -TimeWindow $timeWindowLabel -Summary "Error: $graphError" -Status 'Error'
 }
 
 # ------------------------------------------------------------------
@@ -271,10 +278,11 @@ try {
         -TimeWindow $timeWindowLabel -Summary $summary -Status $status
 }
 catch {
-    Write-Warning "E-05: Failed to query sharing events: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "E-05: Failed to query sharing events: $graphError"
     Add-EvidenceSummary -TrustPrinciple 'Confidentiality' -TSCReference 'C1.1' -EvidenceId 'E-05' `
         -EvidenceType 'Sharing Events Detected' -EventCount 0 `
-        -TimeWindow $timeWindowLabel -Summary "Error: $_" -Status 'Error'
+        -TimeWindow $timeWindowLabel -Summary "Error: $graphError" -Status 'Error'
 }
 
 # ------------------------------------------------------------------
@@ -313,10 +321,11 @@ try {
         -TimeWindow $timeWindowLabel -Summary $summary -Status $status
 }
 catch {
-    Write-Warning "E-07: Failed to query DLP events: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "E-07: Failed to query DLP events: $graphError"
     Add-EvidenceSummary -TrustPrinciple 'Confidentiality' -TSCReference 'C1.2' -EvidenceId 'E-07' `
         -EvidenceType 'DLP Policy Matches' -EventCount 0 `
-        -TimeWindow $timeWindowLabel -Summary "Error: $_" -Status 'Error'
+        -TimeWindow $timeWindowLabel -Summary "Error: $graphError" -Status 'Error'
 }
 
 # ------------------------------------------------------------------

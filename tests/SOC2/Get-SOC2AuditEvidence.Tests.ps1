@@ -2,6 +2,39 @@ BeforeDiscovery {
     # Nothing needed at discovery time
 }
 
+Describe 'Get-SOC2AuditEvidence - Graph 403 (T-0948)' {
+    BeforeAll {
+        function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) }
+        function Get-MgContext { }
+        Mock Get-MgContext { return [PSCustomObject]@{ TenantId = 'test-tenant-id'; Account = 'admin@contoso.com' } }
+        # The multi-line error Invoke-MgGraphRequest throws for a missing app role.
+        Mock Invoke-MgGraphRequest {
+            if ($Uri -match 'security/alerts_v2|identityProtection/riskDetections') {
+                throw (@(
+                    "GET https://graph.microsoft.com$Uri"
+                    'HTTP/1.1 403 Forbidden'
+                    ''
+                    '{"error":{"code":"Forbidden","message":"Missing application roles."}}'
+                ) -join "`n")
+            }
+            return @{ value = @() }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        $result = & "$PSScriptRoot/../../src/M365-Assess/SOC2/Get-SOC2AuditEvidence.ps1" -WarningAction SilentlyContinue
+    }
+
+    It 'E-04 names the status and SecurityAlert.Read.All' {
+        $e04 = $result | Where-Object { $_.EvidenceId -eq 'E-04' }
+        $e04.Summary | Should -Match '^Error: 403 Forbidden: Missing application roles\. \(requires the SecurityAlert\.Read\.All application permission\)'
+    }
+
+    It 'E-02 names IdentityRiskEvent.Read.All' {
+        $e02 = $result | Where-Object { $_.EvidenceId -eq 'E-02' }
+        $e02.Summary | Should -Match 'requires the IdentityRiskEvent\.Read\.All application permission'
+    }
+}
+
 Describe 'Get-SOC2AuditEvidence' {
     BeforeAll {
         function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) }
