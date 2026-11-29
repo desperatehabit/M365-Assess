@@ -137,12 +137,12 @@ Describe 'Test-RemediationCommand (T-0110)' {
     }
 
     Context 'unvalidated commands' {
-        It 'refuses an automated check with no typed binding without executing anything' {
+        It 'refuses an automated check with no binding without executing anything' {
             $invoked = @{ Value = $false }
             $get = { 'current' }.GetNewClosure()
             $apply = { $invoked.Value = $true; 'mutated' }.GetNewClosure()
-            $result = Test-RemediationCommand -CheckId 'COMPLIANCE-AUDIT-001.1' -TenantId 'tenant-a' `
-                -CallerContext (New-TestCaller) -AllowlistCheckIds @('COMPLIANCE-AUDIT-001') `
+            $result = Test-RemediationCommand -CheckId 'ENTRA-CA-003.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -AllowlistCheckIds @('ENTRA-CA-003') `
                 -GetState $get -ApplyChange $apply
             $result.CommandRuns | Should -BeFalse
             $result.Validated | Should -BeFalse
@@ -155,8 +155,8 @@ Describe 'Test-RemediationCommand (T-0110)' {
             $invoked = @{ Value = $false }
             $get = { 'current' }.GetNewClosure()
             $apply = { $invoked.Value = $true; 'mutated' }.GetNewClosure()
-            $result = Test-RemediationCommand -CheckId 'CA-REPORTONLY-001.1' -TenantId 'tenant-a' `
-                -CallerContext (New-TestCaller) -AllowlistCheckIds @('CA-REPORTONLY-001') `
+            $result = Test-RemediationCommand -CheckId 'ENTRA-BREAKGLASS-001.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -AllowlistCheckIds @('ENTRA-BREAKGLASS-001') `
                 -GetState $get -ApplyChange $apply
             $result.Validated | Should -BeFalse
             $result.SpecStatus | Should -Be 'not-started'

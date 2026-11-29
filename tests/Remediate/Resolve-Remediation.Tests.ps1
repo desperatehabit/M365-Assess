@@ -82,8 +82,8 @@ Describe 'Resolve-Remediation (T-0102)' {
             $result.Command | Should -Not -BeNullOrEmpty
         }
 
-        It 'classifies a portal-only check as manual' {
-            $result = Resolve-Remediation -CheckId 'CA-REPORTONLY-001.1'
+        It 'classifies a portal-only check with no binding as manual' {
+            $result = Resolve-Remediation -CheckId 'ENTRA-BREAKGLASS-001.1'
             $result.Mode        | Should -Be 'manual'
             $result.PortalPath  | Should -Not -BeNullOrEmpty
             $result.PortalSteps | Should -Not -BeNullOrEmpty

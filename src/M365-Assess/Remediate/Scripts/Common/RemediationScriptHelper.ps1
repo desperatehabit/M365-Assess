@@ -1,10 +1,10 @@
 # Shared helpers for the per-check remediation scripts under Remediate/Scripts.
 #
-# These scripts are NOT part of the gated typed-binding path
-# (Get-RemediationCommand.ps1 / Invoke-RemediationAction.ps1). They are
-# standalone, operator-run scripts that a maintainer hand-validates against a
-# real tenant before promoting the check into the typed-binding table
-# (EPIC-006 SPEC.md section 4.5). Every script follows the same contract:
+# Each script is a script binding in the gated apply path: Get-RemediationCommand
+# resolves a check to its script and Invoke-RemediationAction runs it by path
+# with bound parameters, once the check is approved in the validation matrix
+# (EPIC-006 SPEC.md section 4.5) and allowlisted. An operator can also run a
+# script by hand. Every script follows the same contract:
 #
 #   1. Assert the required service connection exists (no connecting here).
 #   2. Read the current state.
@@ -15,8 +15,16 @@
 #   6. Re-read the state and verify the change took.
 #
 # Each run returns one PSCustomObject per remediation step with CheckId,
-# Target, Status, Desired, Before, After, and Message. Status is one of:
+# Target, Status, Desired, Before, After, Message, and Evidence. Status is one of:
 #   AlreadyCompliant | WhatIf | Applied | VerifyFailed | Failed
+#
+# Before and After are the raw objects the service returned. Evidence holds
+# only the properties the step compared (Paths, Before, After), which is what
+# the gated executor records; it is $null when the step's comparison did not
+# go through Test-RemediationProperty.
+
+# Property paths Test-RemediationProperty compared during the current step.
+$script:RemediationComparedPaths = @()
 
 function Assert-RemediationConnection {
     <#
@@ -180,13 +188,14 @@ function Invoke-RemediationStep {
     )
 
     $result = [PSCustomObject]@{
-        CheckId = $CheckId
-        Target  = $Target
-        Status  = $null
-        Desired = $Desired
-        Before  = $null
-        After   = $null
-        Message = $null
+        CheckId  = $CheckId
+        Target   = $Target
+        Status   = $null
+        Desired  = $Desired
+        Before   = $null
+        After    = $null
+        Message  = $null
+        Evidence = $null
     }
 
     try {
@@ -202,8 +211,20 @@ function Invoke-RemediationStep {
     # A comparison that throws (for example a nested property missing from
     # the tenant's response) means the state is not in the desired shape.
     $compliant = $false
+    $script:RemediationComparedPaths = @()
     try { $compliant = [bool](& $TestState $before) }
     catch { Write-Verbose "State comparison failed, treating as not compliant: $($_.Exception.Message)" }
+
+    # Record just the properties the comparison looked at, so the evidence is the
+    # setting that changed and not the whole object the service returned.
+    $comparedPaths = @($script:RemediationComparedPaths | Select-Object -Unique)
+    if ($comparedPaths.Count -gt 0) {
+        $result.Evidence = [ordered]@{
+            Paths  = $comparedPaths
+            Before = (Get-RemediationPropertySet -State $before -Path $comparedPaths)
+            After  = $null
+        }
+    }
 
     if ($compliant) {
         $result.Status = 'AlreadyCompliant'
@@ -229,6 +250,9 @@ function Invoke-RemediationStep {
     try {
         $after = & $GetState
         $result.After = $after
+        if ($null -ne $result.Evidence) {
+            $result.Evidence.After = Get-RemediationPropertySet -State $after -Path $comparedPaths
+        }
     }
     catch {
         $result.Status = 'VerifyFailed'
@@ -368,6 +392,68 @@ function Set-RemediationGraphObject {
     Invoke-MgGraphRequest -Method $Method -Uri $Uri -Body ($Body | ConvertTo-Json -Depth 20) -ContentType 'application/json' -ErrorAction Stop
 }
 
+function Get-RemediationPropertyValue {
+    <#
+    .SYNOPSIS
+        Reads one property from a state object by dotted path.
+    .PARAMETER State
+        Object (hashtable or PSObject) to read.
+    .PARAMETER Path
+        Property name, or a dotted path into nested hashtables / objects.
+    .EXAMPLE
+        Get-RemediationPropertyValue -State $policy -Path 'defaultUserRolePermissions.allowedToCreateApps'
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()]
+        [object]$State,
+
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $value = $State
+    foreach ($segment in $Path.Split('.')) {
+        if ($null -eq $value) { break }
+        if ($value -is [System.Collections.IDictionary]) { $value = $value[$segment] }
+        else { $value = $value.$segment }
+    }
+    $value
+}
+
+function Get-RemediationPropertySet {
+    <#
+    .SYNOPSIS
+        Reads the named properties from a state object into an ordered table.
+    .DESCRIPTION
+        Used to record remediation evidence: the before and after values of
+        exactly the properties a step compared.
+    .PARAMETER State
+        Object (hashtable or PSObject) to read. $null yields $null.
+    .PARAMETER Path
+        Property paths to read.
+    .EXAMPLE
+        Get-RemediationPropertySet -State (Get-OrganizationConfig) -Path 'MailTipsAllTipsEnabled'
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter()]
+        [object]$State,
+
+        [Parameter(Mandatory)]
+        [string[]]$Path
+    )
+
+    if ($null -eq $State) { return $null }
+    $set = [ordered]@{}
+    foreach ($item in ($Path | Sort-Object)) {
+        $set[$item] = Get-RemediationPropertyValue -State $State -Path $item
+    }
+    $set
+}
+
 function Test-RemediationProperty {
     <#
     .SYNOPSIS
@@ -393,14 +479,10 @@ function Test-RemediationProperty {
         [hashtable]$Expected
     )
 
+    $script:RemediationComparedPaths = @($script:RemediationComparedPaths) + @($Expected.Keys)
     if ($null -eq $State) { return $false }
     foreach ($path in $Expected.Keys) {
-        $value = $State
-        foreach ($segment in $path.Split('.')) {
-            if ($null -eq $value) { break }
-            if ($value -is [System.Collections.IDictionary]) { $value = $value[$segment] }
-            else { $value = $value.$segment }
-        }
+        $value = Get-RemediationPropertyValue -State $State -Path $path
         $want = $Expected[$path]
         if ($want -is [array]) {
             $have = @($value | ForEach-Object { "$_" } | Sort-Object)

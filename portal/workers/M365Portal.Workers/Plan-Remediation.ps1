@@ -69,6 +69,7 @@ function New-RemediationPlan {
         Passed through to Test-RemediationGate for RBAC/scope evaluation.
     .PARAMETER AllowlistPath
     .PARAMETER AllowlistCheckIds
+        Explicit allowlist. Omit it to have the gate load the allowlist file.
     .PARAMETER TenantReadOnly
     .PARAMETER TenantServicePlans
     .PARAMETER ServiceAvailable
@@ -123,7 +124,7 @@ function New-RemediationPlan {
         [string]$AllowlistPath,
 
         [Parameter()]
-        [string[]]$AllowlistCheckIds = @(),
+        [string[]]$AllowlistCheckIds,
 
         [Parameter()]
         [bool]$TenantReadOnly = $false,
@@ -159,17 +160,21 @@ function New-RemediationPlan {
     if (-not $EvaluateGate) {
         $EvaluateGate = {
             param($CheckId, $LicenseMinimum)
-            Test-RemediationGate `
-                -CheckId $CheckId `
-                -TenantId $TenantId `
-                -CallerContext $CallerContext `
-                -LicenseMinimum $LicenseMinimum `
-                -TenantServicePlans $TenantServicePlans `
-                -ServiceAvailable $ServiceAvailable `
-                -TenantReadOnly $TenantReadOnly `
-                -RequiredPermission $RequiredPermission `
-                -AllowlistPath $AllowlistPath `
-                -AllowlistCheckIds $AllowlistCheckIds
+            $gateParams = @{
+                CheckId            = $CheckId
+                TenantId           = $TenantId
+                CallerContext      = $CallerContext
+                LicenseMinimum     = $LicenseMinimum
+                TenantServicePlans = $TenantServicePlans
+                ServiceAvailable   = $ServiceAvailable
+                TenantReadOnly     = $TenantReadOnly
+                RequiredPermission = $RequiredPermission
+            }
+            # Only an explicit list overrides the allowlist file (T-0973): an
+            # omitted list passed through as empty would allow nothing.
+            if ($null -ne $AllowlistCheckIds) { $gateParams['AllowlistCheckIds'] = $AllowlistCheckIds }
+            if (-not [string]::IsNullOrWhiteSpace($AllowlistPath)) { $gateParams['AllowlistPath'] = $AllowlistPath }
+            Test-RemediationGate @gateParams
         }
     }
 
@@ -227,6 +232,20 @@ function New-RemediationPlan {
             mode         = $mode
             gateDecision = $gateDecision
             gateReason   = $gateReason
+        }
+        # What the executor will run and which inputs it needs, so the portal can
+        # ask for them before apply. Absent on resolver seams that predate bindings.
+        if ($null -ne $resolved.PSObject.Properties['BindingKind']) {
+            $resultInfo['bindingKind'] = [string]$resolved.BindingKind
+            $resultInfo['services'] = @($resolved.Services)
+            $resultInfo['parameters'] = @($resolved.ParameterInfo | ForEach-Object {
+                    [ordered]@{
+                        name        = [string]$_.Name
+                        type        = [string]$_.Type
+                        mandatory   = [bool]$_.Mandatory
+                        validValues = @($_.ValidValues)
+                    }
+                })
         }
 
         $actions.Add([ordered]@{

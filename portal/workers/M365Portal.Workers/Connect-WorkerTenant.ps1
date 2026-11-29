@@ -107,6 +107,80 @@ function Connect-WorkerTeamsSession {
     Connect-MicrosoftTeams @params
 }
 
+function Connect-WorkerSharePointSession {
+    <#
+    .SYNOPSIS
+        Opens an app-only SharePoint Online management session for a worker.
+    .DESCRIPTION
+        Tenant-level SharePoint settings (Get-SPOTenant / Set-SPOTenant) live in
+        the SharePoint Online Management Shell, which is not part of
+        Connect-Service. The admin URL is derived from the tenant's root site,
+        read through the Graph session Connect-WorkerTenant opens first. The
+        app needs the SharePoint API's Sites.FullControl.All application
+        permission; Graph's permission of the same name is not enough.
+    .PARAMETER Auth
+        Resolved auth hashtable from Resolve-TenantCredential.
+    .PARAMETER TenantId
+        Tenant the job targets.
+    .PARAMETER SharePointConnect
+        Test seam: replaces Connect-SPOService. Receives the parameter hashtable.
+    .PARAMETER RootSiteUrl
+        Test seam: the tenant's root site URL instead of reading it from Graph.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [hashtable]$Auth,
+
+        [Parameter(Mandatory)]
+        [string]$TenantId,
+
+        [scriptblock]$SharePointConnect,
+
+        [string]$RootSiteUrl = ''
+    )
+
+    if (-not $RootSiteUrl) {
+        $root = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/sites/root?$select=webUrl' -ErrorAction Stop
+        $RootSiteUrl = [string]$root['webUrl']
+    }
+    $rootUri = [uri]$RootSiteUrl
+    $hostParts = $rootUri.Host.Split('.', 2)
+    if ($hostParts.Count -ne 2) {
+        throw "Cannot derive the SharePoint admin URL from root site '$RootSiteUrl' (code: worker.connect_failed)."
+    }
+    $adminUrl = "https://$($hostParts[0])-admin.$($hostParts[1])"
+
+    $params = @{
+        Url      = $adminUrl
+        ClientId = [string]$Auth.ClientId
+        TenantId = $TenantId
+    }
+    if ($Auth.CertificateThumbprint) {
+        $params['CertificateThumbprint'] = [string]$Auth.CertificateThumbprint
+    }
+    elseif ($Auth.Certificate) {
+        $params['Certificate'] = $Auth.Certificate
+    }
+    elseif ($Auth.CertificatePath) {
+        $params['CertificatePath'] = [string]$Auth.CertificatePath
+        if ($Auth.CertificatePassword) { $params['CertificatePassword'] = $Auth.CertificatePassword }
+    }
+    else {
+        throw "SharePoint app-only auth requires a certificate (code: worker.credential_invalid)."
+    }
+
+    if ($SharePointConnect) {
+        & $SharePointConnect $params
+        return
+    }
+    if (-not (Get-Module -Name Microsoft.Online.SharePoint.PowerShell -ListAvailable)) {
+        throw "Required module 'Microsoft.Online.SharePoint.PowerShell' is not installed. Run: Install-Module -Name Microsoft.Online.SharePoint.PowerShell -Scope CurrentUser (code: worker.connect_failed)"
+    }
+    Import-Module -Name Microsoft.Online.SharePoint.PowerShell -DisableNameChecking -WarningAction SilentlyContinue -ErrorAction Stop
+    Connect-SPOService @params
+}
+
 function Connect-WorkerTenant {
     <#
     .SYNOPSIS
@@ -114,12 +188,22 @@ function Connect-WorkerTenant {
     .DESCRIPTION
         Resolves the credential inside this process, connects each service in order, and
         returns a session for Disconnect-WorkerTenant. If a later service fails, services
-        already connected are disconnected before the error is thrown.
+        already connected are disconnected before the error is thrown; with
+        -ContinueOnError the failure is recorded on the session's Errors table instead
+        and the remaining services are still connected.
     .PARAMETER JobFile
         Path to the job envelope JSON (tenantId plus credential { credentialRef, record }).
     .PARAMETER Service
         Services to connect: Graph (default), ExchangeOnline, Purview
-        (Security & Compliance) and/or Teams (MicrosoftTeams module).
+        (Security & Compliance), PowerBI, Teams (MicrosoftTeams module) and/or
+        SharePoint (SharePoint Online Management Shell).
+    .PARAMETER ContinueOnError
+        Record a service that fails to connect in the session's Errors table
+        (service name to message) and carry on, instead of throwing.
+    .PARAMETER SharePointConnect
+        Test seam: replaces Connect-SPOService.
+    .PARAMETER SharePointRootSiteUrl
+        Test seam: the root site URL the SharePoint admin URL is derived from.
     .PARAMETER CredentialStore
         Secret lookup for client-secret and PFX credentials (T-0827). Certificate-thumbprint
         credentials need none.
@@ -135,14 +219,20 @@ function Connect-WorkerTenant {
         [ValidateNotNullOrEmpty()]
         [string]$JobFile,
 
-        [ValidateSet('Graph', 'ExchangeOnline', 'Purview', 'Teams')]
+        [ValidateSet('Graph', 'ExchangeOnline', 'Purview', 'PowerBI', 'Teams', 'SharePoint')]
         [string[]]$Service = @('Graph'),
 
         [scriptblock]$CredentialStore,
 
         [string]$ConnectScript = '',
 
-        [scriptblock]$TeamsConnect
+        [scriptblock]$TeamsConnect,
+
+        [switch]$ContinueOnError,
+
+        [scriptblock]$SharePointConnect,
+
+        [string]$SharePointRootSiteUrl = ''
     )
 
     $block = Read-WorkerCredentialBlock -JobFile $JobFile
@@ -152,8 +242,8 @@ function Connect-WorkerTenant {
         CredentialRecord = $block.Record
         # The resolver's secret-auth check speaks assessment sections; 'Email' is the one
         # that needs Exchange Online. Purview and Teams are also certificate-only for
-        # app-only use, so they trip the same client-secret rejection.
-        Sections         = @(if ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview' -or $Service -contains 'Teams') { 'Email' })
+        # app-only use, so they trip the same client-secret rejection. So is SharePoint.
+        Sections         = @(if ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview' -or $Service -contains 'Teams' -or $Service -contains 'SharePoint') { 'Email' })
     }
     if ($block.Purpose) { $resolveParams['Purpose'] = [string]$block.Purpose }
     if ($CredentialStore) { $resolveParams['CredentialStore'] = $CredentialStore }
@@ -167,13 +257,15 @@ function Connect-WorkerTenant {
     $session = [pscustomobject]@{
         TenantId  = $block.TenantId
         Services  = [System.Collections.Generic.List[string]]::new()
+        Errors    = @{}
     }
     # App-only Exchange Online / Purview sign-in needs the tenant's initial (*.onmicrosoft.*)
     # domain, which Connect-Service resolves through Graph. An EXO-only worker (mailboxes,
     # filters, permissions) must therefore connect Graph first; the extra session is tracked
     # and closed by Disconnect-WorkerTenant.
+    # SharePoint needs Graph first as well: the admin URL comes from the root site.
     $orderedServices = @()
-    if ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview') { $orderedServices += 'Graph' }
+    if ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview' -or $Service -contains 'SharePoint') { $orderedServices += 'Graph' }
     foreach ($svc in $Service) { if ($orderedServices -notcontains $svc) { $orderedServices += $svc } }
 
     foreach ($svc in $orderedServices) {
@@ -188,6 +280,10 @@ function Connect-WorkerTenant {
                 Connect-WorkerTeamsSession -Auth $auth -TenantId $block.TenantId -TeamsConnect $TeamsConnect
                 $connected = $true
             }
+            elseif ($svc -eq 'SharePoint') {
+                Connect-WorkerSharePointSession -Auth $auth -TenantId $block.TenantId -SharePointConnect $SharePointConnect -RootSiteUrl $SharePointRootSiteUrl
+                $connected = $true
+            }
             else {
                 $connected = & $ConnectScript @connectParams
             }
@@ -196,6 +292,10 @@ function Connect-WorkerTenant {
         }
         catch {
             $message = Protect-WorkerSecret -Message $_.Exception.Message -Secrets @($auth.ClientSecret, $auth.CertificatePassword)
+            if ($ContinueOnError) {
+                $session.Errors[$svc] = "Failed to connect $svc (code: worker.connect_failed): $message"
+                continue
+            }
             Disconnect-WorkerTenant -Session $session
             throw "Failed to connect $svc for tenant '$($block.TenantId)' (code: worker.connect_failed): $message"
         }
@@ -227,6 +327,12 @@ function Disconnect-WorkerTenant {
             }
             elseif ($svc -eq 'Teams' -and (Get-Command -Name 'Disconnect-MicrosoftTeams' -ErrorAction SilentlyContinue)) {
                 Disconnect-MicrosoftTeams -Confirm:$false -ErrorAction SilentlyContinue
+            }
+            elseif ($svc -eq 'SharePoint' -and (Get-Command -Name 'Disconnect-SPOService' -ErrorAction SilentlyContinue)) {
+                Disconnect-SPOService -ErrorAction SilentlyContinue
+            }
+            elseif ($svc -eq 'PowerBI' -and (Get-Command -Name 'Disconnect-PowerBIServiceAccount' -ErrorAction SilentlyContinue)) {
+                $null = Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue
             }
         }
         catch {

@@ -102,7 +102,7 @@ Describe 'Invoke-M365Remediation -Plan (T-0890)' {
         It 'classifies automated, manual, and undetermined findings' {
             $findings = @(
                 New-TestFinding -Id 'f1' -CheckId 'SPO-SHARING-001.1' -Status 'Fail'
-                New-TestFinding -Id 'f2' -CheckId 'CA-DEVICE-001.2' -Status 'Fail'
+                New-TestFinding -Id 'f2' -CheckId 'ENTRA-BREAKGLASS-001.2' -Status 'Fail'
                 New-TestFinding -Id 'f3' -CheckId 'NOPE-UNKNOWN-999.1' -Status 'Fail'
             )
             $plan = Invoke-M365Remediation -Plan -Findings $findings -TenantId 'tenant-a' `
@@ -190,8 +190,8 @@ Describe 'Invoke-M365Remediation -Plan (T-0890)' {
     Context 'plan shape' {
         It 'returns the SPEC plan entity with a generated id and deduped instructions' {
             $findings = @(
-                New-TestFinding -Id 'f1' -CheckId 'CA-DEVICE-001.1' -Status 'Fail'
-                New-TestFinding -Id 'f2' -CheckId 'CA-DEVICE-001.2' -Status 'Fail'
+                New-TestFinding -Id 'f1' -CheckId 'ENTRA-BREAKGLASS-001.1' -Status 'Fail'
+                New-TestFinding -Id 'f2' -CheckId 'ENTRA-BREAKGLASS-001.2' -Status 'Fail'
             )
             $plan = Invoke-M365Remediation -Plan -Findings $findings -TenantId 'tenant-a' `
                 -RunId 'run-1' -CreatedBy 'tester'
@@ -205,14 +205,14 @@ Describe 'Invoke-M365Remediation -Plan (T-0890)' {
             $plan.Plan.findingIds[0] | Should -Be 'f1'
             $plan.Plan.findingIds[1] | Should -Be 'f2'
             $plan.Instructions.Count | Should -Be 1
-            $plan.Instructions[0].checkId | Should -Be 'CA-DEVICE-001'
+            $plan.Instructions[0].checkId | Should -Be 'ENTRA-BREAKGLASS-001'
             $plan.Instructions[0].portalPath | Should -Not -BeNullOrEmpty
         }
 
         It 'reports a mixed plan mode when automated and manual findings combine' {
             $findings = @(
                 New-TestFinding -Id 'f1' -CheckId 'SPO-SHARING-001.1' -Status 'Fail'
-                New-TestFinding -Id 'f2' -CheckId 'CA-DEVICE-001.1' -Status 'Fail'
+                New-TestFinding -Id 'f2' -CheckId 'ENTRA-BREAKGLASS-001.1' -Status 'Fail'
             )
             $plan = Invoke-M365Remediation -Plan -Findings $findings -TenantId 'tenant-a' `
                 -CallerContext (New-TestCaller) -AllowlistCheckIds @('SPO-SHARING-001')

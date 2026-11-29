@@ -120,7 +120,8 @@ finding. Success → action `applied`, finding re-evaluated; failure/partial →
 ### 4.5 Command validation (US-7, prerequisite to apply)
 
 Before any apply ships, each of the 62 `remediation.powershell.command` strings is validated
-against a real tenant. The harness records, per check: command runs, is idempotent, before/after
+against a real tenant. The same rule covers every script binding (T-0973): a script runs
+through the apply path only after its check is `approved` here. The harness records, per check: command runs, is idempotent, before/after
 captured, gates expressible. Results update `02-controls/remediation-matrix.csv` `specStatus`
 and author `02-controls/auto/NNN-<checkId>.md`. **This is a hard gate on the apply path.**
 
@@ -201,6 +202,12 @@ This epic **is** the implementation of
 
 1. **Executor design** — **Resolved (adopted):** typed per-command functions for the first
    validated set; a generic allowlisted executor only for simple one-liners (T-0107).
+   **Revised 2026-11-28 (T-0973):** a check with no typed binding resolves to a *script
+   binding*: its reviewed script under `Remediate/Scripts/`, found by enumerating that folder
+   and run by path with bound parameters (`-WhatIf` for a dry run). No string is evaluated, and
+   the §4.5 validation gate and the allowlist apply unchanged. Reason: 256 scripts already
+   implement read, compare, confirm, apply and verify; porting each into a typed function
+   before it can run added work without adding a safeguard.
 2. **Manual instruction source of truth** — **Resolved (adopted):** hand-written
    `02-controls/manual/` docs override the registry; registry `portal.path`/`steps[]` is the
    fallback (T-0106).

@@ -100,6 +100,72 @@ Describe 'Invoke-RemediationStep' {
     }
 }
 
+Describe 'Invoke-RemediationStep evidence (T-0973)' {
+    It 'records only the properties the comparison looked at, before and after' {
+        $store = @{ Name = 'First Organization'; MailTipsAllTipsEnabled = $false; Other = 'unrelated'; Nested = @{ Flag = $false; Noise = 1 } }
+        $step = @{
+            CheckId   = 'X-001'
+            Target    = 'Org config'
+            Desired   = 'on'
+            GetState  = { [PSCustomObject]@{ Name = $store.Name; MailTipsAllTipsEnabled = $store.MailTipsAllTipsEnabled; Other = $store.Other; Nested = @{ Flag = $store.Nested.Flag; Noise = 1 } } }
+            TestState = { param($State) Test-RemediationProperty -State $State -Expected @{ MailTipsAllTipsEnabled = $true; 'Nested.Flag' = $true } }
+            SetState  = { param($State) $store.MailTipsAllTipsEnabled = $true; $store.Nested.Flag = $true }
+        }
+        $result = & {
+            [CmdletBinding(SupportsShouldProcess)] param()
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @step
+        } -Confirm:$false
+
+        $result.Status | Should -Be 'Applied'
+        @($result.Evidence.Paths | Sort-Object) | Should -Be @('MailTipsAllTipsEnabled', 'Nested.Flag')
+        $result.Evidence.Before['MailTipsAllTipsEnabled'] | Should -BeFalse
+        $result.Evidence.Before['Nested.Flag'] | Should -BeFalse
+        $result.Evidence.After['MailTipsAllTipsEnabled'] | Should -BeTrue
+        $result.Evidence.After['Nested.Flag'] | Should -BeTrue
+        $result.Evidence.Before.Keys | Should -Not -Contain 'Other'
+        # The raw objects are still returned for an operator running the script by hand.
+        $result.Before.Other | Should -Be 'unrelated'
+    }
+
+    It 'leaves Evidence empty when the comparison does not use Test-RemediationProperty' {
+        $step = @{
+            CheckId   = 'X-001'
+            Target    = 'Thing'
+            Desired   = 'on'
+            GetState  = { 'off' }
+            TestState = { param($State) $State -eq 'on' }
+            SetState  = { param($State) }
+        }
+        $result = & {
+            [CmdletBinding(SupportsShouldProcess)] param()
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @step
+        } -WhatIf
+        $result.Status | Should -Be 'WhatIf'
+        $result.Evidence | Should -BeNullOrEmpty
+    }
+
+    It 'does not carry compared paths over from an earlier step' {
+        $first = @{
+            CheckId = 'X-001'; Target = 'A'; Desired = 'on'
+            GetState = { @{ a = $false } }
+            TestState = { param($State) Test-RemediationProperty -State $State -Expected @{ a = $true } }
+            SetState = { param($State) }
+        }
+        $second = @{
+            CheckId = 'X-001'; Target = 'B'; Desired = 'on'
+            GetState = { @{ b = $false } }
+            TestState = { param($State) Test-RemediationProperty -State $State -Expected @{ b = $true } }
+            SetState = { param($State) }
+        }
+        $results = & {
+            [CmdletBinding(SupportsShouldProcess)] param()
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @first
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @second
+        } -WhatIf
+        @($results[1].Evidence.Paths) | Should -Be @('b')
+    }
+}
+
 Describe 'Assert-RemediationConnection' {
     It 'throws when Microsoft Graph is not connected' {
         function Get-MgContext { $null }
