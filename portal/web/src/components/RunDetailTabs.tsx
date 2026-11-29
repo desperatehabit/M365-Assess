@@ -2550,6 +2550,11 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                 check={findingCheckId(drawerFinding)}
                 action={drawerAction}
                 fetcher={fetcher}
+                inputsHref={
+                  planId
+                    ? `/remediation?tenantId=${encodeURIComponent(run.tenantId)}&planId=${encodeURIComponent(planId)}`
+                    : undefined
+                }
                 onCopyPlan={() => setStatusMessage("Remediation plan copied.")}
                 onCopySteps={() => setStatusMessage("Manual steps copied.")}
               />

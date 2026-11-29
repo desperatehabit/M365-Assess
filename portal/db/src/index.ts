@@ -34,3 +34,4 @@ export * from "./filter-template-repository.js";
 export * from "./quarantine-repository.js";
 export * from "./run-template-repository.js";
 export * from "./ssp-repository.js";
+export * from "./remediation-input-repository.js";

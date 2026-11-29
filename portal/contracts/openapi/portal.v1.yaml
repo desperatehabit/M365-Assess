@@ -2914,6 +2914,16 @@ paths:
       x-permission: Remediation.Apply
       security:
         - bearerAuth: []
+  /remediation/plans/{planId}/inputs:
+    get:
+      operationId: getRemediationPlansPlanIdInputs
+      summary: GET /remediation/plans/{planId}/inputs
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan.Read
+      security:
+        - bearerAuth: []
   /report-templates:
     get:
       operationId: getReportTemplates
@@ -4634,6 +4644,25 @@ paths:
         "200":
           description: Successful response.
       x-permission: Tenant.Administration.Read
+      security:
+        - bearerAuth: []
+  /tenants/{id}/remediation-inputs:
+    get:
+      operationId: getTenantsIdRemediationInputs
+      summary: GET /tenants/{id}/remediation-inputs
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan.Read
+      security:
+        - bearerAuth: []
+    put:
+      operationId: putTenantsIdRemediationInputs
+      summary: PUT /tenants/{id}/remediation-inputs
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan
       security:
         - bearerAuth: []
   /tenants/{id}/test-connection:

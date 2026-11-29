@@ -373,7 +373,11 @@ export function withRemediationApplyIngestion(runWorker: RunWorkerFn, options: R
         const actor = record["actor"];
         if (typeof actor === "string" && actor !== "") update.appliedBy = actor;
         const applyResult = record["result"];
-        if (applyResult !== undefined) update.result = applyResult as Record<string, unknown> | null;
+        if (applyResult !== undefined) {
+          update.result = applyResult as Record<string, unknown> | null;
+          // Keep what the plan recorded (binding, services, inputs) beside the outcome.
+          update.mergeResult = true;
+        }
         const error = record["error"];
         if (typeof error === "string" && error !== "") update.error = error;
         if (envelope.correlationId) update.correlationId = envelope.correlationId;
@@ -425,7 +429,11 @@ export function withRemediationVerifyIngestion(runWorker: RunWorkerFn, options: 
         const appliedBy = update["appliedBy"];
         if (typeof appliedBy === "string" && appliedBy !== "") actionUpdate.appliedBy = appliedBy;
         const updateResult = update["result"];
-        if (updateResult !== undefined) actionUpdate.result = updateResult as Record<string, unknown> | null;
+        if (updateResult !== undefined) {
+          actionUpdate.result = updateResult as Record<string, unknown> | null;
+          // A verify outcome adds to the apply result; it does not replace it.
+          actionUpdate.mergeResult = true;
+        }
         if (envelope.correlationId) actionUpdate.correlationId = envelope.correlationId;
         await remediation.updateRemediationAction(actionId, actionUpdate);
       }

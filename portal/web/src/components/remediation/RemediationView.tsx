@@ -7,6 +7,7 @@
 // filters, and row actions. Zero colour literals: report theme tokens only.
 
 import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { RemediationInputsPanel } from "./RemediationInputsPanel";
 import { RemediationPlanTable } from "./RemediationPlanTable";
 import {
   EXPORT_FORMATS,
@@ -84,6 +85,8 @@ export interface RemediationViewProps {
   readonly runId?: string;
   /** True when the caller holds `remediation.apply`. */
   readonly canApply?: boolean;
+  /** True when the caller holds `Remediation.Plan`, which storing a plan input requires. */
+  readonly canPlan?: boolean;
   readonly fetcher?: typeof fetch;
 }
 
@@ -92,6 +95,7 @@ export function RemediationView({
   planId = "",
   runId = "",
   canApply = false,
+  canPlan = false,
   fetcher,
 }: RemediationViewProps): ReactElement {
   const [plan, setPlan] = useState<RemediationPlanResponse | null>(null);
@@ -182,6 +186,8 @@ export function RemediationView({
           </button>
         </div>
       </div>
+
+      {plan?.plan?.id && <RemediationInputsPanel planId={plan.plan.id} canEdit={canPlan} fetcher={fetcher} />}
 
       <RemediationPlanTable
         plan={plan}

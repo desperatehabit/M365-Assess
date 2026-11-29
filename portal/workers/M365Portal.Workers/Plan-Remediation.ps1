@@ -246,6 +246,9 @@ function New-RemediationPlan {
                         name        = [string]$_.Name
                         type        = [string]$_.Type
                         mandatory   = [bool]$_.Mandatory
+                        # Parameter sets this input is mandatory in: alternatives, of
+                        # which the action needs exactly one supplied.
+                        sets        = @(if ($null -ne $_.PSObject.Properties['ParameterSets']) { $_.ParameterSets })
                         validValues = @($_.ValidValues)
                     }
                 })

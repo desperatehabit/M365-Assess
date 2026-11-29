@@ -296,7 +296,10 @@ export class SqliteRemediationRepository implements RemediationRepository {
     const after = update.after === undefined ? existing.after : update.after;
     const appliedAt = update.appliedAt === undefined ? existing.appliedAt : update.appliedAt;
     const appliedBy = update.appliedBy === undefined ? existing.appliedBy : update.appliedBy;
-    const result = update.result === undefined ? existing.result : update.result;
+    let result = update.result === undefined ? existing.result : update.result;
+    if (update.mergeResult && update.result) {
+      result = { ...(existing.result ?? {}), ...update.result };
+    }
     const error = update.error === undefined ? existing.error : update.error;
     const correlationId =
       update.correlationId === undefined ? existing.correlationId : update.correlationId;

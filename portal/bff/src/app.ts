@@ -27,6 +27,7 @@ import {
   SqliteOffboardingRepository,
   SqlitePimSettingsRepository,
   SqliteRbacRepository,
+  SqliteRemediationInputRepository,
   SqliteRemediationRepository,
   SqliteReportRepository,
   SqliteReportTemplateRepository,
@@ -425,6 +426,7 @@ import { createApiClientRoutes } from "./routes/api-clients.js";
 import { createMeRoutes } from "./routes/me.js";
 import { createOpenApiRoutes } from "./routes/openapi.js";
 import { createRemediationRoutes } from "./routes/remediation.js";
+import { createRemediationInputRoutes, type RemediationInputStore } from "./routes/remediation-inputs.js";
 import { createReportTemplateRoutes } from "./routes/report-templates.js";
 import { createReportsRoutes, type ReportsAuthorizer } from "./routes/reports.js";
 import { createRoleAssignmentsRoute, createRolesRoutes } from "./routes/roles.js";
@@ -814,6 +816,30 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   // EPIC-020 vacation enable/revert rows ride the EPIC-007 custom-script scheduler (T-0894).
   const vacationScheduler = createVacationJobScheduler(scheduleRepo);
   const sspRepo = new SqliteSspRepository(db, schemaVersion);
+  // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
+  // the remediation routes do; the db row calls it checkId.
+  const remediationInputRepo = new SqliteRemediationInputRepository(db, schemaVersion);
+  const remediationInputs: RemediationInputStore = {
+    listInputs: async (tenantId) =>
+      (await remediationInputRepo.listInputs(tenantId)).map((row) => ({
+        check: row.checkId,
+        name: row.name,
+        value: row.value,
+        updatedBy: row.updatedBy,
+        updatedAt: row.updatedAt,
+      })),
+    setInput: async (tenantId, input, actor) => {
+      const row = await remediationInputRepo.upsertInput({
+        tenantId,
+        checkId: input.check,
+        name: input.name,
+        value: typeof input.value === "object" ? [...input.value] : input.value,
+        updatedBy: actor,
+      });
+      return { check: row.checkId, name: row.name, value: row.value, updatedBy: row.updatedBy, updatedAt: row.updatedAt };
+    },
+    clearInput: (tenantId, check, name, actor) => remediationInputRepo.deleteInput(tenantId, check, name, actor),
+  };
   const standardsRepo = new SqliteStandardsRepository(db, schemaVersion, DEFAULT_STANDARDS_REGISTRY_PATH);
   const driftRepo = new SqliteDriftRepository(db, schemaVersion, DEFAULT_STANDARDS_REGISTRY_PATH);
   const baselinesRepo = new SqliteBaselinesRepository(db, schemaVersion);
@@ -1408,6 +1434,18 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       queue: createRemediationQueue({ jobs: runJobs, repo, credentials: credentialRows, storageRoot: config.artifactPath }),
       latestRunId: (tenantId) => reportRuns.latestRunId(tenantId),
       idempotency: createJobBackedRemediationIdempotencyStore(db),
+      inputs: remediationInputs,
+      ...caller,
+    }),
+    // Per-tenant remediation inputs (T-0983): values a remediation needs from the
+    // tenant, stored once and sent with every apply that takes them.
+    ...createRemediationInputRoutes({
+      inputs: remediationInputs,
+      plans: createRemediationStore(remediationRepo),
+      tenantExists: async (tenantId) => {
+        const tenant = await tenantStore.getTenant(tenantId);
+        return tenant !== undefined && tenant.deletedAt === null;
+      },
       ...caller,
     }),
     ...createScheduleRoutes({

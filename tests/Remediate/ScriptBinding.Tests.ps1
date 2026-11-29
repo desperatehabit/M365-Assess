@@ -376,3 +376,85 @@ Describe 'Test-RemediationCommand with a script binding (T-0973)' {
         $record.Reason | Should -Be 'already-compliant'
     }
 }
+
+Describe 'Alternative parameter sets (T-0983)' {
+    # A script that offers alternatives (an allow list or a block list) declares each as
+    # mandatory inside its own parameter set. The action needs exactly one of them.
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../../src/M365-Assess/Remediate/Get-RemediationCommand.ps1')
+        . (Join-Path $PSScriptRoot '../../src/M365-Assess/Remediate/Invoke-RemediationAction.ps1')
+        $script:setsFile = Join-Path $TestDrive 'SETS-FIXTURE-001.ps1'
+        @'
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter()]
+    [string]$PolicyName = 'Default',
+
+    [Parameter(Mandatory)]
+    [string]$Owner,
+
+    [Parameter(Mandatory, ParameterSetName = 'Allow')]
+    [string[]]$AllowedDomain,
+
+    [Parameter(Mandatory, ParameterSetName = 'Block')]
+    [string[]]$BlockedDomain,
+
+    [Parameter(Mandatory, ParameterSetName = 'Off')]
+    [switch]$DisableSharing
+)
+'@ | Set-Content -LiteralPath $script:setsFile -Encoding UTF8
+        $script:setsInfo = @((Get-RemediationScriptInfo -Path $script:setsFile).Parameters)
+    }
+
+    It 'reports a parameter that is mandatory in a set as an alternative, not as always required' {
+        $byName = @{}
+        foreach ($parameter in $script:setsInfo) { $byName[$parameter.Name] = $parameter }
+        $byName['Owner'].Mandatory | Should -BeTrue
+        @($byName['Owner'].ParameterSets) | Should -BeNullOrEmpty
+        $byName['AllowedDomain'].Mandatory | Should -BeFalse
+        @($byName['AllowedDomain'].ParameterSets) | Should -Be @('Allow')
+        @($byName['DisableSharing'].ParameterSets) | Should -Be @('Off')
+        @($byName['PolicyName'].ParameterSets) | Should -BeNullOrEmpty
+    }
+
+    It 'accepts one alternative' {
+        $result = Test-RemediationScriptParameter -ParameterInfo $script:setsInfo -ActionParameters @{ Owner = 'it'; AllowedDomain = @('partner.example') }
+        $result.Valid | Should -BeTrue
+        $result.Bound.Keys | Sort-Object | Should -Be @('AllowedDomain', 'Owner')
+    }
+
+    It 'accepts a switch alternative' {
+        (Test-RemediationScriptParameter -ParameterInfo $script:setsInfo -ActionParameters @{ Owner = 'it'; DisableSharing = $true }).Valid | Should -BeTrue
+    }
+
+    It 'refuses when no alternative is supplied, and names them' {
+        $result = Test-RemediationScriptParameter -ParameterInfo $script:setsInfo -ActionParameters @{ Owner = 'it' }
+        $result.Valid | Should -BeFalse
+        $result.Reason | Should -Be 'parameters-missing: one of AllowedDomain | BlockedDomain | DisableSharing'
+    }
+
+    It 'does not count a switch sent as false as an alternative' {
+        $result = Test-RemediationScriptParameter -ParameterInfo $script:setsInfo -ActionParameters @{ Owner = 'it'; DisableSharing = $false }
+        $result.Reason | Should -BeLike 'parameters-missing: one of*'
+    }
+
+    It 'refuses two alternatives at once' {
+        $result = Test-RemediationScriptParameter -ParameterInfo $script:setsInfo -ActionParameters @{ Owner = 'it'; AllowedDomain = @('a.example'); BlockedDomain = @('b.example') }
+        $result.Valid | Should -BeFalse
+        $result.Reason | Should -BeLike 'parameters-invalid: supply only one of*'
+    }
+
+    It 'still requires the always-mandatory parameter first' {
+        (Test-RemediationScriptParameter -ParameterInfo $script:setsInfo -ActionParameters @{ AllowedDomain = @('a.example') }).Reason |
+            Should -Be 'parameters-missing: Owner'
+    }
+
+    It 'reads the alternatives of the real <CheckId> script' -ForEach @(
+        @{ CheckId = 'TEAMS-EXTACCESS-003'; Names = @('AllowedDomain', 'DisableFederation') }
+        @{ CheckId = 'SPO-SHARING-003'; Names = @('AllowedDomain', 'BlockedDomain') }
+    ) {
+        $binding = Get-RemediationCommand -CheckId $CheckId
+        @($binding.ParameterInfo | Where-Object { @($_.ParameterSets).Count -gt 0 }).Name | Sort-Object | Should -Be $Names
+        @($binding.ParameterInfo | Where-Object { $_.Mandatory }) | Should -BeNullOrEmpty
+    }
+}

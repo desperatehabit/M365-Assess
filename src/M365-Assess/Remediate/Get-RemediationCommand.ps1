@@ -111,8 +111,11 @@ function Get-RemediationScriptInfo {
         Full path to the remediation script.
     .OUTPUTS
         [PSCustomObject] with Path, Services (worker connection names),
-        GraphScopes, and Parameters (Name, Type, Mandatory, IsSwitch,
-        ValidValues).
+        GraphScopes, and Parameters (Name, Type, Mandatory, ParameterSets,
+        IsSwitch, ValidValues). Mandatory means required on every run.
+        ParameterSets lists the parameter sets a parameter is mandatory in: a
+        script that offers alternatives (an allow list or a block list) needs
+        exactly one of those sets supplied, not all of them.
     .EXAMPLE
         Get-RemediationScriptInfo -Path (Get-RemediationScriptIndex)['CA-LEGACYAUTH-001']
     #>
@@ -168,16 +171,29 @@ function Get-RemediationScriptInfo {
     if ($null -ne $ast.ParamBlock) {
         foreach ($parameter in $ast.ParamBlock.Parameters) {
             $mandatory = $false
+            $mandatorySets = [System.Collections.Generic.List[string]]::new()
             $validValues = @()
             foreach ($attribute in $parameter.Attributes) {
                 if ($attribute -isnot [System.Management.Automation.Language.AttributeAst]) { continue }
                 $attributeName = $attribute.TypeName.Name
                 if ($attributeName -eq 'Parameter') {
+                    $attributeMandatory = $false
+                    $attributeSet = ''
                     foreach ($named in $attribute.NamedArguments) {
-                        if ($named.ArgumentName -ne 'Mandatory') { continue }
-                        # [Parameter(Mandatory)] and [Parameter(Mandatory = $true)] both count.
-                        if ($named.ExpressionOmitted -or $named.Argument.Extent.Text -eq '$true') { $mandatory = $true }
+                        if ($named.ArgumentName -eq 'Mandatory') {
+                            # [Parameter(Mandatory)] and [Parameter(Mandatory = $true)] both count.
+                            if ($named.ExpressionOmitted -or $named.Argument.Extent.Text -eq '$true') { $attributeMandatory = $true }
+                        }
+                        elseif ($named.ArgumentName -eq 'ParameterSetName') {
+                            $attributeSet = [string]$named.Argument.Value
+                        }
                     }
+                    # Mandatory inside a named parameter set is one alternative among
+                    # several, not a requirement of every run.
+                    if ($attributeMandatory -and $attributeSet) {
+                        if (-not $mandatorySets.Contains($attributeSet)) { $mandatorySets.Add($attributeSet) }
+                    }
+                    elseif ($attributeMandatory) { $mandatory = $true }
                 }
                 elseif ($attributeName -eq 'ValidateSet') {
                     $validValues = @($attribute.PositionalArguments | ForEach-Object { $_.Value })
@@ -188,6 +204,7 @@ function Get-RemediationScriptInfo {
                     Name        = $parameter.Name.VariablePath.UserPath
                     Type        = $typeName
                     Mandatory   = $mandatory
+                    ParameterSets = $mandatorySets.ToArray()
                     IsSwitch    = ($typeName -eq 'SwitchParameter')
                     ValidValues = $validValues
                 }) | Out-Null
