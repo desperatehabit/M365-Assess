@@ -92,39 +92,35 @@ try {
     $alerts = [System.Collections.Generic.List[object]]::new()
 
     # Re-collection (SPEC §11 item 5): re-run the section's collectors through the
-    # assessment and project the emitted settings into the finding shape the verify
-    # logic matches on. Single-check re-collection is not wired here; the section
-    # re-run is the fallback path.
-    $assessmentScript = Join-Path -Path $PSScriptRoot -ChildPath '../../src/M365-Assess/Invoke-M365Assessment.ps1'
+    # assessment and read the findings it wrote. Single-check re-collection is not
+    # wired here; the section re-run is the fallback path.
+    #
+    # The section runs through Invoke-WorkerAssessment, the call the run worker makes
+    # (T-0974). Invoking Invoke-M365Assessment.ps1 as a script does not work: the file
+    # only defines the function. A failure here is thrown so Invoke-RemediationVerify
+    # can report why it has no answer.
     $verifyOutputFolder = Join-Path -Path $OutputFolder -ChildPath 'verify-recollect'
+    $verifyJobFile = $JobFile
     $collectSection = {
         param($sectionName)
         if ([string]::IsNullOrWhiteSpace($sectionName)) {
             return @()
         }
-        $script:verifyFindings = [System.Collections.Generic.List[object]]::new()
-        $assessmentParams = @{
-            TenantId    = $tenantId
-            Section     = @($sectionName)
-            OutputFolder = $verifyOutputFolder
-            NonInteractive = $true
+        $block = Read-WorkerCredentialBlock -JobFile $verifyJobFile
+        $resolveParams = @{
+            TenantId         = $block.TenantId
+            CredentialRef    = $block.CredentialRef
+            CredentialRecord = $block.Record
+            Sections         = @($sectionName)
         }
-        $credential = $job['credential']
-        if ($credential -and $credential.record) {
-            $record = $credential.record
-            if ($record['clientId']) { $assessmentParams['ClientId'] = [string]$record['clientId'] }
-            if ($record['thumbprint']) { $assessmentParams['CertificateThumbprint'] = [string]$record['thumbprint'] }
-            if ($record['environment']) { $assessmentParams['M365Environment'] = [string]$record['environment'] }
-        }
-        try {
-            & $script:verifyAssessmentScript @assessmentParams
-        }
-        catch {
-            Write-Warning "verify-remediation: section re-collection failed: $($_.Exception.Message)"
-        }
-        return @($script:verifyFindings)
+        if ($block.Purpose) { $resolveParams['Purpose'] = [string]$block.Purpose }
+        $auth = Resolve-TenantCredential @resolveParams
+
+        $context = New-VerifyRunContext -TenantId $tenantId -Section $sectionName -Auth $auth
+        New-Item -Path $verifyOutputFolder -ItemType Directory -Force | Out-Null
+        $null = Invoke-WorkerAssessment -Context $context -OutputFolder $verifyOutputFolder
+        return @(Get-VerifyCollectedFinding -OutputFolder $verifyOutputFolder)
     }
-    $script:verifyAssessmentScript = $assessmentScript
 
     try {
         $verifyResult = Invoke-RemediationVerify `
@@ -150,11 +146,18 @@ try {
             ActionState   = $verifyResult.ActionState
             ReEvaluated   = $verifyResult.ReEvaluated
             Alerted       = $verifyResult.Alerted
+            Unavailable   = ($null -ne $verifyResult.PSObject.Properties['Unavailable']) -and [bool]$verifyResult.Unavailable
+            Reason        = if ($null -ne $verifyResult.PSObject.Properties['Reason']) { $verifyResult.Reason } else { $null }
             ActionUpdates = @($actionUpdates)
             FindingUpdates = @($findingUpdates)
             AuditEvents   = @($auditEvents)
             Alerts        = @($alerts)
         } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path -Path $OutputFolder -ChildPath 'remediation-verify.json') -Encoding UTF8
+
+        # Verify that could not look is a failed job, not a failed remediation: the
+        # action keeps its state (no ActionUpdates) and the job reports why (T-0974).
+        $unavailable = ($null -ne $verifyResult.PSObject.Properties['Unavailable']) -and [bool]$verifyResult.Unavailable
+        $unavailableReason = if ($unavailable -and $null -ne $verifyResult.PSObject.Properties['Reason']) { [string]$verifyResult.Reason } else { '' }
 
         $finishedAt = [DateTime]::UtcNow.ToString('o')
         $null = Write-WorkerResult `
@@ -165,11 +168,13 @@ try {
             -RunId ([string]$job['runId']) `
             -RequestId ([string]$job['requestId']) `
             -CorrelationId ([string]$job['correlationId']) `
-            -Status 'succeeded' `
-            -ExitCode 0 `
+            -Status $(if ($unavailable) { 'failed' } else { 'succeeded' }) `
+            -ExitCode $(if ($unavailable) { 1 } else { 0 }) `
             -ArtifactRefs @('remediation-verify.json') `
             -StartedAt $startedAt `
-            -FinishedAt $finishedAt
+            -FinishedAt $finishedAt `
+            -ErrorCode $(if ($unavailable) { 'remediation.verify_unavailable' } else { '' }) `
+            -ErrorMessage $unavailableReason
     }
     catch {
         $finishedAt = [DateTime]::UtcNow.ToString('o')

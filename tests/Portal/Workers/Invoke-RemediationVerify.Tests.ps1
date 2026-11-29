@@ -125,7 +125,7 @@ Describe 'Invoke-RemediationVerify' {
         $result.Strategy | Should -Be 'section'
     }
 
-    It 'records failed and alerts when the finding cannot be re-collected' {
+    It 'leaves the action alone when the finding cannot be re-collected (T-0974)' {
         $emptySection = { param($section) return @() }
         $result = Invoke-RemediationVerify `
             -Action (New-Action -Section 'Entra') -TenantId 't1' -SingleCheckSupported:$false `
@@ -133,10 +133,28 @@ Describe 'Invoke-RemediationVerify' {
             -UpdateAction $script:UpdateActionSeam -UpdateFinding $script:UpdateFindingSeam `
             -WriteAudit $script:AuditSeam -RaiseAlert $script:AlertSeam
 
+        # Not being able to look says nothing about the remediation.
         $result.Passed | Should -BeFalse
-        $result.ActionState | Should -Be 'failed'
-        $script:Alerts.Count | Should -Be 1
+        $result.Unavailable | Should -BeTrue
+        $result.ActionState | Should -Be 'unchanged'
+        $result.Reason | Should -Match '^verify-unavailable: no finding for'
+        $script:ActionUpdates.Count | Should -Be 0
+        $script:Alerts.Count | Should -Be 0
         $script:Audits.Count | Should -Be 1
+    }
+
+    It 'reports why when the re-collection itself fails (T-0974)' {
+        $broken = { param($section) throw 'Failed to connect ExchangeOnline' }
+        $result = Invoke-RemediationVerify `
+            -Action (New-Action -Section 'Email') -TenantId 't1' -SingleCheckSupported:$false `
+            -CollectCheck $script:CollectCheckSeam -CollectSection $broken `
+            -UpdateAction $script:UpdateActionSeam -UpdateFinding $script:UpdateFindingSeam `
+            -WriteAudit $script:AuditSeam -RaiseAlert $script:AlertSeam
+
+        $result.Unavailable | Should -BeTrue
+        $result.Reason | Should -Be 'verify-unavailable: section re-collection failed: Failed to connect ExchangeOnline'
+        $script:ActionUpdates.Count | Should -Be 0
+        $script:Alerts.Count | Should -Be 0
     }
 
     It 'fails fast when neither a collector nor a section is available' {
@@ -146,5 +164,83 @@ Describe 'Invoke-RemediationVerify' {
                 -CollectCheck $script:CollectCheckSeam -CollectSection $script:CollectSectionSeam `
                 -UpdateAction $script:UpdateActionSeam -WriteAudit $script:AuditSeam
         } | Should -Throw -ExceptionType ([System.InvalidOperationException])
+    }
+}
+
+Describe 'Verify section re-collection helpers (T-0974)' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../../../portal/workers/M365Portal.Workers/Invoke-RemediationVerify.ps1')
+    }
+
+    Context 'Get-VerifyCollectedFinding' {
+        BeforeEach {
+            # The assessment writes into a timestamped subfolder of the output folder.
+            $script:collectRoot = Join-Path $TestDrive ("recollect-{0}" -f [guid]::NewGuid())
+            $script:runFolder = Join-Path $script:collectRoot 'Assessment_20261128_000000_tenant'
+            New-Item -Path $script:runFolder -ItemType Directory -Force | Out-Null
+        }
+
+        It 'reads findings from every CSV that has CheckId and Status columns' {
+            @(
+                [PSCustomObject]@{ Category = 'Org'; Setting = 'MailTips'; CurrentValue = 'True'; Status = 'Pass'; CheckId = 'EXO-MAILTIPS-001.2' }
+                [PSCustomObject]@{ Category = 'Org'; Setting = 'External tag'; CurrentValue = 'False'; Status = 'Warning'; CheckId = 'EXO-EXTTAG-001.1' }
+            ) | Export-Csv -LiteralPath (Join-Path $script:runFolder '11b-EXO-Security-Config.csv')
+            @(
+                [PSCustomObject]@{ Setting = 'Safe Links'; CurrentValue = 'False'; Status = 'Fail'; CheckId = 'DEFENDER-SAFELINKS-001.3' }
+            ) | Export-Csv -LiteralPath (Join-Path $script:runFolder '18b-Defender-Security-Config.csv')
+
+            $findings = @(Get-VerifyCollectedFinding -OutputFolder $script:collectRoot)
+            $findings.Count | Should -Be 3
+            $mailTips = $findings | Where-Object { $_.CheckId -eq 'EXO-MAILTIPS-001.2' }
+            $mailTips.Status | Should -Be 'Pass'
+            $mailTips.Setting | Should -Be 'MailTips'
+            $mailTips.Source | Should -Be '11b-EXO-Security-Config.csv'
+        }
+
+        It 'ignores CSVs that are not findings and rows with no check id' {
+            @([PSCustomObject]@{ DisplayName = 'Someone'; Mailbox = 'x' }) |
+                Export-Csv -LiteralPath (Join-Path $script:runFolder '09-Mailbox-Summary.csv')
+            @(
+                [PSCustomObject]@{ Setting = 'Sentinel row'; Status = 'Info'; CheckId = '' }
+                [PSCustomObject]@{ Setting = 'Real row'; Status = 'Pass'; CheckId = 'EXO-OWA-001.1' }
+            ) | Export-Csv -LiteralPath (Join-Path $script:runFolder '11b-EXO-Security-Config.csv')
+
+            $findings = @(Get-VerifyCollectedFinding -OutputFolder $script:collectRoot)
+            $findings.Count | Should -Be 1
+            $findings[0].CheckId | Should -Be 'EXO-OWA-001.1'
+        }
+
+        It 'returns nothing for a folder that does not exist' {
+            @(Get-VerifyCollectedFinding -OutputFolder (Join-Path $TestDrive 'no-such-folder')).Count | Should -Be 0
+        }
+
+        It 'feeds Select-VerifyFinding: the exact sub-numbered id wins over a sibling' {
+            @(
+                [PSCustomObject]@{ Setting = 'All tips'; Status = 'Pass'; CheckId = 'EXO-MAILTIPS-001.1' }
+                [PSCustomObject]@{ Setting = 'External tips'; Status = 'Warning'; CheckId = 'EXO-MAILTIPS-001.2' }
+            ) | Export-Csv -LiteralPath (Join-Path $script:runFolder '11b-EXO-Security-Config.csv')
+
+            $findings = @(Get-VerifyCollectedFinding -OutputFolder $script:collectRoot)
+            (Select-VerifyFinding -Findings $findings -CheckId 'EXO-MAILTIPS-001.2').Status | Should -Be 'Warning'
+        }
+    }
+
+    Context 'New-VerifyRunContext' {
+        It 'builds the context Invoke-WorkerAssessment reads: tenant, one section, the resolved credential' {
+            $auth = @{ Method = 'Certificate'; ClientId = 'app-1'; CertificateThumbprint = 'ABC'; M365Environment = 'commercial' }
+            $context = New-VerifyRunContext -TenantId 'tenant-a' -Section 'Email' -Auth $auth
+
+            $context.Tenant.TenantId | Should -Be 'tenant-a'
+            $context.Scope.Sections | Should -Be @('Email')
+            $context.Scope.QuickScan | Should -BeFalse
+            $context.Auth.ClientId | Should -Be 'app-1'
+            $context.Auth.CertificateThumbprint | Should -Be 'ABC'
+            $context.Auth.M365Environment | Should -Be 'commercial'
+            # Every key the assessment mapper reads exists, so strict mode cannot trip on one.
+            foreach ($key in 'Certificate', 'CertificatePath', 'CertificatePassword', 'ClientSecret', 'UserPrincipalName', 'ManagedIdentity', 'UseDeviceCode') {
+                $context.Auth.PSObject.Properties.Name | Should -Contain $key
+            }
+            $context.Tenant.PSObject.Properties.Name | Should -Contain 'DefaultDomain'
+        }
     }
 }
