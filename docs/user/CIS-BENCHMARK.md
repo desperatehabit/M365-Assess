@@ -7,6 +7,9 @@ From the worksheet you download the report for the customer.
 
 Open it from **Assessments > CIS benchmark** with a tenant selected.
 
+For the whole sequence, from onboarding a tenant to handing over the report, see
+[CIS-ENGAGEMENT.md](CIS-ENGAGEMENT.md).
+
 ## How each recommendation gets its status
 
 | Status | Meaning |
