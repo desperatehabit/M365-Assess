@@ -143,21 +143,35 @@ Describe 'Connect-WorkerTenant (T-0826)' {
         It 'opens a SharePoint management session against the admin URL of the root site (T-0973)' {
             $global:SpoParams = $null
             $spo = { param($p) $global:SpoParams = $p }
+            $lookup = { param($thumbprint) "certificate-for-$thumbprint" }
             $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service SharePoint `
-                -SharePointConnect $spo -SharePointRootSiteUrl 'https://contoso.sharepoint.com/' -ConnectScript $script:connectScript
+                -SharePointConnect $spo -SharePointRootSiteUrl 'https://contoso.sharepoint.com/' `
+                -SharePointCertificateLookup $lookup -ConnectScript $script:connectScript
             @($session.Services) | Should -Be @('Graph', 'SharePoint')
             $global:SpoParams.Url | Should -Be 'https://contoso-admin.sharepoint.com'
             $global:SpoParams.ClientId | Should -Be 'app-1'
             $global:SpoParams.TenantId | Should -Be 'tenant-a'
-            $global:SpoParams.CertificateThumbprint | Should -Be 'ABC123'
+            # The certificate object is passed, not the thumbprint: Connect-SPOService
+            # does not find a current-user certificate by thumbprint.
+            $global:SpoParams.Certificate | Should -Be 'certificate-for-ABC123'
+            $global:SpoParams.ContainsKey('CertificateThumbprint') | Should -BeFalse
             Remove-Variable -Name SpoParams -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'reports a certificate that is in neither store instead of connecting (T-0973)' {
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service SharePoint `
+                -SharePointConnect { } -SharePointRootSiteUrl 'https://contoso.sharepoint.com' `
+                -SharePointCertificateLookup { $null } -ConnectScript $script:connectScript -ContinueOnError
+            @($session.Services) | Should -Be @('Graph')
+            $session.Errors['SharePoint'] | Should -BeLike '*ABC123 was not found*worker.credential_invalid*'
         }
 
         It 'derives the admin URL for a sovereign-cloud root site (T-0973)' {
             $global:SpoParams = $null
             $spo = { param($p) $global:SpoParams = $p }
             $null = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service SharePoint `
-                -SharePointConnect $spo -SharePointRootSiteUrl 'https://contoso.sharepoint.us' -ConnectScript $script:connectScript
+                -SharePointConnect $spo -SharePointRootSiteUrl 'https://contoso.sharepoint.us' `
+                -SharePointCertificateLookup { 'cert' } -ConnectScript $script:connectScript
             $global:SpoParams.Url | Should -Be 'https://contoso-admin.sharepoint.us'
             Remove-Variable -Name SpoParams -Scope Global -ErrorAction SilentlyContinue
         }

@@ -126,6 +126,9 @@ function Connect-WorkerSharePointSession {
         Test seam: replaces Connect-SPOService. Receives the parameter hashtable.
     .PARAMETER RootSiteUrl
         Test seam: the tenant's root site URL instead of reading it from Graph.
+    .PARAMETER CertificateLookup
+        Test seam: scriptblock (thumbprint) returning the certificate instead of
+        reading the certificate stores.
     #>
     [CmdletBinding()]
     param(
@@ -137,7 +140,9 @@ function Connect-WorkerSharePointSession {
 
         [scriptblock]$SharePointConnect,
 
-        [string]$RootSiteUrl = ''
+        [string]$RootSiteUrl = '',
+
+        [scriptblock]$CertificateLookup
     )
 
     if (-not $RootSiteUrl) {
@@ -157,7 +162,24 @@ function Connect-WorkerSharePointSession {
         TenantId = $TenantId
     }
     if ($Auth.CertificateThumbprint) {
-        $params['CertificateThumbprint'] = [string]$Auth.CertificateThumbprint
+        # Connect-SPOService -CertificateThumbprint does not find a certificate in the
+        # current user's store (seen live with module 16.0.27814: "No certificate was
+        # found matching the specified parameters"). Load it here and pass the object.
+        $thumbprint = [string]$Auth.CertificateThumbprint
+        $certificate = $null
+        if ($CertificateLookup) {
+            $certificate = & $CertificateLookup $thumbprint
+        }
+        else {
+            foreach ($store in 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\My') {
+                $candidate = Get-Item -LiteralPath (Join-Path -Path $store -ChildPath $thumbprint) -ErrorAction SilentlyContinue
+                if ($null -ne $candidate) { $certificate = $candidate; break }
+            }
+        }
+        if ($null -eq $certificate) {
+            throw "Certificate $thumbprint was not found in the current user or local machine store (code: worker.credential_invalid)."
+        }
+        $params['Certificate'] = $certificate
     }
     elseif ($Auth.Certificate) {
         $params['Certificate'] = $Auth.Certificate
@@ -204,6 +226,8 @@ function Connect-WorkerTenant {
         Test seam: replaces Connect-SPOService.
     .PARAMETER SharePointRootSiteUrl
         Test seam: the root site URL the SharePoint admin URL is derived from.
+    .PARAMETER SharePointCertificateLookup
+        Test seam: scriptblock (thumbprint) returning the certificate for SharePoint.
     .PARAMETER CredentialStore
         Secret lookup for client-secret and PFX credentials (T-0827). Certificate-thumbprint
         credentials need none.
@@ -232,7 +256,9 @@ function Connect-WorkerTenant {
 
         [scriptblock]$SharePointConnect,
 
-        [string]$SharePointRootSiteUrl = ''
+        [string]$SharePointRootSiteUrl = '',
+
+        [scriptblock]$SharePointCertificateLookup
     )
 
     $block = Read-WorkerCredentialBlock -JobFile $JobFile
@@ -281,7 +307,7 @@ function Connect-WorkerTenant {
                 $connected = $true
             }
             elseif ($svc -eq 'SharePoint') {
-                Connect-WorkerSharePointSession -Auth $auth -TenantId $block.TenantId -SharePointConnect $SharePointConnect -RootSiteUrl $SharePointRootSiteUrl
+                Connect-WorkerSharePointSession -Auth $auth -TenantId $block.TenantId -SharePointConnect $SharePointConnect -RootSiteUrl $SharePointRootSiteUrl -CertificateLookup $SharePointCertificateLookup
                 $connected = $true
             }
             else {
