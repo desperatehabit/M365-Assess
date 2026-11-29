@@ -296,4 +296,44 @@ Describe 'apply-remediation entrypoint (T-0838)' {
         # T-0976: the tenant's active service plans reach the licence gate.
         $passed.TenantServicePlans | Should -Be @('EXCHANGE_S_ENTERPRISE', 'ATP_ENTERPRISE')
     }
+
+    Context 'the tenant allowlist comes with the job (T-0987)' {
+        BeforeEach {
+            New-PlanFile -ActionIds @('act-1')
+            Mock Connect-WorkerTenant { [PSCustomObject]@{ TenantId = 't-a'; Services = @('Graph'); Errors = @{} } }
+            Mock Disconnect-WorkerTenant { }
+            Mock Get-RemediationTenantServicePlan { , @() }
+            Mock Invoke-RemediationApply {
+                @{ Bound = $PesterBoundParameters.ContainsKey('AllowlistCheckIds'); List = @($AllowlistCheckIds) } | ConvertTo-Json -Depth 4 |
+                    Set-Content -LiteralPath (Join-Path $TestDrive 'allowlist-args.json')
+                [PSCustomObject]@{ Results = @(); Summary = @{ total = 0; applied = 0; skipped = 0; failed = 0; dryrun = 0 } }
+            }
+
+            function Invoke-ApplyWithPayload {
+                param([hashtable]$Extra = @{})
+                New-ApplyJobFile -DryRun $true
+                $job = Get-Content -LiteralPath $script:jobFile -Raw | ConvertFrom-Json -AsHashtable
+                foreach ($key in $Extra.Keys) { $job['payload'][$key] = $Extra[$key] }
+                $job | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:jobFile
+                & $script:entrypoint -JobFile $script:jobFile -OutputFolder $script:outFolder -PlanFile $script:planFile | Out-Null
+                Get-Content -LiteralPath (Join-Path $TestDrive 'allowlist-args.json') -Raw | ConvertFrom-Json
+            }
+        }
+
+        It 'passes the list to the gate' {
+            $passed = Invoke-ApplyWithPayload -Extra @{ allowlist = @('EXO-ADDINS-001', 'CA-MFA-ALL-001') }
+            $passed.Bound | Should -BeTrue
+            @($passed.List) | Should -Be @('EXO-ADDINS-001', 'CA-MFA-ALL-001')
+        }
+
+        It 'passes an empty list as an empty list, so nothing is allowed' {
+            $passed = Invoke-ApplyWithPayload -Extra @{ allowlist = @() }
+            $passed.Bound | Should -BeTrue
+            @($passed.List).Count | Should -Be 0
+        }
+
+        It 'leaves the gate on the host file when the job carries no list' {
+            (Invoke-ApplyWithPayload).Bound | Should -BeFalse
+        }
+    }
 }

@@ -45,7 +45,9 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
 - [x] Per-tenant inputs for the 50 checks that need them (T-0983): stored per tenant, entered
       on the Remediation page, sent with every apply. _Live 2026-11-29 through a BFF process and
       the worker. Not yet used in a browser._
-- [ ] Per-tenant allowlist (today one file covers every tenant).
+- [x] Per-tenant allowlist (T-0987): opt-in per tenant, chosen on the Remediation page, sent
+      with every plan and apply. _Live 2026-11-29 through a BFF process and the workers. Not
+      yet used in a browser._
 - [ ] Assessment coverage under certificate auth: SharePoint (8 controls) read path, manual
       attestation for the 7 controls with no API.
 - [x] Teams (17 controls) under certificate auth, read through Teams PowerShell (T-0982), with

@@ -7,6 +7,7 @@
 // filters, and row actions. Zero colour literals: report theme tokens only.
 
 import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { RemediationAllowlistPanel } from "./RemediationAllowlistPanel";
 import { RemediationInputsPanel } from "./RemediationInputsPanel";
 import { RemediationPlanTable } from "./RemediationPlanTable";
 import {
@@ -186,6 +187,10 @@ export function RemediationView({
           </button>
         </div>
       </div>
+
+      {plan?.plan?.id && (
+        <RemediationAllowlistPanel tenantId={plan.plan.tenantId || tenantId} plan={plan} canEdit={canApply} fetcher={fetcher} />
+      )}
 
       {plan?.plan?.id && <RemediationInputsPanel planId={plan.plan.id} canEdit={canPlan} fetcher={fetcher} />}
 

@@ -161,6 +161,14 @@ try {
     $actionParameters = Get-JobPayloadValue -Job $job -Name 'parameters' -Default @{}
     if ($actionParameters -isnot [System.Collections.IDictionary]) { $actionParameters = @{} }
 
+    # The checks that may be applied to this tenant (T-0987). $null means the job carried
+    # no list (an older portal) and the gate falls back to the host's allowlist file; a
+    # list, even an empty one, is the whole answer.
+    $tenantAllowlist = $null
+    if ($job['payload'] -is [System.Collections.IDictionary] -and $job['payload'].Contains('allowlist')) {
+        $tenantAllowlist = [string[]]@($job['payload']['allowlist'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    }
+
     # The portal sends the caller's apply right and tenant scope; without it the gate
     # rejects every action (rbac-denied). Same shape the plan worker rebuilds.
     $callerContext = $null
@@ -192,18 +200,21 @@ try {
             $actions = @($actions | Where-Object { $actionIds -contains [string]$_.id })
         }
 
-        $applyResult = Invoke-RemediationApply `
-            -Actions $actions `
-            -PlanId $planId `
-            -TenantId $tenantId `
-            -DryRun $dryRun `
-            -ContinueOnFailure $continueOnFailure `
-            -Actor $actor `
-            -CorrelationId ([string]$job['correlationId']) `
-            -CallerContext $callerContext `
-            -TenantServicePlans $tenantServicePlans `
-            -ActionParameters $actionParameters `
-            -ServiceErrors $serviceErrors
+        $applyParams = @{
+            Actions            = $actions
+            PlanId             = $planId
+            TenantId           = $tenantId
+            DryRun             = $dryRun
+            ContinueOnFailure  = $continueOnFailure
+            Actor              = $actor
+            CorrelationId      = [string]$job['correlationId']
+            CallerContext      = $callerContext
+            TenantServicePlans = $tenantServicePlans
+            ActionParameters   = $actionParameters
+            ServiceErrors      = $serviceErrors
+        }
+        if ($null -ne $tenantAllowlist) { $applyParams['AllowlistCheckIds'] = $tenantAllowlist }
+        $applyResult = Invoke-RemediationApply @applyParams
 
         New-Item -Path $OutputFolder -ItemType Directory -Force | Out-Null
         $applyResult | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path -Path $OutputFolder -ChildPath 'remediation-apply.json') -Encoding UTF8

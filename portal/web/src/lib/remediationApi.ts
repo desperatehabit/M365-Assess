@@ -498,3 +498,71 @@ export function groupPlanInputs(plan: RemediationPlanInputs): RemediationInputGr
         b.missingCount - a.missingCount || Number(b.required) - Number(a.required) || a.name.localeCompare(b.name),
     );
 }
+
+// ─── Per-tenant allowlist (T-0987) ──────────────────────────────────────────
+// A fix is applied to a tenant only when its check is on that tenant's list. The
+// list is opt-in: a tenant starts with nothing allowed.
+
+export interface AllowedCheck {
+  readonly check: string;
+  readonly addedBy: string;
+  readonly addedAt: string;
+}
+
+export interface RemediationAllowlist {
+  readonly tenantId: string;
+  readonly checks: readonly AllowedCheck[];
+}
+
+export async function fetchRemediationAllowlist(tenantId: string, fetcher?: Fetcher): Promise<RemediationAllowlist> {
+  const response = await asFetcher(fetcher)(`/v1/tenants/${encodeURIComponent(tenantId)}/remediation-allowlist`);
+  return (await expectOk(response, "Loading the allowed fixes")) as RemediationAllowlist;
+}
+
+/** Replaces the tenant's list with exactly these checks. */
+export async function saveRemediationAllowlist(
+  tenantId: string,
+  checks: readonly string[],
+  fetcher?: Fetcher,
+): Promise<RemediationAllowlist> {
+  const response = await asFetcher(fetcher)(`/v1/tenants/${encodeURIComponent(tenantId)}/remediation-allowlist`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ checks }),
+  });
+  return (await expectOk(response, "Saving the allowed fixes")) as RemediationAllowlist;
+}
+
+/** Findings carry a sub-numbered check ("CA-MFA-ALL-001.1"); the list holds the registry check. */
+export function registryCheckOf(check: string): string {
+  return check.replace(/\.\d+$/, "");
+}
+
+export interface AllowlistCandidate {
+  /** Registry check, without the finding sub-number. */
+  readonly check: string;
+  readonly finding: string | null;
+  /** The fix has been validated against a real tenant. One that has not cannot be applied. */
+  readonly validated: boolean;
+}
+
+/**
+ * The fixes in a plan that could be allowed: its automated actions, one per
+ * registry check. Manual actions have nothing to apply and are left out.
+ */
+export function allowlistCandidates(plan: RemediationPlanResponse | null | undefined): AllowlistCandidate[] {
+  const byCheck = new Map<string, AllowlistCandidate>();
+  const actions = Array.isArray(plan?.actions) ? plan.actions : [];
+  for (const action of actions) {
+    if (!action.command) continue;
+    const check = registryCheckOf(action.check);
+    const validated = action.result?.["validated"] === true;
+    const existing = byCheck.get(check);
+    if (existing) {
+      if (validated && !existing.validated) byCheck.set(check, { ...existing, validated });
+      continue;
+    }
+    byCheck.set(check, { check, finding: action.finding ?? null, validated });
+  }
+  return Array.from(byCheck.values()).sort((a, b) => a.check.localeCompare(b.check));
+}

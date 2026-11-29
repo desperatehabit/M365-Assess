@@ -64,6 +64,10 @@ Nav: *Tenant Administration → Remediation*. Page title: **Remediation Plan —
 - **Row actions:** `View plan`, `View instructions`, `Apply` (only when state `planned` and
   caller has `remediation.apply`; disabled otherwise), `Skip`.
 - **Row detail drawer:** command, before/after, audit trail.
+- **Fixes allowed for this tenant** (T-0987), above the table: the plan's automated fixes with
+  a tick box each. Nothing is applied to a tenant unless it is ticked here; a fix that has not
+  been validated is marked and cannot be applied even when ticked. Changing the list needs
+  `Remediation.Apply`.
 - **Inputs this plan needs** (T-0983), above the table when any action takes an input: each
   input once, how many actions are waiting on it, and a field that sets it for every check in
   the tenant. A single check can have its own value. Optional inputs are hidden until asked
@@ -137,6 +141,7 @@ and author `02-controls/auto/NNN-<checkId>.md`. **This is a hard gate on the app
 | `RemediationAction` | `id`, `planId`, `checkId`, `command`, `target`, `state`, `before`, `after`, `appliedAt`, `appliedBy`, `result`, `error`, `correlationId` | executed step + audit |
 | `ManualInstruction` | `checkId`, `portalPath`, `steps[]`, `notes` | materialized from registry/docs |
 | `AuditEvent` | full shape | every plan/apply/verify |
+| `RemediationAllowlistEntry` | `tenantId`, `checkId`, `addedBy`, `addedAt` | a check whose fix may be applied to the tenant; opt-in, so no rows means nothing allowed |
 | `RemediationInput` | `tenantId`, `checkId` (or `*`), `name`, `value`, `updatedBy`, `updatedAt` | a value a fix needs from the tenant; `*` is shared by every check that takes the input |
 
 `RemediationAction.state` ∈ `planned | approved | applied | failed | skipped`.
@@ -152,6 +157,8 @@ and author `02-controls/auto/NNN-<checkId>.md`. **This is a hard gate on the app
 | `POST` | `/v1/remediation/plans/{planId}/apply` | apply selected actions (gated) |
 | `POST` | `/v1/remediation/actions/{actionId}/verify` | re-check after apply |
 | `GET` | `/v1/remediation/history` | audit view (cursor paginated) |
+| `GET` | `/v1/tenants/{id}/remediation-allowlist` | the checks whose fix may be applied to the tenant |
+| `PUT` | `/v1/tenants/{id}/remediation-allowlist` | replace that list |
 | `GET` | `/v1/tenants/{id}/remediation-inputs` | the tenant's stored inputs |
 | `PUT` | `/v1/tenants/{id}/remediation-inputs` | set one input, or clear it with `null` |
 | `GET` | `/v1/remediation/plans/{planId}/inputs` | per action: inputs, the value each gets, what is missing |

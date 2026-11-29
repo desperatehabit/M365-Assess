@@ -139,6 +139,12 @@ export interface RemediationRouteOptions {
    * each selected action the values stored for the inputs it takes.
    */
   readonly inputs?: { listInputs(tenantId: string): Promise<readonly StoredRemediationInput[]> };
+  /**
+   * The tenant's remediation allowlist (T-0987). When supplied, every plan and
+   * apply job carries the checks that may be applied to that tenant, and the
+   * workers allow nothing else. A tenant with no entries has nothing allowed.
+   */
+  readonly allowlist?: { listAllowed(tenantId: string): Promise<readonly { readonly check: string }[]> };
 }
 
 /** Route context carrying the parsed request body (see reports.ts). */
@@ -383,9 +389,14 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
     // The plan worker's gate marks an action planned only for a caller who may apply
     // it (Test-RemediationGate), so the caller's apply right and scope travel with it.
     const canApply = await isAuthorized(options, caller, REMEDIATION_PERMISSIONS.apply);
+    // The plan marks an action planned only when its check is on the tenant's list.
+    const planAllowlist = options.allowlist
+      ? (await options.allowlist.listAllowed(tenantId)).map((entry) => entry.check)
+      : undefined;
     await options.queue.enqueue(
       buildRemediationEnvelope(ctx, "plan", tenantId, runId, jobId, requestId, now(), {
         planId,
+        ...(planAllowlist === undefined ? {} : { allowlist: planAllowlist }),
         createdBy: callerActor(caller) ?? "system",
         caller: {
           canApply,
@@ -478,12 +489,18 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
         parsed.actionIds.length > 0 ? planActions.filter((action) => parsed.actionIds.includes(action.id)) : planActions;
       parameters = buildApplyParameters(selected, await options.inputs.listInputs(plan.tenantId));
     }
+    // Read at apply time, not taken from the plan: a check removed from the tenant's
+    // list after the plan was made must not be applied.
+    const applyAllowlist = options.allowlist
+      ? (await options.allowlist.listAllowed(plan.tenantId)).map((entry) => entry.check)
+      : undefined;
 
     await options.queue.enqueue(
       buildRemediationEnvelope(ctx, "apply", plan.tenantId, plan.runId, jobId, requestId, now(), {
         planId,
         actionIds: parsed.actionIds,
         ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+        ...(applyAllowlist === undefined ? {} : { allowlist: applyAllowlist }),
         dryRun: parsed.dryRun,
         continueOnFailure: parsed.continueOnFailure,
         reason: parsed.reason,

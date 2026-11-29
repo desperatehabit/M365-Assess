@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 # injects both seams and runs where the module is absent still works).
 $script:RemediationDomainRoot = Join-Path $PSScriptRoot '../../../src/M365-Assess/Remediate'
 if (Test-Path -LiteralPath $script:RemediationDomainRoot -PathType Container) {
-    foreach ($domainFile in @('Resolve-Remediation.ps1', 'Test-RemediationGate.ps1')) {
+    foreach ($domainFile in @('Resolve-Remediation.ps1', 'Test-RemediationGate.ps1', 'Test-RemediationCommand.ps1')) {
         $domainPath = Join-Path -Path $script:RemediationDomainRoot -ChildPath $domainFile
         if (Test-Path -LiteralPath $domainPath -PathType Leaf) {
             . $domainPath
@@ -238,6 +238,13 @@ function New-RemediationPlan {
         }
         # What the executor will run and which inputs it needs, so the portal can
         # ask for them before apply. Absent on resolver seams that predate bindings.
+        # Whether the fix has been validated against a real tenant (EPIC-006 SPEC 4.5).
+        # Apply refuses one that has not, whatever the tenant's allowlist says; the plan
+        # says so up front so the portal can show which fixes can be allowed (T-0987).
+        if ($isAutomated -and (Get-Command -Name Test-RemediationApplyEligibility -ErrorAction SilentlyContinue)) {
+            $eligibility = Test-RemediationApplyEligibility -CheckId $checkId
+            $resultInfo['validated'] = [bool]$eligibility.Eligible
+        }
         if ($null -ne $resolved.PSObject.Properties['BindingKind']) {
             $resultInfo['bindingKind'] = [string]$resolved.BindingKind
             $resultInfo['services'] = @($resolved.Services)

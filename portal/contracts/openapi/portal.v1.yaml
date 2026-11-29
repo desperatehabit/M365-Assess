@@ -4646,6 +4646,25 @@ paths:
       x-permission: Tenant.Administration.Read
       security:
         - bearerAuth: []
+  /tenants/{id}/remediation-allowlist:
+    get:
+      operationId: getTenantsIdRemediationAllowlist
+      summary: GET /tenants/{id}/remediation-allowlist
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan.Read
+      security:
+        - bearerAuth: []
+    put:
+      operationId: putTenantsIdRemediationAllowlist
+      summary: PUT /tenants/{id}/remediation-allowlist
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Apply
+      security:
+        - bearerAuth: []
   /tenants/{id}/remediation-inputs:
     get:
       operationId: getTenantsIdRemediationInputs
