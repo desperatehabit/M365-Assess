@@ -34,6 +34,7 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
   - A script with nothing to change returns `skipped` with reason `already-compliant`.
   - `Test-RemediationCommand` validates script bindings: the first run must apply and verify, the second must report already-compliant.
   - Remediation scripts return `Evidence`: the before and after values of only the properties they compared.
+- **Power BI and Fabric setup instructions** (T-0977). An app registration cannot read or change Power BI tenant settings until a Fabric administrator allows it in each tenant; no consent grants it. New `docs/user/POWER-BI-SETUP.md` has the steps. The portal shows them when onboarding completes and on each tenant's Access tab. The Power BI collector's 403 message and a refused Power BI remediation now name the missing Fabric setting and point to the document.
 - **`scripts/Invoke-RemediationValidation.ps1`** (T-0976) validates remediation bindings against a live tenant, signed in as the portal's apply worker, and with `-Record` marks validated checks `approved`. 27 CIS checks are approved from the first run on the test tenant.
 - `Invoke-RemediationAction` no longer looks up a tenant credential. The caller connects the services; the executor never signs in.
 

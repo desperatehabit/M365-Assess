@@ -162,6 +162,12 @@ describe("AddTenantWizard (T-0031)", () => {
         expect(screen.getByTestId("operator-result")).toBeTruthy();
       });
 
+      // T-0977: onboarding ends by showing the one step it cannot do, with the
+      // operator app's part because write access was requested.
+      const powerBi = screen.getByTestId("onboarding-power-bi-guide") as HTMLDetailsElement;
+      expect(powerBi.open).toBe(true);
+      expect(screen.getByTestId("onboarding-power-bi-guide-update-setting")).toBeTruthy();
+
       const payload = onSubmit.mock.calls[0]![0] as Record<string, unknown>;
       expect(payload["includeWritePermissions"]).toBe(true);
       expect(payload["writePermissionGroups"]).toEqual(["identity", "intune"]);
@@ -185,6 +191,10 @@ describe("AddTenantWizard (T-0031)", () => {
         expect(onSubmit).toHaveBeenCalledTimes(1);
         expect(screen.getByTestId("reader-only-result")).toBeTruthy();
       });
+
+      // T-0977: a reader-only tenant gets the reader app's steps only.
+      expect(screen.getByTestId("onboarding-power-bi-guide").textContent).toContain("M365-Assess-Reader");
+      expect(screen.queryByTestId("onboarding-power-bi-guide-update-setting")).toBeNull();
 
       const payload = onSubmit.mock.calls[0]![0] as Record<string, unknown>;
       expect(payload["includeWritePermissions"]).toBeUndefined();

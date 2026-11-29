@@ -236,6 +236,10 @@ Invoke-M365Assessment -TenantId <tenant-id> `
 
 [Back to top](#table-of-contents)
 
+> **Every Power BI finding is Review with "Access denied (HTTP 403)"?** That is not a
+> connection problem. An app registration cannot read Power BI tenant settings until a Fabric
+> administrator allows it in that tenant. Follow [Power BI and Fabric setup](POWER-BI-SETUP.md).
+
 ### Symptom
 
 - `Login-PowerBIServiceAccount` times out or hangs

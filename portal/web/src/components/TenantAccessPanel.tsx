@@ -10,6 +10,7 @@ import {
   useOnboardingSignInProgress,
   writeGroupName,
 } from "./AddTenantWizard";
+import { PowerBiSetupGuide } from "./PowerBiSetupGuide";
 
 /** One credential row from GET /v1/tenants/{id}/credentials (T-0942). */
 export interface TenantCredentialSummary {
@@ -564,6 +565,27 @@ export function TenantAccessPanel({
             {resultWarning}
           </div>
         )}
+      </section>
+
+      {/* Power BI is the one access step the portal cannot grant: each tenant opens its
+          Fabric admin API to the apps by hand (T-0977). */}
+      <section className="access-card" data-testid="power-bi-card">
+        <div className="access-card-header">
+          <h3 className="access-card-title">Power BI and Fabric</h3>
+          <span className="access-status disabled" data-testid="power-bi-status">
+            Manual step
+          </span>
+        </div>
+        <p className="access-card-intro">
+          Power BI tenant settings are read and changed through the Fabric admin API. Microsoft
+          opens that API to an app only when a Fabric administrator allows it in the tenant, so
+          it is not part of the consent above.
+        </p>
+        <PowerBiSetupGuide
+          hasOperator={writeEnabled}
+          environment={reader?.environment}
+          testId="access-power-bi-guide"
+        />
       </section>
 
       {dialogMode && (

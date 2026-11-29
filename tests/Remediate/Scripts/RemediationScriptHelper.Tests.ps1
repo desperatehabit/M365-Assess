@@ -332,4 +332,16 @@ Describe 'Power BI tenant setting helpers' {
         Set-PowerBITenantSettingState -SettingName 'PublishToWeb' -Enabled $true -EnabledSecurityGroupIds 'g1'
         (($script:pbiCalls[-1].Body | ConvertFrom-Json).enabledSecurityGroups.graphId) | Should -Be 'g1'
     }
+
+    It 'names the Fabric update setting when the change is refused (T-0977)' {
+        function Invoke-PowerBIRestMethod { throw 'Response status code does not indicate success: 403 (Forbidden).' }
+        { Set-PowerBITenantSettingState -SettingName 'PublishToWeb' -Enabled $false } |
+            Should -Throw "*Service principals can access admin APIs used for updates*docs/user/POWER-BI-SETUP.md*"
+    }
+
+    It 'passes any other update failure through unchanged (T-0977)' {
+        function Invoke-PowerBIRestMethod { throw 'The setting name is not valid.' }
+        { Set-PowerBITenantSettingState -SettingName 'Nope' -Enabled $false } |
+            Should -Throw 'The setting name is not valid.'
+    }
 }

@@ -198,7 +198,7 @@ Not all sections work with all authentication methods. This matrix shows what wo
 | Intune | Yes | Yes | Yes | Yes | Yes | Falls back to Review on 403 |
 | Security | Yes | Yes | Yes | Partial | Yes | DLP/Purview: no device code, managed identity, or client secret (falls back to browser) |
 | Collaboration | Yes | Yes | **Partial** | Yes | Yes | **Teams checks skip under app-only** -- Graph Teams APIs require delegated auth |
-| PowerBI | Yes | No | Yes | Yes | No | Opt-in. Requires MicrosoftPowerBIMgmt module |
+| PowerBI | Yes | No | Yes | Yes | No | Requires MicrosoftPowerBIMgmt module. App-only (certificate or client secret) also needs a one-time Fabric setting in each tenant: see [Power BI and Fabric setup](POWER-BI-SETUP.md) |
 | Hybrid | Yes | Yes | Yes | Yes | Yes | |
 | Inventory | Yes | Yes | Yes | Yes | Yes | |
 | ActiveDirectory | Yes | Yes | N/A | N/A | N/A | Runs locally via RSAT -- no cloud auth needed |
