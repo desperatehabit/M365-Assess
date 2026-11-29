@@ -455,8 +455,10 @@ export function groupPlanInputs(plan: RemediationPlanInputs): RemediationInputGr
   // A response that is not the expected shape groups to nothing instead of throwing:
   // a render error here would blank the whole remediation page.
   for (const action of Array.isArray(plan?.actions) ? plan.actions : []) {
-    const inputs = Array.isArray(action?.inputs) ? action.inputs : [];
-    const waitingOnOneOf = Array.isArray(action?.missingOneOf) ? action.missingOneOf : [];
+    // Typed explicitly: Array.isArray on a readonly array narrows to any[], which the
+    // production build's type check rejects in the callbacks below.
+    const inputs: readonly RemediationResolvedInput[] = Array.isArray(action?.inputs) ? action.inputs : [];
+    const waitingOnOneOf: readonly string[] = Array.isArray(action?.missingOneOf) ? action.missingOneOf : [];
     const alternativeNames = inputs.filter((input) => (input.sets ?? []).length > 0).map((input) => input.name);
     for (const input of inputs) {
       let group = groups.get(input.name);
