@@ -331,6 +331,21 @@ Describe 'New-RemediationPlan allowlist and bindings (T-0973)' {
         $plan.Actions[1].error | Should -Be 'not-allowlisted'
     }
 
+    It 'plans a licence-gated check when the tenant plans are unknown, and gates it when they are known (T-0976)' {
+        $findings = @([PSCustomObject]@{ Id = 'f1'; CheckId = 'ENTRA-PIM-001.1'; Status = 'Fail' })
+        $unknown = New-RemediationPlan -Findings $findings -TenantId 't' -CallerContext $script:PlanCaller -AllowlistCheckIds @('ENTRA-PIM-001')
+        $unknown.Actions[0].state | Should -Be 'planned'
+
+        $unlicensed = New-RemediationPlan -Findings $findings -TenantId 't' -CallerContext $script:PlanCaller `
+            -AllowlistCheckIds @('ENTRA-PIM-001') -TenantServicePlans @('EXCHANGE_S_ENTERPRISE')
+        $unlicensed.Actions[0].state | Should -Be 'skipped'
+        $unlicensed.Actions[0].error | Should -Be 'license-missing'
+
+        $licensed = New-RemediationPlan -Findings $findings -TenantId 't' -CallerContext $script:PlanCaller `
+            -AllowlistCheckIds @('ENTRA-PIM-001') -TenantServicePlans @('AAD_PREMIUM_P2')
+        $licensed.Actions[0].state | Should -Be 'planned'
+    }
+
     It 'records what will run and the inputs it needs' {
         $findings = @([PSCustomObject]@{ Id = 'f1'; CheckId = 'CA-LEGACYAUTH-001.1'; Status = 'Fail' })
         $plan = New-RemediationPlan -Findings $findings -TenantId 't' -CallerContext $script:PlanCaller -AllowlistCheckIds @('CA-LEGACYAUTH-001')

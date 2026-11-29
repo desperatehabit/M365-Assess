@@ -122,6 +122,11 @@ Describe 'Connect-WorkerTenant (T-0826)' {
             $teams = { param($p) $global:TeamsParams = $p; return $true }
             $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service Teams -TeamsConnect $teams -ConnectScript $script:connectScript
             @($session.Services) | Should -Be @('Teams')
+            # T-0976: whatever the Teams sign-in writes to the pipeline must not become part
+            # of the return value. The caller gets the session object and nothing else.
+            @($session).Count | Should -Be 1
+            $session | Should -BeOfType [pscustomobject]
+            $session.PSObject.Properties.Name | Should -Contain 'Errors'
             $global:TeamsParams.ApplicationId | Should -Be 'app-1'
             $global:TeamsParams.TenantId | Should -Be 'tenant-a'
             $global:TeamsParams.CertificateThumbprint | Should -Be 'ABC123'

@@ -97,14 +97,17 @@ function Connect-WorkerTeamsSession {
         throw "Teams app-only auth requires a certificate (code: worker.credential_invalid)."
     }
 
+    # Connect-MicrosoftTeams writes its context object to the pipeline. Left alone it
+    # becomes part of Connect-WorkerTenant's return value, so the caller gets an array
+    # instead of the session (T-0976). Discard it.
     if ($TeamsConnect) {
-        & $TeamsConnect $params
+        $null = & $TeamsConnect $params
         return
     }
     if (-not (Get-Module -Name MicrosoftTeams -ListAvailable)) {
         throw "Required module 'MicrosoftTeams' is not installed. Run: Install-Module -Name MicrosoftTeams -Scope CurrentUser (code: worker.connect_failed)"
     }
-    Connect-MicrosoftTeams @params
+    $null = Connect-MicrosoftTeams @params
 }
 
 function Connect-WorkerSharePointSession {
@@ -193,14 +196,14 @@ function Connect-WorkerSharePointSession {
     }
 
     if ($SharePointConnect) {
-        & $SharePointConnect $params
+        $null = & $SharePointConnect $params
         return
     }
     if (-not (Get-Module -Name Microsoft.Online.SharePoint.PowerShell -ListAvailable)) {
         throw "Required module 'Microsoft.Online.SharePoint.PowerShell' is not installed. Run: Install-Module -Name Microsoft.Online.SharePoint.PowerShell -Scope CurrentUser (code: worker.connect_failed)"
     }
     Import-Module -Name Microsoft.Online.SharePoint.PowerShell -DisableNameChecking -WarningAction SilentlyContinue -ErrorAction Stop
-    Connect-SPOService @params
+    $null = Connect-SPOService @params
 }
 
 function Connect-WorkerTenant {

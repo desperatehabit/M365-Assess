@@ -271,8 +271,9 @@ Describe 'apply-remediation entrypoint (T-0838)' {
             [PSCustomObject]@{ TenantId = 't-a'; Services = @('Graph'); Errors = @{ ExchangeOnline = 'Failed to connect ExchangeOnline: no role' } }
         }
         Mock Disconnect-WorkerTenant { }
+        Mock Get-RemediationTenantServicePlan { , @('EXCHANGE_S_ENTERPRISE', 'ATP_ENTERPRISE') }
         Mock Invoke-RemediationApply {
-            @{ ServiceErrors = $ServiceErrors; ActionParameters = $ActionParameters; CallerContext = $CallerContext } | ConvertTo-Json -Depth 6 |
+            @{ ServiceErrors = $ServiceErrors; ActionParameters = $ActionParameters; CallerContext = $CallerContext; TenantServicePlans = $TenantServicePlans } | ConvertTo-Json -Depth 6 |
                 Set-Content -LiteralPath (Join-Path $TestDrive 'apply-args.json')
             [PSCustomObject]@{ Results = @(); Summary = @{ total = 0; applied = 0; skipped = 0; failed = 0; dryrun = 0 } }
         }
@@ -288,5 +289,7 @@ Describe 'apply-remediation entrypoint (T-0838)' {
         $passed.CallerContext.Permissions | Should -Be @('remediation.apply')
         $passed.CallerContext.TenantScope.All | Should -BeFalse
         $passed.CallerContext.TenantScope.TenantIds | Should -Be @('t-a')
+        # T-0976: the tenant's active service plans reach the licence gate.
+        $passed.TenantServicePlans | Should -Be @('EXCHANGE_S_ENTERPRISE', 'ATP_ENTERPRISE')
     }
 }

@@ -338,6 +338,22 @@ Describe 'Test-RemediationCommand with a script binding (T-0973)' {
         $record.CommandName | Should -Be 'Scripts/ExchangeOnline/EXO-ADDINS-001.ps1'
     }
 
+    It 'approves a script whose after-state is empty because nothing is left to fix (T-0976)' {
+        # Several scripts read "the objects that still violate the setting".
+        $state = @{ Fixed = $false }
+        $seam = {
+            if ($state.Fixed) {
+                return [PSCustomObject]@{ CheckId = 'X'; Target = 'T'; Status = 'AlreadyCompliant'; Desired = 'None'; Before = $null; After = $null; Message = '' }
+            }
+            $state.Fixed = $true
+            [PSCustomObject]@{ CheckId = 'X'; Target = 'T'; Status = 'Applied'; Desired = 'None'; Before = 'offender'; After = $null; Message = 'Applied and verified.' }
+        }.GetNewClosure()
+        $record = Test-RemediationCommand -CheckId 'EXO-OWA-001.1' -TenantId 'tenant-a' `
+            -CallerContext (New-TestCaller) -AllowlistCheckIds @('EXO-OWA-001') -InvokeScript $seam
+        $record.Validated | Should -BeTrue
+        $record.SpecStatus | Should -Be 'approved'
+    }
+
     It 'does not approve a script that applies again on the second run' {
         $seam = {
             [PSCustomObject]@{ CheckId = 'X'; Target = 'T'; Status = 'Applied'; Desired = 'On'; Before = 'Off'; After = 'On'; Message = '' }
