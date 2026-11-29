@@ -108,6 +108,48 @@ Describe 'Get-AssessmentMaps' {
         }
     }
 
+    Context 'AppOnlyServices (T-0982)' {
+        It 'asks for Teams PowerShell on the Teams security collector' {
+            $teams = $maps.CollectorMap['Collaboration'] | Where-Object { $_.Name -eq '21b-Teams-Security-Config' }
+            $teams.AppOnlyServices | Should -Be @('Teams')
+        }
+
+        It 'does not make Teams a required service, so a delegated run is not asked for it' {
+            foreach ($section in $maps.CollectorMap.Keys) {
+                foreach ($collector in $maps.CollectorMap[$section]) {
+                    if ($collector.ContainsKey('RequiredServices')) {
+                        $collector.RequiredServices | Should -Not -Contain 'Teams' -Because $collector.Name
+                    }
+                }
+            }
+            $maps.SectionServiceMap['Collaboration'] | Should -Not -Contain 'Teams'
+        }
+
+        It 'names only services Connect-Service can connect' {
+            $connectService = Get-Content -LiteralPath "$PSScriptRoot/../../src/M365-Assess/Common/Connect-Service.ps1" -Raw
+            foreach ($section in $maps.CollectorMap.Keys) {
+                foreach ($collector in $maps.CollectorMap[$section]) {
+                    if (-not $collector.ContainsKey('AppOnlyServices')) { continue }
+                    foreach ($service in $collector.AppOnlyServices) {
+                        $connectService | Should -Match "ValidateSet\([^)]*'$service'" -Because "$($collector.Name) asks for $service"
+                    }
+                }
+            }
+        }
+
+        It 'is connected by the orchestrator only for certificate sign-in, and disconnected at the end' {
+            $orchestrator = Get-Content -LiteralPath "$PSScriptRoot/../../src/M365-Assess/Invoke-M365Assessment.ps1" -Raw
+            $orchestrator | Should -Match "ContainsKey\('AppOnlyServices'\) -and \`$isAppOnlyRun -and -not \`$SkipConnection"
+            # Before the section loop, because Teams cannot load after Exchange Online.
+            $early = $orchestrator.IndexOf('$earlyServices.ToArray()')
+            $loop = $orchestrator.IndexOf('foreach ($sectionName in $Section)')
+            $early | Should -BeGreaterThan 0
+            $early | Should -BeLessThan $loop
+            $orchestrator | Should -Match 'Connect-RequiredService -Context \$ctx -Services \$collector\.AppOnlyServices'
+            $orchestrator | Should -Match 'Disconnect-MicrosoftTeams'
+        }
+    }
+
     Context 'DnsCollector' {
         It 'should have Name and Label' {
             $maps.DnsCollector.Name | Should -Not -BeNullOrEmpty

@@ -124,7 +124,11 @@ $collectorMap = [ordered]@{
         @{ Name = '20-SharePoint-OneDrive'; Script = 'Collaboration\Get-SharePointOneDriveReport.ps1'; Label = 'SharePoint & OneDrive' }
         @{ Name = '20b-SharePoint-Security-Config'; Script = 'Collaboration\Get-SharePointSecurityConfig.ps1'; Label = 'SharePoint Security Config' }
         @{ Name = '21-Teams-Access';        Script = 'Collaboration\Get-TeamsAccessReport.ps1';         Label = 'Teams Access' }
-        @{ Name = '21b-Teams-Security-Config'; Script = 'Collaboration\Get-TeamsSecurityConfig.ps1';    Label = 'Teams Security Config' }
+        # AppOnlyServices: connected just before this collector, and only when the run
+        # signs in with a certificate. The Teams Graph endpoints reject app-only tokens,
+        # so those runs read Teams through Teams PowerShell instead (T-0982). A failed or
+        # missing connection does not skip the collector: it reports its checks as Skipped.
+        @{ Name = '21b-Teams-Security-Config'; Script = 'Collaboration\Get-TeamsSecurityConfig.ps1';    Label = 'Teams Security Config'; AppOnlyServices = @('Teams') }
         @{ Name = '21c-Forms-Security-Config'; Script = 'Collaboration\Get-FormsSecurityConfig.ps1'; Label = 'Forms Security Config' }
     )
     'PowerBI' = @(

@@ -43,9 +43,11 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
 - [ ] Per-tenant inputs for the 50 checks that need them: storage and plan UI. _The plan now
       lists each action's inputs and the apply job accepts them (T-0973)._
 - [ ] Per-tenant allowlist (today one file covers every tenant).
-- [ ] Assessment coverage under certificate auth: Teams (17 controls) and SharePoint (8) read
-      paths, manual attestation for the 7 controls with no API. _The Teams read path also has
-      to assess 8.2.4 as the trial-tenant setting (T-0981)._
+- [ ] Assessment coverage under certificate auth: SharePoint (8 controls) read path, manual
+      attestation for the 7 controls with no API.
+- [x] Teams (17 controls) under certificate auth, read through Teams PowerShell (T-0982), with
+      8.2.4 assessed as the trial-tenant setting (T-0981). _Live 2026-11-29: 16 Pass, 1 Fail.
+      The host running the assessment needs the MicrosoftTeams module._
 - [x] Power BI (12 controls): setup steps (T-0977), access check (T-0978), and correct setting
       names and pass rule (T-0979). _Live 2026-11-29: the section re-collects with 11 Pass and
       1 Fail, no Review._

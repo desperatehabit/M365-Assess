@@ -197,6 +197,37 @@ Describe 'Connect-WorkerTenant (T-0826)' {
             $session.Errors['ExchangeOnline'] | Should -BeLike '*worker.connect_failed*no role*'
         }
 
+        It 'connects Teams before Exchange Online whatever order they are asked for (T-0983)' {
+            # MicrosoftTeams cannot be loaded once ExchangeOnlineManagement is in the process.
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service Graph, ExchangeOnline, Teams `
+                -ConnectScript $script:connectScript -TeamsConnect { param($params) }
+            @($session.Services) | Should -Be @('Graph', 'Teams', 'ExchangeOnline')
+        }
+
+        It 'reports the real connection error under strict mode for a certificate credential (T-0983)' {
+            # The job's credential has no client secret. Reading it with dot access threw
+            # under strict mode and replaced the service's own error.
+            $global:FailService = 'ExchangeOnline'
+            $global:FailDetail = 'no role'
+            # A job as the BFF writes it: the credential block and its record carry a purpose.
+            $job = @{
+                tenantId   = 'tenant-a'
+                credential = @{
+                    credentialRef = 'tenants/tenant-a/credential'
+                    purpose       = 'reader'
+                    record        = @{ tenantId = 'tenant-a'; authMethod = 'certificate'; clientId = 'app-1'; thumbprint = 'ABC123'; environment = 'commercial'; purpose = 'reader' }
+                }
+            }
+            $jobFile = New-JobFile -Job $job
+            Set-StrictMode -Version Latest
+            try {
+                $session = Connect-WorkerTenant -JobFile $jobFile -Service Graph, ExchangeOnline `
+                    -ConnectScript $script:connectScript -ContinueOnError
+            }
+            finally { Set-StrictMode -Off }
+            $session.Errors['ExchangeOnline'] | Should -BeLike '*worker.connect_failed*no role*'
+        }
+
         It 'disconnects what it already opened when a later service fails' {
             Mock Disconnect-MgGraph { }
             $global:FailService = 'ExchangeOnline'

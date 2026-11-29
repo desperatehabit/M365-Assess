@@ -14,7 +14,7 @@ Get-ChildItem -Path 'src/M365-Assess' -Recurse -Filter '*.ps1' |
 | Status | Emissions | What it should mean |
 |---|---|---|
 | `Review` | 99 | Data was collected but a human needs to interpret the result. |
-| `Skipped` | 35 | The check did not run (license-gated, permission-gated, or env-not-applicable). |
+| `Skipped` | 36 | The check did not run (license-gated, permission-gated, or env-not-applicable). |
 | `Unknown` | 1 | Data could not be collected; this is different from "Skipped". |
 | **Total** | **134** | |
 
@@ -29,7 +29,7 @@ Per-collector breakdown:
 | `Collaboration/Get-FormsSecurityConfig.ps1` | 3 | 1 | 0 |
 | `Exchange-Online/Get-DnsSecurityConfig.ps1` | 4 | 0 | 0 |
 | `Exchange-Online/Get-ExoSecurityConfig.ps1` | 5 | 0 | 0 |
-| `Collaboration/Get-TeamsSecurityConfig.ps1` | 2 | 3 | 0 |
+| `Collaboration/Get-TeamsSecurityConfig.ps1` | 2 | 4 | 0 |
 | `Entra/Get-CASecurityConfig.ps1` | 3 | 0 | 0 |
 | `Security/Get-ComplianceSecurityConfig.ps1` | 6 | 0 | 0 |
 | `Invoke-M365Assessment.ps1` | 0 | 8 | 0 |
@@ -78,9 +78,11 @@ For each emission site, the question is one of three things:
 
 - **Power BI setting-not-returned Review emission** (T-0979, Review ceiling 98 -> 99) - the twelve Power BI checks used to compute Review inline, in a form this count does not see (`$status = if (...) { 'Review' }`). They are now evaluated by one helper, `Get-TenantSettingEvaluation`, whose `Status = 'Review'` is counted. +1 counted site standing for the same twelve cases, six of which could not be anything but Review before the fix. Genuine limitation: Review is returned only when the tenant does not return the setting at all.
 
+- **Teams chat resource-specific consent Skipped emission** (T-0982, Skipped ceiling 35 -> 36) - with certificate sign-in the Teams checks are now read through Teams PowerShell, which turns 17 checks from Skipped into real results. `TEAMS-APPS-001` is the exception: Graph `/v1.0/teamwork/teamsAppSettings` is its only source and rejects app-only tokens (HTTP 412), so it is emitted as Skipped with that reason. +1 static Skipped site. Genuine limitation. The two Review sites for `TEAMS-APPS-002` and `TEAMS-REPORTING-001` remain for the Graph path only; the Teams PowerShell path evaluates both.
+
 ## Lock-down regression
 
-`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (99 / 35 / 1 = 135 total). When a new emission is added the test fails, forcing the contributor to:
+`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (99 / 36 / 1 = 136 total). When a new emission is added the test fails, forcing the contributor to:
 
 1. Justify the new emission (genuine limitation? collector bug?)
 2. Update this doc to add the new site to the audit catalogue

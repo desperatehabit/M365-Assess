@@ -54,9 +54,9 @@ Describe 'Review/Unknown/Skipped emission count lock-down (#884)' {
             Should -BeLessOrEqual 99 -Because 'a new Review emission was added without updating docs/research/review-status-audit.md — see issue #884'
     }
 
-    It "Skipped emissions stay at or below the audited ceiling (35)" {
+    It "Skipped emissions stay at or below the audited ceiling (36)" {
         $script:counts.Skipped |
-            Should -BeLessOrEqual 35 -Because 'a new Skipped emission was added without updating docs/research/review-status-audit.md — see issue #884'
+            Should -BeLessOrEqual 36 -Because 'a new Skipped emission was added without updating docs/research/review-status-audit.md — see issue #884'
     }
 
     It "Unknown emissions stay at or below the audited ceiling (1)" {
@@ -66,7 +66,7 @@ Describe 'Review/Unknown/Skipped emission count lock-down (#884)' {
 
     It 'reports current emission counts for visibility (informational)' {
         Write-Host ("    [INFO] Review:  $($script:counts.Review) / 99")
-        Write-Host ("    [INFO] Skipped: $($script:counts.Skipped) / 35")
+        Write-Host ("    [INFO] Skipped: $($script:counts.Skipped) / 36")
         Write-Host ("    [INFO] Unknown: $($script:counts.Unknown) / 1")
         Write-Host ("    [INFO] Total:   $($script:emissions.Count)")
         $script:emissions.Count | Should -BeGreaterThan 0

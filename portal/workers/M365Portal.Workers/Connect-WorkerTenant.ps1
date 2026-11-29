@@ -293,8 +293,15 @@ function Connect-WorkerTenant {
     # filters, permissions) must therefore connect Graph first; the extra session is tracked
     # and closed by Disconnect-WorkerTenant.
     # SharePoint needs Graph first as well: the admin URL comes from the root site.
+    # Teams goes before Exchange Online and Purview: the MicrosoftTeams module cannot be
+    # loaded once ExchangeOnlineManagement is in the process, and both work when Teams is
+    # loaded first (seen live, T-0983).
     $orderedServices = @()
     if ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview' -or $Service -contains 'SharePoint') { $orderedServices += 'Graph' }
+    if ($Service -contains 'Teams' -and ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview')) {
+        if ($Service -contains 'Graph' -and $orderedServices -notcontains 'Graph') { $orderedServices += 'Graph' }
+        $orderedServices += 'Teams'
+    }
     foreach ($svc in $Service) { if ($orderedServices -notcontains $svc) { $orderedServices += $svc } }
 
     foreach ($svc in $orderedServices) {
@@ -320,7 +327,10 @@ function Connect-WorkerTenant {
             $session.Services.Add($svc)
         }
         catch {
-            $message = Protect-WorkerSecret -Message $_.Exception.Message -Secrets @($auth.ClientSecret, $auth.CertificatePassword)
+            # Indexers, not dot access: a certificate credential has no ClientSecret key,
+            # and under strict mode $auth.ClientSecret throws here and replaces the real
+            # connection error with "property cannot be found" (T-0983).
+            $message = Protect-WorkerSecret -Message $_.Exception.Message -Secrets @($auth['ClientSecret'], $auth['CertificatePassword'])
             if ($ContinueOnError) {
                 $session.Errors[$svc] = "Failed to connect $svc (code: worker.connect_failed): $message"
                 continue
