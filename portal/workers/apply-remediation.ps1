@@ -43,9 +43,9 @@ function Get-ApplyRemediationService {
         does that and reports errors properly). Graph is always included: it
         carries the credential check and resolves the tenant's domain for the
         other services. Actions the validation gate will skip need nothing.
-    .PARAMETER JobPath
+    .PARAMETER Job
         The job envelope.
-    .PARAMETER PlanPath
+    .PARAMETER Plan
         The plan artifact written by plan-remediation.ps1.
     .OUTPUTS
         [PSCustomObject] with Connect (services to sign in to) and Unsupported
@@ -54,8 +54,8 @@ function Get-ApplyRemediationService {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     param(
-        [Parameter(Mandatory)][string]$JobPath,
-        [Parameter(Mandatory)][string]$PlanPath
+        [Parameter(Mandatory)][string]$Job,
+        [Parameter(Mandatory)][string]$Plan
     )
 
     $connect = [System.Collections.Generic.List[string]]::new()
@@ -63,8 +63,8 @@ function Get-ApplyRemediationService {
     $unsupported = [System.Collections.Generic.List[string]]::new()
     $supported = @('Graph', 'ExchangeOnline', 'Purview', 'SharePoint', 'Teams', 'PowerBI')
     try {
-        $jobData = Get-Content -LiteralPath $JobPath -Raw | ConvertFrom-Json -AsHashtable
-        $planData = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
+        $jobData = Get-Content -LiteralPath $Job -Raw | ConvertFrom-Json -AsHashtable
+        $planData = Get-Content -LiteralPath $Plan -Raw | ConvertFrom-Json
         $selected = @($planData.Actions)
         $wanted = @()
         if ($jobData['payload'] -is [System.Collections.IDictionary] -and $jobData['payload'].Contains('actionIds')) {
@@ -91,7 +91,7 @@ function Get-ApplyRemediationService {
 }
 
 $servicePlanFile = if ($PlanFile) { $PlanFile } else { Join-Path -Path $OutputFolder -ChildPath 'remediation-plan.json' }
-$requiredServices = Get-ApplyRemediationService -JobPath $JobFile -PlanPath $servicePlanFile
+$requiredServices = Get-ApplyRemediationService -Job $JobFile -Plan $servicePlanFile
 
 # Sign in to the job's tenant (T-0826). Direct-parameter runs manage their own session.
 # -ContinueOnError: a service that will not connect is recorded on the session and fails
