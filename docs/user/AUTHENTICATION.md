@@ -197,7 +197,7 @@ Not all sections work with all authentication methods. This matrix shows what wo
 | Email | Yes | Yes | Yes | No | Yes | EXO requires Exchange Admin or Global Reader role for app-only. Client secret not supported for EXO. |
 | Intune | Yes | Yes | Yes | Yes | Yes | Falls back to Review on 403 |
 | Security | Yes | Yes | Yes | Partial | Yes | DLP/Purview: no device code, managed identity, or client secret (falls back to browser) |
-| Collaboration | Yes | Yes | **Partial** | Yes | Yes | **Teams checks skip under app-only** -- Graph Teams APIs require delegated auth |
+| Collaboration | Yes | Yes | **Partial** | Yes | Yes | Graph Teams APIs reject app-only tokens. With a certificate, the Teams security checks are read through Teams PowerShell instead: install the optional `MicrosoftTeams` module and give the app the Global Reader or Teams Administrator role. Without the module they are Skipped. The Teams Access report and the chat resource-specific consent check still need delegated auth. A client secret cannot open Teams PowerShell. |
 | PowerBI | Yes | No | Yes | Yes | No | Requires MicrosoftPowerBIMgmt module. App-only (certificate or client secret) also needs a one-time Fabric setting in each tenant: see [Power BI and Fabric setup](POWER-BI-SETUP.md) |
 | Hybrid | Yes | Yes | Yes | Yes | Yes | |
 | Inventory | Yes | Yes | Yes | Yes | Yes | |

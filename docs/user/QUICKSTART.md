@@ -69,6 +69,9 @@ Install-Module ExchangeOnlineManagement -RequiredVersion 3.7.1 -Scope CurrentUse
 # Power BI — needed for the PowerBI section
 Install-Module MicrosoftPowerBIMgmt -Scope CurrentUser
 
+# Teams — needed for the Teams security checks when signing in with a certificate
+Install-Module MicrosoftTeams -Scope CurrentUser
+
 # SharePoint Online — needed for SPO-specific checks (SOC2 confidentiality, etc.)
 Install-Module Microsoft.Online.SharePoint.PowerShell -Scope CurrentUser
 ```

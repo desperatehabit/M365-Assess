@@ -1334,6 +1334,19 @@ foreach ($sectionName in $Section) {
             }
         }
 
+        # Services a collector needs only under certificate (app-only) sign-in (T-0982).
+        # Optional by design: if the module is missing or the sign-in fails, the service
+        # is recorded as failed and the collector still runs and reports what it could
+        # not read.
+        $isAppOnlyRun = [bool]($ctx.Auth.ClientId -and ($ctx.Auth.CertificateThumbprint -or $ctx.Auth.Certificate -or $ctx.Auth.CertificatePath))
+        if ($collector.ContainsKey('AppOnlyServices') -and $isAppOnlyRun -and -not $SkipConnection) {
+            Connect-RequiredService -Context $ctx -Services $collector.AppOnlyServices -SectionName $sectionName
+            $assessmentFolder    = $ctx.Output.AssessmentFolder
+            $script:domainPrefix = $ctx.Output.DomainPrefix
+            $script:logFileName  = $ctx.Output.LogFileName
+            $script:logFilePath  = $ctx.Output.LogFilePath
+        }
+
         $collectorStart = Get-Date
         $scriptPath = Join-Path -Path $projectRoot -ChildPath $collector.Script
         $csvPath = Join-Path -Path $assessmentFolder -ChildPath "$($collector.Name).csv"
@@ -2024,6 +2037,10 @@ if (-not $SkipConnection) {
                 'Purview' {
                     Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
                     Write-AssessmentLog -Level INFO -Message "Disconnected from Purview."
+                }
+                'Teams' {
+                    Disconnect-MicrosoftTeams -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+                    Write-AssessmentLog -Level INFO -Message "Disconnected from Microsoft Teams."
                 }
             }
         }
