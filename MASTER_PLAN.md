@@ -38,7 +38,11 @@ Phase 2 walk; it uses the same test tenant and closes the Phase 2 remediation it
 - [ ] Per-tenant allowlist (today one file covers every tenant).
 - [ ] Assessment coverage under certificate auth: Teams (17 controls) and SharePoint (8) read
       paths, Power BI onboarding step (12), manual attestation for the 7 controls with no API.
-- [ ] Validate each CIS script on the test tenant and mark it approved (3 of 149 done).
+- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _27 of 149
+      approved on 2026-11-28: Exchange Online, Defender for Office 365, Teams, and the Entra
+      and Intune checks the operator app could already write. The rest wait on the consent
+      re-run, inputs for the test tenant, the Fabric setting, or a script fix; T-0976 lists
+      each group._
 - [ ] CIS deliverable: before and after, with justification for manual, unlicensed and
       accepted-risk items.
 - [ ] Onboard the customer tenant and run it.

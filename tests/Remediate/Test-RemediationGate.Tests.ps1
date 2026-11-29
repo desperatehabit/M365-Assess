@@ -50,12 +50,34 @@ Describe 'Test-RemediationGate (T-0104)' {
             $result.Reason | Should -Be 'license-missing'
         }
 
-        It 'skips with license-missing for E5 minimum without tenant coverage' {
+        It 'does not licence-gate an E5-minimum check that has no overlay entry' {
+            # The overlay's rule: a check it does not list runs on every tenant.
             $result = Test-RemediationGate -CheckId 'FIXTURE-ALLOW-001.1' -TenantId 'tenant-a' `
                 -CallerContext (New-TestCaller) -LicenseMinimum 'E5' `
-                -TenantServicePlans @('E3') -AllowlistCheckIds @('FIXTURE-ALLOW-001')
-            $result.Decision | Should -Be 'skipped'
-            $result.Reason | Should -Be 'license-missing'
+                -TenantServicePlans @('SOME_PLAN') -AllowlistCheckIds @('FIXTURE-ALLOW-001')
+            $result.Decision | Should -Be 'planned'
+        }
+
+        It 'reads the required plans from the overlay when the caller names none (T-0976)' {
+            (Get-RemediationRequiredServicePlan -CheckId 'ENTRA-PIM-001.2') | Should -Be @('AAD_PREMIUM_P2')
+            (Get-RemediationRequiredServicePlan -CheckId 'EXO-MAILTIPS-001') | Should -HaveCount 0
+
+            $missing = Test-RemediationGate -CheckId 'ENTRA-PIM-001.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -LicenseMinimum 'E5' `
+                -TenantServicePlans @('EXCHANGE_S_ENTERPRISE') -AllowlistCheckIds @('ENTRA-PIM-001')
+            $missing.Reason | Should -Be 'license-missing'
+
+            $licensed = Test-RemediationGate -CheckId 'ENTRA-PIM-001.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -LicenseMinimum 'E5' `
+                -TenantServicePlans @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM_P2') -AllowlistCheckIds @('ENTRA-PIM-001')
+            $licensed.Decision | Should -Be 'planned'
+        }
+
+        It 'does not block when the tenant plans are unknown (T-0976)' {
+            # Planning has no tenant session. Unknown is not unlicensed.
+            $result = Test-RemediationGate -CheckId 'ENTRA-PIM-001.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -LicenseMinimum 'E5' -AllowlistCheckIds @('ENTRA-PIM-001')
+            $result.Decision | Should -Be 'planned'
         }
 
         It 'plans when the overlay plan is present' {

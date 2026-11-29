@@ -130,7 +130,7 @@ function New-RemediationPlan {
         [bool]$TenantReadOnly = $false,
 
         [Parameter()]
-        [string[]]$TenantServicePlans = @(),
+        [string[]]$TenantServicePlans,
 
         [Parameter()]
         [bool]$ServiceAvailable = $true,
@@ -165,7 +165,6 @@ function New-RemediationPlan {
                 TenantId           = $TenantId
                 CallerContext      = $CallerContext
                 LicenseMinimum     = $LicenseMinimum
-                TenantServicePlans = $TenantServicePlans
                 ServiceAvailable   = $ServiceAvailable
                 TenantReadOnly     = $TenantReadOnly
                 RequiredPermission = $RequiredPermission
@@ -174,6 +173,10 @@ function New-RemediationPlan {
             # omitted list passed through as empty would allow nothing.
             if ($null -ne $AllowlistCheckIds) { $gateParams['AllowlistCheckIds'] = $AllowlistCheckIds }
             if (-not [string]::IsNullOrWhiteSpace($AllowlistPath)) { $gateParams['AllowlistPath'] = $AllowlistPath }
+            # Planning has no tenant session, so the tenant's plans are usually unknown and
+            # the licence gate is left to apply. Passing an empty list here would mark every
+            # licence-gated check license-missing on every tenant (T-0976).
+            if ($null -ne $TenantServicePlans -and @($TenantServicePlans).Count -gt 0) { $gateParams['TenantServicePlans'] = $TenantServicePlans }
             Test-RemediationGate @gateParams
         }
     }

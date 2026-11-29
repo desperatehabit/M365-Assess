@@ -238,13 +238,36 @@ function Invoke-RemediationStep {
         return $result
     }
 
+    $enabledCustomization = $false
     try {
         $null = & $SetState $before
     }
     catch {
-        $result.Status = 'Failed'
-        $result.Message = "Apply failed: $($_.Exception.Message)"
-        return $result
+        $applyError = $_
+        # Exchange Online refuses changes to default policies in a tenant that has never
+        # been customized ("you first need to run the command: Enable-OrganizationCustomization").
+        # It is a one-time, one-way tenant switch Microsoft requires before such a change, so
+        # the step turns it on and tries once more. The result says so.
+        if ($applyError.Exception.Message -match 'Enable-OrganizationCustomization' -and
+            (Get-Command -Name Enable-OrganizationCustomization -ErrorAction SilentlyContinue)) {
+            try {
+                Enable-OrganizationCustomization -ErrorAction Stop
+                $enabledCustomization = $true
+                $null = & $SetState $before
+                $applyError = $null
+            }
+            catch {
+                $applyError = $_
+            }
+        }
+        if ($null -ne $applyError) {
+            $result.Status = 'Failed'
+            $result.Message = "Apply failed: $($applyError.Exception.Message)"
+            if ($enabledCustomization) {
+                $result.Message += ' Organization customization was just enabled for this tenant (required before default Exchange policies can be changed); Exchange can take up to an hour to accept such changes. Run this again later.'
+            }
+            return $result
+        }
     }
 
     try {
@@ -267,6 +290,9 @@ function Invoke-RemediationStep {
     if ($SkipVerify.IsPresent -or $verified) {
         $result.Status = 'Applied'
         $result.Message = if ($SkipVerify.IsPresent) { 'Applied; verification skipped (change may take time to show).' } else { 'Applied and verified.' }
+        if ($enabledCustomization) {
+            $result.Message += ' Organization customization was enabled first (one-time; required before default Exchange policies can be changed).'
+        }
     }
     else {
         $result.Status = 'VerifyFailed'

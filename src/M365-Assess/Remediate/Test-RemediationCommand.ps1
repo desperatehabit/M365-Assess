@@ -366,7 +366,10 @@ function Test-RemediationCommand {
             # idempotency proof, and the first run's re-read is the after state.
             $secondCompliant = ($second.State -eq 'skipped') -and ($second.Reason -eq 'already-compliant')
             $commandRuns = $first.State -eq 'applied'
-            $beforeAfterCaptured = $commandRuns -and ($null -ne $first.After) -and (@($first.Steps).Count -gt 0)
+            # 'applied' means the script re-read the state and its own comparison passed.
+            # The after value can legitimately be empty: several scripts read "the objects
+            # that still violate the setting", and after a fix there are none.
+            $beforeAfterCaptured = $commandRuns -and (@($first.Steps).Count -gt 0)
             $gatesExpressible = ($null -ne $first.GateDecision) -and ($null -ne $second.GateDecision)
             $isIdempotent = $commandRuns -and $secondCompliant
             $validated = $commandRuns -and $isIdempotent -and $beforeAfterCaptured -and $gatesExpressible

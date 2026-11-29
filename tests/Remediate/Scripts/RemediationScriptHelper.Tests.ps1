@@ -100,6 +100,88 @@ Describe 'Invoke-RemediationStep' {
     }
 }
 
+Describe 'Invoke-RemediationStep organization customization (T-0976)' {
+    BeforeEach {
+        $script:hydration = @{ Enabled = $false; EnableCalls = 0; SetCalls = 0; Value = 'off' }
+        function Enable-OrganizationCustomization {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test stand-in.')]
+            param()
+            $script:hydration.EnableCalls++
+            $script:hydration.Enabled = $true
+        }
+        $script:hydrationStep = @{
+            CheckId   = 'X-001'
+            Target    = 'Default policy'
+            Desired   = 'on'
+            GetState  = { $script:hydration.Value }
+            TestState = { param($State) $State -eq 'on' }
+            SetState  = {
+                param($State)
+                $script:hydration.SetCalls++
+                if (-not $script:hydration.Enabled) {
+                    throw "The command you tried to run isn't currently allowed in your organization. To run this command, you first need to run the command: Enable-OrganizationCustomization."
+                }
+                $script:hydration.Value = 'on'
+            }
+        }
+    }
+
+    AfterEach {
+        Remove-Item -Path 'Function:\Enable-OrganizationCustomization' -ErrorAction SilentlyContinue
+    }
+
+    It 'enables organization customization once, retries the change, and says so' {
+        $result = & {
+            [CmdletBinding(SupportsShouldProcess)] param()
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @script:hydrationStep
+        } -Confirm:$false
+
+        $result.Status | Should -Be 'Applied'
+        $result.Message | Should -Match 'Organization customization was enabled first'
+        $script:hydration.EnableCalls | Should -Be 1
+        $script:hydration.SetCalls | Should -Be 2
+    }
+
+    It 'does not enable it on a dry run' {
+        $result = & {
+            [CmdletBinding(SupportsShouldProcess)] param()
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @script:hydrationStep
+        } -WhatIf
+        $result.Status | Should -Be 'WhatIf'
+        $script:hydration.EnableCalls | Should -Be 0
+    }
+
+    It 'reports the wait when the change is still refused after enabling' {
+        $step = $script:hydrationStep.Clone()
+        $step['SetState'] = {
+            param($State)
+            throw "you first need to run the command: Enable-OrganizationCustomization."
+        }
+        $result = & {
+            [CmdletBinding(SupportsShouldProcess)] param()
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @step
+        } -Confirm:$false
+
+        $result.Status | Should -Be 'Failed'
+        $result.Message | Should -Match 'was just enabled for this tenant'
+        $result.Message | Should -Match 'Run this again later'
+        $script:hydration.EnableCalls | Should -Be 1
+    }
+
+    It 'leaves any other apply error alone' {
+        $step = $script:hydrationStep.Clone()
+        $step['SetState'] = { param($State) throw 'Access denied' }
+        $result = & {
+            [CmdletBinding(SupportsShouldProcess)] param()
+            Invoke-RemediationStep -Cmdlet $PSCmdlet @step
+        } -Confirm:$false
+
+        $result.Status | Should -Be 'Failed'
+        $result.Message | Should -Be 'Apply failed: Access denied'
+        $script:hydration.EnableCalls | Should -Be 0
+    }
+}
+
 Describe 'Invoke-RemediationStep evidence (T-0973)' {
     It 'records only the properties the comparison looked at, before and after' {
         $store = @{ Name = 'First Organization'; MailTipsAllTipsEnabled = $false; Other = 'unrelated'; Nested = @{ Flag = $false; Noise = 1 } }

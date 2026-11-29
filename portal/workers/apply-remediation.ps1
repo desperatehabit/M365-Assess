@@ -107,6 +107,14 @@ if ($null -ne $tenantSession -and $null -ne $tenantSession.PSObject.Properties['
 foreach ($unsupportedService in $requiredServices.Unsupported) {
     $serviceErrors[$unsupportedService] = 'the portal worker has no connection for this service'
 }
+
+# The licence gate needs the tenant's active service plans (T-0976). When they cannot be
+# read the list stays empty, which the executor treats as unknown and does not block on.
+$tenantServicePlans = @()
+if ($null -ne $tenantSession) {
+    $readPlans = Get-RemediationTenantServicePlan
+    if ($null -ne $readPlans) { $tenantServicePlans = @($readPlans) }
+}
 try {
     function Get-ApplyRemediationJob {
         param([Parameter(Mandatory = $true)][string] $Path)
@@ -193,6 +201,7 @@ try {
             -Actor $actor `
             -CorrelationId ([string]$job['correlationId']) `
             -CallerContext $callerContext `
+            -TenantServicePlans $tenantServicePlans `
             -ActionParameters $actionParameters `
             -ServiceErrors $serviceErrors
 
