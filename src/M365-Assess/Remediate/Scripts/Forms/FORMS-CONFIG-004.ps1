@@ -2,10 +2,10 @@
 .SYNOPSIS
     Remediates FORMS-CONFIG-004: Ensure Microsoft Forms phishing protection is enabled
 .DESCRIPTION
-    Sets isPhishingScanEnabled on the Microsoft Forms org settings (Graph beta admin/forms/settings).
+    Sets isInOrgFormsPhishingScanEnabled on the Microsoft Forms org settings (Graph beta admin/forms/settings).
     Forms scans for phishing questions (internal phishing protection).
 
-    Desired state: isPhishingScanEnabled = $true
+    Desired state: isInOrgFormsPhishingScanEnabled = $true
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: OrgSettings-Forms.ReadWrite.All.
 
     Uses a Microsoft Graph beta endpoint; behavior can change without notice.
@@ -32,16 +32,16 @@ $ErrorActionPreference = 'Stop'
 Assert-RemediationConnection -Service 'Graph' -GraphScope 'OrgSettings-Forms.ReadWrite.All'
 
 $expected = @{
-    'isPhishingScanEnabled' = $true
+    'isInOrgFormsPhishingScanEnabled' = $true
 }
 $body = @{
-    isPhishingScanEnabled = $true
+    isInOrgFormsPhishingScanEnabled = $true
 }
 
 $step = @{
     CheckId   = 'FORMS-CONFIG-004'
     Target    = 'Microsoft Forms org settings'
-    Desired   = 'isPhishingScanEnabled = $true'
+    Desired   = 'isInOrgFormsPhishingScanEnabled = $true'
     GetState  = {
         Get-RemediationGraphObject -Uri '/beta/admin/forms/settings'
     }

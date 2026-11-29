@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeDiscovery {
     $moduleRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../src/M365-Assess')).Path
     $script:pbiCases = @(Get-ChildItem -Path (Join-Path $moduleRoot 'Remediate/Scripts/PowerBI') -Filter '*.ps1' |

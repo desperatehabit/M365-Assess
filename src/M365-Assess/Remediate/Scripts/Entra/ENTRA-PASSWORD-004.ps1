@@ -5,7 +5,7 @@
     Adds organization-specific terms (brand, product, and location names) to the custom banned
     password list and makes sure it is enforced.
 
-    Desired state: EnableBannedTermCheck = True; BannedTermList includes -BannedTerm
+    Desired state: EnableBannedPasswordCheck = True; BannedPasswordList includes -BannedTerm
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: Directory.ReadWrite.All.
 
     Requires Entra ID P1. Users are only blocked from these terms on their next password change.
@@ -46,14 +46,15 @@ $step = @{
     }
     TestState = {
         param($State)
-        $have = @("$($State['BannedTermList'])" -split "`t" | Where-Object { $_ })
-        $null -ne $State -and "$($State['EnableBannedTermCheck'])" -eq 'True' -and @($BannedTerm | Where-Object { $have -notcontains $_ }).Count -eq 0
+        # No Password Rule Settings object yet means nothing is banned.
+        $have = @(if ($null -ne $State) { "$($State['BannedPasswordList'])" -split "`t" | Where-Object { $_ } })
+        $null -ne $State -and "$($State['EnableBannedPasswordCheck'])" -eq 'True' -and @($BannedTerm | Where-Object { $have -notcontains $_ }).Count -eq 0
     }
     SetState  = {
         param($State)
-        $have = @("$($State['BannedTermList'])" -split "`t" | Where-Object { $_ })
+        $have = @(if ($null -ne $State) { "$($State['BannedPasswordList'])" -split "`t" | Where-Object { $_ } })
         $list = @($have + $BannedTerm | Sort-Object -Unique) -join "`t"
-        Set-RemediationDirectorySetting -TemplateId '5cf42378-d67d-4f36-ba46-e8b86229381d' -Values @{ EnableBannedTermCheck = 'True'; BannedTermList = $list }
+        Set-RemediationDirectorySetting -TemplateId '5cf42378-d67d-4f36-ba46-e8b86229381d' -Values @{ EnableBannedPasswordCheck = 'True'; BannedPasswordList = $list }
     }
 }
 Invoke-RemediationStep -Cmdlet $PSCmdlet @step

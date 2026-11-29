@@ -2,6 +2,11 @@ BeforeAll {
     $script:moduleRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../src/M365-Assess')).Path
     . (Join-Path $script:moduleRoot 'Remediate/Scripts/Common/RemediationScriptHelper.ps1')
 
+    # Verify re-reads after a wait when a change has not shown yet (T-0976). Two
+    # zero-second waits keep the retries in play without slowing the suite.
+    $script:previousVerifyWaits = $env:M365ASSESS_REMEDIATION_VERIFY_WAITS
+    $env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
     # A minimal SupportsShouldProcess wrapper so Invoke-RemediationStep gets a
     # real $PSCmdlet whose -WhatIf / -Confirm behave like a script's.
     function Invoke-TestStep {
@@ -26,6 +31,148 @@ BeforeAll {
             TestState = { param($State) $State.Enabled -eq $true }
             SetState  = { param($State) $Store.Enabled = $true; $Store.SetCount++ }.GetNewClosure()
         }
+    }
+}
+
+AfterAll {
+    $env:M365ASSESS_REMEDIATION_VERIFY_WAITS = $script:previousVerifyWaits
+}
+
+Describe 'Invoke-RemediationStep verify waits for a change to show (T-0976)' {
+    It 'verifies a change that only shows on a later re-read' {
+        # Graph accepts a change and returns the old value for a few seconds.
+        $store = @{ Enabled = $false; SetCount = 0; Reads = 0; ShowsAfterRead = 3 }
+        $step = New-TestStep -Store $store
+        $step.GetState = {
+            $Store.Reads++
+            [PSCustomObject]@{ Enabled = ($Store.SetCount -gt 0 -and $Store.Reads -ge $Store.ShowsAfterRead) }
+        }.GetNewClosure()
+        $step.SetState = { param($State) $Store.SetCount++ }.GetNewClosure()
+
+        $result = Invoke-TestStep -Step $step -Confirm:$false
+        $result.Status | Should -Be 'Applied'
+        $result.After.Enabled | Should -BeTrue
+        $store.SetCount | Should -Be 1
+        # One read before the change, one stale re-read, then the one that shows it.
+        $store.Reads | Should -Be 3
+    }
+
+    It 'reports VerifyFailed only after every wait has passed' {
+        $store = @{ Enabled = $false; SetCount = 0; Reads = 0 }
+        $step = New-TestStep -Store $store
+        $step.GetState = { $Store.Reads++; [PSCustomObject]@{ Enabled = $false } }.GetNewClosure()
+        $step.SetState = { param($State) $Store.SetCount++ }.GetNewClosure()
+
+        $result = Invoke-TestStep -Step $step -Confirm:$false
+        $result.Status | Should -Be 'VerifyFailed'
+        $store.SetCount | Should -Be 1 -Because 'the change is applied once, however many times it is re-read'
+        # One read before, one re-read, and one more after each of the two waits.
+        $store.Reads | Should -Be 4
+    }
+
+    It 'does not wait when verification is skipped' {
+        $store = @{ Enabled = $false; SetCount = 0; Reads = 0 }
+        $step = New-TestStep -Store $store
+        $step.GetState = { $Store.Reads++; [PSCustomObject]@{ Enabled = $false } }.GetNewClosure()
+        $step.SetState = { param($State) $Store.SetCount++ }.GetNewClosure()
+        $step.SkipVerify = $true
+
+        (Invoke-TestStep -Step $step -Confirm:$false).Status | Should -Be 'Applied'
+        $store.Reads | Should -Be 2
+    }
+
+    It 'reads its waits from the environment, and allows about a minute by default' {
+        $saved = $env:M365ASSESS_REMEDIATION_VERIFY_WAITS
+        try {
+            $env:M365ASSESS_REMEDIATION_VERIFY_WAITS = $null
+            @(Get-RemediationVerifyWait) | Should -Be @(3, 7, 15, 30)
+            $env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '2, 5'
+            @(Get-RemediationVerifyWait) | Should -Be @(2, 5)
+            $env:M365ASSESS_REMEDIATION_VERIFY_WAITS = 'none'
+            @(Get-RemediationVerifyWait) | Should -BeNullOrEmpty
+        }
+        finally { $env:M365ASSESS_REMEDIATION_VERIFY_WAITS = $saved }
+    }
+}
+
+Describe 'Get-RemediationCaPolicy looks again before believing a policy is absent (T-0976)' {
+    It 'returns a policy that only shows on the second look' {
+        $script:caReads = 0
+        function Invoke-MgGraphRequest {
+            param($Method, $Uri, $OutputType)
+            $script:caReads++
+            if ($script:caReads -lt 2) { return @{ value = @() } }
+            @{ value = @(@{ id = 'p1'; displayName = 'M365-Assess - Block device code flow' }) }
+        }
+        (Get-RemediationCaPolicy -DisplayName 'M365-Assess - Block device code flow')['id'] | Should -Be 'p1'
+        $script:caReads | Should -Be 2
+    }
+
+    It 'reports a policy as absent after looking three times' {
+        $script:caReads = 0
+        function Invoke-MgGraphRequest { param($Method, $Uri, $OutputType) $script:caReads++; @{ value = @() } }
+        Get-RemediationCaPolicy -DisplayName 'M365-Assess - Nothing here' | Should -BeNullOrEmpty
+        $script:caReads | Should -Be 3
+    }
+
+    It 'looks once when the policy is there' {
+        $script:caReads = 0
+        function Invoke-MgGraphRequest {
+            param($Method, $Uri, $OutputType)
+            $script:caReads++
+            @{ value = @(@{ id = 'p1'; displayName = 'Existing' }) }
+        }
+        (Get-RemediationCaPolicy -DisplayName 'Existing')['id'] | Should -Be 'p1'
+        $script:caReads | Should -Be 1
+    }
+}
+
+Describe 'Get-RemediationErrorText (T-0976)' {
+    BeforeAll {
+        function New-TestError {
+            param([string]$Message, [string]$Body)
+            $record = [System.Management.Automation.ErrorRecord]::new(
+                [System.Exception]::new($Message), 'TestError', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+            if ($Body) { $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($Body) }
+            $record
+        }
+    }
+
+    It 'adds the Graph error code and message to a bare status line' {
+        $body = '{"error":{"code":"BadRequest","message":"1011: The role id is not valid.","innerError":{"date":"2026-11-29"}}}'
+        Get-RemediationErrorText -ErrorRecord (New-TestError -Message 'Response status code does not indicate success: BadRequest (Bad Request).' -Body $body) |
+            Should -Be 'Response status code does not indicate success: BadRequest (Bad Request). (BadRequest: 1011: The role id is not valid.)'
+    }
+
+    It 'finds the error object after the status line and headers Invoke-MgGraphRequest includes' {
+        $body = "POST https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies`nHTTP/2.0 400 Bad Request`nrequest-id: abc`nx-ms-ags-diagnostic: {`"ServerInfo`":{`"DataCenter`":`"East US`"}}`n`n{`"error`":{`"code`":`"BadRequest`",`"message`":`"1032: ConditionalActionPolicy validation failed due to InvalidConditionsForSignInFrequency.`"}}"
+        Get-RemediationErrorText -ErrorRecord (New-TestError -Message 'Response status code does not indicate success: BadRequest (Bad Request).' -Body $body) |
+            Should -BeLike '*(BadRequest: 1032: ConditionalActionPolicy validation failed due to InvalidConditionsForSignInFrequency.)'
+    }
+
+    It 'returns the message alone when there is no response body' {
+        Get-RemediationErrorText -ErrorRecord (New-TestError -Message 'Access denied') | Should -Be 'Access denied'
+    }
+
+    It 'trims a body that is not the usual shape' {
+        $text = Get-RemediationErrorText -ErrorRecord (New-TestError -Message 'Failed' -Body ('x' * 900))
+        $text.Length | Should -BeLessThan 420
+        $text | Should -BeLike 'Failed (xxx*'
+    }
+
+    It 'puts the reason into a failed step message' {
+        $store = @{ Enabled = $false; SetCount = 0 }
+        $step = New-TestStep -Store $store
+        $step.SetState = {
+            param($State)
+            $record = [System.Management.Automation.ErrorRecord]::new(
+                [System.Exception]::new('Response status code does not indicate success: BadRequest (Bad Request).'), 'Graph', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+            $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":{"code":"BadRequest","message":"Policy contains invalid users."}}')
+            throw $record
+        }
+        $result = Invoke-TestStep -Step $step -Confirm:$false
+        $result.Status | Should -Be 'Failed'
+        $result.Message | Should -BeLike 'Apply failed:*Policy contains invalid users.*'
     }
 }
 

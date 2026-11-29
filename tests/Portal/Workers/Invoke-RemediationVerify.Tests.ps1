@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 # Invoke-RemediationVerify.Tests.ps1
 # Pester tests for T-0109 — verify after apply.
 # Asserts: a flipped finding marks the action applied and re-evaluates the

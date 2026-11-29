@@ -7,8 +7,9 @@
     Desired state: loginPageTextVisibilitySettings.hideKeepMeSignedIn = true
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: OrganizationalBranding.ReadWrite.All, Organization.Read.All.
 
-    Applies to the default company branding. Create default branding first if the tenant has
-    none (Entra admin center > Company branding); the step reports Failed until it exists.
+    Applies to the default company branding. A tenant that has never set company branding has
+    nothing to change: create it once in the Entra admin center (Company branding > Customize),
+    then run this again. The step says so instead of failing with a bare 404.
 
     Triage bucket: Scriptable (Tenant setting).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
@@ -37,16 +38,27 @@ $step = @{
     Desired   = 'KMSI hidden'
     GetState  = {
         $orgId = @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization?$select=id' -OutputType HashTable)['value'])[0]['id']
-        $branding = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/organization/$orgId/branding" -Headers @{ 'Accept-Language' = '0' } -OutputType HashTable
+        # A tenant that has never set company branding answers 404: there is nothing to read yet.
+        $branding = @{}
+        try {
+            $branding = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/organization/$orgId/branding" -Headers @{ 'Accept-Language' = '0' } -OutputType HashTable
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'NotFound|Not Found|404') { throw }
+        }
         $branding['orgId'] = $orgId
         $branding
     }
     TestState = {
         param($State)
-        $State['loginPageTextVisibilitySettings']['hideKeepMeSignedIn'] -eq $true
+        $visibility = $State['loginPageTextVisibilitySettings']
+        $null -ne $visibility -and $visibility['hideKeepMeSignedIn'] -eq $true
     }
     SetState  = {
         param($State)
+        if (-not $State.ContainsKey('id')) {
+            throw 'This tenant has no company branding yet. Create it once in the Entra admin center (Company branding > Customize), then run this again.'
+        }
         Invoke-MgGraphRequest -Method PATCH -Uri "/v1.0/organization/$($State['orgId'])/branding" -Headers @{ 'Accept-Language' = '0' } -ContentType 'application/json' -Body (@{ loginPageTextVisibilitySettings = @{ hideKeepMeSignedIn = $true } } | ConvertTo-Json -Depth 5) | Out-Null
     }
 }

@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeAll {
     $script:moduleRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../src/M365-Assess')).Path
     $script:remediateDir = Join-Path $script:moduleRoot 'Remediate'
@@ -234,10 +238,19 @@ Describe 'Invoke-M365Remediation -Apply (T-0890)' {
 
     Context 'validation hard gate' {
         It 'skips every action when the matrix has not approved the check' {
-            $actions = @(
-                [PSCustomObject]@{ id = 'a1'; checkId = 'SPO-SHARING-001.1'; command = 'Set-SPOTenant' }
-            )
-            $result = Invoke-M365Remediation -Apply -Actions $actions -TenantId 'tenant-a' -Confirm:$false
+            # Its own matrix: which checks the real one approves changes as scripts are
+            # validated (T-0976), and this test is about the gate, not about a check.
+            $matrix = Join-Path $TestDrive 'matrix-not-approved.csv'
+            "checkId,name,specStatus,ticket`nSPO-SHARING-001,Sharing,not-started," | Set-Content -LiteralPath $matrix -Encoding UTF8
+            $realMatrix = $script:RemediationValidationMatrixPath
+            $script:RemediationValidationMatrixPath = $matrix
+            try {
+                $actions = @(
+                    [PSCustomObject]@{ id = 'a1'; checkId = 'SPO-SHARING-001.1'; command = 'Set-SPOTenant' }
+                )
+                $result = Invoke-M365Remediation -Apply -Actions $actions -TenantId 'tenant-a' -Confirm:$false
+            }
+            finally { $script:RemediationValidationMatrixPath = $realMatrix }
 
             $result.Results.Count | Should -Be 1
             $result.Results[0].state | Should -Be 'skipped'
