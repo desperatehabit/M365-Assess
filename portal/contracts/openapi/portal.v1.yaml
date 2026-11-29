@@ -5581,6 +5581,55 @@ paths:
       x-permission: Tenant.ConditionalAccess.Read
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/cis:
+    get:
+      operationId: getTenantsTenantIdCis
+      summary: GET /tenants/{tenantId}/cis
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.Read
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/cis/baseline:
+    put:
+      operationId: putTenantsTenantIdCisBaseline
+      summary: PUT /tenants/{tenantId}/cis/baseline
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.ReadWrite
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/cis/recommendations/{recommendationId}:
+    put:
+      operationId: putTenantsTenantIdCisRecommendationsRecommendationId
+      summary: PUT /tenants/{tenantId}/cis/recommendations/{recommendationId}
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.ReadWrite
+      security:
+        - bearerAuth: []
+    delete:
+      operationId: deleteTenantsTenantIdCisRecommendationsRecommendationId
+      summary: DELETE /tenants/{tenantId}/cis/recommendations/{recommendationId}
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.ReadWrite
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/cis/report:
+    get:
+      operationId: getTenantsTenantIdCisReport
+      summary: GET /tenants/{tenantId}/cis/report
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.Read
+      security:
+        - bearerAuth: []
   /tenants/{tenantId}/connectors:
     get:
       operationId: listConnectors

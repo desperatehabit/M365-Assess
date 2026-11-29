@@ -55,7 +55,10 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
       from the portal in a browser._
 - [x] A run that leaves out the Tenant section writes its findings export (T-0989), so one
       section can be re-assessed from the portal after a fix.
-- [ ] Manual attestation for the controls with no API or no script.
+- [x] Manual attestation and recorded decisions (T-0990): on the CIS benchmark page a person
+      records, per recommendation, that it was checked by hand, is not implemented, is an
+      accepted risk, or does not apply, with the reason and evidence. _Not yet used in a
+      browser._
 - [x] Teams (17 controls) under certificate auth, read through Teams PowerShell (T-0982), with
       8.2.4 assessed as the trial-tenant setting (T-0981). _Live 2026-11-29: 16 Pass, 1 Fail.
       The host running the assessment needs the MicrosoftTeams module._
@@ -68,8 +71,9 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
       in the Business Premium scope, 78 have an approved script, 39 have an unvalidated one and
       10 are manual. The rest need their setting moved to the failing value first, an input the
       test tenant does not have yet, a prerequisite, or a script fix; T-0976 lists each group._
-- [ ] CIS deliverable: before and after, with justification for manual, unlicensed and
-      accepted-risk items.
+- [x] CIS deliverable (T-0990): the report, as Word, HTML or CSV, with the tenant at the
+      baseline run and now, and the reason for every accepted risk, manual check, not
+      applicable and not licensed item. _Not yet opened in Word._
 - [ ] Onboard the customer tenant and run it.
 
 ## How to read this plan

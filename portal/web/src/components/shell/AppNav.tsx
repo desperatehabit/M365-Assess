@@ -112,6 +112,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           label: "CMMC SSP",
           description: "CMMC Level 2 questionnaire and System Security Plan.",
         },
+        {
+          href: "/cis-benchmark",
+          label: "CIS benchmark",
+          description: "CIS Microsoft 365 benchmark: results, recorded decisions and the report.",
+        },
       ],
     },
     {

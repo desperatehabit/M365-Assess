@@ -67,15 +67,17 @@ th { background: #eef2f6; }
 @media print { body { background: #fff; } main { padding: 0; max-width: none; } .page-break { page-break-after: always; } }
 `;
 
-export function renderSspHtml(view: SspDocumentView): string {
-  const blocks = buildSspBlocks(view);
-  const name = view.profile?.systemName?.trim() || view.tenantId;
+/**
+ * A self-contained HTML page for any list of blocks. The SSP and the CIS report
+ * both use it, so they share one look and one renderer.
+ */
+export function renderBlocksHtml(blocks: readonly SspBlock[], title: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>System Security Plan — ${escapeHtml(name)}</title>
+<title>${escapeHtml(title)}</title>
 <style>${STYLES}</style>
 </head>
 <body>
@@ -85,4 +87,9 @@ ${blocks.map(renderBlock).join("\n")}
 </body>
 </html>
 `;
+}
+
+export function renderSspHtml(view: SspDocumentView): string {
+  const name = view.profile?.systemName?.trim() || view.tenantId;
+  return renderBlocksHtml(buildSspBlocks(view), `System Security Plan — ${name}`);
 }

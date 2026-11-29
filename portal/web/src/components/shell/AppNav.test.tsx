@@ -31,6 +31,7 @@ const LEGACY_NAV_HREFS = [
   "/remediation",
   "/remediation/history",
   "/ssp",
+  "/cis-benchmark",
   "/standards",
   "/standards/alignment",
   "/drift",
