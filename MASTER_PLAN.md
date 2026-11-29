@@ -28,7 +28,8 @@ Phase 2 walk; it uses the same test tenant and closes the Phase 2 remediation it
 
 - [x] Executor reaches the per-check scripts; the apply path works against a live tenant
       (T-0973).
-- [ ] Verify re-collects the finding (T-0974).
+- [x] Verify re-collects the finding (T-0974). _Live on the test tenant 2026-11-28: a remediated
+      check verified as Pass, a still-failing one as failed._
 - [ ] Operator app permissions for the CIS scripts, SharePoint API permission, Fabric setting
       (T-0975). _Definitions and consent cmdlet done 2026-11-28. Waiting on a consent re-run
       on the test tenant to verify; the Fabric setting is still to add to onboarding._
@@ -185,9 +186,8 @@ Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-
 - [ ] Run one remediation end to end (plan, apply, verify, rollback) on the test tenant.
       _Partly done 2026-11-28 (T-0973): the plan and apply workers ran against the live tenant
       as the portal launches them and applied `EXO-MAILTIPS-001` with before/after evidence,
-      after four defects that stopped every apply were fixed. Still open: the same run through
-      the BFF route and UI; verify, which never re-collects the finding (T-0974); rollback,
-      which was done by hand._
+      after four defects that stopped every apply were fixed. Verify works since T-0974.
+      Still open: the same run through the BFF route and UI; rollback, which was done by hand._
 
 **Exit:** zero `fixed-unverified`; the M365 portal is usable for a real client.
 
