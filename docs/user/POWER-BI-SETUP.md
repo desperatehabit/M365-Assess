@@ -56,6 +56,20 @@ unable to change Fabric settings.
 
 Fabric can take up to 15 minutes to apply a tenant setting.
 
+**In the portal:** open the tenant, go to the **Access** tab, and select
+**Check Power BI access**. It signs in to Power BI as each app, reads the tenant settings, and
+reports:
+
+- whether the assessment app can read them;
+- whether the remediation app can read them;
+- whether the remediation app may change them. That is worked out from the update setting and
+  the app's group membership.
+
+The check changes nothing in the tenant, and a "not set up" result does not mark the tenant's
+connection as failing.
+
+**Without the portal:**
+
 - **Assessment:** run an assessment that includes the **PowerBI** section. The Power BI
   findings should show Pass, Fail or Warning. Before this setup every one of them is
   **Review** with "Access denied (HTTP 403)".

@@ -19,6 +19,7 @@ import {
   type OnboardRunner,
   type OnboardWorkerResult,
 } from "../routes/onboard.js";
+import type { PowerBiAccessResult, PowerBiAccessRunner } from "../routes/power-bi-access.js";
 import type { TestConnectionResult, TestConnectionRunner } from "../routes/test-connection.js";
 import { summarizeWorkerDiagnostics } from "./worker-error.js";
 
@@ -214,6 +215,20 @@ export function createTestConnectionRunner(run: WorkerRunner): TestConnectionRun
       credential: toCredentialBlock(credential),
     });
   };
+}
+
+/**
+ * Power BI / Fabric access check (T-0978). The job carries the reader credential
+ * block as `credential` and, when the tenant has one, the operator block as
+ * `operatorCredential`; the worker signs in as each to read the tenant settings.
+ */
+export function createPowerBiAccessRunner(run: WorkerRunner): PowerBiAccessRunner {
+  return (tenantId, reader, operator) =>
+    run<PowerBiAccessResult>("test-powerbi-access.ps1", {
+      tenantId,
+      credential: toCredentialBlock(reader, "reader"),
+      ...(operator ? { operatorCredential: toCredentialBlock(operator, "operator") } : {}),
+    });
 }
 
 export function createOnboardRunner(run: WorkerRunner): OnboardRunner {

@@ -4626,6 +4626,16 @@ paths:
         "403":
           description: Forbidden; tenants.onboard permission required.
       x-permission: Tenant.Administration.ReadWrite
+  /tenants/{id}/power-bi-access-check:
+    post:
+      operationId: postTenantsIdPowerBiAccessCheck
+      summary: POST /tenants/{id}/power-bi-access-check
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Tenant.Administration.Read
+      security:
+        - bearerAuth: []
   /tenants/{id}/test-connection:
     post:
       operationId: postTenantsIdTestConnection
