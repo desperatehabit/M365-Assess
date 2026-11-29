@@ -34,10 +34,10 @@ emit('SPO-SHARING-005',
                  set='Set-SPOTenant -ExternalUserExpirationRequired $true -ExternalUserExpireInDays $Days')])
 
 emit('SPO-SHARING-006',
-     desc='Requires people who use a verification code to re-authenticate after 30 days or fewer.',
+     desc='Requires people who use a verification code to re-authenticate after 15 days or fewer (CIS 7.2.10).',
      desired='EmailAttestationRequired = True, EmailAttestationReAuthDays <= -Days',
      services=[SPO],
-     params=[('Days = 30', "[Parameter()]\n[ValidateRange(1, 30)]\n[int]", 'Re-authentication interval in days (1-30). An existing shorter interval is kept.')],
+     params=[('Days = 15', "[Parameter()]\n[ValidateRange(1, 15)]\n[int]", 'Re-authentication interval in days (1-15). An existing shorter interval is kept.')],
      steps=[dict(target='SharePoint Online verification code re-authentication', desired='"Required every $Days days or fewer"', get='Get-SPOTenant',
                  test='$State.EmailAttestationRequired -eq $true -and [int]$State.EmailAttestationReAuthDays -ge 1 -and [int]$State.EmailAttestationReAuthDays -le $Days',
                  set='Set-SPOTenant -EmailAttestationRequired $true -EmailAttestationReAuthDays $Days')])

@@ -259,6 +259,34 @@ describe("run queue (T-0821)", () => {
     if (process.platform !== "win32") expect(statSync(contextFile).mode & 0o777).toBe(0o600);
   });
 
+  it("names the operator app for the SharePoint admin read, and still signs in as the reader (T-0988)", async () => {
+    const { root, credentials, queue, store } = await queueSetup();
+    const base = {
+      tenantId: "t-a",
+      authMethod: "certificate-thumbprint",
+      environment: "commercial",
+      expiresOn: null,
+      lastValidated: null,
+      createdAt: "",
+      updatedAt: "",
+    };
+    await credentials.upsertCredential({ ...base, id: "cred-a", clientId: "app-1", secretRef: "thumbprint://ABC", thumbprint: "ABC" });
+    await credentials.upsertCredential({
+      ...base,
+      id: "cred-op",
+      clientId: "operator-app",
+      secretRef: "thumbprint://OPERATOR",
+      thumbprint: "OPERATOR",
+      purpose: "operator",
+    });
+    await store.createRun!(run("r-spo", "t-a"));
+    await queue.enqueue(envelope("t-a", "r-spo"));
+
+    const context = JSON.parse(readFileSync(path.join(root, "runs/t-a/r-spo/context.json"), "utf8"));
+    expect(context.Auth).toMatchObject({ ClientId: "app-1", CertificateThumbprint: "ABC" });
+    expect(context.SharePointAdmin).toEqual({ ClientId: "operator-app", CertificateThumbprint: "OPERATOR" });
+  });
+
   it("carries every run option into the context and records it in provenance", async () => {
     const { root, credentials, queue, store } = await queueSetup();
     await credentials.upsertCredential({

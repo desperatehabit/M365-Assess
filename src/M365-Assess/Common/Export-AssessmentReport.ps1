@@ -16,6 +16,9 @@
     the assessment folder.
 .PARAMETER TenantName
     Tenant display name for the report title. Read from Tenant Information CSV if omitted.
+.PARAMETER TenantId
+    Tenant the run assessed. Used for the findings export (_Assessment*.json) when the
+    Tenant section did not run and so left no Tenant Information CSV to read it from.
 .PARAMETER ReportTheme
     Default visual theme baked into the report. Users can change the theme via the report
     UI. Valid values: Neon (default), Console, Saas, HighContrast. Neon and Console default
@@ -57,6 +60,9 @@ param(
 
     [Parameter()]
     [string]$TenantName,
+
+    [Parameter()]
+    [string]$TenantId,
 
     [Parameter()]
     [ValidateSet('Neon', 'Console', 'Light', 'HighContrast')]
@@ -253,6 +259,11 @@ Write-Output "HTML report generated: $OutputPath"
 $tenantIdValue = if ($tenantData -and @($tenantData).Count -gt 0 -and $tenantData[0].PSObject.Properties.Name -contains 'TenantId') {
     $tenantData[0].TenantId
 } else { '' }
+# A run that left the Tenant section out has no tenant row. The export still has to be
+# written: it is the only findings file the portal reads, and without it a run of other
+# sections ends as "wrote no findings export" (T-0989). Use what the caller knows.
+if (-not $tenantIdValue -and $TenantId) { $tenantIdValue = $TenantId }
+if (-not $tenantIdValue -and $TenantName) { $tenantIdValue = $TenantName }
 
 $registryVersionValue = ''
 $registryJsonPath = Join-Path -Path $projectRoot -ChildPath 'controls/registry.json'

@@ -65,6 +65,12 @@ function Read-WorkerRunContext {
     if ($null -ne $options) {
         $context | Add-Member -NotePropertyName Options -NotePropertyValue $options -Force
     }
+    # The app that may read the SharePoint admin site (T-0988) travels the same way: it
+    # is a second sign-in for one collector, not part of the run's own Auth.
+    $sharePointAdmin = if ($data -is [System.Collections.IDictionary]) { $data['SharePointAdmin'] } else { $null }
+    if ($null -ne $sharePointAdmin) {
+        $context | Add-Member -NotePropertyName SharePointAdmin -NotePropertyValue $sharePointAdmin -Force
+    }
     return $context
 }
 
@@ -374,6 +380,18 @@ function Invoke-WorkerAssessment {
                 New-Item -Path $baselineRoot -ItemType Directory -Force | Out-Null
                 $splat['BaselineRoot'] = $baselineRoot
             }
+        }
+    }
+    # Eight SharePoint settings are not in Microsoft Graph. When the tenant has an app
+    # that may read the SharePoint admin site (the operator app), the assessment reads
+    # them with it; the run itself still signs in with the read-only app (T-0988).
+    $sharePointAdmin = Get-WorkerOptionValue -Options $Context -Name 'SharePointAdmin'
+    if ($null -ne $sharePointAdmin) {
+        $adminClientId = [string](Get-WorkerOptionValue -Options $sharePointAdmin -Name 'ClientId')
+        $adminThumbprint = [string](Get-WorkerOptionValue -Options $sharePointAdmin -Name 'CertificateThumbprint')
+        if ($adminClientId -and $adminThumbprint) {
+            $splat['SharePointAdminClientId'] = $adminClientId
+            $splat['SharePointAdminCertificateThumbprint'] = $adminThumbprint
         }
     }
     # A service child has no one to answer prompts; a missing module must fail the run, not hang.

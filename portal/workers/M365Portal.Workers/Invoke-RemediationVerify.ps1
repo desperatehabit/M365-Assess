@@ -286,6 +286,10 @@ function New-VerifyRunContext {
         Assessment section to re-run (for example Email).
     .PARAMETER Auth
         Auth hashtable from Resolve-TenantCredential.
+    .PARAMETER SharePointAdmin
+        The app that may read the SharePoint admin site (ClientId and
+        CertificateThumbprint), when the job carries one. Without it the SharePoint
+        settings Microsoft Graph does not return cannot be re-read (T-0988).
     .EXAMPLE
         New-VerifyRunContext -TenantId $tenantId -Section 'Email' -Auth $auth
     #>
@@ -303,7 +307,10 @@ function New-VerifyRunContext {
         [string]$Section,
 
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$Auth
+        [System.Collections.IDictionary]$Auth,
+
+        [Parameter()]
+        [object]$SharePointAdmin
     )
 
     $authBlock = [ordered]@{}
@@ -313,10 +320,11 @@ function New-VerifyRunContext {
     }
 
     [pscustomobject]@{
-        Tenant  = [pscustomobject]@{ TenantId = $TenantId; DefaultDomain = $null; InitialDomain = $null }
-        Scope   = [pscustomobject]@{ Sections = @($Section); QuickScan = $false }
-        Auth    = [pscustomobject]$authBlock
-        Options = $null
+        Tenant          = [pscustomobject]@{ TenantId = $TenantId; DefaultDomain = $null; InitialDomain = $null }
+        Scope           = [pscustomobject]@{ Sections = @($Section); QuickScan = $false }
+        Auth            = [pscustomobject]$authBlock
+        Options         = $null
+        SharePointAdmin = $SharePointAdmin
     }
 }
 

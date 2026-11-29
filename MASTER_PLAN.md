@@ -48,8 +48,14 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
 - [x] Per-tenant allowlist (T-0987): opt-in per tenant, chosen on the Remediation page, sent
       with every plan and apply. _Live 2026-11-29 through a BFF process and the workers. Not
       yet used in a browser._
-- [ ] Assessment coverage under certificate auth: SharePoint (8 controls) read path, manual
-      attestation for the 7 controls with no API.
+- [x] SharePoint (8 controls) under certificate auth (T-0988): the settings Graph does not
+      return are read from the SharePoint admin site with the operator app, for that one read;
+      the run still signs in with the reader app. 7.2.10 is assessed and fixed at 15 days.
+      _Live 2026-11-29, direct and through the worker path: all eight evaluated. Not yet run
+      from the portal in a browser._
+- [x] A run that leaves out the Tenant section writes its findings export (T-0989), so one
+      section can be re-assessed from the portal after a fix.
+- [ ] Manual attestation for the controls with no API or no script.
 - [x] Teams (17 controls) under certificate auth, read through Teams PowerShell (T-0982), with
       8.2.4 assessed as the trial-tenant setting (T-0981). _Live 2026-11-29: 16 Pass, 1 Fail.
       The host running the assessment needs the MicrosoftTeams module._

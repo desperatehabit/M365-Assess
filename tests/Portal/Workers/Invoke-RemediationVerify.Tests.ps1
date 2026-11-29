@@ -245,6 +245,16 @@ Describe 'Verify section re-collection helpers (T-0974)' {
                 $context.Auth.PSObject.Properties.Name | Should -Contain $key
             }
             $context.Tenant.PSObject.Properties.Name | Should -Contain 'DefaultDomain'
+            $context.SharePointAdmin | Should -BeNullOrEmpty
+        }
+
+        It 'carries the app that may read the SharePoint admin site when the job names one (T-0988)' {
+            $auth = @{ Method = 'Certificate'; ClientId = 'app-1'; CertificateThumbprint = 'ABC'; M365Environment = 'commercial' }
+            $admin = @{ clientId = 'operator-app'; certificateThumbprint = 'OPERATORCERT' }
+            $context = New-VerifyRunContext -TenantId 'tenant-a' -Section 'Collaboration' -Auth $auth -SharePointAdmin $admin
+
+            $context.SharePointAdmin['clientId'] | Should -Be 'operator-app'
+            $context.SharePointAdmin['certificateThumbprint'] | Should -Be 'OPERATORCERT'
         }
     }
 }
