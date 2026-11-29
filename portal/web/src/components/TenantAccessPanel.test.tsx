@@ -13,6 +13,7 @@ import {
 const TENANT_ID = "tenant-1";
 const ONBOARD_PATH = `/v1/tenants/${TENANT_ID}/onboard`;
 const OPERATOR_CREDENTIAL_PATH = `/v1/tenants/${TENANT_ID}/credential?purpose=operator`;
+const POWER_BI_CHECK_PATH = `/v1/tenants/${TENANT_ID}/power-bi-access-check`;
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -169,6 +170,127 @@ describe("TenantAccessPanel (T-0942)", () => {
     expect(guide.textContent).toContain("M365-Assess-Reader");
     expect(guide.textContent).toContain("Service principals can access read-only admin APIs");
     expect(screen.queryByTestId("access-power-bi-guide-update-setting")).toBeNull();
+  });
+
+  it("checks Power BI access, shows a ready result, and keeps the steps collapsed (T-0978)", async () => {
+    const calls = stubFetch((call) =>
+      call.url === POWER_BI_CHECK_PATH
+        ? json(200, {
+            testedAt: "2026-11-28T12:00:00.000Z",
+            ready: true,
+            summary: "Power BI is set up: the assessment can read the tenant settings and remediation can change them.",
+            reader: { canRead: true, error: null },
+            operator: {
+              canRead: true,
+              error: null,
+              canUpdate: "yes",
+              updateDetail: "M365-Assess-Operator is in a group the setting allows (M365-Assess-Operators).",
+            },
+          })
+        : undefined,
+    );
+    render(
+      <TenantAccessPanel
+        tenantId={TENANT_ID}
+        credentials={[READER, OPERATOR]}
+        onReload={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId("power-bi-status").textContent).toBe("Manual step");
+    fireEvent.click(screen.getByTestId("check-power-bi-access"));
+
+    await waitFor(() => expect(screen.getByTestId("power-bi-check-result")).toBeTruthy());
+    const check = calls.find((call) => call.url === POWER_BI_CHECK_PATH);
+    expect(check?.method).toBe("POST");
+    expect(screen.getByTestId("power-bi-status").textContent).toBe("Ready");
+    expect(screen.getByTestId("power-bi-check-result").textContent).toContain("Power BI is set up");
+    expect(screen.getByTestId("power-bi-check-reader").textContent).toContain("can read the tenant settings");
+    expect(screen.getByTestId("power-bi-check-operator-update").textContent).toContain("Allowed");
+    expect(screen.getByTestId("power-bi-check-operator-update").textContent).toContain("M365-Assess-Operators");
+    expect(screen.getByTestId("power-bi-check-time").textContent).toContain("Nothing in the tenant was changed");
+    expect((screen.getByTestId("access-power-bi-guide") as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("shows why Power BI is not set up and opens the steps (T-0978)", async () => {
+    stubFetch((call) =>
+      call.url === POWER_BI_CHECK_PATH
+        ? json(200, {
+            testedAt: "2026-11-28T12:00:00.000Z",
+            ready: false,
+            summary: "Power BI is not set up: the reader app cannot read the tenant settings, so Power BI findings will be Review.",
+            reader: {
+              canRead: false,
+              error: "Fabric refused the request (access denied). Turn on 'Service principals can access read-only admin APIs'.",
+            },
+            operator: null,
+          })
+        : undefined,
+    );
+    render(<TenantAccessPanel tenantId={TENANT_ID} credentials={[READER]} onReload={() => {}} />);
+
+    fireEvent.click(screen.getByTestId("check-power-bi-access"));
+
+    await waitFor(() => expect(screen.getByTestId("power-bi-check-result")).toBeTruthy());
+    expect(screen.getByTestId("power-bi-status").textContent).toBe("Not set up");
+    expect(screen.getByTestId("power-bi-check-reader").textContent).toContain("Fabric refused the request");
+    expect(screen.queryByTestId("power-bi-check-operator-read")).toBeNull();
+    expect((screen.getByTestId("access-power-bi-guide") as HTMLDetailsElement).open).toBe(true);
+  });
+
+  it("separates 'not allowed' from 'not confirmed' for changing settings (T-0978)", async () => {
+    stubFetch((call) =>
+      call.url === POWER_BI_CHECK_PATH
+        ? json(200, {
+            testedAt: "2026-11-28T12:00:00.000Z",
+            ready: false,
+            summary: "Assessment works. Whether remediation may change tenant settings could not be confirmed.",
+            reader: { canRead: true, error: null },
+            operator: {
+              canRead: true,
+              error: null,
+              canUpdate: "unknown",
+              updateDetail: "The app's group membership could not be read.",
+            },
+          })
+        : undefined,
+    );
+    render(
+      <TenantAccessPanel
+        tenantId={TENANT_ID}
+        credentials={[READER, OPERATOR]}
+        onReload={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("check-power-bi-access"));
+
+    await waitFor(() => expect(screen.getByTestId("power-bi-check-operator-update")).toBeTruthy());
+    expect(screen.getByTestId("power-bi-check-operator-update").textContent).toContain("Not confirmed");
+    expect(screen.getByTestId("power-bi-check-operator-update").textContent).not.toContain("Not allowed");
+  });
+
+  it("shows the API error when the Power BI check itself fails, and no result (T-0978)", async () => {
+    stubFetch((call) =>
+      call.url === POWER_BI_CHECK_PATH
+        ? json(502, { code: "worker.failed", message: "Required module 'MicrosoftPowerBIMgmt' is not installed." })
+        : undefined,
+    );
+    render(<TenantAccessPanel tenantId={TENANT_ID} credentials={[READER]} onReload={() => {}} />);
+
+    fireEvent.click(screen.getByTestId("check-power-bi-access"));
+
+    await waitFor(() => expect(screen.getByTestId("power-bi-check-error")).toBeTruthy());
+    expect(screen.getByTestId("power-bi-check-error").textContent).toContain("HTTP 502");
+    expect(screen.getByTestId("power-bi-check-error").textContent).toContain("MicrosoftPowerBIMgmt");
+    expect(screen.queryByTestId("power-bi-check-result")).toBeNull();
+    expect(screen.getByTestId("power-bi-status").textContent).toBe("Manual step");
+  });
+
+  it("offers no Power BI check until the tenant has a reader credential (T-0978)", () => {
+    stubFetch();
+    render(<TenantAccessPanel tenantId={TENANT_ID} credentials={[]} onReload={() => {}} />);
+    expect(screen.queryByTestId("check-power-bi-access")).toBeNull();
   });
 
   it("adds the operator app and the update setting to the Power BI steps when write access is on (T-0977)", () => {

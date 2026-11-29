@@ -119,8 +119,9 @@ export function PowerBiSetupGuide({
       <ol style={listStyle}>
         <li>Fabric can take up to 15 minutes to apply the change.</li>
         <li>
-          Run an assessment that includes the Power BI section. The Power BI findings should
-          show Pass, Fail or Warning, not Review.
+          Open this tenant&apos;s <strong>Access</strong> tab and select{" "}
+          <strong>Check Power BI access</strong>. It reads the settings as each app and changes
+          nothing.
         </li>
       </ol>
 

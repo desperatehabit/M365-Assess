@@ -53,6 +53,8 @@ describe("PowerBiSetupGuide", () => {
     expect(text).toContain("Access denied (HTTP 403)");
     expect(text).toContain("Power BI remediation fails");
     expect(text).toContain("up to 15 minutes");
+    // T-0978: the check step names the button on the Access tab.
+    expect(text).toContain("Check Power BI access");
   });
 
   it("is collapsed unless asked to open", () => {

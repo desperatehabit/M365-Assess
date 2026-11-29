@@ -174,6 +174,7 @@ import {
   createGdapSyncRunner,
   createOnboardRunner,
   createEnvelopeWorker,
+  createPowerBiAccessRunner,
   createTenantWorker,
   createTestConnectionRunner,
   createWorkerRunner,
@@ -447,6 +448,7 @@ import { createTenantGroupRoutes } from "./routes/tenant-groups.js";
 import { createTenantVariableRoutes } from "./routes/tenant-variables.js";
 import { createTenantRoutes } from "./routes/tenants.js";
 import { createTestConnectionRoutes } from "./routes/test-connection.js";
+import { createPowerBiAccessRoutes } from "./routes/power-bi-access.js";
 import { createUserTemplateRoutes } from "./routes/user-templates.js";
 import { createPortalUsersRoute, createTenantUsersRoute } from "./routes/users.js";
 import { createGroupTemplatesDeployRoute } from "./routes/group-templates-deploy.js";
@@ -1543,6 +1545,14 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       tenantStore,
       credentialStore: credentialRows,
       runner: createTestConnectionRunner(run),
+      ...caller,
+    }),
+    // Power BI / Fabric access check (T-0978): read-only, and unlike the connection
+    // test it leaves the tenant's status and error count alone.
+    ...createPowerBiAccessRoutes({
+      tenantStore,
+      credentialStore: credentialRows,
+      runner: createPowerBiAccessRunner(run),
       ...caller,
     }),
 

@@ -1067,6 +1067,26 @@ function resolveWriteResponse(pathname: string, method: string): DemoResolvedRes
   if (pathname === "/v1/gdap/sync") {
     return writeMarker({ syncedCount: DEMO_GDAP_RELATIONSHIPS.length, totalDiscovered: DEMO_GDAP_RELATIONSHIPS.length }, status);
   }
+  if (/^\/v1\/tenants\/[^/]+\/power-bi-access-check$/.test(pathname)) {
+    return writeMarker(
+      {
+        testedAt: new Date().toISOString(),
+        ready: true,
+        summary:
+          "Power BI is set up: the assessment can read the tenant settings and remediation can change them.",
+        reader: { clientId: "demo-reader", canRead: true, error: null },
+        operator: {
+          clientId: "demo-operator",
+          canRead: true,
+          error: null,
+          canUpdate: "yes",
+          updateDetail: "M365-Assess-Operator is in a group the setting allows (M365-Assess-Operators).",
+        },
+        settings: null,
+      },
+      status,
+    );
+  }
   if (/^\/v1\/tenants\/[^/]+\/test-connection$/.test(pathname)) {
     return writeMarker(
       {
