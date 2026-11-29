@@ -140,6 +140,11 @@ Describe 'Get-AssessmentMaps' {
         It 'is connected by the orchestrator only for certificate sign-in, and disconnected at the end' {
             $orchestrator = Get-Content -LiteralPath "$PSScriptRoot/../../src/M365-Assess/Invoke-M365Assessment.ps1" -Raw
             $orchestrator | Should -Match "ContainsKey\('AppOnlyServices'\) -and \`$isAppOnlyRun -and -not \`$SkipConnection"
+            # Before the section loop, because Teams cannot load after Exchange Online.
+            $early = $orchestrator.IndexOf('$earlyServices.ToArray()')
+            $loop = $orchestrator.IndexOf('foreach ($sectionName in $Section)')
+            $early | Should -BeGreaterThan 0
+            $early | Should -BeLessThan $loop
             $orchestrator | Should -Match 'Connect-RequiredService -Context \$ctx -Services \$collector\.AppOnlyServices'
             $orchestrator | Should -Match 'Disconnect-MicrosoftTeams'
         }

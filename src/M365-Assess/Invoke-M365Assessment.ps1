@@ -1183,6 +1183,37 @@ if ($DryRun) {
 Send-AssessmentProgress -EventName 'AssessmentStarted' -Sections @($Section)
 $progressSection = $null
 
+# Services that only a certificate (app-only) run needs (T-0982) are connected before
+# any section runs. Order matters: the MicrosoftTeams module cannot be loaded once
+# ExchangeOnlineManagement is in the process ("the module could not be loaded"), and
+# both work when Teams is loaded first. The Email and Security sections load Exchange
+# Online before Collaboration reaches the Teams collector, so connecting just in time
+# would fail on every full run. Graph goes first: every section that declares an
+# app-only service uses it as well. A missing module or failed sign-in is recorded
+# and the run continues; the collector then reports its checks as Skipped.
+$isAppOnlyRun = [bool]($ctx.Auth.ClientId -and ($ctx.Auth.CertificateThumbprint -or $ctx.Auth.Certificate -or $ctx.Auth.CertificatePath))
+if ($isAppOnlyRun -and -not $SkipConnection) {
+    $earlyServices = [System.Collections.Generic.List[string]]::new()
+    $earlySection = $null
+    foreach ($name in @($Section)) {
+        if (-not $collectorMap.Contains($name)) { continue }
+        foreach ($entry in @($collectorMap[$name])) {
+            if (-not $entry.ContainsKey('AppOnlyServices')) { continue }
+            if (-not $earlySection) { $earlySection = $name }
+            foreach ($service in @($entry.AppOnlyServices)) {
+                if (-not $earlyServices.Contains($service)) { $earlyServices.Add($service) }
+            }
+        }
+    }
+    if ($earlyServices.Count -gt 0) {
+        Connect-RequiredService -Context $ctx -Services (@('Graph') + $earlyServices.ToArray()) -SectionName $earlySection
+        $assessmentFolder    = $ctx.Output.AssessmentFolder
+        $script:domainPrefix = $ctx.Output.DomainPrefix
+        $script:logFileName  = $ctx.Output.LogFileName
+        $script:logFilePath  = $ctx.Output.LogFilePath
+    }
+}
+
 foreach ($sectionName in $Section) {
     if ($progressSection) {
         Send-AssessmentProgress -EventName 'SectionCompleted' -Section $progressSection -Status (Get-SectionProgressStatus -SummaryResults @($summaryResults) -Section $progressSection)
@@ -1335,10 +1366,10 @@ foreach ($sectionName in $Section) {
         }
 
         # Services a collector needs only under certificate (app-only) sign-in (T-0982).
-        # Optional by design: if the module is missing or the sign-in fails, the service
-        # is recorded as failed and the collector still runs and reports what it could
-        # not read.
-        $isAppOnlyRun = [bool]($ctx.Auth.ClientId -and ($ctx.Auth.CertificateThumbprint -or $ctx.Auth.Certificate -or $ctx.Auth.CertificatePath))
+        # They are connected before the first section (see above); this is a no-op then,
+        # and is kept so the requirement is stated where the collector runs. Optional by
+        # design: if the module is missing or the sign-in fails, the service is recorded
+        # as failed and the collector still runs and reports what it could not read.
         if ($collector.ContainsKey('AppOnlyServices') -and $isAppOnlyRun -and -not $SkipConnection) {
             Connect-RequiredService -Context $ctx -Services $collector.AppOnlyServices -SectionName $sectionName
             $assessmentFolder    = $ctx.Output.AssessmentFolder
