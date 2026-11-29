@@ -294,7 +294,29 @@ function Invoke-RemediationStep {
         try { $verified = [bool](& $TestState $after) }
         catch { Write-Verbose "Post-apply comparison failed: $($_.Exception.Message)" }
 
-        if ($verified -or $SkipVerify.IsPresent -or $attempt -ge $waits.Count) { break }
+        if ($SkipVerify.IsPresent) { break }
+        if ($verified) {
+            # One read showing the change is not every copy of the directory showing it. A
+            # change made straight after this one can be applied to a copy that has not
+            # caught up, and then overwrite this one (seen live: T-0976). So the change has
+            # to hold on two more reads before the step is done; a read that shows the old
+            # value again sends the step back to waiting.
+            $held = $true
+            foreach ($confirmWait in @(Get-RemediationVerifyWait | Select-Object -First 2)) {
+                if ($confirmWait -gt 0) { Start-Sleep -Seconds $confirmWait }
+                $waited += $confirmWait
+                $confirmed = $false
+                try {
+                    $recheck = & $GetState
+                    $confirmed = [bool](& $TestState $recheck)
+                }
+                catch { Write-Verbose "Confirming re-read failed: $($_.Exception.Message)" }
+                if (-not $confirmed) { $held = $false; break }
+            }
+            if ($held) { break }
+            $verified = $false
+        }
+        if ($attempt -ge $waits.Count) { break }
         if ($waits[$attempt] -gt 0) { Start-Sleep -Seconds $waits[$attempt] }
         $waited += $waits[$attempt]
     }
@@ -302,7 +324,6 @@ function Invoke-RemediationStep {
     if ($SkipVerify.IsPresent -or $verified) {
         $result.Status = 'Applied'
         $result.Message = if ($SkipVerify.IsPresent) { 'Applied; verification skipped (change may take time to show).' }
-                          elseif ($waited -gt 0) { "Applied and verified (the change took about $waited seconds to show)." }
                           else { 'Applied and verified.' }
         if ($enabledCustomization) {
             $result.Message += ' Organization customization was enabled first (one-time; required before default Exchange policies can be changed).'

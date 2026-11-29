@@ -53,8 +53,25 @@ Describe 'Invoke-RemediationStep verify waits for a change to show (T-0976)' {
         $result.Status | Should -Be 'Applied'
         $result.After.Enabled | Should -BeTrue
         $store.SetCount | Should -Be 1
-        # One read before the change, one stale re-read, then the one that shows it.
-        $store.Reads | Should -Be 3
+        # One read before the change, one stale re-read, the one that shows it, and two
+        # more that confirm it held.
+        $store.Reads | Should -Be 5
+    }
+
+    It 'does not accept a change that shows once and then reads as the old value again' {
+        # A directory copy that has not caught up answers the next read.
+        $store = @{ SetCount = 0; Reads = 0 }
+        $step = New-TestStep -Store $store
+        $step.GetState = {
+            $Store.Reads++
+            # Read 2 shows the change; every other read shows the old value.
+            [PSCustomObject]@{ Enabled = ($Store.Reads -eq 2) }
+        }.GetNewClosure()
+        $step.SetState = { param($State) $Store.SetCount++ }.GetNewClosure()
+
+        $result = Invoke-TestStep -Step $step -Confirm:$false
+        $result.Status | Should -Be 'VerifyFailed'
+        $store.SetCount | Should -Be 1
     }
 
     It 'reports VerifyFailed only after every wait has passed' {
