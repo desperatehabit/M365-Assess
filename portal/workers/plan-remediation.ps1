@@ -54,8 +54,15 @@ $runId = [string]$job['runId']
 $planId = ''
 $createdBy = ''
 $callerContext = $null
+# The checks that may be applied to this tenant (T-0987). $null means the job carried
+# no list (an older portal) and the gate falls back to the host's allowlist file; a
+# list, even an empty one, is the whole answer.
+$tenantAllowlist = $null
 if ($job['payload'] -is [System.Collections.IDictionary]) {
     if ($job['payload'].Contains('planId')) { $planId = [string]$job['payload']['planId'] }
+    if ($job['payload'].Contains('allowlist')) {
+        $tenantAllowlist = [string[]]@($job['payload']['allowlist'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    }
     if ($job['payload'].Contains('createdBy')) { $createdBy = [string]$job['payload']['createdBy'] }
     # The portal sends whether the caller may apply, and their tenant scope; without it
     # the gate rejects every action (rbac-denied).
@@ -94,6 +101,7 @@ try {
         CorrelationId = [string]$job['correlationId']
     }
     if ($null -ne $callerContext) { $planParams['CallerContext'] = $callerContext }
+    if ($null -ne $tenantAllowlist) { $planParams['AllowlistCheckIds'] = $tenantAllowlist }
     $plan = New-RemediationPlan @planParams
 
     New-Item -Path $OutputFolder -ItemType Directory -Force | Out-Null

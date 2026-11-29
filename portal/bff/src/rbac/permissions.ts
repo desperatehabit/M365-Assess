@@ -219,6 +219,7 @@ import { TENANTS_OPENAPI } from "../routes/tenants.js";
 import { TEST_CONNECTION_OPENAPI } from "../routes/test-connection.js";
 import { POWER_BI_ACCESS_OPENAPI } from "../routes/power-bi-access.js";
 import { REMEDIATION_INPUTS_OPENAPI } from "../routes/remediation-inputs.js";
+import { REMEDIATION_ALLOWLIST_OPENAPI } from "../routes/remediation-allowlist.js";
 import { REPORT_TEMPLATE_PERMISSIONS } from "../routes/report-templates.js";
 import { REPORTS_PERMISSIONS } from "../routes/reports.js";
 import { REMEDIATION_OPENAPI } from "../routes/remediation.js";
@@ -816,6 +817,7 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi(TEST_CONNECTION_OPENAPI),
   ...registryEntriesFromOpenApi(POWER_BI_ACCESS_OPENAPI),
   ...registryEntriesFromOpenApi(REMEDIATION_INPUTS_OPENAPI),
+  ...registryEntriesFromOpenApi(REMEDIATION_ALLOWLIST_OPENAPI),
   // EPIC-016 Intune (T-0820). Specific /intune/* paths precede the generic /intune/:kind
   // entries, mirroring the mount order in app.ts. Deploy routes also require write
   // semantics; the registry records their template permission.

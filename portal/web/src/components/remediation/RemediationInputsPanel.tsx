@@ -169,17 +169,20 @@ interface GroupEditorProps {
   readonly onSave: (check: string, name: string, value: RemediationInputValue | null) => Promise<void>;
 }
 
+/**
+ * A value that changes whenever what is stored for a group changes. Used as the editor's
+ * key, so a save shows what was stored and not what was typed, without an effect that
+ * could reset the field after the first keystroke.
+ */
+function storedSignature(group: RemediationInputGroup): string {
+  return JSON.stringify([group.name, group.tenantValue, group.checks.map((check) => [check.actionId, check.value, check.source])]);
+}
+
 function GroupEditor({ group, canEdit, saving, onSave }: GroupEditorProps): ReactElement {
   const kind = inputKind(group);
   const [text, setText] = useState(inputValueToText(group.tenantValue));
   const [showChecks, setShowChecks] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
-
-  // A save reloads the plan's inputs; show what was stored, not what was typed.
-  useEffect(() => {
-    setText(inputValueToText(group.tenantValue));
-    setOverrides({});
-  }, [group.tenantValue, group.checks]);
 
   const pending = textToInputValue(text, kind);
   const dirty = !sameValue(pending, group.tenantValue);
@@ -372,7 +375,7 @@ export function RemediationInputsPanel({
         <p style={mutedStyle}>No fix in this plan needs a value from the tenant.</p>
       )}
       {requiredGroups.map((group) => (
-        <GroupEditor key={group.name} group={group} canEdit={canEdit} saving={savingName === group.name} onSave={handleSave} />
+        <GroupEditor key={storedSignature(group)} group={group} canEdit={canEdit} saving={savingName === group.name} onSave={handleSave} />
       ))}
       {optionalGroups.length > 0 && (
         <div style={groupStyle}>
@@ -395,7 +398,7 @@ export function RemediationInputsPanel({
       )}
       {showOptional &&
         optionalGroups.map((group) => (
-          <GroupEditor key={group.name} group={group} canEdit={canEdit} saving={savingName === group.name} onSave={handleSave} />
+          <GroupEditor key={storedSignature(group)} group={group} canEdit={canEdit} saving={savingName === group.name} onSave={handleSave} />
         ))}
     </section>
   );

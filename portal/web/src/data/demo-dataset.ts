@@ -2976,6 +2976,20 @@ export function resolveDemoResponse(url: string, method = "GET"): DemoResolvedRe
       },
     };
   }
+  // Per-tenant remediation allowlist (T-0987): two fixes already chosen for the demo tenant.
+  if (/^\/v1\/tenants\/[^/]+\/remediation-allowlist$/.test(pathname)) {
+    return {
+      status: 200,
+      body: {
+        tenantId: DEMO_REMEDIATION_PLAN.plan.tenantId,
+        checks: ["CA-MFA-ALL-001", "EXO-MAILTIPS-001"].map((check) => ({
+          check,
+          addedBy: "demo-operator",
+          addedAt: "2026-11-29T00:00:00.000Z",
+        })),
+      },
+    };
+  }
   if (/^\/v1\/tenants\/[^/]+\/remediation-inputs$/.test(pathname)) {
     return {
       status: 200,

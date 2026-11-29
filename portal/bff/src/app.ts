@@ -27,6 +27,7 @@ import {
   SqliteOffboardingRepository,
   SqlitePimSettingsRepository,
   SqliteRbacRepository,
+  SqliteRemediationAllowlistRepository,
   SqliteRemediationInputRepository,
   SqliteRemediationRepository,
   SqliteReportRepository,
@@ -427,6 +428,7 @@ import { createMeRoutes } from "./routes/me.js";
 import { createOpenApiRoutes } from "./routes/openapi.js";
 import { createRemediationRoutes } from "./routes/remediation.js";
 import { createRemediationInputRoutes, type RemediationInputStore } from "./routes/remediation-inputs.js";
+import { createRemediationAllowlistRoutes, type RemediationAllowlistStore } from "./routes/remediation-allowlist.js";
 import { createReportTemplateRoutes } from "./routes/report-templates.js";
 import { createReportsRoutes, type ReportsAuthorizer } from "./routes/reports.js";
 import { createRoleAssignmentsRoute, createRolesRoutes } from "./routes/roles.js";
@@ -818,6 +820,18 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const sspRepo = new SqliteSspRepository(db, schemaVersion);
   // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
   // the remediation routes do; the db row calls it checkId.
+  // Per-tenant remediation allowlist (T-0987): opt-in, so a tenant starts with nothing allowed.
+  const remediationAllowlistRepo = new SqliteRemediationAllowlistRepository(db, schemaVersion);
+  const toAllowed = (row: { checkId: string; addedBy: string; addedAt: string }) => ({
+    check: row.checkId,
+    addedBy: row.addedBy,
+    addedAt: row.addedAt,
+  });
+  const remediationAllowlist: RemediationAllowlistStore = {
+    listAllowed: async (tenantId) => (await remediationAllowlistRepo.listAllowed(tenantId)).map(toAllowed),
+    replaceAllowed: async (tenantId, checks, actor) =>
+      (await remediationAllowlistRepo.replaceAllowed(tenantId, checks, actor)).map(toAllowed),
+  };
   const remediationInputRepo = new SqliteRemediationInputRepository(db, schemaVersion);
   const remediationInputs: RemediationInputStore = {
     listInputs: async (tenantId) =>
@@ -1435,6 +1449,16 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       latestRunId: (tenantId) => reportRuns.latestRunId(tenantId),
       idempotency: createJobBackedRemediationIdempotencyStore(db),
       inputs: remediationInputs,
+      allowlist: remediationAllowlist,
+      ...caller,
+    }),
+    // Per-tenant remediation allowlist (T-0987): which fixes may be applied to which tenant.
+    ...createRemediationAllowlistRoutes({
+      allowlist: remediationAllowlist,
+      tenantExists: async (tenantId) => {
+        const tenant = await tenantStore.getTenant(tenantId);
+        return tenant !== undefined && tenant.deletedAt === null;
+      },
       ...caller,
     }),
     // Per-tenant remediation inputs (T-0983): values a remediation needs from the
