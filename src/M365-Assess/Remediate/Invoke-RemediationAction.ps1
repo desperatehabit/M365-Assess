@@ -224,7 +224,7 @@ function Test-RemediationScriptParameter {
     )
 
     $bound = @{}
-    $supplied = if ($null -ne $ActionParameters) { @($ActionParameters.Keys | ForEach-Object { [string]$_ }) } else { @() }
+    $supplied = @(if ($null -ne $ActionParameters) { $ActionParameters.Keys | ForEach-Object { [string]$_ } })
     $declared = @($ParameterInfo | ForEach-Object { [string]$_.Name })
 
     $unknown = @($supplied | Where-Object { $declared -notcontains $_ })
@@ -273,7 +273,7 @@ function Test-RemediationScriptParameter {
         }
     }
     if ($sets.Count -gt 0) {
-        $supplied = @($sets.Keys | Where-Object {
+        $suppliedSets = @($sets.Keys | Where-Object {
                 $unbound = @($sets[$_] | Where-Object {
                         -not $bound.ContainsKey($_) -or
                         @($bound[$_] | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) -and $_ -ne $false }).Count -eq 0
@@ -281,10 +281,10 @@ function Test-RemediationScriptParameter {
                 $unbound.Count -eq 0
             })
         $choices = @($sets.Keys | ForEach-Object { $sets[$_] -join ' + ' }) -join ' | '
-        if ($supplied.Count -eq 0) {
+        if ($suppliedSets.Count -eq 0) {
             return [PSCustomObject]@{ Valid = $false; Reason = "parameters-missing: one of $choices"; Bound = @{} }
         }
-        if ($supplied.Count -gt 1) {
+        if ($suppliedSets.Count -gt 1) {
             return [PSCustomObject]@{ Valid = $false; Reason = "parameters-invalid: supply only one of $choices"; Bound = @{} }
         }
     }
