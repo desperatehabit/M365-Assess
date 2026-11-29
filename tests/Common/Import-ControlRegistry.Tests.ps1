@@ -135,6 +135,19 @@ Describe 'Import-ControlRegistry' {
             }
         }
 
+        It 'gates priority account protection <CheckId> on Defender for Office 365 Plan 2 (T-0980)' -ForEach @(
+            # Priority account protection is a Plan 2 feature. Business Premium carries
+            # Plan 1 (ATP_ENTERPRISE) only, so gating on Plan 1 reported a control the
+            # tenant cannot turn on.
+            @{ CheckId = 'DEFENDER-PRIORITY-001' }
+            @{ CheckId = 'DEFENDER-PRIORITY-002' }
+        ) {
+            $registry = Import-ControlRegistry -ControlsPath $testRoot
+            $entry = $registry[$CheckId]
+            $entry | Should -Not -BeNullOrEmpty
+            $entry.licensing.requiredServicePlans | Should -Be @('THREAT_INTELLIGENCE')
+        }
+
         It 'applies licensing-overlay.json — LOCKBOX_ENTERPRISE check is gated' {
             $registry = Import-ControlRegistry -ControlsPath $testRoot
             $entry = $registry['EXO-LOCKBOX-001']

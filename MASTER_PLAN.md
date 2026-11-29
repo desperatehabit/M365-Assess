@@ -26,6 +26,12 @@ A customer tenant needs a full CIS Microsoft 365 v6.0.1 assessment, remediation 
 run through the portal. This is the highest priority and is worked ahead of the remaining
 Phase 2 walk; it uses the same test tenant and closes the Phase 2 remediation item on the way.
 
+**Scope (2026-11-29):** the customer is on Microsoft 365 Business Premium and wants a better
+security posture, not full conformance: implement as many recommendations as the licence and the
+business allow. 12 of the 139 recommendations need a licence Business Premium does not include
+(Entra ID P2, Defender for Office 365 Plan 2, Customer Lockbox, Teams DLP; T-0980), leaving 127.
+The test tenant has both an E5 and a Business Premium licence, but no Entra ID P2.
+
 - [x] Executor reaches the per-check scripts; the apply path works against a live tenant
       (T-0973).
 - [x] Verify re-collects the finding (T-0974). _Live on the test tenant 2026-11-28: a remediated
@@ -38,12 +44,16 @@ Phase 2 walk; it uses the same test tenant and closes the Phase 2 remediation it
       lists each action's inputs and the apply job accepts them (T-0973)._
 - [ ] Per-tenant allowlist (today one file covers every tenant).
 - [ ] Assessment coverage under certificate auth: Teams (17 controls) and SharePoint (8) read
-      paths, Power BI onboarding step (12), manual attestation for the 7 controls with no API.
-- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _27 of 149
-      approved on 2026-11-28: Exchange Online, Defender for Office 365, Teams, and the Entra
-      and Intune checks the operator app could already write. The rest wait on the consent
-      re-run, inputs for the test tenant, the Fabric setting, or a script fix; T-0976 lists
-      each group._
+      paths, manual attestation for the 7 controls with no API.
+- [x] Power BI (12 controls): setup steps (T-0977), access check (T-0978), and correct setting
+      names and pass rule (T-0979). _Live 2026-11-29: the section re-collects with 11 Pass and
+      1 Fail, no Review._
+- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _51 of 149
+      approved by 2026-11-29: Exchange Online, Defender for Office 365, Teams, Power BI, and the
+      Entra and Intune checks the operator app could already write. Of the 127 recommendations
+      in the Business Premium scope, 37 have an approved script, 80 have an unvalidated one and
+      10 are manual. The rest wait on the consent re-run, inputs for the test tenant, or a
+      script fix; T-0976 lists each group._
 - [ ] CIS deliverable: before and after, with justification for manual, unlicensed and
       accepted-risk items.
 - [ ] Onboard the customer tenant and run it.

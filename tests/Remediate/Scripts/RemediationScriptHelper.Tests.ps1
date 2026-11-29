@@ -316,8 +316,82 @@ Describe 'Power BI tenant setting helpers' {
         (Get-PowerBITenantSettingState -SettingName 'PublishToWeb').enabled | Should -Be $true
     }
 
+    It 'reads the Fabric admin endpoint, not the legacy Power BI path (T-0976)' {
+        $null = Get-PowerBITenantSettingState -SettingName 'PublishToWeb'
+        $script:pbiCalls[-1].Url | Should -Be 'https://api.fabric.microsoft.com/v1/admin/tenantsettings'
+    }
+
+    It 'reads the Fabric response shape and follows its paging (T-0976)' {
+        function Invoke-PowerBIRestMethod {
+            param($Url, $Method, $Body, $ContentType)
+            $script:pbiCalls.Add([PSCustomObject]@{ Url = $Url; Method = $Method; Body = $Body })
+            if ($Url -like '*continuationToken=abc') { return '{"value":[{"settingName":"SecondPage","enabled":false}]}' }
+            '{"value":[{"settingName":"FirstPage","enabled":true}],"continuationUri":"https://api.fabric.microsoft.com/v1/admin/tenantsettings?continuationToken=abc"}'
+        }
+        (Get-PowerBITenantSettingState -SettingName 'SecondPage').enabled | Should -Be $false
+        $script:pbiCalls.Count | Should -Be 2
+    }
+
+    It 'waits and retries when Fabric throttles a read (T-0976)' {
+        $script:FabricRetryDelaySeconds = 0
+        $script:throttleCount = 0
+        function Invoke-PowerBIRestMethod {
+            param($Url, $Method, $Body, $ContentType)
+            $script:throttleCount++
+            if ($script:throttleCount -lt 3) { throw 'Response status code does not indicate success: 429 (Too Many Requests).' }
+            '{"value":[{"settingName":"PublishToWeb","enabled":true}]}'
+        }
+        (Get-PowerBITenantSettingState -SettingName 'PublishToWeb').enabled | Should -Be $true
+        $script:throttleCount | Should -Be 3
+    }
+
+    It 'gives up on a read that stays throttled (T-0976)' {
+        $script:FabricRetryDelaySeconds = 0
+        $script:throttleCount = 0
+        function Invoke-PowerBIRestMethod {
+            param($Url, $Method, $Body, $ContentType)
+            $script:throttleCount++
+            throw 'Response status code does not indicate success: 429 (Too Many Requests).'
+        }
+        { Get-PowerBITenantSettingState -SettingName 'PublishToWeb' } | Should -Throw '*429*'
+        $script:throttleCount | Should -Be 5
+    }
+
     It 'throws a clear error for an unknown setting name' {
         { Get-PowerBITenantSettingState -SettingName 'Nope' } | Should -Throw "*'Nope' was not returned*"
+    }
+
+    It 'treats disabled, and enabled only for groups, as restricted (T-0979)' {
+        $group = @([PSCustomObject]@{ graphId = 'g1' })
+        Test-PowerBITenantSettingRestricted -State ([PSCustomObject]@{ enabled = $false }) | Should -BeTrue
+        Test-PowerBITenantSettingRestricted -State ([PSCustomObject]@{ enabled = $true }) | Should -BeFalse
+        Test-PowerBITenantSettingRestricted -State ([PSCustomObject]@{ enabled = $true; enabledSecurityGroups = $group }) | Should -BeTrue
+        Test-PowerBITenantSettingRestricted -State $null | Should -BeFalse
+    }
+
+    It 'requires exactly the allowed groups when they are named (T-0979)' {
+        $state = [PSCustomObject]@{ enabled = $true; enabledSecurityGroups = @([PSCustomObject]@{ graphId = 'g1' }) }
+        Test-PowerBITenantSettingRestricted -State $state -AllowedSecurityGroupId 'g1', 'g2' | Should -BeTrue
+        Test-PowerBITenantSettingRestricted -State $state -AllowedSecurityGroupId 'g2' | Should -BeFalse
+        Test-PowerBITenantSettingRestricted -State ([PSCustomObject]@{ enabled = $false }) -AllowedSecurityGroupId 'g1' | Should -BeFalse
+    }
+
+    It 'checks a required property only while the setting is enabled (T-0979)' {
+        $group = @([PSCustomObject]@{ graphId = 'g1' })
+        $newCodes = [PSCustomObject]@{ enabled = $true; enabledSecurityGroups = $group; properties = @([PSCustomObject]@{ name = 'CreateP2w'; value = 'true' }) }
+        $existing = [PSCustomObject]@{ enabled = $true; enabledSecurityGroups = $group; properties = @([PSCustomObject]@{ name = 'CreateP2w'; value = 'false' }) }
+        Test-PowerBITenantSettingRestricted -State $newCodes -RequiredProperty @{ CreateP2w = 'false' } | Should -BeFalse
+        Test-PowerBITenantSettingRestricted -State $existing -RequiredProperty @{ CreateP2w = 'false' } | Should -BeTrue
+        Test-PowerBITenantSettingRestricted -State ([PSCustomObject]@{ enabled = $false }) -RequiredProperty @{ CreateP2w = 'false' } | Should -BeTrue
+    }
+
+    It 'works under strict mode on a setting with no group list (T-0979)' {
+        Set-StrictMode -Version Latest
+        try {
+            Get-PowerBITenantSettingGroupId -State ([PSCustomObject]@{ enabled = $true }) | Should -BeNullOrEmpty
+            Test-PowerBITenantSettingRestricted -State ([PSCustomObject]@{ enabled = $true }) | Should -BeFalse
+        }
+        finally { Set-StrictMode -Off }
     }
 
     It 'posts enabled=false to the Fabric update endpoint' {

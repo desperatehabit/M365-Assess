@@ -2,22 +2,25 @@
 .SYNOPSIS
     Remediates PBI-TENANT-001: Power BI External Sharing Configuration
 .DESCRIPTION
-    Updates the Fabric tenant setting 'ExternalSharingV2' through the Fabric admin API.
-    Users can no longer invite guest users through item sharing.
+    Updates the Fabric tenant setting 'EnableDatasetInPlaceSharing' ('Allow specific users to turn on external data sharing') through the Fabric admin API.
+    Users can no longer turn on external data sharing for semantic models.
 
-    Desired state: ExternalSharingV2 disabled, or enabled only for -AllowedSecurityGroupId
+    Desired state: EnableDatasetInPlaceSharing disabled, or enabled only for specific security groups
     Requires: Power BI (Connect-PowerBIServiceAccount) as a Fabric administrator.
+
+    A setting that is already enabled only for specific security groups is compliant
+    and is left as it is, unless -AllowedSecurityGroupId names a different set.
 
     Triage bucket: Scriptable (Tenant setting).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
     and not registered in Remediate/Get-RemediationCommand.ps1. Run with
     -WhatIf first, then re-run the assessment to confirm the check passes.
 .PARAMETER SettingName
-    Fabric tenant setting name. Defaults to 'ExternalSharingV2', the name the Power BI collector reads.
-    Override if your tenant lists the setting under a different name.
+    Fabric tenant setting name. Defaults to 'EnableDatasetInPlaceSharing', the name the Fabric admin API returns
+    for 'Allow specific users to turn on external data sharing' and the name the Power BI collector reads.
 .PARAMETER AllowedSecurityGroupId
-    Optional Entra security group object IDs. When supplied, the setting stays enabled
-    but only for these groups (the CIS-acceptable "specific security groups" option)
+    Optional Entra security group object IDs. When supplied, the setting is enabled
+    only for these groups (the CIS-acceptable "specific security groups" option)
     instead of being turned off for everyone.
 .EXAMPLE
     PS> ./Remediate/Scripts/PowerBI/PBI-TENANT-001.ps1 -WhatIf
@@ -33,10 +36,10 @@
 param(
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$SettingName = 'ExternalSharingV2',
+    [string]$SettingName = 'EnableDatasetInPlaceSharing',
 
     [Parameter()]
-    [string[]]$AllowedSecurityGroupId
+    [string[]]$AllowedSecurityGroupId = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,23 +49,17 @@ Assert-RemediationConnection -Service 'PowerBI'
 $step = @{
     CheckId   = 'PBI-TENANT-001'
     Target    = "Fabric tenant setting $SettingName"
-    Desired   = 'ExternalSharingV2 disabled, or enabled only for -AllowedSecurityGroupId'
+    Desired   = 'EnableDatasetInPlaceSharing disabled, or enabled only for specific security groups'
     GetState  = {
         Get-PowerBITenantSettingState -SettingName $SettingName
     }
     TestState = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
-            $current = @($State.enabledSecurityGroups | ForEach-Object { $_.graphId })
-            $State.enabled -eq $true -and $current.Count -gt 0 -and @($current | Where-Object { $AllowedSecurityGroupId -notcontains $_ }).Count -eq 0
-        }
-        else {
-            $State.enabled -eq $false
-        }
+        Test-PowerBITenantSettingRestricted -State $State -AllowedSecurityGroupId $AllowedSecurityGroupId
     }
     SetState  = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
+        if (@($AllowedSecurityGroupId).Count -gt 0) {
             Set-PowerBITenantSettingState -SettingName $SettingName -Enabled $true -EnabledSecurityGroupIds $AllowedSecurityGroupId
         }
         else {
