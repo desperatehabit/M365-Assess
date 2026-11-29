@@ -243,6 +243,9 @@ In non-interactive mode, missing required modules cause an immediate exit. Check
 **PowerBI section is skipped**
 Install the optional module: `Install-Module MicrosoftPowerBIMgmt -Scope CurrentUser`
 
+**Every Power BI finding is Review with "Access denied (HTTP 403)"**
+A certificate or client-secret run cannot read Power BI tenant settings until a Fabric administrator allows the app in that tenant. See [Power BI and Fabric setup](POWER-BI-SETUP.md).
+
 **Purview section adds ~46 seconds**
 The Purview (Security & Compliance) connection is slow. Use `-SkipPurview` if DLP/retention assessment is not needed.
 

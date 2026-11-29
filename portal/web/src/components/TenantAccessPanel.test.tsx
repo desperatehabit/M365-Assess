@@ -159,6 +159,36 @@ describe("TenantAccessPanel (T-0942)", () => {
     expect(screen.queryByTestId("add-write-access")).toBeNull();
   });
 
+  it("shows the Power BI setup steps for the reader app only when write access is off (T-0977)", () => {
+    stubFetch();
+    render(<TenantAccessPanel tenantId={TENANT_ID} credentials={[READER]} onReload={() => {}} />);
+
+    expect(screen.getByTestId("power-bi-card")).toBeTruthy();
+    expect(screen.getByTestId("power-bi-status").textContent).toBe("Manual step");
+    const guide = screen.getByTestId("access-power-bi-guide");
+    expect(guide.textContent).toContain("M365-Assess-Reader");
+    expect(guide.textContent).toContain("Service principals can access read-only admin APIs");
+    expect(screen.queryByTestId("access-power-bi-guide-update-setting")).toBeNull();
+  });
+
+  it("adds the operator app and the update setting to the Power BI steps when write access is on (T-0977)", () => {
+    stubFetch();
+    render(
+      <TenantAccessPanel
+        tenantId={TENANT_ID}
+        credentials={[READER, OPERATOR]}
+        onReload={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId("access-power-bi-guide-operators-group").textContent).toContain(
+      "M365-Assess-Operator",
+    );
+    expect(screen.getByTestId("access-power-bi-guide-update-setting").textContent).toContain(
+      "Service principals can access admin APIs used for updates",
+    );
+  });
+
   it("opens the grant dialog, flags dangerous groups, and posts the expected body", async () => {
     const calls = stubFetch((call) => {
       if (call.url === ONBOARD_PATH) {

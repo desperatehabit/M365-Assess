@@ -32,7 +32,8 @@ Phase 2 walk; it uses the same test tenant and closes the Phase 2 remediation it
       check verified as Pass, a still-failing one as failed._
 - [ ] Operator app permissions for the CIS scripts, SharePoint API permission, Fabric setting
       (T-0975). _Definitions and consent cmdlet done 2026-11-28. Waiting on a consent re-run
-      on the test tenant to verify; the Fabric setting is still to add to onboarding._
+      on the test tenant to verify. The Fabric setting is a manual step per tenant; onboarding,
+      the Access tab and `docs/user/POWER-BI-SETUP.md` now give the steps (T-0977)._
 - [ ] Per-tenant inputs for the 50 checks that need them: storage and plan UI. _The plan now
       lists each action's inputs and the apply job accepts them (T-0973)._
 - [ ] Per-tenant allowlist (today one file covers every tenant).

@@ -365,7 +365,17 @@ function Set-PowerBITenantSettingState {
         $body['enabledSecurityGroups'] = @($EnabledSecurityGroupIds | ForEach-Object { @{ graphId = $_ } })
     }
     $url = "https://api.fabric.microsoft.com/v1/admin/tenantsettings/$SettingName/update"
-    Invoke-PowerBIRestMethod -Url $url -Method Post -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -WarningAction SilentlyContinue | Out-Null
+    try {
+        Invoke-PowerBIRestMethod -Url $url -Method Post -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null
+    }
+    catch {
+        # Changing a Fabric tenant setting app-only is its own per-tenant switch, separate
+        # from the read-only one the assessment needs. Say which, instead of a bare 403.
+        if ($_.Exception.Message -match '(^|\D)(401|403)(\D|$)|Forbidden|Unauthorized') {
+            throw "Fabric refused the change to '$SettingName' ($($_.Exception.Message)). An app registration can change tenant settings only after a Fabric administrator turns on 'Service principals can access admin APIs used for updates' in the Fabric admin portal for a security group that contains the app. See docs/user/POWER-BI-SETUP.md."
+        }
+        throw
+    }
 }
 
 function Get-RemediationGraphObject {

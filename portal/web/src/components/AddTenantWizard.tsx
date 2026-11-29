@@ -6,6 +6,7 @@ import React, {
   type CSSProperties,
   type ReactElement,
 } from "react";
+import { PowerBiSetupGuide } from "./PowerBiSetupGuide";
 
 export type SetupMethod = "create-app" | "existing-app" | "manual-creds" | "import-gdap";
 export type M365Environment = "commercial" | "gcc" | "gcchigh" | "dod";
@@ -1458,6 +1459,27 @@ export function AddTenantWizard({
                     Write access was not requested, so no operator app was created.
                   </p>
                 )}
+              </div>
+            )}
+
+            {/* Power BI is the one thing onboarding cannot finish: each tenant has to open
+                its Fabric admin API to the apps by hand (T-0977). */}
+            {onboardingResult && !submitting && (
+              <div
+                style={{
+                  padding: "16px",
+                  borderRadius: "8px",
+                  border: "1px solid var(--border)",
+                  color: "var(--text)",
+                }}
+                data-testid="onboarding-next-step-power-bi"
+              >
+                <PowerBiSetupGuide
+                  hasOperator={includeWritePermissions}
+                  environment={environment}
+                  defaultOpen
+                  testId="onboarding-power-bi-guide"
+                />
               </div>
             )}
           </div>

@@ -10,8 +10,10 @@
     Requires the MicrosoftPowerBIMgmt PowerShell module.
     Uses Invoke-PowerBIRestMethod against the Fabric admin API tenant-settings
     endpoint (https://api.fabric.microsoft.com/v1/admin/tenantsettings). The caller
-    must be a Fabric administrator (or a service principal allowed to use Fabric
-    read-only admin APIs) and hold the Tenant.Read.All delegated scope.
+    must be a Fabric administrator, or an app registration in a security group
+    that the tenant's 'Service principals can access read-only admin APIs'
+    setting allows. That setting is a per-tenant step no consent can grant:
+    see docs/user/POWER-BI-SETUP.md.
 .PARAMETER OutputPath
     Optional path to export results as CSV. If not specified, results are returned to the pipeline.
 .EXAMPLE
@@ -100,7 +102,7 @@ catch {
 
     if ($statusCode -eq 401 -or $statusCode -eq 403) {
         # A 401/403 is about who is calling, not where. Name the role and scope.
-        $script:settingsError = "Access denied (HTTP $statusCode) calling $fabricTenantSettingsUri -- the calling identity needs the Fabric Administrator role and the Tenant.Read.All delegated scope. Service principals must also be allowed to use Fabric read-only admin APIs. This is a permission or role problem, not a missing endpoint."
+        $script:settingsError = "Access denied (HTTP $statusCode) calling $fabricTenantSettingsUri. An app registration can read Power BI tenant settings only after a Fabric administrator turns on 'Service principals can access read-only admin APIs' in the Fabric admin portal for a security group that contains the app. A signed-in user must be a Fabric administrator. This is a per-tenant setup step, not a missing endpoint: see docs/user/POWER-BI-SETUP.md."
     }
     elseif ($statusCode -eq 404) {
         # A 404 is about the endpoint, so do not send the operator to the role page.
@@ -124,7 +126,7 @@ catch {
         RecommendedValue = 'Verify settings in Fabric Admin Portal > Tenant settings'
         Status           = 'Warning'
         CheckId          = 'POWERBI-COLLECTOR-000'
-        Remediation      = 'Fabric Admin Portal > Tenant settings. Confirm the calling identity is a Fabric administrator with the Tenant.Read.All scope (and, for service principals, that Fabric read-only admin APIs are allowed).'
+        Remediation      = "Fabric admin portal > Tenant settings > Admin API settings > 'Service principals can access read-only admin APIs': enable it for a security group that contains the assessment app (M365-Assess-Reader). A signed-in user must be a Fabric administrator. Steps: docs/user/POWER-BI-SETUP.md."
     }
     Add-Setting @sentinelParams
 

@@ -321,6 +321,11 @@ Describe 'Get-PowerBISecurityConfig - Edge Cases' {
             $warnSetting.CurrentValue | Should -Match 'Access denied'
             $warnSetting.CurrentValue | Should -Match '403'
             $warnSetting.CurrentValue | Should -Match 'Fabric Administrator|Tenant\.Read\.All|permission'
+            # T-0977: an app cannot be given a role or scope for this. Say which tenant
+            # setting is missing and where the steps are.
+            $warnSetting.CurrentValue | Should -Match 'Service principals can access read-only admin APIs'
+            $warnSetting.CurrentValue | Should -Match 'docs/user/POWER-BI-SETUP\.md'
+            $warnSetting.Remediation | Should -Match 'M365-Assess-Reader'
             $warnSetting.CurrentValue | Should -Not -Match 'endpoint not found'
         }
 
