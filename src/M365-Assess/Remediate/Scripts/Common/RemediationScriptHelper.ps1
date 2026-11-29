@@ -301,12 +301,68 @@ function Invoke-RemediationStep {
     $result
 }
 
+$script:FabricTenantSettingsUri = 'https://api.fabric.microsoft.com/v1/admin/tenantsettings'
+# Fabric limits the tenant-settings calls to 25 a minute. A throttled call is
+# retried after this many seconds, up to FabricRetryLimit attempts in total.
+$script:FabricRetryDelaySeconds = 30
+$script:FabricRetryLimit = 5
+
+function Invoke-FabricAdminRequest {
+    <#
+    .SYNOPSIS
+        Calls the Fabric admin API, waiting and retrying when Fabric throttles.
+    .DESCRIPTION
+        Wraps Invoke-PowerBIRestMethod. Fabric answers 429 once the tenant-settings
+        limit (25 requests a minute) is reached; that call is retried after
+        $script:FabricRetryDelaySeconds. Any other failure is thrown unchanged.
+    .PARAMETER Url
+        Absolute Fabric admin API URL.
+    .PARAMETER Method
+        HTTP method: Get or Post.
+    .PARAMETER Body
+        JSON request body, for Post.
+    .EXAMPLE
+        Invoke-FabricAdminRequest -Url 'https://api.fabric.microsoft.com/v1/admin/tenantsettings' -Method Get
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Url,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Get', 'Post')]
+        [string]$Method,
+
+        [Parameter()]
+        [string]$Body
+    )
+
+    $request = @{ Url = $Url; Method = $Method; WarningAction = 'SilentlyContinue'; ErrorAction = 'Stop' }
+    if ($Body) {
+        $request['Body'] = $Body
+        $request['ContentType'] = 'application/json'
+    }
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            return Invoke-PowerBIRestMethod @request
+        }
+        catch {
+            $throttled = $_.Exception.Message -match '(^|\D)429(\D|$)|Too Many Requests'
+            if (-not $throttled -or $attempt -ge $script:FabricRetryLimit) { throw }
+            Start-Sleep -Seconds $script:FabricRetryDelaySeconds
+        }
+    }
+}
+
 function Get-PowerBITenantSettingState {
     <#
     .SYNOPSIS
-        Returns one Power BI / Fabric tenant setting object, or $null.
+        Returns one Power BI / Fabric tenant setting object.
     .DESCRIPTION
-        Uses the same admin/tenantSettings read the Power BI collector uses.
+        Reads the Fabric admin API tenant-settings list, the endpoint the Power BI
+        collector reads, following its paging until the named setting is found.
+        Throws when the setting is not in the list.
     .PARAMETER SettingName
         Fabric tenant setting name (e.g. 'PublishToWeb').
     .EXAMPLE
@@ -320,12 +376,22 @@ function Get-PowerBITenantSettingState {
         [string]$SettingName
     )
 
-    $response = Invoke-PowerBIRestMethod -Url 'admin/tenantSettings' -Method Get -WarningAction SilentlyContinue | ConvertFrom-Json
-    $setting = $response.tenantSettings | Where-Object { $_.settingName -eq $SettingName } | Select-Object -First 1
-    if ($null -eq $setting) {
-        throw "Tenant setting '$SettingName' was not returned by admin/tenantSettings. List the names with (Invoke-PowerBIRestMethod -Url 'admin/tenantSettings' -Method Get | ConvertFrom-Json).tenantSettings.settingName and re-run with -SettingName."
+    # Fabric pages the list (continuationUri). The legacy Power BI path
+    # (admin/tenantSettings) returns 404 on tenants that only expose the Fabric
+    # admin surface, so this reads the endpoint the collector reads.
+    $nextUri = $script:FabricTenantSettingsUri
+    $pageCount = 0
+    while ($nextUri -and $pageCount -lt 100) {
+        $pageCount++
+        $page = Invoke-FabricAdminRequest -Url $nextUri -Method Get | ConvertFrom-Json
+        $pageSettings = if ($page.PSObject.Properties['value']) { $page.value }
+                        elseif ($page.PSObject.Properties['tenantSettings']) { $page.tenantSettings }
+                        else { @() }
+        $setting = @($pageSettings) | Where-Object { $_.settingName -eq $SettingName } | Select-Object -First 1
+        if ($null -ne $setting) { return $setting }
+        $nextUri = if ($page.PSObject.Properties['continuationUri']) { [string]$page.continuationUri } else { '' }
     }
-    $setting
+    throw "Tenant setting '$SettingName' was not returned by $script:FabricTenantSettingsUri. List the names with ((Invoke-PowerBIRestMethod -Url '$script:FabricTenantSettingsUri' -Method Get | ConvertFrom-Json).value.settingName) and re-run with -SettingName."
 }
 
 function Set-PowerBITenantSettingState {
@@ -364,18 +430,104 @@ function Set-PowerBITenantSettingState {
     if ($Enabled -and $EnabledSecurityGroupIds.Count -gt 0) {
         $body['enabledSecurityGroups'] = @($EnabledSecurityGroupIds | ForEach-Object { @{ graphId = $_ } })
     }
-    $url = "https://api.fabric.microsoft.com/v1/admin/tenantsettings/$SettingName/update"
+    $url = "$script:FabricTenantSettingsUri/$SettingName/update"
     try {
-        Invoke-PowerBIRestMethod -Url $url -Method Post -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null
+        Invoke-FabricAdminRequest -Url $url -Method Post -Body ($body | ConvertTo-Json -Depth 5) | Out-Null
     }
     catch {
         # Changing a Fabric tenant setting app-only is its own per-tenant switch, separate
         # from the read-only one the assessment needs. Say which, instead of a bare 403.
         if ($_.Exception.Message -match '(^|\D)(401|403)(\D|$)|Forbidden|Unauthorized') {
-            throw "Fabric refused the change to '$SettingName' ($($_.Exception.Message)). An app registration can change tenant settings only after a Fabric administrator turns on 'Service principals can access admin APIs used for updates' in the Fabric admin portal for a security group that contains the app. See docs/user/POWER-BI-SETUP.md."
+            throw "Fabric refused the change to '$SettingName' ($($_.Exception.Message)). An app registration can change tenant settings only after a Fabric administrator turns on 'Service principals can access admin APIs used for updates' in the Fabric admin portal for a security group that contains the app. If this app can change other Fabric tenant settings, Fabric does not let an app change this one: a Fabric administrator must change it in the Fabric admin portal. See docs/user/POWER-BI-SETUP.md."
         }
         throw
     }
+}
+
+function Get-PowerBITenantSettingGroupId {
+    <#
+    .SYNOPSIS
+        Returns the security group object IDs a Fabric tenant setting is enabled for.
+    .DESCRIPTION
+        Fabric leaves enabledSecurityGroups off a setting that applies to the entire
+        organization, so the property is read only when present.
+    .PARAMETER State
+        Tenant setting object from Get-PowerBITenantSettingState.
+    .EXAMPLE
+        Get-PowerBITenantSettingGroupId -State $state
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowNull()]
+        [object]$State
+    )
+
+    if ($null -eq $State -or -not $State.PSObject.Properties['enabledSecurityGroups']) { return @() }
+    @($State.enabledSecurityGroups | Where-Object { $_ } | ForEach-Object { [string]$_.graphId } | Where-Object { $_ })
+}
+
+function Test-PowerBITenantSettingRestricted {
+    <#
+    .SYNOPSIS
+        Tests whether a Fabric tenant setting is restricted the way CIS accepts.
+    .DESCRIPTION
+        CIS treats a setting as restricted when it is disabled, or enabled only for
+        specific security groups. With -AllowedSecurityGroupId the setting must be
+        enabled for those groups and no others. -RequiredProperty adds conditions
+        on the setting's properties that must hold while it is enabled (for example
+        'Publish to web' must not allow new embed codes).
+    .PARAMETER State
+        Tenant setting object from Get-PowerBITenantSettingState.
+    .PARAMETER AllowedSecurityGroupId
+        Entra security group object IDs the setting may be enabled for.
+    .PARAMETER RequiredProperty
+        Property name to required value, checked only while the setting is enabled.
+    .EXAMPLE
+        Test-PowerBITenantSettingRestricted -State $state
+    .EXAMPLE
+        Test-PowerBITenantSettingRestricted -State $state -RequiredProperty @{ CreateP2w = 'false' }
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowNull()]
+        [object]$State,
+
+        [Parameter()]
+        [AllowNull()]
+        [string[]]$AllowedSecurityGroupId = @(),
+
+        [Parameter()]
+        [hashtable]$RequiredProperty = @{}
+    )
+
+    if ($null -eq $State) { return $false }
+    $allowed = @($AllowedSecurityGroupId | Where-Object { $_ })
+    $current = @(Get-PowerBITenantSettingGroupId -State $State)
+    $enabled = $State.enabled -eq $true
+
+    if ($allowed.Count -gt 0) {
+        if (-not $enabled -or $current.Count -eq 0) { return $false }
+        if (@($current | Where-Object { $allowed -notcontains $_ }).Count -gt 0) { return $false }
+    }
+    elseif (-not $enabled) {
+        return $true
+    }
+    elseif ($current.Count -eq 0) {
+        return $false
+    }
+
+    foreach ($name in $RequiredProperty.Keys) {
+        $property = $null
+        if ($State.PSObject.Properties['properties']) {
+            $property = @($State.properties | Where-Object { $_.name -eq $name }) | Select-Object -First 1
+        }
+        if ($null -eq $property -or [string]$property.value -ne [string]$RequiredProperty[$name]) { return $false }
+    }
+    $true
 }
 
 function Get-RemediationGraphObject {

@@ -2,22 +2,25 @@
 .SYNOPSIS
     Remediates PBI-LINK-001: Ensure shareable links are restricted in Power BI
 .DESCRIPTION
-    Updates the Fabric tenant setting 'ShareLinkToEntireOrg' through the Fabric admin API.
+    Updates the Fabric tenant setting 'ShareLinkToEntireOrg' ('Allow shareable links to grant access to everyone in your organization') through the Fabric admin API.
     Users can no longer create "people in your organization" links.
 
-    Desired state: ShareLinkToEntireOrg disabled, or enabled only for -AllowedSecurityGroupId
+    Desired state: ShareLinkToEntireOrg disabled, or enabled only for specific security groups
     Requires: Power BI (Connect-PowerBIServiceAccount) as a Fabric administrator.
+
+    A setting that is already enabled only for specific security groups is compliant
+    and is left as it is, unless -AllowedSecurityGroupId names a different set.
 
     Triage bucket: Scriptable (Tenant setting).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
     and not registered in Remediate/Get-RemediationCommand.ps1. Run with
     -WhatIf first, then re-run the assessment to confirm the check passes.
 .PARAMETER SettingName
-    Fabric tenant setting name. Defaults to 'ShareLinkToEntireOrg', the name the Power BI collector reads.
-    Override if your tenant lists the setting under a different name.
+    Fabric tenant setting name. Defaults to 'ShareLinkToEntireOrg', the name the Fabric admin API returns
+    for 'Allow shareable links to grant access to everyone in your organization' and the name the Power BI collector reads.
 .PARAMETER AllowedSecurityGroupId
-    Optional Entra security group object IDs. When supplied, the setting stays enabled
-    but only for these groups (the CIS-acceptable "specific security groups" option)
+    Optional Entra security group object IDs. When supplied, the setting is enabled
+    only for these groups (the CIS-acceptable "specific security groups" option)
     instead of being turned off for everyone.
 .EXAMPLE
     PS> ./Remediate/Scripts/PowerBI/PBI-LINK-001.ps1 -WhatIf
@@ -36,7 +39,7 @@ param(
     [string]$SettingName = 'ShareLinkToEntireOrg',
 
     [Parameter()]
-    [string[]]$AllowedSecurityGroupId
+    [string[]]$AllowedSecurityGroupId = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,23 +49,17 @@ Assert-RemediationConnection -Service 'PowerBI'
 $step = @{
     CheckId   = 'PBI-LINK-001'
     Target    = "Fabric tenant setting $SettingName"
-    Desired   = 'ShareLinkToEntireOrg disabled, or enabled only for -AllowedSecurityGroupId'
+    Desired   = 'ShareLinkToEntireOrg disabled, or enabled only for specific security groups'
     GetState  = {
         Get-PowerBITenantSettingState -SettingName $SettingName
     }
     TestState = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
-            $current = @($State.enabledSecurityGroups | ForEach-Object { $_.graphId })
-            $State.enabled -eq $true -and $current.Count -gt 0 -and @($current | Where-Object { $AllowedSecurityGroupId -notcontains $_ }).Count -eq 0
-        }
-        else {
-            $State.enabled -eq $false
-        }
+        Test-PowerBITenantSettingRestricted -State $State -AllowedSecurityGroupId $AllowedSecurityGroupId
     }
     SetState  = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
+        if (@($AllowedSecurityGroupId).Count -gt 0) {
             Set-PowerBITenantSettingState -SettingName $SettingName -Enabled $true -EnabledSecurityGroupIds $AllowedSecurityGroupId
         }
         else {

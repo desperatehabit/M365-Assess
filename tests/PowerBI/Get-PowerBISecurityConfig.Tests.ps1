@@ -25,17 +25,17 @@ Describe 'Get-PowerBISecurityConfig' {
             $script:requestedUrls.Add([string]$Url)
             return (@{
                 value = @(
-                    @{ settingName = 'AllowExternalDataSharingReceiverWorksWithShare'; enabled = $false; title = 'External sharing' }
-                    @{ settingName = 'AllowGuestUserToAccessSharedContent'; enabled = $false; title = 'Guest access to content' }
-                    @{ settingName = 'AllowGuestLookup'; enabled = $false; title = 'Guest user access' }
-                    @{ settingName = 'ElevatedGuestsTenant'; enabled = $false; title = 'External invitations' }
-                    @{ settingName = 'WebDashboardsPublishToWebDisabled'; enabled = $true; title = 'Publish to web disabled' }
-                    @{ settingName = 'RScriptVisuals'; enabled = $false; title = 'R and Python visuals' }
-                    @{ settingName = 'UseSensitivityLabels'; enabled = $true; title = 'Sensitivity labels' }
-                    @{ settingName = 'ShareLinkToEntireOrg'; enabled = $false; title = 'Shareable links' }
-                    @{ settingName = 'BlockResourceKeyAuthentication'; enabled = $true; title = 'Block ResourceKey Auth' }
-                    @{ settingName = 'ServicePrincipalAccess'; enabled = $false; title = 'Service Principal API access' }
-                    @{ settingName = 'CreateServicePrincipalProfile'; enabled = $false; title = 'Service Principal profiles' }
+                    @{ settingName = 'EnableDatasetInPlaceSharing'; enabled = $false; title = 'Allow specific users to turn on external data sharing' }
+                    @{ settingName = 'AllowGuestUserToAccessSharedContent'; enabled = $false; title = 'Guest users can access Microsoft Fabric' }
+                    @{ settingName = 'ExternalSharingV2'; enabled = $false; title = 'Users can invite guest users to collaborate through item sharing and permissions' }
+                    @{ settingName = 'ElevatedGuestsTenant'; enabled = $false; title = 'Guest users can browse and access Fabric content' }
+                    @{ settingName = 'PublishToWeb'; enabled = $false; title = 'Publish to web' }
+                    @{ settingName = 'RScriptVisual'; enabled = $false; title = 'Interact with and share R and Python visuals' }
+                    @{ settingName = 'EimInformationProtectionEdit'; enabled = $true; title = 'Allow users to apply sensitivity labels for content' }
+                    @{ settingName = 'ShareLinkToEntireOrg'; enabled = $false; title = 'Allow shareable links to grant access to everyone in your organization' }
+                    @{ settingName = 'BlockResourceKeyAuthentication'; enabled = $true; title = 'Block ResourceKey Authentication' }
+                    @{ settingName = 'ServicePrincipalAccessPermissionAPIs'; enabled = $false; title = 'Service principals can call Fabric public APIs' }
+                    @{ settingName = 'AllowServicePrincipalsCreateAndUseProfiles'; enabled = $false; title = 'Allow service principals to create and use profiles' }
                     @{ settingName = 'ServicePrincipalAccessGlobalAPIs'; enabled = $false; title = 'Service principals can create workspaces, connections, and deployment pipelines' }
                 )
             } | ConvertTo-Json -Depth 5)
@@ -91,6 +91,11 @@ Describe 'Get-PowerBISecurityConfig' {
     It 'Produces all 12 CIS 9.1.x checks' {
         $cisChecks = $settings | Where-Object { $_.CheckId -match '^POWERBI-' }
         $cisChecks.Count | Should -BeGreaterOrEqual 12
+    }
+
+    It 'passes every CIS 9.1.x check on a tenant set the way CIS asks (T-0979)' {
+        $notPassing = @($settings | Where-Object { $_.CheckId -match '^POWERBI-' -and $_.Status -ne 'Pass' })
+        $notPassing | ForEach-Object { "$($_.Setting): $($_.Status) ($($_.CurrentValue))" } | Should -BeNullOrEmpty
     }
 
     It 'Guest access restriction check produces correct status' {
@@ -205,7 +210,7 @@ Describe 'Get-PowerBISecurityConfig - Edge Cases' {
                 }
                 return (@{
                     value = @(
-                        @{ settingName = 'AllowGuestLookup'; enabled = $false; title = 'Guest user access' }
+                        @{ settingName = 'AllowGuestUserToAccessSharedContent'; enabled = $false; title = 'Guest users can access Microsoft Fabric' }
                     )
                     continuationUri = 'https://api.fabric.microsoft.com/v1/admin/tenantsettings?continuationToken=page2'
                 } | ConvertTo-Json -Depth 5)
@@ -222,22 +227,89 @@ Describe 'Get-PowerBISecurityConfig - Edge Cases' {
         }
     }
 
+    Context 'when settings are enabled only for specific security groups (T-0979)' {
+        BeforeAll {
+            Mock Invoke-PowerBIRestMethod {
+                $group = @(@{ graphId = '11111111-1111-1111-1111-111111111111'; name = 'Fabric-Approved' })
+                return (@{
+                    value = @(
+                        @{ settingName = 'AllowGuestUserToAccessSharedContent'; enabled = $true; enabledSecurityGroups = $group }
+                        @{ settingName = 'ServicePrincipalAccessPermissionAPIs'; enabled = $true; enabledSecurityGroups = $group }
+                        @{ settingName = 'PublishToWeb'; enabled = $true; enabledSecurityGroups = $group; properties = @(@{ name = 'CreateP2w'; value = 'true'; type = 'Boolean' }) }
+                        @{ settingName = 'ShareLinkToEntireOrg'; enabled = $true; enabledSecurityGroups = $group; properties = @(@{ name = 'CreateP2w'; value = 'true'; type = 'Boolean' }) }
+                        @{ settingName = 'RScriptVisual'; enabled = $true; enabledSecurityGroups = $group }
+                    )
+                } | ConvertTo-Json -Depth 6)
+            }
+
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            . "$PSScriptRoot/../../src/M365-Assess/PowerBI/Get-PowerBISecurityConfig.ps1"
+        }
+
+        It 'passes a restricted setting and names the groups' {
+            $check = $settings | Where-Object { $_.CheckId -like 'POWERBI-GUEST-001*' }
+            $check.Status | Should -Be 'Pass'
+            $check.CurrentValue | Should -Be 'Enabled for 1 security group: Fabric-Approved'
+            ($settings | Where-Object { $_.CheckId -like 'POWERBI-AUTH-002*' }).Status | Should -Be 'Pass'
+            ($settings | Where-Object { $_.CheckId -like 'POWERBI-SHARING-003*' }).Status | Should -Be 'Pass'
+        }
+
+        It 'fails Publish to web when new embed codes can still be created' {
+            $check = $settings | Where-Object { $_.CheckId -like 'POWERBI-SHARING-001*' }
+            $check.Status | Should -Be 'Fail'
+            $check.CurrentValue | Should -BeLike '*new embed codes can be created'
+        }
+
+        It 'fails a setting CIS wants disabled outright' {
+            ($settings | Where-Object { $_.CheckId -like 'POWERBI-SHARING-002*' }).Status | Should -Be 'Fail'
+        }
+    }
+
+    Context 'when the tenant returns the names the Fabric admin API uses (T-0979)' {
+        BeforeAll {
+            # The 12 names as a live tenant returned them. A name the collector does not
+            # look up would leave its check at Review.
+            Mock Invoke-PowerBIRestMethod {
+                $names = @(
+                    'AllowGuestUserToAccessSharedContent', 'ExternalSharingV2', 'ElevatedGuestsTenant', 'PublishToWeb',
+                    'RScriptVisual', 'EimInformationProtectionEdit', 'ShareLinkToEntireOrg', 'EnableDatasetInPlaceSharing',
+                    'BlockResourceKeyAuthentication', 'ServicePrincipalAccessPermissionAPIs',
+                    'AllowServicePrincipalsCreateAndUseProfiles', 'ServicePrincipalAccessGlobalAPIs'
+                )
+                return (@{ value = @($names | ForEach-Object { @{ settingName = $_; enabled = $true } }) } | ConvertTo-Json -Depth 5)
+            }
+
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            . "$PSScriptRoot/../../src/M365-Assess/PowerBI/Get-PowerBISecurityConfig.ps1"
+        }
+
+        It 'finds every setting: no check is left at Review' {
+            @($settings | Where-Object { $_.Status -eq 'Review' }) | ForEach-Object { $_.Setting } | Should -BeNullOrEmpty
+            @($settings | Where-Object { $_.CheckId -match '^POWERBI-' }).Count | Should -Be 12
+        }
+
+        It 'reads guest access from the setting CIS 9.1.1 names, not the guest lookup setting' {
+            ($settings | Where-Object { $_.CheckId -like 'POWERBI-GUEST-001*' }).Remediation |
+                Should -BeLike '*Guest users can access Microsoft Fabric*'
+        }
+    }
+
     Context 'when all settings are insecure' {
         BeforeAll {
             Mock Invoke-PowerBIRestMethod {
                 return (@{
                     value = @(
-                        @{ settingName = 'AllowExternalDataSharingReceiverWorksWithShare'; enabled = $true; title = 'External sharing' }
-                        @{ settingName = 'AllowGuestUserToAccessSharedContent'; enabled = $true; title = 'Guest access to content' }
-                        @{ settingName = 'AllowGuestLookup'; enabled = $true; title = 'Guest user access' }
-                        @{ settingName = 'ElevatedGuestsTenant'; enabled = $true; title = 'External invitations' }
-                        @{ settingName = 'WebDashboardsPublishToWebDisabled'; enabled = $false; title = 'Publish to web disabled' }
-                        @{ settingName = 'RScriptVisuals'; enabled = $true; title = 'R and Python visuals' }
-                        @{ settingName = 'UseSensitivityLabels'; enabled = $false; title = 'Sensitivity labels' }
-                        @{ settingName = 'ShareLinkToEntireOrg'; enabled = $true; title = 'Shareable links' }
-                        @{ settingName = 'BlockResourceKeyAuthentication'; enabled = $false; title = 'Block ResourceKey Auth' }
-                        @{ settingName = 'ServicePrincipalAccess'; enabled = $true; title = 'Service Principal API access' }
-                        @{ settingName = 'CreateServicePrincipalProfile'; enabled = $true; title = 'Service Principal profiles' }
+                        @{ settingName = 'EnableDatasetInPlaceSharing'; enabled = $true; title = 'Allow specific users to turn on external data sharing' }
+                        @{ settingName = 'AllowGuestUserToAccessSharedContent'; enabled = $true; title = 'Guest users can access Microsoft Fabric' }
+                        @{ settingName = 'ExternalSharingV2'; enabled = $true; title = 'Users can invite guest users to collaborate through item sharing and permissions' }
+                        @{ settingName = 'ElevatedGuestsTenant'; enabled = $true; title = 'Guest users can browse and access Fabric content' }
+                        @{ settingName = 'PublishToWeb'; enabled = $true; title = 'Publish to web'; properties = @(@{ name = 'CreateP2w'; value = 'false'; type = 'Boolean' }) }
+                        @{ settingName = 'RScriptVisual'; enabled = $true; title = 'Interact with and share R and Python visuals' }
+                        @{ settingName = 'EimInformationProtectionEdit'; enabled = $false; title = 'Allow users to apply sensitivity labels for content' }
+                        @{ settingName = 'ShareLinkToEntireOrg'; enabled = $true; title = 'Allow shareable links to grant access to everyone in your organization' }
+                        @{ settingName = 'BlockResourceKeyAuthentication'; enabled = $false; title = 'Block ResourceKey Authentication' }
+                        @{ settingName = 'ServicePrincipalAccessPermissionAPIs'; enabled = $true; title = 'Service principals can call Fabric public APIs' }
+                        @{ settingName = 'AllowServicePrincipalsCreateAndUseProfiles'; enabled = $true; title = 'Allow service principals to create and use profiles' }
                         @{ settingName = 'ServicePrincipalAccessGlobalAPIs'; enabled = $true; title = 'Service principals can create workspaces, connections, and deployment pipelines' }
                     )
                 } | ConvertTo-Json -Depth 5)

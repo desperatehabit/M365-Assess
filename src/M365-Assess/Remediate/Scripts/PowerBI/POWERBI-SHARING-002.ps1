@@ -2,10 +2,10 @@
 .SYNOPSIS
     Remediates POWERBI-SHARING-002: Ensure 'Interact with and share R and Python' visuals is 'Disabled' in Power BI
 .DESCRIPTION
-    Updates the Fabric tenant setting 'RScriptVisuals' through the Fabric admin API.
+    Updates the Fabric tenant setting 'RScriptVisual' ('Interact with and share R and Python visuals') through the Fabric admin API.
     R and Python visuals can no longer be created or shared.
 
-    Desired state: RScriptVisuals disabled, or enabled only for -AllowedSecurityGroupId
+    Desired state: RScriptVisual enabled = False
     Requires: Power BI (Connect-PowerBIServiceAccount) as a Fabric administrator.
 
     Triage bucket: Scriptable (Tenant setting).
@@ -13,12 +13,8 @@
     and not registered in Remediate/Get-RemediationCommand.ps1. Run with
     -WhatIf first, then re-run the assessment to confirm the check passes.
 .PARAMETER SettingName
-    Fabric tenant setting name. Defaults to 'RScriptVisuals', the name the Power BI collector reads.
-    Override if your tenant lists the setting under a different name.
-.PARAMETER AllowedSecurityGroupId
-    Optional Entra security group object IDs. When supplied, the setting stays enabled
-    but only for these groups (the CIS-acceptable "specific security groups" option)
-    instead of being turned off for everyone.
+    Fabric tenant setting name. Defaults to 'RScriptVisual', the name the Fabric admin API returns
+    for 'Interact with and share R and Python visuals' and the name the Power BI collector reads.
 .EXAMPLE
     PS> ./Remediate/Scripts/PowerBI/POWERBI-SHARING-002.ps1 -WhatIf
     Shows what would change without changing anything.
@@ -33,10 +29,7 @@
 param(
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$SettingName = 'RScriptVisuals',
-
-    [Parameter()]
-    [string[]]$AllowedSecurityGroupId
+    [string]$SettingName = 'RScriptVisual'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,28 +39,17 @@ Assert-RemediationConnection -Service 'PowerBI'
 $step = @{
     CheckId   = 'POWERBI-SHARING-002'
     Target    = "Fabric tenant setting $SettingName"
-    Desired   = 'RScriptVisuals disabled, or enabled only for -AllowedSecurityGroupId'
+    Desired   = 'RScriptVisual enabled = False'
     GetState  = {
         Get-PowerBITenantSettingState -SettingName $SettingName
     }
     TestState = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
-            $current = @($State.enabledSecurityGroups | ForEach-Object { $_.graphId })
-            $State.enabled -eq $true -and $current.Count -gt 0 -and @($current | Where-Object { $AllowedSecurityGroupId -notcontains $_ }).Count -eq 0
-        }
-        else {
-            $State.enabled -eq $false
-        }
+        $State.enabled -eq $false
     }
     SetState  = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
-            Set-PowerBITenantSettingState -SettingName $SettingName -Enabled $true -EnabledSecurityGroupIds $AllowedSecurityGroupId
-        }
-        else {
-            Set-PowerBITenantSettingState -SettingName $SettingName -Enabled $false
-        }
+        Set-PowerBITenantSettingState -SettingName $SettingName -Enabled $false
     }
 }
 Invoke-RemediationStep -Cmdlet $PSCmdlet @step
