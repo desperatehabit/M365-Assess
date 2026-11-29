@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 # Invoke-RemediationApply.Tests.ps1
 # Pester tests for T-0108 — gated remediation apply.
 # Asserts: dry-run writes nothing, applied actions record the full update + an

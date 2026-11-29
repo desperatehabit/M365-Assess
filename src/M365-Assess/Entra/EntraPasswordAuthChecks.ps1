@@ -315,7 +315,9 @@ try {
     Write-Verbose "Checking password protection..."
     $graphParams = @{
         Method      = 'GET'
-        Uri         = '/v1.0/settings'
+        # Tenant-wide directory settings. v1.0 serves them as groupSettings; there is no
+        # /v1.0/settings, which answers 400 "Resource not found for the segment".
+        Uri         = '/v1.0/groupSettings'
         ErrorAction = 'Stop'
     }
     $passwordProtection = Invoke-MgGraphRequest @graphParams
@@ -368,14 +370,20 @@ try {
     }
 }
 catch {
-    if ($_.ToString() -match '400 Bad Request|BadRequest|Resource not found for the segment') {
-        # Tenant has no configured directory settings — normal for tenants that have never
-        # customized Entra password protection.
-        $pwSettingsNotConfigured = $true
+    # A failed read is not a tenant state. "No Password Rule Settings object" is an
+    # empty result above; an error here used to be read as that (T-0984), which is how
+    # a wrong endpoint reported every tenant as using the defaults.
+    Write-Warning "Could not check password protection: $_"
+    $settingParams = @{
+        Category         = 'Password Management'
+        Setting          = 'Custom Banned Password Protection'
+        CurrentValue     = "Could not read the tenant's directory settings: $($_.Exception.Message)"
+        RecommendedValue = 'Configured'
+        Status           = 'Review'
+        CheckId          = 'ENTRA-PASSWORD-002'
+        Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection. Confirm a custom banned password list is enforced and the smart lockout threshold is 10 or lower.'
     }
-    else {
-        Write-Warning "Could not check password protection: $_"
-    }
+    Add-Setting @settingParams
 }
 if ($pwSettingsNotConfigured) {
     # Add a single Info item so the check appears in the report rather than silently disappearing.

@@ -2,14 +2,14 @@
 .SYNOPSIS
     Remediates ENTRA-DEVICE-004: Ensure local administrator assignment is limited during Entra join
 .DESCRIPTION
-    Removes the "additional local administrators on all Entra joined devices" assignment.
+    Stops the user who joins a device to Microsoft Entra being made a local administrator on it.
 
     Desired state: Device registration policy updated
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: Policy.ReadWrite.DeviceConfiguration.
 
     Uses the Graph beta device registration policy, which is updated with a full PUT of the
-    current policy plus the change. Users listed there lose local admin on every Entra-joined device. Grant scoped access
-    with Intune Endpoint privilege management or Account protection policies instead.
+    current policy plus the change. Applies to devices joined from now on; existing devices keep their local administrators.
+    Grant scoped access with Intune Endpoint privilege management or Account protection policies instead.
 
     Triage bucket: Scriptable (Tenant setting (beta API)).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
@@ -35,19 +35,19 @@ Assert-RemediationConnection -Service 'Graph' -GraphScope 'Policy.ReadWrite.Devi
 $step = @{
     CheckId   = 'ENTRA-DEVICE-004'
     Target    = 'Entra device registration policy'
-    Desired   = 'Removes the "additional local administrators on all Entra joined devices" assignment'
+    Desired   = 'Stops the user who joins a device to Microsoft Entra being made a local administrator on it'
     GetState  = {
         Get-RemediationGraphObject -Uri '/beta/policies/deviceRegistrationPolicy'
     }
     TestState = {
         param($State)
-        "$($State['azureADJoin']['localAdmins']['registeredUsers']['@odata.type'])" -match 'noDeviceRegistrationMembership'
+        "$($State['azureADJoin']['localAdmins']['registeringUsers']['@odata.type'])" -match 'noDeviceRegistrationMembership'
     }
     SetState  = {
         param($State)
         $body = @{}
         foreach ($key in $State.Keys) { if ($key -notlike '@odata.*') { $body[$key] = $State[$key] } }
-        $body['azureADJoin']['localAdmins']['registeredUsers'] = @{ '@odata.type' = '#microsoft.graph.noDeviceRegistrationMembership' }
+        $body['azureADJoin']['localAdmins']['registeringUsers'] = @{ '@odata.type' = '#microsoft.graph.noDeviceRegistrationMembership' }
         Set-RemediationGraphObject -Uri '/beta/policies/deviceRegistrationPolicy' -Method PUT -Body $body
     }
 }

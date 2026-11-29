@@ -4,15 +4,15 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0986 added and fixed 2026-11-29). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**150 open · 470 closed**
+**153 open · 470 closed**
 
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 88 |
+| fixed-unverified | 91 |
 | open | 13 |
 | not-dispatchable | 1 |
 | closed | 8 |
@@ -73,6 +73,8 @@ the same commit. The ticket file is the source of truth._
 | [T-0979](ISSUES/T-0979.md) | high | fixed-unverified | 4 | Half the Power BI checks read settings that do not exist, and three read the wrong one |
 | [T-0982](ISSUES/T-0982.md) | high | fixed-unverified | 9 | Teams checks are all Skipped when the portal signs in with a certificate |
 | [T-0983](ISSUES/T-0983.md) | high | fixed-unverified | 22 | A fix that needs a value from the tenant cannot be applied from the portal |
+| [T-0984](ISSUES/T-0984.md) | high | fixed-unverified | 6 | Password protection checks read a Graph path that does not exist |
+| [T-0986](ISSUES/T-0986.md) | high | fixed-unverified | 1 | User consent fails on a tenant that has it turned off |
 | [EPIC-010](ISSUES/epics/EPIC-010.md) | medium | epic | 0 | Baselines & Rollouts |
 | [EPIC-014](ISSUES/epics/EPIC-014.md) | medium | epic | 0 | Groups |
 | [EPIC-017](ISSUES/epics/EPIC-017.md) | medium | closed | 0 | Intune Apps & Autopilot |
@@ -157,6 +159,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0978](ISSUES/T-0978.md) | medium | fixed-unverified | 11 | Check Power BI access from the tenant's Access tab |
 | [T-0980](ISSUES/T-0980.md) | medium | fixed-unverified | 1 | Priority account protection is gated on Defender for Office 365 Plan 1 |
 | [T-0981](ISSUES/T-0981.md) | medium | fixed-unverified | 1 | CIS 8.2.4 is still assessed as the retired Skype setting |
+| [T-0985](ISSUES/T-0985.md) | medium | fixed-unverified | 4 | The Fabric Administrator role is listed under an id that does not exist |
 | [EPIC-023](ISSUES/epics/EPIC-023.md) | low | epic | 0 | Contacts & Resources |
 | [EPIC-035](ISSUES/epics/EPIC-035.md) | low | epic | 0 | Backup & Restore |
 | [EPIC-041](ISSUES/epics/EPIC-041.md) | low | closed | 0 | Integrations, Copilot & Shadow AI |

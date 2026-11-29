@@ -4,7 +4,7 @@
 .DESCRIPTION
     Turns on internal phishing protection in Microsoft Forms.
 
-    Desired state: isPhishingScanEnabled = $true
+    Desired state: isInOrgFormsPhishingScanEnabled = $true
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: OrgSettings-Forms.ReadWrite.All.
 
     Same setting as FORMS-CONFIG-004. Uses a Graph beta endpoint.
@@ -31,16 +31,16 @@ $ErrorActionPreference = 'Stop'
 Assert-RemediationConnection -Service 'Graph' -GraphScope 'OrgSettings-Forms.ReadWrite.All'
 
 $expected = @{
-    'isPhishingScanEnabled' = $true
+    'isInOrgFormsPhishingScanEnabled' = $true
 }
 $body = @{
-    isPhishingScanEnabled = $true
+    isInOrgFormsPhishingScanEnabled = $true
 }
 
 $step = @{
     CheckId   = 'ENTRA-ORGSETTING-002'
     Target    = 'Microsoft Forms org settings'
-    Desired   = 'isPhishingScanEnabled = $true'
+    Desired   = 'isInOrgFormsPhishingScanEnabled = $true'
     GetState  = {
         Get-RemediationGraphObject -Uri '/beta/admin/forms/settings'
     }

@@ -473,3 +473,84 @@ Describe 'EntraUserGroupChecks - Skipped fallback on API error' {
         Remove-Item Function:\Add-Setting -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'EntraUserGroupChecks - user consent counts only "for self" grants (T-0986)' {
+    # With user consent turned off, the Teams resource-specific consent entries are all
+    # that is left in the list. They are not user consent to apps.
+    BeforeAll {
+        function global:Update-CheckProgress {
+            param($CheckId, $Setting, $Status)
+        }
+        function global:Get-MgContext {
+            return @{ TenantId = 'test-tenant-id' }
+        }
+        Mock Import-Module { }
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri, $Headers, $ErrorAction)
+            switch -Wildcard ($Uri) {
+                '*/policies/adminConsentRequestPolicy' { return @{ isEnabled = $true } }
+                '*/policies/crossTenantAccessPolicy/default' { return @{ b2bCollaborationInbound = @{} } }
+                "*/users/`$count*" { return 10 }
+                default { return @{ value = @() } }
+            }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Common/SecurityConfigHelper.ps1"
+
+        function Invoke-ConsentCheck {
+            param([string[]]$Grants)
+            $ctx            = Initialize-SecurityConfig
+            $settings       = $ctx.Settings
+            $checkIdCounter = $ctx.CheckIdCounter
+            function Add-Setting {
+                param([string]$Category, [string]$Setting, [string]$CurrentValue,
+                      [string]$RecommendedValue, [string]$Status,
+                      [string]$CheckId = '', [string]$Remediation = '')
+                Add-SecuritySetting -Settings $settings -CheckIdCounter $checkIdCounter `
+                    -Category $Category -Setting $Setting -CurrentValue $CurrentValue `
+                    -RecommendedValue $RecommendedValue -Status $Status `
+                    -CheckId $CheckId -Remediation $Remediation
+            }
+            $authPolicy = @{
+                defaultUserRolePermissions = @{
+                    permissionGrantPoliciesAssigned = $Grants
+                    allowedToCreateApps             = $false
+                    allowedToCreateSecurityGroups   = $false
+                    allowedToCreateTenants          = $false
+                }
+                allowInvitesFrom = 'adminsAndGuestInviters'
+                guestUserRoleId  = '2af84b1e-32c8-42b7-82bc-daa82404023b'
+            }
+            $context = @{ TenantId = 'test-tenant-id' }
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraUserGroupChecks.ps1"
+            $settings | Where-Object { $_.Setting -eq 'User Consent for Applications' }
+        }
+
+        $script:teamsOnly = @(
+            'ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-chat'
+            'ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team'
+        )
+    }
+
+    It 'passes when only the Teams resource-specific consent entries remain' {
+        $check = Invoke-ConsentCheck -Grants $script:teamsOnly
+        $check.Status | Should -Be 'Pass'
+        $check.CurrentValue | Should -Be 'Do not allow user consent'
+    }
+
+    It 'still fails when a "for self" grant sits beside them' {
+        $check = Invoke-ConsentCheck -Grants (@('ManagePermissionGrantsForSelf.microsoft-user-default-recommended') + $script:teamsOnly)
+        $check.Status | Should -Be 'Fail'
+        $check.CurrentValue | Should -Be 'ManagePermissionGrantsForSelf.microsoft-user-default-recommended'
+    }
+
+    It 'passes on an empty list' {
+        (Invoke-ConsentCheck -Grants @()).Status | Should -Be 'Pass'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
+    }
+}

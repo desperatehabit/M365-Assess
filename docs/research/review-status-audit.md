@@ -13,7 +13,7 @@ Get-ChildItem -Path 'src/M365-Assess' -Recurse -Filter '*.ps1' |
 
 | Status | Emissions | What it should mean |
 |---|---|---|
-| `Review` | 99 | Data was collected but a human needs to interpret the result. |
+| `Review` | 100 | Data was collected but a human needs to interpret the result. |
 | `Skipped` | 36 | The check did not run (license-gated, permission-gated, or env-not-applicable). |
 | `Unknown` | 1 | Data could not be collected; this is different from "Skipped". |
 | **Total** | **134** | |
@@ -80,9 +80,11 @@ For each emission site, the question is one of three things:
 
 - **Teams chat resource-specific consent Skipped emission** (T-0982, Skipped ceiling 35 -> 36) - with certificate sign-in the Teams checks are now read through Teams PowerShell, which turns 17 checks from Skipped into real results. `TEAMS-APPS-001` is the exception: Graph `/v1.0/teamwork/teamsAppSettings` is its only source and rejects app-only tokens (HTTP 412), so it is emitted as Skipped with that reason. +1 static Skipped site. Genuine limitation. The two Review sites for `TEAMS-APPS-002` and `TEAMS-REPORTING-001` remain for the Graph path only; the Teams PowerShell path evaluates both.
 
+- **Directory settings unreadable Review emission** (T-0984, Review ceiling 99 -> 100) - the password protection checks read the tenant's directory settings from `/v1.0/settings`, a path that does not exist, and treated the resulting 400 as "the tenant uses the defaults", so every tenant got an Info row whatever it had configured. They now read `/v1.0/groupSettings`, and a read that fails emits `ENTRA-PASSWORD-002` as Review with the error instead of guessing. +1 static Review site. Genuine limitation: the state could not be read.
+
 ## Lock-down regression
 
-`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (99 / 36 / 1 = 136 total). When a new emission is added the test fails, forcing the contributor to:
+`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (100 / 36 / 1 = 137 total). When a new emission is added the test fails, forcing the contributor to:
 
 1. Justify the new emission (genuine limitation? collector bug?)
 2. Update this doc to add the new site to the audit catalogue

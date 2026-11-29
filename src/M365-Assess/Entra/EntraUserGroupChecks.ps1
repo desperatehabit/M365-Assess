@@ -15,20 +15,27 @@ if ($authPolicy) {
     try {
         $consentPolicy = $authPolicy['defaultUserRolePermissions']['permissionGrantPoliciesAssigned']
 
-        $consentValue = if ($consentPolicy -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-legacy') {
+        # User consent is the "ManagePermissionGrantsForSelf.*" entries. The list also
+        # carries "ManagePermissionGrantsForOwnedResource.*" entries (Teams resource-specific
+        # consent for chats and teams), which most tenants have and which are not user
+        # consent to apps: with user consent turned off they are all that is left.
+        # Counting them failed CIS 5.1.5.1 on a tenant that had it right (T-0986).
+        $selfConsent = @(@($consentPolicy) | Where-Object { $_ -like 'ManagePermissionGrantsForSelf.*' })
+
+        $consentValue = if ($selfConsent -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-legacy') {
             'Allow user consent (legacy)'
         }
-        elseif ($consentPolicy -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-low') {
+        elseif ($selfConsent -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-low') {
             'Allow user consent for low-impact apps'
         }
-        elseif ($consentPolicy.Count -eq 0 -or $null -eq $consentPolicy) {
+        elseif ($selfConsent.Count -eq 0) {
             'Do not allow user consent'
         }
         else {
-            ($consentPolicy -join '; ')
+            ($selfConsent -join '; ')
         }
 
-        $consentStatus = if ($consentPolicy.Count -eq 0 -or $null -eq $consentPolicy) { 'Pass' } else { 'Fail' }
+        $consentStatus = if ($selfConsent.Count -eq 0) { 'Pass' } else { 'Fail' }
 
         $settingParams = @{
             Category         = 'Application Consent'
