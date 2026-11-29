@@ -743,3 +743,79 @@ Describe 'Get-M365AssessOrganizationIdentity (T-0947)' {
         Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'Operator permissions for the remediation scripts (T-0975)' {
+    BeforeAll {
+        $script:t0975ModuleRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../src/M365-Assess')).Path
+        . (Join-Path $script:t0975ModuleRoot 'Remediate/Get-RemediationCommand.ps1')
+
+        # Permissions the operator app is deliberately never given. Each lets an app
+        # grant itself or another app any permission; the scripts that need them
+        # stay operator-run.
+        $script:NeverGranted = @(
+            'Application.ReadWrite.All'
+            'AppRoleAssignment.ReadWrite.All'
+            'DelegatedPermissionGrant.ReadWrite.All'
+        )
+        # Scopes scripts declare that are not Graph application permissions
+        # (checked against the live Graph service principal on 2026-11-28).
+        $script:NotAppPermissions = @(
+            'Policy.ReadWrite.B2BManagement'
+            'Policy.ReadWrite.MobilityManagement'
+        )
+        $script:CisCheckIds = @(
+            (Get-Content -LiteralPath (Join-Path $script:t0975ModuleRoot 'controls/registry.json') -Raw | ConvertFrom-Json).checks |
+                Where-Object { $_.frameworks.PSObject.Properties['cis-m365-v6'] } |
+                ForEach-Object { $_.checkId }
+        )
+    }
+
+    It 'grants the policy and organization settings the scripts change, with the reads they depend on' {
+        $identity = Get-M365AssessOperatorWriteSelection -Groups @('identity')
+        foreach ($permission in @(
+                'Policy.ReadWrite.Authorization', 'Policy.ReadWrite.DeviceConfiguration', 'Policy.ReadWrite.ConsentRequest',
+                'Policy.ReadWrite.ApplicationConfiguration', 'OrganizationalBranding.ReadWrite.All',
+                'OrgSettings-Forms.ReadWrite.All', 'AccessReview.ReadWrite.All',
+                'Policy.Read.All', 'Application.Read.All', 'User.Read.All', 'Organization.Read.All', 'RoleManagement.Read.Directory')) {
+            $identity.GraphPermissions | Should -Contain $permission
+        }
+    }
+
+    It 'requires -ConfirmDangerous for directory-wide writes and role assignment' {
+        $identity = Get-M365AssessOperatorWriteSelection -Groups @('identity')
+        $identity.DangerousPermissions | Should -Contain 'Directory.ReadWrite.All'
+        $identity.DangerousPermissions | Should -Contain 'RoleManagement.ReadWrite.Directory'
+    }
+
+    It 'never grants a permission that lets the app grant permissions' {
+        $all = Get-M365AssessOperatorWriteSelection -Groups @('identity', 'security', 'intune', 'sharepoint', 'exchange')
+        foreach ($permission in $script:NeverGranted) {
+            $all.GraphPermissions | Should -Not -Contain $permission
+        }
+    }
+
+    It 'grants the SharePoint API permission only with the sharepoint group' {
+        (Get-M365AssessOperatorWriteSelection -Groups @('sharepoint')).SharePointAppRoles | Should -Be @('Sites.FullControl.All')
+        (Get-M365AssessOperatorWriteSelection -Groups @('identity', 'security', 'intune', 'exchange')).SharePointAppRoles | Should -HaveCount 0
+    }
+
+    It 'covers every Graph scope a CIS remediation script declares' {
+        $all = Get-M365AssessOperatorWriteSelection -Groups @('identity', 'security', 'intune', 'sharepoint', 'exchange')
+        $index = Get-RemediationScriptIndex
+        $gaps = foreach ($checkId in $script:CisCheckIds) {
+            if (-not $index.ContainsKey($checkId)) { continue }
+            foreach ($scope in (Get-RemediationCommand -CheckId $checkId).GraphScopes) {
+                if ($all.GraphPermissions -contains $scope) { continue }
+                if ($script:NotAppPermissions -contains $scope) { continue }
+                "$checkId needs $scope"
+            }
+        }
+        $gaps | Should -BeNullOrEmpty
+    }
+
+    It 'plans the SharePoint app role under -WhatIf' {
+        $output = Grant-M365AssessConsent -TenantId 'contoso.onmicrosoft.com' `
+            -IncludeWritePermissions -WritePermissionGroups @('sharepoint') -ConfirmDangerous -WhatIf *>&1 | Out-String
+        $output | Should -Match 'SharePoint app role: Sites\.FullControl\.All'
+    }
+}

@@ -114,14 +114,25 @@ $script:RequiredComplianceRoles = @(
 # when Grant-M365AssessConsent is called with -IncludeWritePermissions and an
 # explicit -WritePermissionGroups selection (T-0917).
 #
-# Groups mirror the write-permission matrix in ISSUES/T-0917.md. A permission
-# listed in $script:OperatorDangerousPermissions requires -ConfirmDangerous;
-# without it the cmdlet refuses before changing the tenant.
+# Groups mirror the write-permission matrix in ISSUES/T-0917.md, plus what the
+# per-check remediation scripts under Remediate/Scripts declare (T-0975). A
+# permission listed in $script:OperatorDangerousPermissions requires
+# -ConfirmDangerous; without it the cmdlet refuses before changing the tenant.
+#
+# The operator app reads before it writes, so each group carries the read
+# permissions its writes depend on (for example Policy.Read.All and
+# Application.Read.All for Conditional Access).
+#
+# Deliberately not granted (T-0975): Application.ReadWrite.All,
+# AppRoleAssignment.ReadWrite.All and DelegatedPermissionGrant.ReadWrite.All.
+# Each lets the app give itself or another app any permission. The scripts
+# that need them (app registration and consent clean-up, none of them a CIS
+# Microsoft 365 check) stay operator-run.
 # ==============================================================================
 
 $script:OperatorWriteGroups = [ordered]@{
     identity   = @{
-        Description        = 'Users, groups, Conditional Access, authentication methods, PIM role settings and role assignment.'
+        Description        = 'Users, groups, Conditional Access, authentication methods, authorization, consent, device registration and organization settings, PIM role settings and role assignment.'
         GraphPermissions   = @(
             'User.ReadWrite.All'
             'Group.ReadWrite.All'
@@ -134,8 +145,27 @@ $script:OperatorWriteGroups = [ordered]@{
             'RoleEligibilitySchedule.ReadWrite.Directory'
             'Domain.ReadWrite.All'
             'MailboxSettings.ReadWrite'
+            # Read permissions the writes above and below depend on (T-0975).
+            'Policy.Read.All'
+            'Application.Read.All'
+            'User.Read.All'
+            'Organization.Read.All'
+            'RoleManagement.Read.Directory'
+            # Tenant policy and organization settings the remediation scripts change (T-0975).
+            'Policy.ReadWrite.Authorization'
+            'Policy.ReadWrite.DeviceConfiguration'
+            'Policy.ReadWrite.ConsentRequest'
+            'Policy.ReadWrite.ApplicationConfiguration'
+            'OrganizationalBranding.ReadWrite.All'
+            'OrgSettings-Forms.ReadWrite.All'
+            'AccessReview.ReadWrite.All'
+            # Directory settings (custom banned passwords) and directory role
+            # assignments. Both are in $script:OperatorDangerousPermissions.
+            'Directory.ReadWrite.All'
+            'RoleManagement.ReadWrite.Directory'
         )
         ExchangeAppRoles   = @()
+        SharePointAppRoles = @()
         ExoRoleGroups      = @()
         DirectoryRoles     = @()
     }
@@ -147,6 +177,7 @@ $script:OperatorWriteGroups = [ordered]@{
             'ThreatSubmission.ReadWrite.All'
         )
         ExchangeAppRoles   = @()
+        SharePointAppRoles = @()
         ExoRoleGroups      = @()
         DirectoryRoles     = @()
     }
@@ -160,17 +191,24 @@ $script:OperatorWriteGroups = [ordered]@{
             'DeviceManagementManagedDevices.PrivilegedOperations.All'
         )
         ExchangeAppRoles   = @()
+        SharePointAppRoles = @()
         ExoRoleGroups      = @()
         DirectoryRoles     = @()
     }
     sharepoint = @{
-        Description        = 'SharePoint site permissions and property edits, plus Teams creation and settings.'
+        Description        = 'SharePoint site permissions and property edits, SharePoint tenant settings, plus Teams creation and settings.'
         GraphPermissions   = @(
             'Sites.FullControl.All'
             'Team.Create'
             'TeamSettings.ReadWrite.All'
         )
         ExchangeAppRoles   = @()
+        # The SharePoint API's own application permission. Tenant settings
+        # (Get-SPOTenant / Set-SPOTenant) accept app-only access only with this;
+        # Graph's Sites.FullControl.All above is a different grant (T-0975).
+        SharePointAppRoles = @(
+            'Sites.FullControl.All'
+        )
         ExoRoleGroups      = @()
         DirectoryRoles     = @()
     }
@@ -182,6 +220,7 @@ $script:OperatorWriteGroups = [ordered]@{
             'Organization.Read.All'
             'MailboxSettings.Read'
         )
+        SharePointAppRoles = @()
         ExoRoleGroups      = @(
             'Exchange Administrator'
         )
@@ -193,11 +232,14 @@ $script:OperatorWriteGroups = [ordered]@{
     }
 }
 
-# Permissions that need -ConfirmDangerous: PIM role assignment (any directory
-# role, including Global Administrator), device wipe, and full SharePoint control.
+# Permissions that need -ConfirmDangerous: role assignment (any directory role,
+# including Global Administrator), writing any directory object, device wipe,
+# and full SharePoint control.
 $script:OperatorDangerousPermissions = @(
     'RoleAssignmentSchedule.ReadWrite.Directory'
     'RoleEligibilitySchedule.ReadWrite.Directory'
+    'RoleManagement.ReadWrite.Directory'
+    'Directory.ReadWrite.All'
     'DeviceManagementManagedDevices.PrivilegedOperations.All'
     'Sites.FullControl.All'
 )
@@ -228,8 +270,9 @@ function Get-M365AssessOperatorWriteSelection {
         Resolves the opt-in write groups into the permissions and roles to grant.
     .DESCRIPTION
         Deduplicates the selected groups and returns the Graph application
-        permissions, Exchange Online app roles, EXO role groups, directory roles,
-        and the dangerous permission subset that requires -ConfirmDangerous.
+        permissions, Exchange Online app roles, SharePoint Online app roles, EXO
+        role groups, directory roles, and the dangerous permission subset that
+        requires -ConfirmDangerous.
     .PARAMETER Groups
         Write groups: identity, security, intune, sharepoint, exchange.
     .EXAMPLE
@@ -246,6 +289,7 @@ function Get-M365AssessOperatorWriteSelection {
     $selected = @($Groups | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique)
     $graph = [System.Collections.Generic.List[string]]::new()
     $exchangeAppRoles = [System.Collections.Generic.List[string]]::new()
+    $sharePointAppRoles = [System.Collections.Generic.List[string]]::new()
     $exoRoleGroups = [System.Collections.Generic.List[string]]::new()
     $directoryRoles = [System.Collections.Generic.List[string]]::new()
 
@@ -261,6 +305,9 @@ function Get-M365AssessOperatorWriteSelection {
         foreach ($role in @($definition.ExchangeAppRoles)) {
             if (-not $exchangeAppRoles.Contains($role)) { $exchangeAppRoles.Add($role) }
         }
+        foreach ($role in @($definition.SharePointAppRoles)) {
+            if (-not $sharePointAppRoles.Contains($role)) { $sharePointAppRoles.Add($role) }
+        }
         foreach ($roleGroup in @($definition.ExoRoleGroups)) {
             if (-not $exoRoleGroups.Contains($roleGroup)) { $exoRoleGroups.Add($roleGroup) }
         }
@@ -275,6 +322,7 @@ function Get-M365AssessOperatorWriteSelection {
         Groups              = $selected
         GraphPermissions    = @($graph)
         ExchangeAppRoles    = @($exchangeAppRoles)
+        SharePointAppRoles  = @($sharePointAppRoles)
         ExoRoleGroups       = @($exoRoleGroups)
         DirectoryRoles      = @($directoryRoles)
         DangerousPermissions = $dangerous
