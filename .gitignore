@@ -74,3 +74,6 @@ npm-debug.log*
 
 # Runtime data written by the BFF and by bff tests (T-0898)
 portal/bff/data/
+
+# Admin-managed remediation allowlist: per-install configuration, never shipped
+src/M365-Assess/controls/remediation-allowlist.json

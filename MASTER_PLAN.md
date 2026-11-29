@@ -20,6 +20,27 @@ Evidence is collected automatically, and remediation is automated where a safe p
 Sources are chosen **per client**: one client may be NinjaOne for endpoints and network; another
 may be Automate for endpoints and Auvik for network.
 
+## Priority track — CIS Microsoft 365 engagement (added 2026-11-28)
+
+A customer tenant needs a full CIS Microsoft 365 v6.0.1 assessment, remediation and report,
+run through the portal. This is the highest priority and is worked ahead of the remaining
+Phase 2 walk; it uses the same test tenant and closes the Phase 2 remediation item on the way.
+
+- [x] Executor reaches the per-check scripts; the apply path works against a live tenant
+      (T-0973).
+- [ ] Verify re-collects the finding (T-0974).
+- [ ] Operator app permissions for the CIS scripts, SharePoint API permission, Fabric setting
+      (T-0975).
+- [ ] Per-tenant inputs for the 50 checks that need them: storage and plan UI. _The plan now
+      lists each action's inputs and the apply job accepts them (T-0973)._
+- [ ] Per-tenant allowlist (today one file covers every tenant).
+- [ ] Assessment coverage under certificate auth: Teams (17 controls) and SharePoint (8) read
+      paths, Power BI onboarding step (12), manual attestation for the 7 controls with no API.
+- [ ] Validate each CIS script on the test tenant and mark it approved (3 of 149 done).
+- [ ] CIS deliverable: before and after, with justification for manual, unlicensed and
+      accepted-risk items.
+- [ ] Onboard the customer tenant and run it.
+
 ## How to read this plan
 
 - Phases run in order. Within a phase, items run top to bottom unless marked _parallel_.
@@ -161,6 +182,11 @@ Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-
   - [ ] Platform: T-0867, T-0869, T-0870, T-0887, T-0891
 - [ ] Verify the Phase 1 tickets the same way.
 - [ ] Run one remediation end to end (plan, apply, verify, rollback) on the test tenant.
+      _Partly done 2026-11-28 (T-0973): the plan and apply workers ran against the live tenant
+      as the portal launches them and applied `EXO-MAILTIPS-001` with before/after evidence,
+      after four defects that stopped every apply were fixed. Still open: the same run through
+      the BFF route and UI; verify, which never re-collects the finding (T-0974); rollback,
+      which was done by hand._
 
 **Exit:** zero `fixed-unverified`; the M365 portal is usable for a real client.
 

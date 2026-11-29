@@ -250,4 +250,43 @@ Describe 'apply-remediation entrypoint (T-0838)' {
         $result = Get-Content -LiteralPath (Join-Path $script:outFolder 'result.json') -Raw | ConvertFrom-Json
         $result.status | Should -Be 'succeeded'
     }
+    It 'connects the services the approved actions need and passes inputs and connection failures on (T-0973)' {
+        New-PlanFile -ActionIds @('act-1')
+        $plan = Get-Content -LiteralPath $script:planFile -Raw | ConvertFrom-Json
+        $plan.Actions = @(
+            [PSCustomObject]@{ id = 'act-1'; checkId = 'EXO-ADDINS-001.1'; command = 'Scripts/ExchangeOnline/EXO-ADDINS-001.ps1' }
+            [PSCustomObject]@{ id = 'act-2'; checkId = 'CA-LEGACYAUTH-001.1'; command = 'Scripts/CAEvaluator/CA-LEGACYAUTH-001.ps1' }
+        )
+        $plan | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:planFile
+
+        New-ApplyJobFile -DryRun $true
+        $job = Get-Content -LiteralPath $script:jobFile -Raw | ConvertFrom-Json -AsHashtable
+        $job['payload']['parameters'] = @{ 'CA-LEGACYAUTH-001' = @{ BreakGlassAccountId = @('id-1') } }
+        $job['payload']['caller'] = @{ canApply = $true; tenantScope = @{ all = $false; tenantIds = @('t-a') } }
+        $job | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:jobFile
+
+        # Only EXO-ADDINS-001 is approved, so only its service is connected.
+        Mock Test-RemediationApplyEligibility { [PSCustomObject]@{ Eligible = ($CheckId -like 'EXO-ADDINS-001*'); SpecStatus = 'approved' } }
+        Mock Connect-WorkerTenant {
+            [PSCustomObject]@{ TenantId = 't-a'; Services = @('Graph'); Errors = @{ ExchangeOnline = 'Failed to connect ExchangeOnline: no role' } }
+        }
+        Mock Disconnect-WorkerTenant { }
+        Mock Invoke-RemediationApply {
+            @{ ServiceErrors = $ServiceErrors; ActionParameters = $ActionParameters; CallerContext = $CallerContext } | ConvertTo-Json -Depth 6 |
+                Set-Content -LiteralPath (Join-Path $TestDrive 'apply-args.json')
+            [PSCustomObject]@{ Results = @(); Summary = @{ total = 0; applied = 0; skipped = 0; failed = 0; dryrun = 0 } }
+        }
+
+        & $script:entrypoint -JobFile $script:jobFile -OutputFolder $script:outFolder -PlanFile $script:planFile | Out-Null
+
+        Should -Invoke Connect-WorkerTenant -Times 1 -ParameterFilter {
+            ($Service -join ',') -eq 'Graph,ExchangeOnline' -and $ContinueOnError
+        }
+        $passed = Get-Content -LiteralPath (Join-Path $TestDrive 'apply-args.json') -Raw | ConvertFrom-Json
+        $passed.ServiceErrors.ExchangeOnline | Should -BeLike '*no role*'
+        $passed.ActionParameters.'CA-LEGACYAUTH-001'.BreakGlassAccountId | Should -Be @('id-1')
+        $passed.CallerContext.Permissions | Should -Be @('remediation.apply')
+        $passed.CallerContext.TenantScope.All | Should -BeFalse
+        $passed.CallerContext.TenantScope.TenantIds | Should -Be @('t-a')
+    }
 }

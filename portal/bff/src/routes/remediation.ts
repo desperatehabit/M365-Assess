@@ -470,6 +470,13 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
         reason: parsed.reason,
         idempotencyKey,
         actor: callerActor(caller),
+        // The apply worker re-checks every gate per action, RBAC and tenant scope
+        // included, so the caller's apply right and scope travel with the job as
+        // they do for a plan. Without them the worker rejects every action.
+        caller: {
+          canApply: true,
+          tenantScope: { all: caller.tenantScope.all, tenantIds: [...caller.tenantScope.tenantIds] },
+        },
       }, "operator"),
     );
 
