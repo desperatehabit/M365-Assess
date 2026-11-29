@@ -704,6 +704,12 @@ export interface RemediationActionUpdate {
   appliedAt?: string | null;
   appliedBy?: string | null;
   result?: Record<string, unknown> | null;
+  /**
+   * Merge `result` into the stored result instead of replacing it. The plan
+   * records what an action will run and which inputs it takes; an apply or verify
+   * result adds to that and must not erase it.
+   */
+  mergeResult?: boolean;
   error?: string | null;
   correlationId?: string | null;
 }

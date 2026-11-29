@@ -38,6 +38,7 @@ import {
   type RemediationApplyHandle,
   type RemediationIdempotencyStore,
 } from "../domain/remediation/apply.js";
+import { buildApplyParameters, type StoredRemediationInput } from "../domain/remediation/inputs.js";
 
 // ─── Paths, permissions, error codes ─────────────────────────────────────────
 
@@ -133,6 +134,11 @@ export interface RemediationRouteOptions {
   readonly now?: () => string;
   /** The tenant's latest finished run, used when a plan request names no run. */
   readonly latestRunId?: (tenantId: string) => Promise<string | null>;
+  /**
+   * The tenant's stored remediation inputs (T-0983). When supplied, apply sends
+   * each selected action the values stored for the inputs it takes.
+   */
+  readonly inputs?: { listInputs(tenantId: string): Promise<readonly StoredRemediationInput[]> };
 }
 
 /** Route context carrying the parsed request body (see reports.ts). */
@@ -461,10 +467,23 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
     const jobId = idGenerator();
     const requestId = idGenerator();
 
+    // Inputs only the tenant can supply (break-glass accounts, allowed domains).
+    // Each action gets the values stored for the inputs the plan lists for it; an
+    // action whose mandatory input is missing is refused by the worker, not here,
+    // so the rest of the batch still runs.
+    let parameters: Record<string, Record<string, unknown>> = {};
+    if (options.inputs) {
+      const planActions = await options.store.listRemediationActions(planId);
+      const selected =
+        parsed.actionIds.length > 0 ? planActions.filter((action) => parsed.actionIds.includes(action.id)) : planActions;
+      parameters = buildApplyParameters(selected, await options.inputs.listInputs(plan.tenantId));
+    }
+
     await options.queue.enqueue(
       buildRemediationEnvelope(ctx, "apply", plan.tenantId, plan.runId, jobId, requestId, now(), {
         planId,
         actionIds: parsed.actionIds,
+        ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
         dryRun: parsed.dryRun,
         continueOnFailure: parsed.continueOnFailure,
         reason: parsed.reason,

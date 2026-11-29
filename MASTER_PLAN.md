@@ -40,8 +40,9 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
       (T-0975). _Definitions and consent cmdlet done 2026-11-28. Waiting on a consent re-run
       on the test tenant to verify. The Fabric setting is a manual step per tenant; onboarding,
       the Access tab and `docs/user/POWER-BI-SETUP.md` now give the steps (T-0977)._
-- [ ] Per-tenant inputs for the 50 checks that need them: storage and plan UI. _The plan now
-      lists each action's inputs and the apply job accepts them (T-0973)._
+- [x] Per-tenant inputs for the 50 checks that need them (T-0983): stored per tenant, entered
+      on the Remediation page, sent with every apply. _Live 2026-11-29 through a BFF process and
+      the worker. Not yet used in a browser._
 - [ ] Per-tenant allowlist (today one file covers every tenant).
 - [ ] Assessment coverage under certificate auth: SharePoint (8 controls) read path, manual
       attestation for the 7 controls with no API.
@@ -51,10 +52,10 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
 - [x] Power BI (12 controls): setup steps (T-0977), access check (T-0978), and correct setting
       names and pass rule (T-0979). _Live 2026-11-29: the section re-collects with 11 Pass and
       1 Fail, no Review._
-- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _56 of 149
+- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _59 of 149
       approved by 2026-11-29: Exchange Online, Defender for Office 365, Teams, Power BI, and the
       Entra and Intune checks the operator app could already write. Of the 127 recommendations
-      in the Business Premium scope, 42 have an approved script, 75 have an unvalidated one and
+      in the Business Premium scope, 45 have an approved script, 72 have an unvalidated one and
       10 are manual. The rest wait on the consent re-run, inputs for the test tenant, or a
       script fix; T-0976 lists each group._
 - [ ] CIS deliverable: before and after, with justification for manual, unlicensed and

@@ -261,6 +261,34 @@ function Test-RemediationScriptParameter {
         return [PSCustomObject]@{ Valid = $false; Reason = "parameters-missing: $(($missing | Sort-Object) -join ', ')"; Bound = @{} }
     }
 
+    # Alternatives: a script whose parameters are mandatory inside named parameter
+    # sets (an allow list or a block list) needs exactly one set supplied.
+    $sets = [ordered]@{}
+    foreach ($info in $ParameterInfo) {
+        if ($null -eq $info.PSObject.Properties['ParameterSets']) { continue }
+        foreach ($setName in @($info.ParameterSets)) {
+            if (-not $setName) { continue }
+            if (-not $sets.Contains($setName)) { $sets[$setName] = [System.Collections.Generic.List[string]]::new() }
+            $sets[$setName].Add([string]$info.Name)
+        }
+    }
+    if ($sets.Count -gt 0) {
+        $supplied = @($sets.Keys | Where-Object {
+                $unbound = @($sets[$_] | Where-Object {
+                        -not $bound.ContainsKey($_) -or
+                        @($bound[$_] | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) -and $_ -ne $false }).Count -eq 0
+                    })
+                $unbound.Count -eq 0
+            })
+        $choices = @($sets.Keys | ForEach-Object { $sets[$_] -join ' + ' }) -join ' | '
+        if ($supplied.Count -eq 0) {
+            return [PSCustomObject]@{ Valid = $false; Reason = "parameters-missing: one of $choices"; Bound = @{} }
+        }
+        if ($supplied.Count -gt 1) {
+            return [PSCustomObject]@{ Valid = $false; Reason = "parameters-invalid: supply only one of $choices"; Bound = @{} }
+        }
+    }
+
     [PSCustomObject]@{ Valid = $true; Reason = $null; Bound = $bound }
 }
 

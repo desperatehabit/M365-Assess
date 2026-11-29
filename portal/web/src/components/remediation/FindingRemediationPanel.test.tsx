@@ -163,3 +163,44 @@ describe("panel text helpers", () => {
     );
   });
 });
+
+describe("FindingRemediationPanel — inputs (T-0983)", () => {
+  const withInputs = action({
+    check: "CA-MFA-ADMIN-001.1",
+    result: {
+      parameters: [
+        { name: "BreakGlassAccountId", type: "String[]", mandatory: true, validValues: [] },
+        { name: "PolicyName", type: "String", mandatory: false, validValues: [] },
+      ],
+    },
+  });
+
+  it("names the inputs a fix needs and links to where they are set", () => {
+    render(<FindingRemediationPanel check="CA-MFA-ADMIN-001.1" action={withInputs} instruction={instruction} inputsHref="/remediation?planId=p1" />);
+
+    const block = screen.getByTestId("automated-inputs");
+    expect(block.textContent).toContain("BreakGlassAccountId (required)");
+    // Optional settings have defaults and are not listed.
+    expect(block.textContent).not.toContain("PolicyName");
+    expect(screen.getByTestId("automated-inputs-link").getAttribute("href")).toBe("/remediation?planId=p1");
+  });
+
+  it("marks alternatives as a choice", () => {
+    const alternatives = action({
+      check: "TEAMS-EXTACCESS-003.1",
+      result: {
+        parameters: [
+          { name: "AllowedDomain", type: "String[]", mandatory: false, sets: ["AllowList"], validValues: [] },
+          { name: "DisableFederation", type: "SwitchParameter", mandatory: false, sets: ["Disable"], validValues: [] },
+        ],
+      },
+    });
+    render(<FindingRemediationPanel check="TEAMS-EXTACCESS-003.1" action={alternatives} instruction={instruction} />);
+    expect(screen.getByTestId("automated-inputs").textContent).toContain("AllowedDomain (one of these), DisableFederation (one of these)");
+  });
+
+  it("shows no inputs block for a fix that takes none", () => {
+    render(<FindingRemediationPanel check="ENTRA-SECDEFAULT-001.1" action={action()} instruction={instruction} />);
+    expect(screen.queryByTestId("automated-inputs")).toBeNull();
+  });
+});

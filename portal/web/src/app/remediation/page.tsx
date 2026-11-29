@@ -14,11 +14,14 @@ import { resolveTenantId, useCurrentTenantId } from "../../lib/useCurrentTenant"
 
 /** The permission the apply route requires (bff/src/routes/remediation.ts). */
 const REMEDIATION_APPLY_PERMISSION = "Remediation.Apply";
+/** The permission generating a plan and storing its inputs require. */
+const REMEDIATION_PLAN_PERMISSION = "Remediation.Plan";
 
 export default function RemediationPage(): ReactElement {
   const searchParams = useSearchParams();
   const tenantId = resolveTenantId(searchParams?.get("tenantId"), useCurrentTenantId());
   const canApply = usePermission(REMEDIATION_APPLY_PERMISSION) === true;
+  const canPlan = usePermission(REMEDIATION_PLAN_PERMISSION) === true;
   return (
     <RequireTenant tenantId={tenantId}>
       <RemediationView
@@ -26,6 +29,7 @@ export default function RemediationPage(): ReactElement {
         planId={searchParams?.get("planId") ?? ""}
         runId={searchParams?.get("runId") ?? ""}
         canApply={canApply}
+        canPlan={canPlan}
       />
     </RequireTenant>
   );

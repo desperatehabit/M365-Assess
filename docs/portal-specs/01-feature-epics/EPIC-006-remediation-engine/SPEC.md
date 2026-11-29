@@ -64,6 +64,10 @@ Nav: *Tenant Administration → Remediation*. Page title: **Remediation Plan —
 - **Row actions:** `View plan`, `View instructions`, `Apply` (only when state `planned` and
   caller has `remediation.apply`; disabled otherwise), `Skip`.
 - **Row detail drawer:** command, before/after, audit trail.
+- **Inputs this plan needs** (T-0983), above the table when any action takes an input: each
+  input once, how many actions are waiting on it, and a field that sets it for every check in
+  the tenant. A single check can have its own value. Optional inputs are hidden until asked
+  for; alternatives ("an allow list or a block list") are shown as a choice.
 
 ### 3.3 Apply confirmation (US-4)
 
@@ -133,6 +137,7 @@ and author `02-controls/auto/NNN-<checkId>.md`. **This is a hard gate on the app
 | `RemediationAction` | `id`, `planId`, `checkId`, `command`, `target`, `state`, `before`, `after`, `appliedAt`, `appliedBy`, `result`, `error`, `correlationId` | executed step + audit |
 | `ManualInstruction` | `checkId`, `portalPath`, `steps[]`, `notes` | materialized from registry/docs |
 | `AuditEvent` | full shape | every plan/apply/verify |
+| `RemediationInput` | `tenantId`, `checkId` (or `*`), `name`, `value`, `updatedBy`, `updatedAt` | a value a fix needs from the tenant; `*` is shared by every check that takes the input |
 
 `RemediationAction.state` ∈ `planned | approved | applied | failed | skipped`.
 `RemediationPlan.mode` ∈ `manual | automated | mixed`.
@@ -147,6 +152,9 @@ and author `02-controls/auto/NNN-<checkId>.md`. **This is a hard gate on the app
 | `POST` | `/v1/remediation/plans/{planId}/apply` | apply selected actions (gated) |
 | `POST` | `/v1/remediation/actions/{actionId}/verify` | re-check after apply |
 | `GET` | `/v1/remediation/history` | audit view (cursor paginated) |
+| `GET` | `/v1/tenants/{id}/remediation-inputs` | the tenant's stored inputs |
+| `PUT` | `/v1/tenants/{id}/remediation-inputs` | set one input, or clear it with `null` |
+| `GET` | `/v1/remediation/plans/{planId}/inputs` | per action: inputs, the value each gets, what is missing |
 
 `Idempotency-Key` required on apply; `dryRun` boolean on the apply body; structured errors.
 
