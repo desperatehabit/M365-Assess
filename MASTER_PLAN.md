@@ -71,6 +71,10 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
       in the Business Premium scope, 78 have an approved script, 39 have an unvalidated one and
       10 are manual. The rest need their setting moved to the failing value first, an input the
       test tenant does not have yet, a prerequisite, or a script fix; T-0976 lists each group._
+- [x] Four Identity controls the collector never read are assessed (T-0991): 5.1.4.6, 5.1.2.1,
+      1.3.5 and 1.3.7. _Live 2026-11-29. First full run through the portal API the same day:
+      90 of the 131 recommendations that apply to the test tenant in place, 18 needing a person
+      before this change._
 - [x] CIS deliverable (T-0990): the report, as Word, HTML or CSV, with the tenant at the
       baseline run and now, and the reason for every accepted risk, manual check, not
       applicable and not licensed item. _Not yet opened in Word._
