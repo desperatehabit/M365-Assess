@@ -1,13 +1,15 @@
 "use client";
 
-// BulkMembershipWizard — Wizard for bulk add/remove members and owners with CSV upload, preview diff, and per-row results
+// BulkMembershipWizard — Wizard for adding/removing members and owners with a searchable
+// Entra user picker, optional manual/CSV input, preview diff, and per-row results
 // (EPIC-014 SPEC.md §3.3, §4.3; T-0268).
-import React, { useState, type CSSProperties } from "react";
+import React, { useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   invokeBulkMembership,
   type BulkMembershipExecutionResult,
   type BulkMembershipPlanResult,
 } from "../../lib/groupsApi";
+import { listTenantUsers, type Fetcher, type TenantUser } from "../../lib/usersApi";
 
 export interface BulkMembershipWizardProps {
   readonly tenantId: string;
@@ -16,13 +18,14 @@ export interface BulkMembershipWizardProps {
   readonly initialRole?: "members" | "owners";
   readonly onDone?: () => void;
   readonly onApplied?: (result: BulkMembershipExecutionResult) => void;
+  readonly fetcher?: Fetcher;
 }
 
 const containerStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: "20px",
-  maxWidth: "700px",
+  maxWidth: "740px",
   width: "100%",
   background: "var(--bg-elev, #ffffff)",
   border: "1px solid var(--border, #e5e7eb)",
@@ -84,6 +87,72 @@ const secondaryButtonStyle: CSSProperties = {
   color: "var(--text, #111827)",
 };
 
+const smallButtonStyle: CSSProperties = {
+  padding: "4px 10px",
+  background: "var(--surface, #f3f4f6)",
+  border: "1px solid var(--border, #d1d5db)",
+  borderRadius: "6px",
+  fontWeight: 500,
+  fontSize: "12px",
+  cursor: "pointer",
+  color: "var(--text, #111827)",
+};
+
+const chipStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  padding: "3px 10px",
+  borderRadius: "999px",
+  fontSize: "12px",
+  background: "var(--surface, #f3f4f6)",
+  border: "1px solid var(--border, #d1d5db)",
+  color: "var(--text, #111827)",
+};
+
+const chipRemoveStyle: CSSProperties = {
+  border: "none",
+  background: "transparent",
+  color: "var(--text-muted, #6b7280)",
+  cursor: "pointer",
+  padding: 0,
+  fontSize: "14px",
+  lineHeight: 1,
+};
+
+const pickerListStyle: CSSProperties = {
+  maxHeight: "260px",
+  overflowY: "auto",
+  border: "1px solid var(--border, #d1d5db)",
+  borderRadius: "6px",
+  background: "var(--surface, #f9fafb)",
+};
+
+const pickerRowStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "flex-start",
+  gap: "10px",
+  padding: "8px 12px",
+  borderBottom: "1px solid var(--border, #e5e7eb)",
+  fontSize: "13px",
+  cursor: "pointer",
+};
+
+const badgeStyle: CSSProperties = {
+  fontSize: "11px",
+  padding: "1px 6px",
+  borderRadius: "999px",
+  border: "1px solid var(--border, #d1d5db)",
+  color: "var(--text-muted, #6b7280)",
+};
+
+function parseManualIdentifiers(raw: string): string[] {
+  return raw
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export function BulkMembershipWizard({
   tenantId,
   groupId,
@@ -91,11 +160,20 @@ export function BulkMembershipWizard({
   initialRole = "members",
   onDone,
   onApplied,
+  fetcher,
 }: BulkMembershipWizardProps): React.ReactElement {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [role, setRole] = useState<"members" | "owners">(initialRole);
   const [operation, setOperation] = useState<"add" | "remove">("add");
   const [usersInput, setUsersInput] = useState<string>("");
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [userSearch, setUserSearch] = useState<string>("");
+  const [manualOpen, setManualOpen] = useState<boolean>(false);
+
+  const [directoryUsers, setDirectoryUsers] = useState<readonly TenantUser[] | null>(null);
+  const [directoryLoading, setDirectoryLoading] = useState<boolean>(false);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const [directoryReloadKey, setDirectoryReloadKey] = useState<number>(0);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,11 +181,142 @@ export function BulkMembershipWizard({
   const [planResult, setPlanResult] = useState<BulkMembershipPlanResult | null>(null);
   const [execResult, setExecResult] = useState<BulkMembershipExecutionResult | null>(null);
 
-  const parseUsers = (): string[] => {
-    return usersInput
-      .split(/[\n,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+  useEffect(() => {
+    if (!tenantId.trim()) {
+      setDirectoryUsers(null);
+      setDirectoryError(null);
+      setDirectoryLoading(false);
+      return;
+    }
+    let active = true;
+    setDirectoryLoading(true);
+    setDirectoryError(null);
+    listTenantUsers(tenantId, { limit: 200 }, fetcher)
+      .then((page) => {
+        if (!active) return;
+        const sorted = [...page.items].sort((a, b) =>
+          (a.displayName || a.userPrincipalName).localeCompare(b.displayName || b.userPrincipalName),
+        );
+        setDirectoryUsers(sorted);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setDirectoryUsers(null);
+        setDirectoryError(err instanceof Error ? err.message : "Failed to load tenant users");
+        setManualOpen(true);
+      })
+      .finally(() => {
+        if (active) setDirectoryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tenantId, directoryReloadKey, fetcher]);
+
+  const userById = useMemo(() => {
+    const map = new Map<string, TenantUser>();
+    for (const user of directoryUsers ?? []) {
+      map.set(user.id.toLowerCase(), user);
+    }
+    return map;
+  }, [directoryUsers]);
+
+  const userByUpn = useMemo(() => {
+    const map = new Map<string, TenantUser>();
+    for (const user of directoryUsers ?? []) {
+      if (user.userPrincipalName) {
+        map.set(user.userPrincipalName.toLowerCase(), user);
+      }
+    }
+    return map;
+  }, [directoryUsers]);
+
+  const selectedIdSet = useMemo(
+    () => new Set(selectedUserIds.map((id) => id.toLowerCase())),
+    [selectedUserIds],
+  );
+
+  const filteredDirectoryUsers = useMemo(() => {
+    const items = directoryUsers ?? [];
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (user) =>
+        (user.displayName?.toLowerCase().includes(q) ?? false) ||
+        user.userPrincipalName.toLowerCase().includes(q) ||
+        user.id.toLowerCase().includes(q) ||
+        (user.department?.toLowerCase().includes(q) ?? false),
+    );
+  }, [directoryUsers, userSearch]);
+
+  const manualIdentifiers = useMemo(() => parseManualIdentifiers(usersInput), [usersInput]);
+
+  // Combine picker selections (object IDs) with any manual/CSV entries, deduplicating
+  // exact matches and UPNs that match a user already selected in the picker.
+  const combinedUsers = useMemo(() => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const id of selectedUserIds) {
+      const key = id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const user = userById.get(key);
+      if (user?.userPrincipalName) {
+        seen.add(user.userPrincipalName.toLowerCase());
+      }
+      result.push(id);
+    }
+    for (const raw of manualIdentifiers) {
+      const key = raw.toLowerCase();
+      if (seen.has(key)) continue;
+      const byUpn = userByUpn.get(key);
+      if (byUpn && seen.has(byUpn.id.toLowerCase())) continue;
+      seen.add(key);
+      result.push(raw);
+    }
+    return result;
+  }, [selectedUserIds, manualIdentifiers, userById, userByUpn]);
+
+  const togglePickerUser = (userId: string) => {
+    setSelectedUserIds((prev) =>
+      prev.some((id) => id.toLowerCase() === userId.toLowerCase())
+        ? prev.filter((id) => id.toLowerCase() !== userId.toLowerCase())
+        : [...prev, userId],
+    );
+  };
+
+  const selectAllVisible = () => {
+    setSelectedUserIds((prev) => {
+      const existing = new Set(prev.map((id) => id.toLowerCase()));
+      const additions = filteredDirectoryUsers
+        .map((u) => u.id)
+        .filter((id) => !existing.has(id.toLowerCase()));
+      return [...prev, ...additions];
+    });
+  };
+
+  const clearSelection = () => {
+    setSelectedUserIds([]);
+    setUsersInput("");
+  };
+
+  const lookupUser = (identifier: string): TenantUser | undefined => {
+    const key = identifier.toLowerCase();
+    return userById.get(key) ?? userByUpn.get(key);
+  };
+
+  const formatDiffLine = (line: string): string => {
+    if (!directoryUsers || directoryUsers.length === 0) return line;
+    let formatted = line;
+    for (const user of directoryUsers) {
+      if (formatted.includes(user.id)) {
+        const friendly = user.displayName
+          ? `${user.displayName} (${user.userPrincipalName})`
+          : user.userPrincipalName;
+        formatted = formatted.replace(user.id, friendly);
+      }
+    }
+    return formatted;
   };
 
   const handleCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -116,7 +325,6 @@ export function BulkMembershipWizard({
     const reader = new FileReader();
     reader.onload = (event) => {
       const content = String(event.target?.result || "");
-      // Split by lines and commas
       const extracted = content
         .split(/[\r\n]+/)
         .map((line) => {
@@ -130,9 +338,8 @@ export function BulkMembershipWizard({
   };
 
   const handlePreview = async () => {
-    const users = parseUsers();
-    if (users.length === 0) {
-      setError("Please provide at least one user identifier or upload a CSV.");
+    if (combinedUsers.length === 0) {
+      setError("Please select at least one user, enter user identifiers, or upload a CSV.");
       return;
     }
 
@@ -141,7 +348,7 @@ export function BulkMembershipWizard({
       setError(null);
       const res = (await invokeBulkMembership(tenantId, groupId, role, {
         operation,
-        users,
+        users: combinedUsers,
         preview: true,
       })) as BulkMembershipPlanResult;
       setPlanResult(res);
@@ -154,13 +361,12 @@ export function BulkMembershipWizard({
   };
 
   const handleApply = async () => {
-    const users = parseUsers();
     try {
       setLoading(true);
       setError(null);
       const res = (await invokeBulkMembership(tenantId, groupId, role, {
         operation,
-        users,
+        users: combinedUsers,
         preview: false,
       })) as BulkMembershipExecutionResult;
       setExecResult(res);
@@ -173,11 +379,15 @@ export function BulkMembershipWizard({
     }
   };
 
+  const unselectedVisibleCount = filteredDirectoryUsers.filter(
+    (u) => !selectedIdSet.has(u.id.toLowerCase()),
+  ).length;
+
   return (
     <div style={containerStyle} data-testid="bulk-membership-wizard">
       <div>
         <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 700 }}>
-          Bulk {role === "members" ? "Membership" : "Owners"} Management
+          {role === "members" ? "Group Membership" : "Group Owners"} Management
         </h2>
         {groupName && (
           <div style={{ fontSize: "14px", color: "var(--text-muted, #6b7280)", marginTop: "4px" }}>
@@ -187,7 +397,7 @@ export function BulkMembershipWizard({
       </div>
 
       <div style={stepNavStyle}>
-        <span style={{ color: step === 1 ? "var(--primary)" : "var(--text-muted)" }}>1. Select &amp; Upload</span>
+        <span style={{ color: step === 1 ? "var(--primary)" : "var(--text-muted)" }}>1. Select Users</span>
         <span>&gt;</span>
         <span style={{ color: step === 2 ? "var(--primary)" : "var(--text-muted)" }}>2. Preview Diff</span>
         <span>&gt;</span>
@@ -209,7 +419,7 @@ export function BulkMembershipWizard({
               <select
                 id="bulk-role-select"
                 value={role}
-                onChange={(e) => setRole(e.target.value as any)}
+                onChange={(e) => setRole(e.target.value as "members" | "owners")}
                 style={inputStyle}
                 data-testid="select-bulk-role"
               >
@@ -223,7 +433,7 @@ export function BulkMembershipWizard({
               <select
                 id="bulk-operation-select"
                 value={operation}
-                onChange={(e) => setOperation(e.target.value as any)}
+                onChange={(e) => setOperation(e.target.value as "add" | "remove")}
                 style={inputStyle}
                 data-testid="select-bulk-operation"
               >
@@ -233,31 +443,212 @@ export function BulkMembershipWizard({
             </div>
           </div>
 
-          <div style={fieldStyle}>
-            <label style={labelStyle} htmlFor="bulk-users-input">
-              Enter User Identifiers (one per line or comma-separated UPNs / IDs):
+          {/* Selected users chips */}
+          {combinedUsers.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }} data-testid="bulk-selected-users">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={labelStyle}>
+                  Selected ({combinedUsers.length})
+                </span>
+                <button
+                  type="button"
+                  style={smallButtonStyle}
+                  onClick={clearSelection}
+                  data-testid="btn-bulk-clear-selection"
+                >
+                  Clear all
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                {combinedUsers.map((identifier) => {
+                  const match = lookupUser(identifier);
+                  const isFromPicker = selectedIdSet.has(identifier.toLowerCase());
+                  return (
+                    <span key={identifier} style={chipStyle} data-testid={`selected-chip-${identifier}`}>
+                      <span>
+                        {match ? (
+                          <>
+                            <strong>{match.displayName || match.userPrincipalName}</strong>
+                            {match.displayName && (
+                              <span style={{ color: "var(--text-muted, #6b7280)", marginLeft: "4px", fontFamily: "monospace", fontSize: "11px" }}>
+                                {match.userPrincipalName}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span style={{ fontFamily: "monospace" }}>{identifier}</span>
+                        )}
+                      </span>
+                      {isFromPicker && (
+                        <button
+                          type="button"
+                          style={chipRemoveStyle}
+                          aria-label={`Remove ${match?.displayName || match?.userPrincipalName || identifier}`}
+                          onClick={() => togglePickerUser(identifier)}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Entra User Picker */}
+          <div style={fieldStyle} data-testid="bulk-user-picker">
+            <label style={labelStyle} htmlFor="bulk-user-search">
+              Pick Users from Tenant Directory
             </label>
-            <textarea
-              id="bulk-users-input"
-              value={usersInput}
-              onChange={(e) => setUsersInput(e.target.value)}
-              placeholder="user1@example.com&#10;user2@example.com"
-              rows={6}
-              style={{ ...inputStyle, resize: "vertical", fontFamily: "monospace" }}
-              data-testid="input-bulk-users"
-            />
+
+            {directoryLoading && (
+              <div style={{ fontSize: "13px", color: "var(--text-muted, #6b7280)" }} data-testid="bulk-users-loading">
+                Loading tenant users…
+              </div>
+            )}
+
+            {directoryError && (
+              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }} data-testid="bulk-users-error">
+                <span style={{ fontSize: "13px", color: "var(--text-muted, #6b7280)" }}>
+                  Could not load tenant users ({directoryError}). You can retry or enter identifiers below.
+                </span>
+                <button
+                  type="button"
+                  style={smallButtonStyle}
+                  onClick={() => setDirectoryReloadKey((k) => k + 1)}
+                  data-testid="btn-bulk-retry-users"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {directoryUsers && directoryUsers.length > 0 && (
+              <>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  <input
+                    id="bulk-user-search"
+                    type="search"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Search users by name, UPN, or department…"
+                    style={{ ...inputStyle, flex: 1 }}
+                    data-testid="input-bulk-user-search"
+                  />
+                  {unselectedVisibleCount > 0 && (
+                    <button
+                      type="button"
+                      style={smallButtonStyle}
+                      onClick={selectAllVisible}
+                      data-testid="btn-bulk-select-visible"
+                    >
+                      Select visible ({unselectedVisibleCount})
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+                  Showing {filteredDirectoryUsers.length} of {directoryUsers.length} users
+                </div>
+
+                <div
+                  style={pickerListStyle}
+                  role="listbox"
+                  aria-label="Tenant users"
+                  aria-multiselectable="true"
+                  data-testid="bulk-user-picker-list"
+                >
+                  {filteredDirectoryUsers.length === 0 ? (
+                    <div style={{ padding: "12px", fontSize: "13px", color: "var(--text-muted, #6b7280)" }}>
+                      No matching users.
+                    </div>
+                  ) : (
+                    filteredDirectoryUsers.map((user) => {
+                      const checked = selectedIdSet.has(user.id.toLowerCase());
+                      return (
+                        <label
+                          key={user.id}
+                          style={pickerRowStyle}
+                          data-testid={`picker-user-${user.id}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => togglePickerUser(user.id)}
+                            data-testid={`checkbox-user-${user.id}`}
+                          />
+                          <span style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }}>
+                            <span style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                              <strong>{user.displayName || user.userPrincipalName}</strong>
+                              {user.userType === "guest" && <span style={badgeStyle}>guest</span>}
+                              {user.status === "disabled" && <span style={badgeStyle}>disabled</span>}
+                              {user.department && <span style={badgeStyle}>{user.department}</span>}
+                            </span>
+                            <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)", fontFamily: "monospace" }}>
+                              {user.userPrincipalName}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+
+            {directoryUsers && directoryUsers.length === 0 && (
+              <div style={{ fontSize: "13px", color: "var(--text-muted, #6b7280)" }}>
+                No users were returned for this tenant.
+              </div>
+            )}
           </div>
 
-          <div style={fieldStyle}>
-            <label style={labelStyle} htmlFor="bulk-csv-upload">Or Upload CSV:</label>
-            <input
-              id="bulk-csv-upload"
-              type="file"
-              accept=".csv,.txt"
-              onChange={handleCsvUpload}
-              data-testid="input-bulk-csv"
-            />
-          </div>
+          {/* Optional Manual / CSV Fallback */}
+          <details
+            open={manualOpen}
+            onToggle={(e) => setManualOpen((e.currentTarget as HTMLDetailsElement).open)}
+            style={{
+              border: "1px solid var(--border, #e5e7eb)",
+              borderRadius: "6px",
+              padding: "10px 12px",
+              background: "var(--surface, #f9fafb)",
+            }}
+            data-testid="bulk-manual-entry"
+          >
+            <summary style={{ cursor: "pointer", fontSize: "13px", fontWeight: 600, userSelect: "none" }}>
+              Or enter UPNs / IDs manually or upload CSV
+              {manualIdentifiers.length > 0 ? ` (${manualIdentifiers.length} entered)` : ""}
+            </summary>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "12px" }}>
+              <div style={fieldStyle}>
+                <label style={labelStyle} htmlFor="bulk-users-input">
+                  User Identifiers (one per line or comma-separated UPNs / IDs):
+                </label>
+                <textarea
+                  id="bulk-users-input"
+                  value={usersInput}
+                  onChange={(e) => setUsersInput(e.target.value)}
+                  placeholder="user1@example.com&#10;user2@example.com"
+                  rows={4}
+                  style={{ ...inputStyle, resize: "vertical", fontFamily: "monospace" }}
+                  data-testid="input-bulk-users"
+                />
+              </div>
+
+              <div style={fieldStyle}>
+                <label style={labelStyle} htmlFor="bulk-csv-upload">Upload CSV:</label>
+                <input
+                  id="bulk-csv-upload"
+                  type="file"
+                  accept=".csv,.txt"
+                  onChange={handleCsvUpload}
+                  data-testid="input-bulk-csv"
+                />
+              </div>
+            </div>
+          </details>
 
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "10px" }}>
             <button
@@ -267,7 +658,11 @@ export function BulkMembershipWizard({
               onClick={handlePreview}
               data-testid="btn-bulk-preview"
             >
-              {loading ? "Calculating..." : "Preview Diff"}
+              {loading
+                ? "Calculating..."
+                : combinedUsers.length > 0
+                  ? `Preview Diff (${combinedUsers.length})`
+                  : "Preview Diff"}
             </button>
           </div>
         </div>
@@ -301,7 +696,7 @@ export function BulkMembershipWizard({
             {planResult.diff.length === 0 ? (
               <li>No changes needed (all items skipped).</li>
             ) : (
-              planResult.diff.map((item, idx) => <li key={idx}>{item}</li>)
+              planResult.diff.map((item, idx) => <li key={idx}>{formatDiffLine(item)}</li>)
             )}
           </ul>
 
@@ -348,32 +743,48 @@ export function BulkMembershipWizard({
                 </tr>
               </thead>
               <tbody>
-                {execResult.results.map((row, idx) => (
-                  <tr
-                    key={idx}
-                    style={{ borderBottom: "1px solid var(--border)" }}
-                    data-testid={`row-result-${row.user}`}
-                  >
-                    <td style={{ padding: "8px 12px", fontFamily: "monospace" }}>{row.user}</td>
-                    <td style={{ padding: "8px 12px", fontWeight: 600, textTransform: "capitalize" }}>
-                      <span
-                        style={{
-                          color:
-                            row.status === "added" || row.status === "removed"
-                              ? "var(--success, #16a34a)"
-                              : row.status === "skipped"
-                              ? "var(--text-muted, #6b7280)"
-                              : "var(--danger, #dc2626)",
-                        }}
-                      >
-                        {row.status}
-                      </span>
-                    </td>
-                    <td style={{ padding: "8px 12px", color: "var(--text-muted)" }}>
-                      {row.error || row.reason || "—"}
-                    </td>
-                  </tr>
-                ))}
+                {execResult.results.map((row, idx) => {
+                  const match = lookupUser(row.user);
+                  return (
+                    <tr
+                      key={idx}
+                      style={{ borderBottom: "1px solid var(--border)" }}
+                      data-testid={`row-result-${row.user}`}
+                    >
+                      <td style={{ padding: "8px 12px" }}>
+                        {match ? (
+                          <div>
+                            <div style={{ fontWeight: 600 }}>{match.displayName || match.userPrincipalName}</div>
+                            {match.displayName && (
+                              <div style={{ fontFamily: "monospace", fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+                                {match.userPrincipalName}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ fontFamily: "monospace" }}>{row.user}</span>
+                        )}
+                      </td>
+                      <td style={{ padding: "8px 12px", fontWeight: 600, textTransform: "capitalize" }}>
+                        <span
+                          style={{
+                            color:
+                              row.status === "added" || row.status === "removed"
+                                ? "var(--success, #16a34a)"
+                                : row.status === "skipped"
+                                ? "var(--text-muted, #6b7280)"
+                                : "var(--danger, #dc2626)",
+                          }}
+                        >
+                          {row.status}
+                        </span>
+                      </td>
+                      <td style={{ padding: "8px 12px", color: "var(--text-muted)" }}>
+                        {row.error || row.reason || "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

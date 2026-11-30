@@ -222,4 +222,37 @@ describe("CaPolicyTable component (T-0283)", () => {
     fireEvent.click(screen.getByTestId("action-delete-ca-001"));
     expect(onAction).toHaveBeenCalledWith("delete", SAMPLE_POLICIES[0]);
   });
+
+  it("handles scalar and PowerShell-wrapped array fields in the detail drawer without throwing", () => {
+    const scalarPolicy = {
+      ...SAMPLE_POLICIES[1],
+      id: "ca-scalar",
+      usersTargeted: {
+        includeUsers: "All" as unknown as readonly string[],
+        excludeUsers: { value: ["breakglass@example.invalid"], Count: 1 } as unknown as readonly string[],
+        summary: "All users (excludes 1)",
+      },
+      apps: {
+        includeApplications: "All" as unknown as readonly string[],
+        summary: "All cloud apps",
+      },
+      grantControls: {
+        operator: "OR",
+        builtInControls: "block" as unknown as readonly string[],
+        summary: "Block",
+      },
+      conditions: {
+        clientAppTypes: "exchangeActiveSync" as unknown as readonly string[],
+        summary: "Client apps",
+      },
+    };
+
+    render(<CaPolicyTable policies={[scalarPolicy]} />);
+    fireEvent.click(screen.getByTestId("action-view-ca-scalar"));
+
+    const drawer = screen.getByTestId("ca-drawer-overlay");
+    expect(within(drawer).getByText("Users: All")).toBeTruthy();
+    expect(within(drawer).getByText("Users: breakglass@example.invalid")).toBeTruthy();
+    expect(within(drawer).getByText(/Client apps:/)).toBeTruthy();
+  });
 });

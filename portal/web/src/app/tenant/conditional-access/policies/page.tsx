@@ -86,7 +86,7 @@ function CaPoliciesView({ tenantId }: { readonly tenantId: string }) {
   };
 
   return (
-    <div style={{ padding: "24px", maxWidth: "1400px", margin: "0 auto" }}>
+    <div style={{ width: "100%" }}>
       <CaPolicyTable
         policies={policies}
         loading={loading}

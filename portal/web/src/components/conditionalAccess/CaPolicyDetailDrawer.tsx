@@ -2,7 +2,7 @@
 
 // CaPolicyDetailDrawer — Full inspection drawer for a Conditional Access policy (EPIC-015 SPEC.md §3.1; T-0283).
 import React, { type CSSProperties } from "react";
-import type { CaPolicyItem } from "../../lib/caApi";
+import { asStringArray, type CaPolicyItem } from "../../lib/caApi";
 
 export interface CaPolicyDetailDrawerProps {
   readonly policy: CaPolicyItem | null;
@@ -17,7 +17,7 @@ const overlayStyle: CSSProperties = {
   left: 0,
   right: 0,
   bottom: 0,
-  backgroundColor: "rgba(0, 0, 0, 0.45)",
+  backgroundColor: "rgba(0, 0, 0, 0.55)",
   zIndex: 1000,
   display: "flex",
   justifyContent: "flex-end",
@@ -27,8 +27,10 @@ const drawerStyle: CSSProperties = {
   width: "100%",
   maxWidth: "520px",
   height: "100%",
-  backgroundColor: "var(--bg, #ffffff)",
-  boxShadow: "-4px 0 20px rgba(0, 0, 0, 0.15)",
+  backgroundColor: "var(--bg)",
+  color: "var(--text)",
+  borderLeft: "1px solid var(--border)",
+  boxShadow: "-8px 0 28px var(--shadow, rgba(0, 0, 0, 0.4))",
   display: "flex",
   flexDirection: "column",
   zIndex: 1001,
@@ -37,34 +39,37 @@ const drawerStyle: CSSProperties = {
 
 const headerStyle: CSSProperties = {
   padding: "20px 24px",
-  borderBottom: "1px solid var(--border, #e5e7eb)",
+  borderBottom: "1px solid var(--border)",
   display: "flex",
   alignItems: "flex-start",
   justifyContent: "space-between",
-  backgroundColor: "var(--bg-elev, #f9fafb)",
+  gap: "12px",
+  backgroundColor: "var(--bg-elev)",
 };
 
 const titleStyle: CSSProperties = {
   margin: 0,
   fontSize: "18px",
-  fontWeight: 600,
-  color: "var(--text, #111827)",
+  fontWeight: 700,
+  color: "var(--text)",
 };
 
 const closeButtonStyle: CSSProperties = {
-  background: "none",
-  border: "none",
-  fontSize: "20px",
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  borderRadius: "6px",
+  fontSize: "18px",
+  lineHeight: 1,
   cursor: "pointer",
-  color: "var(--text-muted, #6b7280)",
-  padding: "4px 8px",
+  color: "var(--text-soft)",
+  padding: "4px 9px",
 };
 
 const contentStyle: CSSProperties = {
-  padding: "24px",
+  padding: "20px 24px",
   display: "flex",
   flexDirection: "column",
-  gap: "20px",
+  gap: "14px",
   flex: 1,
 };
 
@@ -72,28 +77,30 @@ const sectionStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: "8px",
-  padding: "16px",
+  padding: "14px 16px",
   borderRadius: "8px",
-  border: "1px solid var(--border, #e5e7eb)",
-  backgroundColor: "var(--bg-elev, #f9fafb)",
+  border: "1px solid var(--border)",
+  backgroundColor: "var(--bg-elev)",
+  color: "var(--text-soft)",
 };
 
 const sectionTitleStyle: CSSProperties = {
   margin: 0,
-  fontSize: "13px",
+  fontSize: "11px",
   fontWeight: 700,
   textTransform: "uppercase",
-  letterSpacing: "0.05em",
-  color: "var(--text-muted, #6b7280)",
+  letterSpacing: "0.06em",
+  color: "var(--muted)",
 };
 
 const badgeBaseStyle: CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
-  padding: "2px 8px",
-  borderRadius: "9999px",
+  padding: "3px 10px",
+  borderRadius: "999px",
   fontSize: "12px",
   fontWeight: 600,
+  whiteSpace: "nowrap",
 };
 
 function getStateBadge(state: string) {
@@ -103,8 +110,9 @@ function getStateBadge(state: string) {
       <span
         style={{
           ...badgeBaseStyle,
-          backgroundColor: "#dcfce7",
-          color: "#166534",
+          backgroundColor: "var(--success-soft)",
+          color: "var(--success-text)",
+          border: "1px solid color-mix(in oklab, var(--success) 35%, transparent)",
         }}
       >
         Enabled
@@ -116,8 +124,9 @@ function getStateBadge(state: string) {
       <span
         style={{
           ...badgeBaseStyle,
-          backgroundColor: "#fef3c7",
-          color: "#92400e",
+          backgroundColor: "var(--warn-soft)",
+          color: "var(--warn-text)",
+          border: "1px solid color-mix(in oklab, var(--warn) 35%, transparent)",
         }}
       >
         Report-only
@@ -128,8 +137,9 @@ function getStateBadge(state: string) {
     <span
       style={{
         ...badgeBaseStyle,
-        backgroundColor: "#f3f4f6",
-        color: "#4b5563",
+        backgroundColor: "var(--chip, var(--surface))",
+        color: "var(--muted)",
+        border: "1px solid var(--border)",
       }}
     >
       Disabled
@@ -139,22 +149,23 @@ function getStateBadge(state: string) {
 
 const footerStyle: CSSProperties = {
   padding: "16px 24px",
-  borderTop: "1px solid var(--border, #e5e7eb)",
+  borderTop: "1px solid var(--border)",
   display: "flex",
   flexWrap: "wrap",
   gap: "8px",
-  backgroundColor: "var(--bg-elev, #f9fafb)",
+  backgroundColor: "var(--bg-elev)",
 };
 
 const buttonStyle: CSSProperties = {
-  padding: "8px 12px",
+  padding: "7px 12px",
   borderRadius: "6px",
   fontSize: "13px",
-  fontWeight: 500,
+  fontWeight: 600,
+  fontFamily: "inherit",
   cursor: "pointer",
-  border: "1px solid var(--border, #d1d5db)",
-  backgroundColor: "var(--bg, #ffffff)",
-  color: "var(--text, #111827)",
+  border: "1px solid var(--border-strong, var(--border))",
+  backgroundColor: "var(--surface)",
+  color: "var(--text)",
 };
 
 export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
@@ -172,6 +183,19 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
   const grant = policy.grantControls || {};
   const conds = policy.conditions || {};
 
+  const includeUsers = asStringArray(users.includeUsers);
+  const excludeUsers = asStringArray(users.excludeUsers);
+  const includeGroups = asStringArray(users.includeGroups);
+  const excludeGroups = asStringArray(users.excludeGroups);
+  const includeRoles = asStringArray(users.includeRoles);
+  const excludeRoles = asStringArray(users.excludeRoles);
+  const includeApps = asStringArray(apps.includeApplications);
+  const excludeApps = asStringArray(apps.excludeApplications);
+  const clientAppTypes = asStringArray(conds.clientAppTypes);
+  const signInRiskLevels = asStringArray(conds.signInRiskLevels);
+  const userRiskLevels = asStringArray(conds.userRiskLevels);
+  const builtInControls = asStringArray(grant.builtInControls);
+
   return (
     <div style={overlayStyle} onClick={onClose} data-testid="ca-drawer-overlay">
       <div
@@ -182,18 +206,18 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
         aria-labelledby="ca-drawer-title"
       >
         <div style={headerStyle}>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h2 id="ca-drawer-title" style={titleStyle}>
               {policy.displayName || policy.name}
             </h2>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "8px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "8px", flexWrap: "wrap" }}>
               {getStateBadge(policy.state)}
-              <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+              <span style={{ fontSize: "12px", color: "var(--muted)", fontFamily: "var(--font-mono, monospace)" }}>
                 ID: {policy.id}
               </span>
             </div>
           </div>
-          <button style={closeButtonStyle} onClick={onClose} aria-label="Close drawer">
+          <button type="button" style={closeButtonStyle} onClick={onClose} aria-label="Close drawer">
             ×
           </button>
         </div>
@@ -202,33 +226,33 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
           {/* Metadata */}
           <div style={sectionStyle}>
             <h3 style={sectionTitleStyle}>Modification Details</h3>
-            <div style={{ fontSize: "13px", color: "var(--text, #111827)" }}>
-              <div><strong>Modified:</strong> {policy.modifiedDateTime ? new Date(policy.modifiedDateTime).toLocaleString() : "Unknown"}</div>
-              <div><strong>Modified By:</strong> {policy.modifiedBy || "—"}</div>
-              <div><strong>Created:</strong> {policy.createdDateTime ? new Date(policy.createdDateTime).toLocaleString() : "Unknown"}</div>
+            <div style={{ fontSize: "13px", display: "flex", flexDirection: "column", gap: "4px" }}>
+              <div><strong style={{ color: "var(--text)" }}>Modified:</strong> {policy.modifiedDateTime ? new Date(policy.modifiedDateTime).toLocaleString() : "Unknown"}</div>
+              <div><strong style={{ color: "var(--text)" }}>Modified By:</strong> {policy.modifiedBy || "—"}</div>
+              <div><strong style={{ color: "var(--text)" }}>Created:</strong> {policy.createdDateTime ? new Date(policy.createdDateTime).toLocaleString() : "Unknown"}</div>
             </div>
           </div>
 
           {/* Assignments / Users */}
           <div style={sectionStyle}>
-            <h3 style={sectionTitleStyle}>Users & Groups Targeted</h3>
+            <h3 style={sectionTitleStyle}>Users &amp; Groups Targeted</h3>
             <div style={{ fontSize: "13px" }}>
-              <div><strong>Summary:</strong> {users.summary || "None"}</div>
+              <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {users.summary || "None"}</div>
               <div style={{ marginTop: "6px" }}>
-                <strong>Include:</strong>
+                <strong style={{ color: "var(--text)" }}>Include:</strong>
                 <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>
-                  {users.includeUsers?.length ? <li>Users: {users.includeUsers.join(", ")}</li> : null}
-                  {users.includeGroups?.length ? <li>Groups: {users.includeGroups.join(", ")}</li> : null}
-                  {users.includeRoles?.length ? <li>Roles: {users.includeRoles.join(", ")}</li> : null}
+                  {includeUsers.length ? <li>Users: {includeUsers.join(", ")}</li> : null}
+                  {includeGroups.length ? <li>Groups: {includeGroups.join(", ")}</li> : null}
+                  {includeRoles.length ? <li>Roles: {includeRoles.join(", ")}</li> : null}
                 </ul>
               </div>
-              {(users.excludeUsers?.length || users.excludeGroups?.length || users.excludeRoles?.length) ? (
+              {(excludeUsers.length || excludeGroups.length || excludeRoles.length) ? (
                 <div style={{ marginTop: "6px" }}>
-                  <strong>Exclude:</strong>
+                  <strong style={{ color: "var(--text)" }}>Exclude:</strong>
                   <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>
-                    {users.excludeUsers?.length ? <li>Users: {users.excludeUsers.join(", ")}</li> : null}
-                    {users.excludeGroups?.length ? <li>Groups: {users.excludeGroups.join(", ")}</li> : null}
-                    {users.excludeRoles?.length ? <li>Roles: {users.excludeRoles.join(", ")}</li> : null}
+                    {excludeUsers.length ? <li>Users: {excludeUsers.join(", ")}</li> : null}
+                    {excludeGroups.length ? <li>Groups: {excludeGroups.join(", ")}</li> : null}
+                    {excludeRoles.length ? <li>Roles: {excludeRoles.join(", ")}</li> : null}
                   </ul>
                 </div>
               ) : null}
@@ -239,15 +263,15 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
           <div style={sectionStyle}>
             <h3 style={sectionTitleStyle}>Target Resources (Cloud Apps)</h3>
             <div style={{ fontSize: "13px" }}>
-              <div><strong>Summary:</strong> {apps.summary || "None"}</div>
-              {apps.includeApplications?.length ? (
+              <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {apps.summary || "None"}</div>
+              {includeApps.length ? (
                 <div style={{ marginTop: "4px" }}>
-                  <strong>Include:</strong> {apps.includeApplications.join(", ")}
+                  <strong style={{ color: "var(--text)" }}>Include:</strong> {includeApps.join(", ")}
                 </div>
               ) : null}
-              {apps.excludeApplications?.length ? (
+              {excludeApps.length ? (
                 <div style={{ marginTop: "4px" }}>
-                  <strong>Exclude:</strong> {apps.excludeApplications.join(", ")}
+                  <strong style={{ color: "var(--text)" }}>Exclude:</strong> {excludeApps.join(", ")}
                 </div>
               ) : null}
             </div>
@@ -257,20 +281,20 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
           <div style={sectionStyle}>
             <h3 style={sectionTitleStyle}>Conditions</h3>
             <div style={{ fontSize: "13px" }}>
-              <div><strong>Summary:</strong> {conds.summary || "Any"}</div>
-              {conds.clientAppTypes?.length ? (
+              <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {conds.summary || "Any"}</div>
+              {clientAppTypes.length ? (
                 <div style={{ marginTop: "4px" }}>
-                  <strong>Client apps:</strong> {conds.clientAppTypes.join(", ")}
+                  <strong style={{ color: "var(--text)" }}>Client apps:</strong> {clientAppTypes.join(", ")}
                 </div>
               ) : null}
-              {conds.signInRiskLevels?.length ? (
+              {signInRiskLevels.length ? (
                 <div style={{ marginTop: "4px" }}>
-                  <strong>Sign-in risk:</strong> {conds.signInRiskLevels.join(", ")}
+                  <strong style={{ color: "var(--text)" }}>Sign-in risk:</strong> {signInRiskLevels.join(", ")}
                 </div>
               ) : null}
-              {conds.userRiskLevels?.length ? (
+              {userRiskLevels.length ? (
                 <div style={{ marginTop: "4px" }}>
-                  <strong>User risk:</strong> {conds.userRiskLevels.join(", ")}
+                  <strong style={{ color: "var(--text)" }}>User risk:</strong> {userRiskLevels.join(", ")}
                 </div>
               ) : null}
             </div>
@@ -280,11 +304,11 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
           <div style={sectionStyle}>
             <h3 style={sectionTitleStyle}>Access Controls (Grant)</h3>
             <div style={{ fontSize: "13px" }}>
-              <div><strong>Summary:</strong> {grant.summary || "None"}</div>
-              <div><strong>Operator:</strong> {grant.operator || "OR"}</div>
-              {grant.builtInControls?.length ? (
+              <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {grant.summary || "None"}</div>
+              <div><strong style={{ color: "var(--text)" }}>Operator:</strong> {grant.operator || "OR"}</div>
+              {builtInControls.length ? (
                 <div style={{ marginTop: "4px" }}>
-                  <strong>Controls:</strong> {grant.builtInControls.join(", ")}
+                  <strong style={{ color: "var(--text)" }}>Controls:</strong> {builtInControls.join(", ")}
                 </div>
               ) : null}
             </div>
@@ -293,13 +317,14 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
 
         {/* Footer Actions */}
         <div style={footerStyle}>
-          <button style={buttonStyle} onClick={() => onAction?.("edit", policy)}>
+          <button type="button" style={buttonStyle} onClick={() => onAction?.("edit", policy)}>
             Edit
           </button>
-          <button style={buttonStyle} onClick={() => onAction?.("clone", policy)}>
+          <button type="button" style={buttonStyle} onClick={() => onAction?.("clone", policy)}>
             Clone
           </button>
           <button
+            type="button"
             style={buttonStyle}
             onClick={() =>
               onAction?.(
@@ -310,11 +335,17 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
           >
             {policy.state === "enabled" ? "Disable" : "Enable"}
           </button>
-          <button style={buttonStyle} onClick={() => onAction?.("setReportOnly", policy)}>
+          <button type="button" style={buttonStyle} onClick={() => onAction?.("setReportOnly", policy)}>
             Set report-only
           </button>
           <button
-            style={{ ...buttonStyle, color: "#dc2626", borderColor: "#fca5a5" }}
+            type="button"
+            style={{
+              ...buttonStyle,
+              color: "var(--danger-text)",
+              borderColor: "var(--danger-border, var(--border))",
+              backgroundColor: "var(--danger-soft, var(--surface))",
+            }}
             onClick={() => onAction?.("delete", policy)}
           >
             Delete

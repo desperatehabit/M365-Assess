@@ -991,14 +991,21 @@ export function AppNav(): ReactElement {
             {filteredGroups.map((group) => (
               <div className="nav-section" key={group.label}>
                 <div className="nav-label">{group.label}</div>
-                {group.sections.map((section) => (
-                  <div className="nav-subsection" key={`${group.label}-${section.label || "all"}`}>
-                    {section.label && <div className="nav-sub-label">{section.label}</div>}
-                    {section.items.map((item) => (
-                      <NavLink key={item.href} item={item} active={active} />
-                    ))}
-                  </div>
-                ))}
+                <div className="nav-group-panel">
+                  {group.sections.map((section) => (
+                    <div
+                      className={section.label ? "nav-subsection has-heading" : "nav-subsection"}
+                      key={`${group.label}-${section.label || "all"}`}
+                    >
+                      {section.label && <div className="nav-sub-label">{section.label}</div>}
+                      <div className={section.label ? "nav-subsection-items" : "nav-group-items"}>
+                        {section.items.map((item) => (
+                          <NavLink key={item.href} item={item} active={active} />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </>
@@ -1022,11 +1029,16 @@ export function AppNav(): ReactElement {
                 </button>
                 <div className="nav-group-panel" id={panelId} hidden={!open}>
                   {(group.sections ?? [{ label: "", items: group.items }]).map((section) => (
-                    <div className="nav-subsection" key={`${group.label}-${section.label || "all"}`}>
+                    <div
+                      className={section.label ? "nav-subsection has-heading" : "nav-subsection"}
+                      key={`${group.label}-${section.label || "all"}`}
+                    >
                       {section.label && <div className="nav-sub-label">{section.label}</div>}
-                      {section.items.map((item) => (
-                        <NavLink key={item.href} item={item} active={active} />
-                      ))}
+                      <div className={section.label ? "nav-subsection-items" : "nav-group-items"}>
+                        {section.items.map((item) => (
+                          <NavLink key={item.href} item={item} active={active} />
+                        ))}
+                      </div>
                     </div>
                   ))}
                 </div>

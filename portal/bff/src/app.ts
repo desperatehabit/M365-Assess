@@ -177,10 +177,10 @@ import {
   createGdapSyncRunner,
   createOnboardRunner,
   createEnvelopeWorker,
+  createPooledWorkerRunner,
   createPowerBiAccessRunner,
   createTenantWorker,
   createTestConnectionRunner,
-  createWorkerRunner,
   type WorkerRunner,
 } from "./adapters/workers.js";
 import { createDevIdentityAuthenticator, ensureDevUser } from "./auth/dev-identity.js";
@@ -730,7 +730,10 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   if (config.devIdentityRole) ensureDevUser(db, config.devIdentityRole);
   const journalMode = String(db.pragma("journal_mode", { simple: true }) ?? "memory");
   const repo = new SqliteRepository(db, schemaVersion, journalMode);
-  const run = options.workerRunner ?? createWorkerRunner({ workersDir: config.workersDir });
+  const pooledRunner = options.workerRunner
+    ? null
+    : createPooledWorkerRunner({ workersDir: config.workersDir });
+  const run = options.workerRunner ?? pooledRunner!.run;
 
   const tenantStore = createTenantStore(repo);
   const recordAudit = createAuditSink(repo);
@@ -2576,6 +2579,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     scheduler,
     close: () => {
       scheduler.stop();
+      pooledRunner?.close();
       if (!options.db) db.close();
     },
   };

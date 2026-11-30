@@ -4,6 +4,7 @@
 // (createTenantWorker adds the credential block and maps failures to 502s) and returns
 // the worker's JSON in the route's shape. Audit events the workers return are recorded
 // by the app, which knows the signed-in actor.
+import { DirectoryCache, type DirectoryCacheOptions } from "../cache/directory-cache.js";
 import { AppError } from "../errors.js";
 import type { GroupTemplate } from "../repository/group-templates.js";
 import type { GroupCrudProvider, GroupCrudResult, GroupPlan } from "../routes/groups-crud.js";
@@ -41,8 +42,53 @@ interface GroupTemplateDeployOutput {
   readonly success: boolean;
 }
 
-export function createGroupProviders(run: WorkerRunner, credentials: CredentialStoreRow): GroupProviders {
+const COMPLETE_GROUPS_KEY = "__complete__";
+
+function isUnfilteredFirstGroupsPage(filter: {
+  readonly type?: string;
+  readonly hidden?: boolean;
+  readonly dynamic?: boolean;
+  readonly membershipSize?: string;
+  readonly search?: string;
+  readonly cursor: string | null;
+}): boolean {
+  return (
+    !filter.type &&
+    filter.hidden === undefined &&
+    filter.dynamic === undefined &&
+    !filter.membershipSize &&
+    !filter.search &&
+    !filter.cursor
+  );
+}
+
+function groupsFilterCacheKey(filter: {
+  readonly type?: string;
+  readonly hidden?: boolean;
+  readonly dynamic?: boolean;
+  readonly membershipSize?: string;
+  readonly search?: string;
+  readonly cursor: string | null;
+  readonly limit: number;
+}): string {
+  return JSON.stringify({
+    type: filter.type ?? null,
+    hidden: filter.hidden ?? null,
+    dynamic: filter.dynamic ?? null,
+    membershipSize: filter.membershipSize ?? null,
+    search: filter.search ?? null,
+    cursor: filter.cursor ?? null,
+    limit: filter.limit,
+  });
+}
+
+export function createGroupProviders(
+  run: WorkerRunner,
+  credentials: CredentialStoreRow,
+  cacheOptions?: DirectoryCacheOptions,
+): GroupProviders {
   const call = createTenantWorker(run, credentials);
+  const listCache = new DirectoryCache<GroupsPage>(cacheOptions);
 
   const deployJob = (template: GroupTemplate, variables: Record<string, string> | undefined, dryRun: boolean) => ({
     template,
@@ -70,6 +116,7 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
         },
         { purpose: "operator" },
       );
+      listCache.invalidateTenant(tenantId);
       return {
         targetId: String(output.auditEvent["targetId"] ?? output.deployment.id),
         tenantId,
@@ -109,17 +156,40 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
   return {
     list: {
       async listGroups(tenantId, filter) {
-        const result = await call<GroupsPage>("get-groups.ps1", tenantId, {
-          ...(filter.type ? { type: filter.type } : {}),
-          ...(filter.hidden !== undefined ? { hidden: filter.hidden } : {}),
-          ...(filter.dynamic !== undefined ? { dynamic: filter.dynamic } : {}),
-          ...(filter.membershipSize ? { membershipSize: filter.membershipSize } : {}),
-          ...(filter.search ? { search: filter.search } : {}),
-          top: filter.limit,
-          ...(filter.cursor ? { cursor: filter.cursor } : {}),
+        const unfilteredFirst = isUnfilteredFirstGroupsPage(filter);
+        if (unfilteredFirst) {
+          const complete = listCache.get(tenantId, COMPLETE_GROUPS_KEY);
+          if (complete) {
+            if (complete.items.length <= filter.limit) {
+              return { ...complete, items: [...complete.items], nextCursor: null };
+            }
+            return {
+              ...complete,
+              items: complete.items.slice(0, filter.limit),
+              nextCursor: Buffer.from(`offset:${filter.limit}`, "utf8").toString("base64"),
+            };
+          }
+        }
+
+        const key = groupsFilterCacheKey(filter);
+        const page = await listCache.getOrLoad(tenantId, key, async () => {
+          const result = await call<GroupsPage>("get-groups.ps1", tenantId, {
+            ...(filter.type ? { type: filter.type } : {}),
+            ...(filter.hidden !== undefined ? { hidden: filter.hidden } : {}),
+            ...(filter.dynamic !== undefined ? { dynamic: filter.dynamic } : {}),
+            ...(filter.membershipSize ? { membershipSize: filter.membershipSize } : {}),
+            ...(filter.search ? { search: filter.search } : {}),
+            top: filter.limit,
+            ...(filter.cursor ? { cursor: filter.cursor } : {}),
+          });
+          raiseWorkerError(result);
+          return result;
         });
-        raiseWorkerError(result);
-        return result;
+
+        if (unfilteredFirst && !page.nextCursor && listCache.get(tenantId, key) !== undefined) {
+          listCache.set(tenantId, COMPLETE_GROUPS_KEY, page);
+        }
+        return page;
       },
     },
 
@@ -129,8 +199,8 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
     },
 
     crud: {
-      createGroup: (tenantId, input, preview) =>
-        call<GroupCrudResult | GroupPlan>(
+      createGroup: async (tenantId, input, preview) => {
+        const result = await call<GroupCrudResult | GroupPlan>(
           "set-group.ps1",
           tenantId,
           {
@@ -152,9 +222,12 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
             dryRun: preview,
           },
           preview ? undefined : { purpose: "operator" },
-        ),
-      editGroup: (tenantId, groupId, input, preview) =>
-        call<GroupCrudResult | GroupPlan>(
+        );
+        if (!preview) listCache.invalidateTenant(tenantId);
+        return result;
+      },
+      editGroup: async (tenantId, groupId, input, preview) => {
+        const result = await call<GroupCrudResult | GroupPlan>(
           "set-group.ps1",
           tenantId,
           {
@@ -166,9 +239,12 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
             dryRun: preview,
           },
           preview ? undefined : { purpose: "operator" },
-        ),
-      deleteGroup: (tenantId, groupId, confirmName, preview) =>
-        call<GroupCrudResult | GroupPlan>(
+        );
+        if (!preview) listCache.invalidateTenant(tenantId);
+        return result;
+      },
+      deleteGroup: async (tenantId, groupId, confirmName, preview) => {
+        const result = await call<GroupCrudResult | GroupPlan>(
           "set-group.ps1",
           tenantId,
           {
@@ -178,9 +254,12 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
             dryRun: preview,
           },
           preview ? undefined : { purpose: "operator" },
-        ),
-      convertGroup: (tenantId, groupId, input, preview) =>
-        call<GroupCrudResult | GroupPlan>(
+        );
+        if (!preview) listCache.invalidateTenant(tenantId);
+        return result;
+      },
+      convertGroup: async (tenantId, groupId, input, preview) => {
+        const result = await call<GroupCrudResult | GroupPlan>(
           "set-group.ps1",
           tenantId,
           {
@@ -193,12 +272,15 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
             dryRun: preview,
           },
           preview ? undefined : { purpose: "operator" },
-        ),
+        );
+        if (!preview) listCache.invalidateTenant(tenantId);
+        return result;
+      },
     },
 
     gal: {
-      setGal: (tenantId, groupId, input, preview) =>
-        call<GroupGalDeliveryPlan | GroupGalDeliveryResult>(
+      setGal: async (tenantId, groupId, input, preview) => {
+        const result = await call<GroupGalDeliveryPlan | GroupGalDeliveryResult>(
           "set-group-gal-delivery.ps1",
           tenantId,
           {
@@ -208,9 +290,12 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
             dryRun: preview,
           },
           preview ? undefined : { purpose: "operator" },
-        ),
-      setDelivery: (tenantId, groupId, input, preview) =>
-        call<GroupGalDeliveryPlan | GroupGalDeliveryResult>(
+        );
+        if (!preview) listCache.invalidateTenant(tenantId);
+        return result;
+      },
+      setDelivery: async (tenantId, groupId, input, preview) => {
+        const result = await call<GroupGalDeliveryPlan | GroupGalDeliveryResult>(
           "set-group-gal-delivery.ps1",
           tenantId,
           {
@@ -221,12 +306,15 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
             dryRun: preview,
           },
           preview ? undefined : { purpose: "operator" },
-        ),
+        );
+        if (!preview) listCache.invalidateTenant(tenantId);
+        return result;
+      },
     },
 
     members: {
-      invokeBulkMembership: (tenantId, groupId, role, input, preview) =>
-        call<BulkMembershipPlan | BulkMembershipResult>(
+      invokeBulkMembership: async (tenantId, groupId, role, input, preview) => {
+        const result = await call<BulkMembershipPlan | BulkMembershipResult>(
           "group-membership-bulk.ps1",
           tenantId,
           {
@@ -237,7 +325,10 @@ export function createGroupProviders(run: WorkerRunner, credentials: CredentialS
             dryRun: preview,
           },
           preview ? undefined : { purpose: "operator" },
-        ),
+        );
+        if (!preview) listCache.invalidateTenant(tenantId);
+        return result;
+      },
     },
 
     templateDeploy: {

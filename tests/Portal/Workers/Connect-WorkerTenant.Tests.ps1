@@ -290,6 +290,57 @@ Describe 'Connect-WorkerTenant (T-0826)' {
         }
     }
 
+    Context 'warm worker-host pooled session reuse' {
+        BeforeEach {
+            $global:M365WorkerHostMode = $true
+            Reset-WorkerTenantPoolSession
+        }
+
+        AfterEach {
+            Reset-WorkerTenantPoolSession
+            $global:M365WorkerHostMode = $false
+        }
+
+        It 'reuses already-connected services across calls and skips disconnect until reset' {
+            Mock Disconnect-MgGraph { }
+            $jobFile = New-JobFile -Job $script:thumbprintJob
+
+            $s1 = Connect-WorkerTenant -JobFile $jobFile -Service Graph -ConnectScript $script:connectScript
+            $s1.Pooled | Should -BeTrue
+            Disconnect-WorkerTenant -Session $s1
+            Should -Invoke Disconnect-MgGraph -Times 0
+
+            # Second call for the same tenant & credential reuses Graph without calling Connect-Service again.
+            $s2 = Connect-WorkerTenant -JobFile $jobFile -Service Graph -ConnectScript $script:connectScript
+            @($s2.Services) | Should -Be @('Graph')
+            $global:ConnectCalls.Count | Should -Be 1
+
+            # Explicit reset disconnects Graph so the next call reconnects cleanly.
+            Reset-WorkerTenantPoolSession
+            Should -Invoke Disconnect-MgGraph -Times 1
+
+            $null = Connect-WorkerTenant -JobFile $jobFile -Service Graph -ConnectScript $script:connectScript
+            $global:ConnectCalls.Count | Should -Be 2
+        }
+
+        It 'caches a ContinueOnError service failure so subsequent calls do not retry failing EXO repeatedly' {
+            $global:FailService = 'ExchangeOnline'
+            $global:FailDetail = 'no EXO role'
+            $jobFile = New-JobFile -Job $script:thumbprintJob
+
+            $s1 = Connect-WorkerTenant -JobFile $jobFile -Service ExchangeOnline -ConnectScript $script:connectScript -ContinueOnError
+            @($s1.Services) | Should -Be @('Graph')
+            $s1.Errors['ExchangeOnline'] | Should -BeLike '*no EXO role*'
+            $global:ConnectCalls.Count | Should -Be 2
+
+            # Second call reuses Graph and skips the doomed EXO attempt using the cached failure.
+            $s2 = Connect-WorkerTenant -JobFile $jobFile -Service ExchangeOnline -ConnectScript $script:connectScript -ContinueOnError
+            @($s2.Services) | Should -Be @('Graph')
+            $s2.Errors['ExchangeOnline'] | Should -BeLike '*no EXO role*'
+            $global:ConnectCalls.Count | Should -Be 2
+        }
+    }
+
     Context 'entrypoint convention' {
         It 'every Graph- or Exchange-calling entrypoint connects and disconnects its tenant' {
             $offenders = foreach ($entry in Get-ChildItem -LiteralPath $script:workersDir -Filter '*.ps1') {
