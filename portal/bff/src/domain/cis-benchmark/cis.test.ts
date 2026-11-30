@@ -319,6 +319,9 @@ describe("the report", () => {
     expect(html).toContain("Screenshot 12");
     expect(html).toContain("E5-L2");
     expect(html).toContain("Nothing is open");
+    // Passing controls automatically carry their observed evidence into the section table.
+    expect(html).toContain("Setting A-001.1: 0 synced admins");
+    expect(html).toContain("Setting SPO-006.1: Enabled (15 days)");
   });
 
   it("lists what is still open with what the assessment found", () => {
@@ -390,8 +393,12 @@ describe("renderCisCsv", () => {
     const lines = renderCisCsv(worksheet()).replace(/^﻿/, "").trimEnd().split("\r\n");
     expect(lines[0]).toBe(CIS_CSV_HEADER.join(","));
     expect(lines).toHaveLength(7);
-    expect(lines[1]).toBe("1.1.1,Ensure 1.1.1,1. Microsoft 365 admin center,L1,E3,Partial,Pass,Pass,,,,,,,,,A-001; A-002");
-    expect(lines[6]).toContain("Accepted risk,Fail,Accepted risk,Customers join meetings without accounts.,,IT manager,2027-06-01,consultant-1");
+    expect(lines[1]).toBe(
+      "1.1.1,Ensure 1.1.1,1. Microsoft 365 admin center,L1,E3,Partial,Pass,Pass,,,Setting A-001.1: 0 synced admins; Setting A-002.1: value,,,,,,A-001; A-002",
+    );
+    expect(lines[6]).toContain(
+      "Accepted risk,Fail,Accepted risk,Customers join meetings without accounts.,Setting TEAMS-001.1: Anyone can join,IT manager,2027-06-01,consultant-1",
+    );
   });
 
   it("quotes commas and quotes, and stops a typed value being read as a formula", () => {
