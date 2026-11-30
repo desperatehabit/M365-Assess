@@ -172,7 +172,7 @@ Describe 'EntraPasswordAuthChecks' {
     }
 
     It 'All Status values are valid' {
-        $validStatuses = @('Pass', 'Fail', 'Warning', 'Review', 'Info', 'N/A')
+        $validStatuses = @('Pass', 'Fail', 'Warning', 'Review', 'Info', 'N/A', 'NotApplicable', 'NotLicensed')
         foreach ($s in $settings) {
             $s.Status | Should -BeIn $validStatuses `
                 -Because "Setting '$($s.Setting)' has status '$($s.Status)'"
@@ -266,7 +266,7 @@ Describe 'EntraPasswordAuthChecks' {
         $check | Should -Not -BeNullOrEmpty
         $check.CurrentValue | Should -Not -Be 'Organization data not available'
         $check.CurrentValue | Should -Be 'Cloud-only tenant (no directory sync)'
-        $check.Status | Should -Be 'Info'
+        $check.Status | Should -Be 'NotApplicable'
     }
 
     AfterAll {
@@ -738,7 +738,7 @@ Describe 'EntraPasswordAuthChecks - ENTRA-PASSWORD-005 without directory setting
 
     It 'reads the organization itself and reports PASSWORD-005 not applicable on a cloud-only tenant' {
         $check = $cloudOnly | Where-Object { $_.Setting -eq 'Password Protection On-Premises' }
-        $check.Status | Should -Be 'Info'
+        $check.Status | Should -Be 'NotApplicable'
         $check.CurrentValue | Should -Be 'Not applicable (cloud-only tenant)'
     }
 

@@ -109,9 +109,11 @@ Describe 'Get-AssessmentMaps' {
     }
 
     Context 'AppOnlyServices (T-0982)' {
-        It 'asks for Teams PowerShell on the Teams security collector' {
+        It 'asks for Teams PowerShell on the Teams security and access collectors' {
             $teams = $maps.CollectorMap['Collaboration'] | Where-Object { $_.Name -eq '21b-Teams-Security-Config' }
             $teams.AppOnlyServices | Should -Be @('Teams')
+            $teamsAccess = $maps.CollectorMap['Collaboration'] | Where-Object { $_.Name -eq '21-Teams-Access' }
+            $teamsAccess.AppOnlyServices | Should -Be @('Teams')
         }
 
         It 'does not make Teams a required service, so a delegated run is not asked for it' {

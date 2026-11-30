@@ -1,4 +1,4 @@
-# -------------------------------------------------------------------
+﻿# -------------------------------------------------------------------
 # Entra ID -- Password & Authentication Checks
 # Extracted from Get-EntraSecurityConfig.ps1 (#256)
 # Runs in shared scope: $settings, $checkIdCounter, Add-Setting,
@@ -560,7 +560,7 @@ try {
             Setting          = 'Password Protection On-Premises'
             CurrentValue     = 'Not applicable (cloud-only tenant)'
             RecommendedValue = 'True (if hybrid)'
-            Status           = 'Info'
+            Status           = 'NotApplicable'
             CheckId          = 'ENTRA-PASSWORD-005'
             Remediation      = 'Not applicable for cloud-only tenants. If you configure hybrid identity in the future, enable on-premises password protection.'
         }
@@ -648,7 +648,7 @@ try {
                 Setting          = 'Password Hash Sync'
                 CurrentValue     = 'Cloud-only tenant (no directory sync)'
                 RecommendedValue = 'Enabled (if hybrid)'
-                Status           = 'Info'
+                Status           = 'NotApplicable'
                 CheckId          = 'ENTRA-HYBRID-001'
                 Remediation      = 'Not applicable for cloud-only tenants. If you configure hybrid identity in the future, enable Password Hash Sync in Microsoft Entra Connect or Microsoft Entra Cloud Sync.'
             }
