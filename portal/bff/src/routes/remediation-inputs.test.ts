@@ -7,6 +7,7 @@ import { permissionForEndpoint } from "../rbac/permissions.js";
 import { ALL_TENANTS, tenantScope } from "../rbac/scope.js";
 import type { RequestContext, Route } from "../server.js";
 import { REMEDIATION_INPUT_INVALID, type RemediationInputValue, type StoredRemediationInput } from "../domain/remediation/inputs.js";
+import type { RemediationContextCatalog } from "../domain/remediation/context.js";
 import {
   REMEDIATION_APPLY_PATH,
   REMEDIATION_PLAN_NOT_FOUND,
@@ -109,7 +110,14 @@ interface Harness {
   readonly permissions: string[];
 }
 
-function harness(options: { caller?: Caller & { userId?: string }; deny?: string; tenants?: string[] } = {}): Harness {
+function harness(
+  options: {
+    caller?: Caller & { userId?: string };
+    deny?: string;
+    tenants?: string[];
+    catalog?: RemediationContextCatalog;
+  } = {},
+): Harness {
   const inputs = new MemoryInputs();
   const permissions: string[] = [];
   const tenants = options.tenants ?? [TENANT_1, TENANT_2];
@@ -117,6 +125,7 @@ function harness(options: { caller?: Caller & { userId?: string }; deny?: string
     inputs,
     plans: planStore,
     tenantExists: async (tenantId) => tenants.includes(tenantId),
+    ...(options.catalog ? { catalog: options.catalog } : {}),
     resolveCaller: () =>
       "caller" in options ? options.caller : { roles: ["admin"], tenantScope: ALL_TENANTS, userId: "operator-1" },
     authorize: (_caller, permission) => {
@@ -295,6 +304,57 @@ describe("GET /v1/remediation/plans/{planId}/inputs", () => {
     const scoped = harness({ caller: { roles: ["operator"], tenantScope: tenantScope([TENANT_2]), userId: "operator-2" } });
     const forbidden = await failure(() => Promise.resolve(route(scoped.routes, "GET", REMEDIATION_PLAN_INPUTS_PATH).handler(context({ planId: PLAN_ID }))));
     expect(forbidden.status).toBe(403);
+  });
+
+  it("enriches actions with control context, parameter descriptions, and directory picker hints (T-0992)", async () => {
+    const catalog: RemediationContextCatalog = {
+      get: (check) =>
+        check.startsWith("CA-MFA-ADMIN-001")
+          ? {
+              checkInfo: {
+                checkId: "CA-MFA-ADMIN-001",
+                name: "Require MFA for administrative roles",
+                collector: "CA",
+                severity: "Critical",
+                cisControlId: "5.2.2.1",
+                cisProfiles: ["E3 Level 1"],
+                rationale: "Admin accounts are high-value targets.",
+                impact: "Admins must complete MFA on sign-in.",
+                disruptionRisk: true,
+                disruptionNote: "Exclude emergency break-glass accounts first.",
+                remediationSummary: "Creates a Conditional Access policy requiring MFA for admin roles.",
+              },
+              parameterDescriptions: {
+                BreakGlassAccountId: "Entra user object IDs of emergency access accounts to exclude.",
+              },
+            }
+          : undefined,
+    };
+    const h = harness({ catalog });
+    const response = (await route(h.routes, "GET", REMEDIATION_PLAN_INPUTS_PATH).handler(context({ planId: PLAN_ID }))) as {
+      body: {
+        actions: {
+          actionId: string;
+          checkInfo?: { cisControlId?: string | null; rationale?: string | null; remediationSummary?: string | null } | null;
+          inputs: { name: string; description?: string | null; picker?: string | null }[];
+        }[];
+      };
+    };
+
+    const ca = response.body.actions.find((a) => a.actionId === "a-ca");
+    expect(ca?.checkInfo).toMatchObject({
+      cisControlId: "5.2.2.1",
+      rationale: "Admin accounts are high-value targets.",
+      remediationSummary: "Creates a Conditional Access policy requiring MFA for admin roles.",
+    });
+    expect(ca?.inputs[0]).toMatchObject({
+      name: "BreakGlassAccountId",
+      description: "Entra user object IDs of emergency access accounts to exclude.",
+      picker: "user",
+    });
+
+    const notify = response.body.actions.find((a) => a.actionId === "a-notify");
+    expect(notify?.inputs[0]?.picker).toBeNull();
   });
 });
 

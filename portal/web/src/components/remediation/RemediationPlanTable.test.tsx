@@ -114,6 +114,38 @@ describe("RemediationPlanTable", () => {
     expect(drawer.textContent).toContain("enabled");
   });
 
+  it("shows control title, CIS badge, rationale, impact, and remediation summary in the detail drawer (T-0992)", () => {
+    const rich = plan([
+      action({
+        id: "rich-1",
+        check: "ENTRA-SECDEFAULT-001.1",
+        checkInfo: {
+          checkId: "ENTRA-SECDEFAULT-001",
+          name: "Enable Security Defaults",
+          collector: "Entra",
+          severity: "High",
+          cisControlId: "5.1.1.1",
+          cisProfiles: ["E3 Level 1"],
+          rationale: "Enforces baseline identity security across the tenant.",
+          impact: "Users must register for MFA within 14 days.",
+          disruptionRisk: true,
+          disruptionNote: "Cannot be enabled alongside Conditional Access policies.",
+          remediationSummary: "Enables Entra ID Security Defaults via Microsoft Graph.",
+        },
+      }),
+    ]);
+    render(<RemediationPlanTable plan={rich} canApply />);
+    fireEvent.click(screen.getByTestId("action-view-rich-1"));
+    const drawer = screen.getByTestId("plan-detail-drawer");
+    expect(drawer.textContent).toContain("CIS 5.1.1.1");
+    expect(drawer.textContent).toContain("User-impacting");
+    expect(drawer.textContent).toContain("Enable Security Defaults");
+    expect(drawer.textContent).toContain("Enables Entra ID Security Defaults via Microsoft Graph.");
+    expect(drawer.textContent).toContain("Enforces baseline identity security across the tenant.");
+    expect(drawer.textContent).toContain("Users must register for MFA within 14 days.");
+    expect(drawer.textContent).toContain("Cannot be enabled alongside Conditional Access policies.");
+  });
+
   it("pins the detail drawer to the viewport so it is visible however long the plan is", () => {
     render(<RemediationPlanTable plan={sample} canApply />);
     fireEvent.click(screen.getByTestId("action-view-auto-1"));

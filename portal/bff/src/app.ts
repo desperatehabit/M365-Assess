@@ -430,6 +430,7 @@ import { createOpenApiRoutes } from "./routes/openapi.js";
 import { createRemediationRoutes } from "./routes/remediation.js";
 import { createRemediationInputRoutes, type RemediationInputStore } from "./routes/remediation-inputs.js";
 import { createRemediationAllowlistRoutes, type RemediationAllowlistStore } from "./routes/remediation-allowlist.js";
+import { loadRemediationContextCatalog } from "./domain/remediation/context.js";
 import { createReportTemplateRoutes } from "./routes/report-templates.js";
 import { createReportsRoutes, type ReportsAuthorizer } from "./routes/reports.js";
 import { createRoleAssignmentsRoute, createRolesRoutes } from "./routes/roles.js";
@@ -1456,6 +1457,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       idempotency: createJobBackedRemediationIdempotencyStore(db),
       inputs: remediationInputs,
       allowlist: remediationAllowlist,
+      catalog: loadRemediationContextCatalog(),
       ...caller,
     }),
     // Per-tenant remediation allowlist (T-0987): which fixes may be applied to which tenant.
@@ -1472,6 +1474,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     ...createRemediationInputRoutes({
       inputs: remediationInputs,
       plans: createRemediationStore(remediationRepo),
+      catalog: loadRemediationContextCatalog(),
       tenantExists: async (tenantId) => {
         const tenant = await tenantStore.getTenant(tenantId);
         return tenant !== undefined && tenant.deletedAt === null;

@@ -12,6 +12,22 @@ export type RemediationActionState =
 
 export type RemediationMode = "auto" | "manual";
 
+export type RemediationInputPicker = "group" | "user";
+
+export interface RemediationCheckContext {
+  readonly checkId: string;
+  readonly name: string;
+  readonly collector: string | null;
+  readonly severity: string | null;
+  readonly cisControlId: string | null;
+  readonly cisProfiles: readonly string[];
+  readonly rationale: string | null;
+  readonly impact: string | null;
+  readonly disruptionRisk: boolean;
+  readonly disruptionNote: string | null;
+  readonly remediationSummary: string | null;
+}
+
 export interface RemediationActionItem {
   readonly id: string;
   readonly check: string;
@@ -26,6 +42,7 @@ export interface RemediationActionItem {
   readonly severity?: string | null;
   readonly collector?: string | null;
   readonly license?: string | null;
+  readonly checkInfo?: RemediationCheckContext | null;
   readonly before?: Record<string, unknown> | null;
   readonly after?: Record<string, unknown> | null;
   readonly error?: string | null;
@@ -342,6 +359,10 @@ export interface RemediationResolvedInput {
   readonly value: RemediationInputValue | null;
   /** Where the value came from: this check's own value, or the tenant-wide one. */
   readonly source: "check" | "tenant" | null;
+  /** Plain-English explanation of what this input parameter is for. */
+  readonly description?: string | null;
+  /** Directory picker kind when the parameter expects Entra group or user object IDs. */
+  readonly picker?: RemediationInputPicker | null;
 }
 
 export interface RemediationActionInputs {
@@ -351,6 +372,8 @@ export interface RemediationActionInputs {
   readonly missing: readonly string[];
   /** Alternative inputs, none of which is set; setting any one lets the action run. */
   readonly missingOneOf?: readonly string[];
+  /** Control and remediation context for this check (T-0992). */
+  readonly checkInfo?: RemediationCheckContext | null;
 }
 
 export interface RemediationPlanInputs {
@@ -418,23 +441,107 @@ export function textToInputValue(text: string, kind: RemediationInputKind): Reme
   return trimmed;
 }
 
+export interface TenantDirectoryOption {
+  readonly id: string;
+  readonly label: string;
+  readonly sublabel: string | null;
+  readonly badge: string | null;
+}
+
+/** Loads Entra groups from the live tenant directory endpoint for group input pickers. */
+export async function fetchTenantGroupOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/groups?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading tenant groups")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      displayName?: string;
+      name?: string;
+      description?: string;
+      type?: string;
+      groupType?: string;
+      membershipCount?: number;
+      mail?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  return items
+    .filter((item): item is typeof item & { id: string } => typeof item?.id === "string" && item.id.trim() !== "")
+    .map((item) => {
+      const groupType = item.type ?? item.groupType ?? "";
+      const members =
+        typeof item.membershipCount === "number"
+          ? `${item.membershipCount} ${item.membershipCount === 1 ? "member" : "members"}`
+          : "";
+      const badge = [groupType, members].filter(Boolean).join(" · ") || null;
+      return {
+        id: item.id,
+        label: item.displayName || item.name || item.id,
+        sublabel: item.description || item.mail || null,
+        badge,
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Loads Entra users from the live tenant directory endpoint for user input pickers. */
+export async function fetchTenantUserOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/users?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading tenant users")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      displayName?: string | null;
+      userPrincipalName?: string;
+      status?: string;
+      userType?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  return items
+    .filter((item): item is typeof item & { id: string } => typeof item?.id === "string" && item.id.trim() !== "")
+    .map((item) => ({
+      id: item.id,
+      label: item.displayName || item.userPrincipalName || item.id,
+      sublabel: item.userPrincipalName || null,
+      badge: item.status || null,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export interface RemediationInputGroupCheck {
+  readonly actionId: string;
+  readonly check: string;
+  readonly mandatory: boolean;
+  readonly value: RemediationInputValue | null;
+  readonly source: "check" | "tenant" | null;
+  readonly parameterDescription?: string | null;
+  readonly checkInfo?: RemediationCheckContext | null;
+}
+
 export interface RemediationInputGroup {
   readonly name: string;
   readonly type: string;
   readonly validValues: readonly string[];
+  /** Plain-English explanation of what this input parameter is for. */
+  readonly description: string | null;
+  /** Directory picker kind when the parameter expects Entra group or user object IDs. */
+  readonly picker: RemediationInputPicker | null;
   /** The tenant-wide value, when one is stored. */
   readonly tenantValue: RemediationInputValue | null;
   /** True when at least one check cannot run without it, alone or as one of several alternatives. */
   readonly required: boolean;
   /** Other inputs that can be set instead of this one. */
   readonly alternatives: readonly string[];
-  readonly checks: readonly {
-    readonly actionId: string;
-    readonly check: string;
-    readonly mandatory: boolean;
-    readonly value: RemediationInputValue | null;
-    readonly source: "check" | "tenant" | null;
-  }[];
+  readonly checks: readonly RemediationInputGroupCheck[];
   /** Checks that need this input and have no value. */
   readonly missingCount: number;
 }
@@ -445,11 +552,13 @@ export function groupPlanInputs(plan: RemediationPlanInputs): RemediationInputGr
     name: string;
     type: string;
     validValues: readonly string[];
+    description: string | null;
+    picker: RemediationInputPicker | null;
     tenantValue: RemediationInputValue | null;
     required: boolean;
     alternatives: Set<string>;
     missingCount: number;
-    checks: RemediationInputGroup["checks"][number][];
+    checks: RemediationInputGroupCheck[];
   }
   const groups = new Map<string, Draft>();
   // A response that is not the expected shape groups to nothing instead of throwing:
@@ -467,6 +576,8 @@ export function groupPlanInputs(plan: RemediationPlanInputs): RemediationInputGr
           name: input.name,
           type: input.type,
           validValues: input.validValues,
+          description: input.description ?? null,
+          picker: input.picker ?? null,
           tenantValue: null,
           required: false,
           alternatives: new Set<string>(),
@@ -475,6 +586,8 @@ export function groupPlanInputs(plan: RemediationPlanInputs): RemediationInputGr
         };
         groups.set(input.name, group);
       }
+      if (!group.description && input.description) group.description = input.description;
+      if (!group.picker && input.picker) group.picker = input.picker;
       const isAlternative = (input.sets ?? []).length > 0;
       if (input.source === "tenant" && group.tenantValue === null) group.tenantValue = input.value;
       if (input.mandatory || isAlternative) group.required = true;
@@ -488,6 +601,8 @@ export function groupPlanInputs(plan: RemediationPlanInputs): RemediationInputGr
         mandatory: input.mandatory,
         value: input.value,
         source: input.source,
+        parameterDescription: input.description ?? null,
+        checkInfo: action.checkInfo ?? null,
       });
     }
   }
@@ -544,6 +659,7 @@ export interface AllowlistCandidate {
   readonly finding: string | null;
   /** The fix has been validated against a real tenant. One that has not cannot be applied. */
   readonly validated: boolean;
+  readonly checkInfo?: RemediationCheckContext | null;
 }
 
 /**
@@ -562,7 +678,12 @@ export function allowlistCandidates(plan: RemediationPlanResponse | null | undef
       if (validated && !existing.validated) byCheck.set(check, { ...existing, validated });
       continue;
     }
-    byCheck.set(check, { check, finding: action.finding ?? null, validated });
+    byCheck.set(check, {
+      check,
+      finding: action.finding ?? action.checkInfo?.name ?? null,
+      validated,
+      checkInfo: action.checkInfo ?? null,
+    });
   }
   return Array.from(byCheck.values()).sort((a, b) => a.check.localeCompare(b.check));
 }

@@ -23,6 +23,10 @@ import {
   type StoredRemediationInput,
 } from "../domain/remediation/inputs.js";
 import {
+  pickerKindForParameter,
+  type RemediationContextCatalog,
+} from "../domain/remediation/context.js";
+import {
   REMEDIATION_PERMISSIONS,
   REMEDIATION_PLAN_NOT_FOUND,
   REMEDIATION_UNAUTHENTICATED,
@@ -60,6 +64,8 @@ export interface RemediationInputRouteOptions {
   readonly tenantExists: (tenantId: string) => Promise<boolean>;
   readonly resolveCaller: (ctx: RequestContext) => RemediationInputCaller | undefined;
   readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
+  /** Optional control and parameter context catalog (T-0992). */
+  readonly catalog?: RemediationContextCatalog;
 }
 
 function requireCaller(options: RemediationInputRouteOptions, ctx: RequestContext): RemediationInputCaller {
@@ -178,7 +184,20 @@ export function createRemediationInputRoutes(options: RemediationInputRouteOptio
     // Only actions that take an input are listed; most take none.
     const resolved = actions
       .filter((action) => actionParameters(action.result).length > 0)
-      .map((action) => resolveActionInputs(action, stored));
+      .map((action) => {
+        const base = resolveActionInputs(action, stored);
+        const entry = options.catalog?.get(action.check);
+        const enrichedInputs = base.inputs.map((input) => ({
+          ...input,
+          description: entry?.parameterDescriptions[input.name] ?? null,
+          picker: pickerKindForParameter(input.name),
+        }));
+        return {
+          ...base,
+          inputs: enrichedInputs,
+          ...(entry ? { checkInfo: entry.checkInfo } : {}),
+        };
+      });
     return {
       status: 200,
       body: {

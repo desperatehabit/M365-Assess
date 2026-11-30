@@ -17,6 +17,7 @@ import {
   type Fetcher,
   type RemediationPlanResponse,
 } from "../../lib/remediationApi";
+import { CheckContextDetails, cisBadgeStyle, disruptionBadgeStyle } from "./CheckContextDetails";
 
 export interface RemediationAllowlistPanelProps {
   readonly tenantId: string;
@@ -75,8 +76,16 @@ const listStyle: CSSProperties = {
   padding: 0,
   listStyle: "none",
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))",
-  gap: "6px 16px",
+  gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
+  gap: "10px 16px",
+  alignItems: "start",
+};
+
+const detailsSummaryStyle: CSSProperties = {
+  cursor: "pointer",
+  fontSize: "12px",
+  color: "var(--accent-text, var(--text-soft))",
+  fontWeight: 600,
 };
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -201,6 +210,10 @@ export function RemediationAllowlistPanel({
         <ul style={listStyle}>
           {candidates.map((candidate) => {
             const id = `allow-${candidate.check}`;
+            const info = candidate.checkInfo;
+            const hasContext = Boolean(
+              info?.remediationSummary || info?.rationale || info?.impact || info?.disruptionNote,
+            );
             return (
               <li key={candidate.check} data-testid={`allowlist-item-${candidate.check}`}>
                 <label htmlFor={id} style={{ display: "flex", gap: "8px", alignItems: "flex-start", fontSize: "13px" }}>
@@ -211,17 +224,30 @@ export function RemediationAllowlistPanel({
                     disabled={!canEdit || saving}
                     onChange={() => toggle(candidate.check)}
                   />
-                  <span>
-                    <span style={{ fontWeight: 600, fontFamily: "var(--font-mono, monospace)" }}>{candidate.check}</span>
-                    {candidate.finding ? ` ${candidate.finding}` : ""}
+                  <span style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                    <span style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 600, fontFamily: "var(--font-mono, monospace)" }}>{candidate.check}</span>
+                      {info?.cisControlId && <span style={cisBadgeStyle}>CIS {info.cisControlId}</span>}
+                      {info?.disruptionRisk && <span style={disruptionBadgeStyle}>User-impacting</span>}
+                    </span>
+                    {(candidate.finding || info?.name) && (
+                      <span>{candidate.finding || info?.name}</span>
+                    )}
                     {!candidate.validated && (
                       <span style={{ color: "var(--text-soft)" }} data-testid={`allowlist-unvalidated-${candidate.check}`}>
-                        {" "}
                         (not validated yet; cannot be applied)
                       </span>
                     )}
                   </span>
                 </label>
+                {hasContext && (
+                  <details style={{ marginLeft: "24px", marginTop: "4px" }} data-testid={`allowlist-context-${candidate.check}`}>
+                    <summary style={detailsSummaryStyle}>Why &amp; what this changes</summary>
+                    <div style={{ marginTop: "6px" }}>
+                      <CheckContextDetails info={info} />
+                    </div>
+                  </details>
+                )}
               </li>
             );
           })}

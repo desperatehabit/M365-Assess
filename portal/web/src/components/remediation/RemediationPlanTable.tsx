@@ -15,6 +15,7 @@ import {
   type RemediationActionItem,
   type RemediationPlanResponse,
 } from "../../lib/remediationApi";
+import { CheckContextDetails, cisBadgeStyle, disruptionBadgeStyle } from "./CheckContextDetails";
 
 export interface RemediationPlanTableProps {
   readonly plan?: RemediationPlanResponse | null;
@@ -502,14 +503,30 @@ export function RemediationPlanTable({
       {/* Row detail drawer */}
       {selectedAction && (
         <div style={drawerStyle} role="dialog" aria-label={`Remediation action ${selectedAction.check}`} data-testid="plan-detail-drawer">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0, fontSize: "16px" }}>
-              <span style={monoStyle}>{selectedAction.check}</span>
-            </h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                <h3 style={{ margin: 0, fontSize: "16px" }}>
+                  <span style={monoStyle}>{selectedAction.check}</span>
+                </h3>
+                {selectedAction.checkInfo?.cisControlId && (
+                  <span style={cisBadgeStyle}>CIS {selectedAction.checkInfo.cisControlId}</span>
+                )}
+                {selectedAction.checkInfo?.disruptionRisk && (
+                  <span style={disruptionBadgeStyle}>User-impacting</span>
+                )}
+              </div>
+              {(selectedAction.checkInfo?.name || selectedAction.finding) && (
+                <div style={{ fontSize: "14px", fontWeight: 600 }}>
+                  {selectedAction.checkInfo?.name ?? selectedAction.finding}
+                </div>
+              )}
+            </div>
             <button type="button" style={actionBtnStyle} onClick={() => setSelected(null)} data-testid="drawer-close">
               Close
             </button>
           </div>
+          <CheckContextDetails info={selectedAction.checkInfo} />
           <div style={drawerGridStyle}>
             <div>
               <div style={kpiLabelStyle}>Command</div>

@@ -249,5 +249,38 @@ Describe 'Get-Groups worker (T-0261, T-0900)' {
             $result.totalCount | Should -Be 1
             $result.items[0].id | Should -Be 'grp-dist'
         }
+
+        It 'falls back to directory fields when Graph returns 403 on hideFromAddressLists' {
+            $script:groupFallbackUris = [System.Collections.Generic.List[string]]::new()
+            Mock Invoke-MgGraphRequest {
+                param($Method, $Uri)
+                $script:groupFallbackUris.Add([string]$Uri)
+                if ($Uri -like '*hideFromAddressLists*') {
+                    throw '403 Forbidden: ErrorAccessDenied: Access is denied.'
+                }
+                if ($Uri -like '*/members/$count*') { return 2 }
+                if ($Uri -like '*/owners/$count*') { return 1 }
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{
+                            id              = 'grp-sec-1'
+                            displayName     = 'Security Team'
+                            description     = 'Allowed sharing group'
+                            groupTypes      = @()
+                            mailEnabled     = $false
+                            securityEnabled = $true
+                            mail            = $null
+                            membershipRule  = $null
+                        }
+                    )
+                }
+            }
+
+            $result = Get-Groups -TenantId 'tenant-a'
+            $result.totalCount | Should -Be 1
+            $result.items[0].id | Should -Be 'grp-sec-1'
+            $result.items[0].type | Should -Be 'security'
+            ($script:groupFallbackUris | Where-Object { $_ -like '/v1.0/groups?*' }).Count | Should -Be 2
+        }
     }
 }

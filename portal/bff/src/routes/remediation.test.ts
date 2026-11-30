@@ -9,6 +9,7 @@ import { RbacErrorCodes, type Caller } from "../rbac/authorize.js";
 import type { JobEnvelope } from "@m365-assess/contracts";
 import type { RequestContext } from "../server.js";
 import { ProgressEventHub, type RunProgressStore } from "../sse/hub.js";
+import type { RemediationContextCatalog } from "../domain/remediation/context.js";
 import {
   REMEDIATION_OPENAPI,
   REMEDIATION_PERMISSIONS,
@@ -424,6 +425,53 @@ describe("GET /v1/remediation/plans/{planId} (T-0105)", () => {
       REMEDIATION_PLAN_DETAIL_PATH,
     );
     await expect(route.handler(getContext("plan-1"))).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("enriches plan actions with control context and fills missing finding metadata (T-0992)", async () => {
+    const store = new MemoryPlanStore();
+    seedPlan(store, "plan-ctx");
+    const catalog: RemediationContextCatalog = {
+      get: (check) =>
+        check.startsWith("ENTRA-SECDEFAULT-001")
+          ? {
+              checkInfo: {
+                checkId: "ENTRA-SECDEFAULT-001",
+                name: "Enable Security Defaults",
+                collector: "Entra",
+                severity: "High",
+                cisControlId: "5.1.1.1",
+                cisProfiles: ["E3 Level 1"],
+                rationale: "Provides baseline identity protection.",
+                impact: "Users must register for MFA.",
+                disruptionRisk: true,
+                disruptionNote: null,
+                remediationSummary: "Turns on Entra ID security defaults.",
+              },
+              parameterDescriptions: {},
+            }
+          : undefined,
+    };
+    const route = routeFor(
+      { store, queue: new FakeQueue(), catalog, resolveCaller: () => adminCaller(), authorize: allowAll },
+      "GET",
+      REMEDIATION_PLAN_DETAIL_PATH,
+    );
+
+    const res = await route.handler(getContext("plan-ctx"));
+    expect(res.status).toBe(200);
+    const body = res.body as { actions: Array<Record<string, unknown>> };
+    expect(body.actions[0]).toMatchObject({
+      finding: "Enable Security Defaults",
+      severity: "High",
+      collector: "Entra",
+      checkInfo: {
+        cisControlId: "5.1.1.1",
+        rationale: "Provides baseline identity protection.",
+        impact: "Users must register for MFA.",
+        remediationSummary: "Turns on Entra ID security defaults.",
+      },
+    });
+    expect(body.actions[1]?.checkInfo).toBeUndefined();
   });
 
   it("publishes both operations with remediation permissions", () => {
