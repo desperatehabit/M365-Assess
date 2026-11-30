@@ -47,7 +47,7 @@ $step = @{
     }
     TestState = {
         param($State)
-        @($State).Count -gt 0
+        $null -ne $State -and @($State | Where-Object { $null -ne $_ }).Count -gt 0
     }
     SetState  = {
         param($State)

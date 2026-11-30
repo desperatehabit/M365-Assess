@@ -24,10 +24,10 @@ function Get-RemediationTypedState {
             (Get-MgPolicyIdentitySecurityDefaultsEnforcementPolicy).IsEnabled
         }
         'Set-EntraGuestUserRole' {
-            (Get-MgPolicyAuthorizationPolicy).GuestUserRoleId
+            (Invoke-MgGraphRequest -Method GET -Uri '/v1.0/policies/authorizationPolicy' -OutputType HashTable)['guestUserRoleId']
         }
         'Set-EntraInvitePolicy' {
-            (Get-MgPolicyAuthorizationPolicy).AllowInvitesFrom
+            (Invoke-MgGraphRequest -Method GET -Uri '/v1.0/policies/authorizationPolicy' -OutputType HashTable)['allowInvitesFrom']
         }
         'Set-SpoSharingCapability' {
             (Get-SPOTenant).SharingCapability
@@ -66,15 +66,18 @@ function Invoke-RemediationTypedApply {
         [object]$TenantCredential
     )
 
+    $expected = $null
     switch ($CommandName) {
         'Set-EntraSecurityDefaultsState' {
             Update-MgPolicyIdentitySecurityDefaultsEnforcementPolicy -IsEnabled ([bool]$Parameters['IsEnabled'])
         }
         'Set-EntraGuestUserRole' {
-            Update-MgPolicyAuthorizationPolicy -GuestUserRoleId ([string]$Parameters['GuestUserRoleId'])
+            $expected = [string]$Parameters['GuestUserRoleId']
+            Invoke-MgGraphRequest -Method PATCH -Uri '/v1.0/policies/authorizationPolicy' -ContentType 'application/json' -Body (@{ guestUserRoleId = $expected } | ConvertTo-Json) | Out-Null
         }
         'Set-EntraInvitePolicy' {
-            Update-MgPolicyAuthorizationPolicy -AllowInvitesFrom ([string]$Parameters['AllowInvitesFrom'])
+            $expected = [string]$Parameters['AllowInvitesFrom']
+            Invoke-MgGraphRequest -Method PATCH -Uri '/v1.0/policies/authorizationPolicy' -ContentType 'application/json' -Body (@{ allowInvitesFrom = $expected } | ConvertTo-Json) | Out-Null
         }
         'Set-SpoSharingCapability' {
             Set-SPOTenant -SharingCapability ([string]$Parameters['SharingCapability'])
@@ -91,7 +94,28 @@ function Invoke-RemediationTypedApply {
         }
     }
 
-    Get-RemediationTypedState -CommandName $CommandName -Parameters $Parameters -TenantCredential $TenantCredential
+    $after = Get-RemediationTypedState -CommandName $CommandName -Parameters $Parameters -TenantCredential $TenantCredential
+    if ($CommandName -in @('Set-EntraGuestUserRole', 'Set-EntraInvitePolicy') -and $null -ne $expected) {
+        $waits = @(3, 7, 15, 30)
+        if (-not [string]::IsNullOrWhiteSpace($env:M365ASSESS_REMEDIATION_VERIFY_WAITS)) {
+            $waits = @($env:M365ASSESS_REMEDIATION_VERIFY_WAITS -split ',' | ForEach-Object { [int]$_.Trim() })
+        }
+        for ($attempt = 0; $attempt -le $waits.Count; $attempt++) {
+            if ("$after" -eq $expected) {
+                $held = $true
+                foreach ($confirmWait in @($waits | Select-Object -First 2)) {
+                    if ($confirmWait -gt 0) { Start-Sleep -Seconds $confirmWait }
+                    $recheck = Get-RemediationTypedState -CommandName $CommandName -Parameters $Parameters -TenantCredential $TenantCredential
+                    if ("$recheck" -ne $expected) { $after = $recheck; $held = $false; break }
+                }
+                if ($held) { break }
+            }
+            if ($attempt -ge $waits.Count) { break }
+            if ($waits[$attempt] -gt 0) { Start-Sleep -Seconds $waits[$attempt] }
+            $after = Get-RemediationTypedState -CommandName $CommandName -Parameters $Parameters -TenantCredential $TenantCredential
+        }
+    }
+    $after
 }
 
 function ConvertTo-RemediationEvidence {

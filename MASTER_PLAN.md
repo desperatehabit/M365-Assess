@@ -65,16 +65,19 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
 - [x] Power BI (12 controls): setup steps (T-0977), access check (T-0978), and correct setting
       names and pass rule (T-0979). _Live 2026-11-29: the section re-collects with 11 Pass and
       1 Fail, no Review._
-- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _103 of 149
+- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _126 of 149
       approved by 2026-11-29: Exchange Online, Defender for Office 365, Teams, Power BI,
-      SharePoint, Conditional Access and the Entra policy settings. Of the 127 recommendations
-      in the Business Premium scope, 87 have an approved script, 30 have an unvalidated one and
-      10 are manual. The rest need their setting moved to the failing value first, an input the
-      test tenant does not have yet, a prerequisite, or a script fix; T-0976 lists each group._
+      SharePoint, Conditional Access, Entra policy and group settings, Intune compliance
+      baseline, and Purview DLP/labels. Of the 127 recommendations in the Business Premium
+      scope, 106 have an approved script, 11 have an unvalidated one (all environment-blocked
+      on this test tenant: custom domain, synced admin, company branding, Intune Enrollment SP,
+      Log Analytics, Security Defaults, slow audit toggle, or Fabric app-write refusal) and 10
+      are manual; T-0976 lists each remaining item._
 - [x] Four Identity controls the collector never read are assessed (T-0991): 5.1.4.6, 5.1.2.1,
-      1.3.5 and 1.3.7. _Live 2026-11-29. First full run through the portal API the same day:
-      90 of the 131 recommendations that apply to the test tenant in place, 18 needing a person
-      before this change._
+      1.3.5 and 1.3.7. _Live 2026-11-29. Full portal run on the test tenant with T-0991 in:
+      279 findings; 98 of the 131 recommendations that apply to the test tenant in place (75%),
+      16 fail, 3 partial, 8 not licensed, and 14 needing a person (down from 18 before T-0991).
+      Sections 6 (Exchange, 12/12), 7 (SharePoint, 13/13) and 8 (Teams, 17/17) all pass 100%._
 - [x] CIS deliverable (T-0990): the report, as Word, HTML or CSV, with the tenant at the
       baseline run and now, and the reason for every accepted risk, manual check, not
       applicable and not licensed item. _Not yet opened in Word._
