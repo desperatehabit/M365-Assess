@@ -65,10 +65,10 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
 - [x] Power BI (12 controls): setup steps (T-0977), access check (T-0978), and correct setting
       names and pass rule (T-0979). _Live 2026-11-29: the section re-collects with 11 Pass and
       1 Fail, no Review._
-- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _93 of 149
+- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _103 of 149
       approved by 2026-11-29: Exchange Online, Defender for Office 365, Teams, Power BI,
       SharePoint, Conditional Access and the Entra policy settings. Of the 127 recommendations
-      in the Business Premium scope, 78 have an approved script, 39 have an unvalidated one and
+      in the Business Premium scope, 87 have an approved script, 30 have an unvalidated one and
       10 are manual. The rest need their setting moved to the failing value first, an input the
       test tenant does not have yet, a prerequisite, or a script fix; T-0976 lists each group._
 - [x] Four Identity controls the collector never read are assessed (T-0991): 5.1.4.6, 5.1.2.1,
