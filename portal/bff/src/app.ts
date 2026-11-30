@@ -37,6 +37,7 @@ import {
   SqliteRunTemplateRepository,
   SqliteScheduleRepository,
   SqliteSspRepository,
+  SqliteCisWorksheetRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -442,6 +443,9 @@ import { createRunsListRoute } from "./routes/runs-list.js";
 import { CUSTOM_SCRIPT_COMMAND, createScheduleRoutes } from "./routes/schedules.js";
 import { createScriptRoutes, type ScriptAuditPort } from "./routes/scripts.js";
 import { createSspRoutes } from "./routes/ssp.js";
+import { createCisRoutes } from "./routes/cis.js";
+import { createCisRunSource, createCisStore } from "./adapters/cis.js";
+import { loadCisCatalog } from "./domain/cis-benchmark/catalog.js";
 import { loadPracticeCheckMap } from "./domain/ssp/practice-map.js";
 import type { SspImplementationStatus, SspResponsibility } from "@m365-assess/contracts/ssp";
 import { createStandardsAlignmentRoutes } from "./routes/standards-alignment.js";
@@ -818,6 +822,8 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   // EPIC-020 vacation enable/revert rows ride the EPIC-007 custom-script scheduler (T-0894).
   const vacationScheduler = createVacationJobScheduler(scheduleRepo);
   const sspRepo = new SqliteSspRepository(db, schemaVersion);
+  // CIS benchmark worksheet (T-0990): recorded decisions; results come from the runs.
+  const cisRepo = new SqliteCisWorksheetRepository(db, schemaVersion);
   // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
   // the remediation routes do; the db row calls it checkId.
   // Per-tenant remediation allowlist (T-0987): opt-in, so a tenant starts with nothing allowed.
@@ -1505,6 +1511,15 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         listFindings: (tenantId, runId) => repo.listFindings(tenantId, runId),
       },
       practiceChecks: () => loadPracticeCheckMap(),
+      ...caller,
+    }),
+    // CIS Microsoft 365 benchmark worksheet and report (T-0990). The assessment's
+    // results are read from the tenant's runs; recorded decisions persist per tenant.
+    ...createCisRoutes({
+      store: createCisStore(cisRepo),
+      runs: createCisRunSource(repo),
+      catalog: () => loadCisCatalog(),
+      tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
       ...caller,
     }),
     ...createScriptRoutes({
