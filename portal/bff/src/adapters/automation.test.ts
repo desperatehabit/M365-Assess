@@ -454,6 +454,26 @@ describe("remediation plan jobs (T-0836)", () => {
       record: expect.objectContaining({ tenantId: "t-a", clientId: "app-1", thumbprint: "ABC" }),
     });
     expect(jobFile.payload).toMatchObject({ operation: "verify", planId: "plan-7" });
+    // Verify signs in as the reader; the operator app is named only for the SharePoint
+    // admin read, which Graph cannot answer (T-0988).
+    expect(jobFile.sharePointAdmin).toEqual({ ClientId: "operator-app-1", CertificateThumbprint: "OPERATOR" });
+  });
+
+  it("writes a verify job file without a SharePoint admin app when the tenant has no operator credential", async () => {
+    const { repo } = await setup();
+    const root = tempRoot();
+    const readerOnly: CredentialStoreRow = {
+      ...credentials,
+      getCredential: async (tenantId, purpose = "reader") =>
+        purpose === "operator" ? undefined : credentials.getCredential(tenantId, purpose),
+    };
+    const queue = createRemediationQueue({ jobs: { enqueue: async (e) => e.jobId }, repo, credentials: readerOnly, storageRoot: root });
+
+    await queue.enqueue(planEnvelope("verify"));
+
+    const jobFile = JSON.parse(readFileSync(path.join(root, "remediation/t-a/job-1", "job.json"), "utf8"));
+    expect(jobFile.credential.purpose).toBe("reader");
+    expect("sharePointAdmin" in jobFile).toBe(false);
   });
 
   it("refuses a verify whose tenant has no credential", async () => {

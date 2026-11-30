@@ -4,15 +4,15 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**154 open · 470 closed**
+**156 open · 470 closed**
 
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 92 |
+| fixed-unverified | 94 |
 | open | 13 |
 | not-dispatchable | 1 |
 | closed | 8 |
@@ -76,6 +76,8 @@ the same commit. The ticket file is the source of truth._
 | [T-0984](ISSUES/T-0984.md) | high | fixed-unverified | 6 | Password protection checks read a Graph path that does not exist |
 | [T-0986](ISSUES/T-0986.md) | high | fixed-unverified | 1 | User consent fails on a tenant that has it turned off |
 | [T-0987](ISSUES/T-0987.md) | high | fixed-unverified | 15 | One file on the portal host decides which fixes run on every tenant |
+| [T-0988](ISSUES/T-0988.md) | high | fixed-unverified | 15 | Eight SharePoint CIS controls cannot be assessed under certificate sign-in |
+| [T-0989](ISSUES/T-0989.md) | high | fixed-unverified | 2 | A run without the Tenant section writes no findings export |
 | [EPIC-010](ISSUES/epics/EPIC-010.md) | medium | epic | 0 | Baselines & Rollouts |
 | [EPIC-014](ISSUES/epics/EPIC-014.md) | medium | epic | 0 | Groups |
 | [EPIC-017](ISSUES/epics/EPIC-017.md) | medium | closed | 0 | Intune Apps & Autopilot |

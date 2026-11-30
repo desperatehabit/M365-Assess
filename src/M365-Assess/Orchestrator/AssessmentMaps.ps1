@@ -122,7 +122,10 @@ $collectorMap = [ordered]@{
     )
     'Collaboration' = @(
         @{ Name = '20-SharePoint-OneDrive'; Script = 'Collaboration\Get-SharePointOneDriveReport.ps1'; Label = 'SharePoint & OneDrive' }
-        @{ Name = '20b-SharePoint-Security-Config'; Script = 'Collaboration\Get-SharePointSecurityConfig.ps1'; Label = 'SharePoint Security Config' }
+        # SharePointAdminSettings: with -SharePointAdminClientId, the orchestrator reads the
+        # settings Graph does not return from the SharePoint admin site and passes them in
+        # (T-0988). Without it the collector runs as before and those checks stay Review.
+        @{ Name = '20b-SharePoint-Security-Config'; Script = 'Collaboration\Get-SharePointSecurityConfig.ps1'; Label = 'SharePoint Security Config'; SharePointAdminSettings = $true }
         @{ Name = '21-Teams-Access';        Script = 'Collaboration\Get-TeamsAccessReport.ps1';         Label = 'Teams Access' }
         # AppOnlyServices: connected just before this collector, and only when the run
         # signs in with a certificate. The Teams Graph endpoints reject app-only tokens,

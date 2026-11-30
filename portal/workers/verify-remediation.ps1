@@ -101,6 +101,7 @@ try {
     # can report why it has no answer.
     $verifyOutputFolder = Join-Path -Path $OutputFolder -ChildPath 'verify-recollect'
     $verifyJobFile = $JobFile
+    $verifySharePointAdmin = if ($job.Contains('sharePointAdmin')) { $job['sharePointAdmin'] } else { $null }
     $collectSection = {
         param($sectionName)
         if ([string]::IsNullOrWhiteSpace($sectionName)) {
@@ -116,7 +117,11 @@ try {
         if ($block.Purpose) { $resolveParams['Purpose'] = [string]$block.Purpose }
         $auth = Resolve-TenantCredential @resolveParams
 
-        $context = New-VerifyRunContext -TenantId $tenantId -Section $sectionName -Auth $auth
+        # The job carries the app that may read the SharePoint admin site when the
+        # tenant has one, so a SharePoint setting Graph does not return can be re-read.
+        $contextParams = @{ TenantId = $tenantId; Section = $sectionName; Auth = $auth }
+        if ($null -ne $verifySharePointAdmin) { $contextParams['SharePointAdmin'] = $verifySharePointAdmin }
+        $context = New-VerifyRunContext @contextParams
         New-Item -Path $verifyOutputFolder -ItemType Directory -Force | Out-Null
         $null = Invoke-WorkerAssessment -Context $context -OutputFolder $verifyOutputFolder
         return @(Get-VerifyCollectedFinding -OutputFolder $verifyOutputFolder)

@@ -100,6 +100,35 @@ For Exchange Online, add the **Exchange.ManageAsApp** application role and assig
 
 See [`Setup/`](Setup/) for App Registration provisioning scripts.
 
+### SharePoint settings Microsoft Graph does not return
+
+Eight CIS SharePoint recommendations are settings Microsoft Graph does not carry, so a certificate run reports them as **Review**:
+
+| CIS | Setting |
+|-----|---------|
+| 7.2.2 | SharePoint and OneDrive integration with Entra B2B |
+| 7.2.4 | OneDrive external sharing level |
+| 7.2.7 | Default sharing link type |
+| 7.2.8 | External sharing limited to chosen security groups |
+| 7.2.9 | Guest access expiry |
+| 7.2.10 | Reauthentication with a verification code (15 days or less) |
+| 7.2.11 | Default sharing link permission |
+| 7.3.1 | Infected files cannot be downloaded |
+
+They are on the SharePoint admin site. To have them evaluated, name an app that may read it:
+
+```powershell
+Invoke-M365Assessment -TenantId 'contoso.onmicrosoft.com' `
+    -ClientId '00000000-0000-0000-0000-000000000000' `
+    -CertificateThumbprint 'ABC123DEF456' `
+    -SharePointAdminClientId '11111111-1111-1111-1111-111111111111'
+```
+
+- The app needs the **SharePoint** application permission `Sites.FullControl.All`, with admin consent. SharePoint has no read-only permission for its tenant administration settings. The assessment only reads with it (one `GET`).
+- It can be a separate app, so the app the run signs in with stays read-only. In the portal this is the tenant's operator app, and the portal passes it for you.
+- It signs in with a certificate: the one named by `-SharePointAdminCertificateThumbprint`, or the run's own certificate when that is left out.
+- If the read is refused, the run continues, the eight checks stay Review, and the reason is in the assessment log.
+
 ## Client Secret Authentication
 
 Client secret authentication is supported for **Microsoft Graph** and **Power BI** only. Exchange Online and Purview require certificate-based authentication for app-only access.

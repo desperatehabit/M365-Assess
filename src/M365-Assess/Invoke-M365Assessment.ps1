@@ -59,6 +59,16 @@
     Target cloud environment for all service connections. Commercial and GCC
     use standard endpoints. GCCHigh and DoD use sovereign cloud endpoints.
     Auto-detected from tenant metadata when not explicitly specified.
+.PARAMETER SharePointAdminClientId
+    Application (client) ID of an app that may read the SharePoint admin site
+    (SharePoint application permission Sites.FullControl.All). Eight CIS SharePoint
+    settings are not in Microsoft Graph; with this they are read from the SharePoint
+    admin site and evaluated, instead of reported as Review. It can be the same app
+    the run signs in with, or a separate one so the run's own app stays read-only.
+    Needs a certificate: -SharePointAdminCertificateThumbprint, or the run's own.
+.PARAMETER SharePointAdminCertificateThumbprint
+    Thumbprint of the certificate for -SharePointAdminClientId. Defaults to the
+    certificate the run signs in with.
 .PARAMETER SkipPurview
     Skips all Purview-connected collectors (DLP Policies, Compliance Security
     Config, Purview Retention Config) and their Security and Compliance
@@ -569,6 +579,12 @@ param(
     [Parameter()]
     [ValidateSet('commercial', 'gcc', 'gcchigh', 'dod')]
     [string]$M365Environment = 'commercial',
+
+    [Parameter()]
+    [string]$SharePointAdminClientId,
+
+    [Parameter()]
+    [string]$SharePointAdminCertificateThumbprint,
 
     [Parameter()]
     [switch]$SkipPurview,
@@ -1416,6 +1432,28 @@ foreach ($sectionName in $Section) {
                 $collectorParams['ImprovementActionsPath'] = $secondaryCsvPath
             }
 
+            # Settings Microsoft Graph does not return are read from the SharePoint admin
+            # site when the caller named an app that may read it (T-0988). A failed read
+            # is handed to the collector as the reason, and the collector warns once.
+            if ($collector.ContainsKey('SharePointAdminSettings') -and $collector.SharePointAdminSettings -and
+                $SharePointAdminClientId -and -not $SkipConnection) {
+                $adminReadParams = @{
+                    TenantId              = $TenantId
+                    ClientId              = $SharePointAdminClientId
+                    CertificateThumbprint = $SharePointAdminCertificateThumbprint
+                    Auth                  = $ctx.Auth
+                    M365Environment       = $M365Environment
+                    ProjectRoot           = $projectRoot
+                }
+                $adminCollectorParams = Get-SharePointAdminCollectorParameter @adminReadParams
+                foreach ($adminKey in $adminCollectorParams.Keys) {
+                    $collectorParams[$adminKey] = $adminCollectorParams[$adminKey]
+                }
+                if ($adminCollectorParams.ContainsKey('TenantAdminSettings')) {
+                    Write-AssessmentLog -Level INFO -Message 'SharePoint tenant administration settings read from the admin site.' -Section $sectionName -Collector $collector.Label
+                }
+            }
+
             # Child-process collectors (e.g., PowerBI) run in an isolated pwsh
             # process to avoid .NET assembly version conflicts.  The PowerBI module
             # ships Microsoft.Identity.Client 4.64 while Microsoft.Graph loads 4.78;
@@ -1934,6 +1972,7 @@ if (Test-Path -Path $reportScriptPath) {
         }
         if ($ctx.Output.DomainPrefix) { $reportParams['TenantName'] = $ctx.Output.DomainPrefix }
         elseif ($TenantId)        { $reportParams['TenantName'] = $TenantId }
+        if ($TenantId)          { $reportParams['TenantId']          = $TenantId }
         $reportParams['ReportTheme']   = $ReportTheme
         $reportParams['ReportDensity'] = $ReportDensity
         if ($WhiteLabel)        { $reportParams['WhiteLabel']        = $true }
