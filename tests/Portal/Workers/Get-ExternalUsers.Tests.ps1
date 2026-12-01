@@ -22,8 +22,6 @@ BeforeAll {
                             createdDateTime = '2026-01-10T00:00:00Z'
                             lastModifiedDateTime = '2026-09-01T00:00:00Z'
                             isPersonalSite = $false
-                            sharingCapability = 'externalUserSharingOnly'
-                            sensitivityLabel = 'General'
                         }
                         @{
                             id = 'site-2'
@@ -32,8 +30,6 @@ BeforeAll {
                             createdDateTime = '2026-02-10T00:00:00Z'
                             lastModifiedDateTime = '2026-06-01T00:00:00Z'
                             isPersonalSite = $false
-                            sharingCapability = 'externalUserAndGuestSharing'
-                            sensitivityLabel = $null
                         }
                     )
                 }
@@ -119,12 +115,6 @@ BeforeAll {
                     quota = @{ used = 1073741824; total = 10737418240 }
                     owner = @{ user = @{ displayName = 'Owner Two'; email = 'owner2@example.invalid' } }
                 }
-            }
-            if ($Uri -like '/v1.0/sites/site-1/team') {
-                return @{ id = 'team-1' }
-            }
-            if ($Uri -like '/v1.0/sites/site-2/team') {
-                throw '404 Not Found'
             }
             return @{}
         }

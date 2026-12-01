@@ -4,16 +4,16 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29; T-0990 and T-0991 added and fixed 2026-11-29; T-0992 added and fixed 2026-11-30; T-0993 added 2026-11-30; T-0994 added and fixed 2026-11-30). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0963 fixed 2026-11-28; T-0971 and T-0972 added 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29; T-0990 and T-0991 added and fixed 2026-11-29; T-0992 added and fixed 2026-11-30; T-0993 added 2026-11-30; T-0994 added and fixed 2026-11-30). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**161 open · 470 closed**
+**163 open · 470 closed**
 
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 98 |
-| open | 14 |
+| fixed-unverified | 99 |
+| open | 15 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -63,9 +63,10 @@ the same commit. The ticket file is the source of truth._
 | [T-0955](ISSUES/T-0955.md) | high | fixed-unverified | 1 | App credential checks read only service principals and miss app registration secrets and certificates |
 | [T-0961](ISSUES/T-0961.md) | high | fixed-unverified | 2 | A failed worker shows the operator only the error location, not the reason |
 | [T-0962](ISSUES/T-0962.md) | high | fixed-unverified | 3 | The BFF build leaves out its JSON data files, so the baseline catalog and Secure Score return 500 |
-| [T-0963](ISSUES/T-0963.md) | high | open | 1 | The SharePoint site list selects sharingCapability, which Graph rejects, so four pages fail |
+| [T-0963](ISSUES/T-0963.md) | high | fixed-unverified | 1 | The SharePoint site list selects sharingCapability, which Graph rejects, so four pages fail |
 | [T-0964](ISSUES/T-0964.md) | high | open | 3 | Purview workers fail to connect: the initial domain is not resolved, so five pages fail |
 | [T-0965](ISSUES/T-0965.md) | high | open | 2 | Safe Links and transport rules always fail: the adapters omit schemaVersion the workers require |
+| [T-0971](ISSUES/T-0971.md) | high | open | 2 | External users and the permissions report read app grants, not site access, and are denied |
 | [T-0973](ISSUES/T-0973.md) | high | fixed-unverified | 13 | The portal's gated apply cannot change a tenant, and only six checks have a binding |
 | [T-0974](ISSUES/T-0974.md) | high | fixed-unverified | 2 | Verify never re-collects the finding, then marks an applied action failed |
 | [T-0975](ISSUES/T-0975.md) | high | fixed-unverified | 2 | The operator app lacks write permissions the CIS remediation scripts need |
@@ -159,6 +160,7 @@ the same commit. The ticket file is the source of truth._
 | [T-0968](ISSUES/T-0968.md) | medium | open | 1 | Deleted mailboxes fail: Get-EXOMailbox is asked for WhenDeleted |
 | [T-0969](ISSUES/T-0969.md) | medium | open | 1 | Contacts fail: Get-MailContact and Get-MailUser are called with -Properties |
 | [T-0970](ISSUES/T-0970.md) | medium | open | 1 | Directory audits fail: the converter throws on a null entry |
+| [T-0972](ISSUES/T-0972.md) | medium | open | 2 | Site edit and create read and patch sharingCapability and lockState, which Graph's site does not have |
 | [T-0977](ISSUES/T-0977.md) | medium | fixed-unverified | 11 | Power BI needs a manual step in every tenant, and nothing tells the operator |
 | [T-0978](ISSUES/T-0978.md) | medium | fixed-unverified | 11 | Check Power BI access from the tenant's Access tab |
 | [T-0980](ISSUES/T-0980.md) | medium | fixed-unverified | 1 | Priority account protection is gated on Defender for Office 365 Plan 1 |

@@ -21,12 +21,18 @@
                             displayName          = 'Team Alpha'
                             webUrl               = 'https://contoso.sharepoint.com/sites/alpha'
                             isPersonalSite       = $false
-                            sharingCapability    = 'externalUserSharingOnly'
-                            sensitivityLabel     = 'General'
                             lastModifiedDateTime = '2026-09-01T00:00:00Z'
                         }
                     )
                 }
+            }
+            # Team sites and labels come from Microsoft 365 groups (T-0963). StartsWith,
+            # because '?' is a -like wildcard and would also match /groups/{id}/...
+            if ($Method -eq 'GET' -and $Uri.StartsWith('/v1.0/groups?')) {
+                return @{ value = @(@{ id = 'group-alpha'; assignedLabels = @(@{ labelId = 'l-1'; displayName = 'General' }) }) }
+            }
+            if ($key -like 'GET /v1.0/groups/group-alpha/sites/root*') {
+                return @{ id = 'site-1' }
             }
             if ($key -like 'GET /v1.0/sites/site-1/drive/items/item-1/versions*') {
                 # Graph lists versions newest first: the first entry is the protected current version.
@@ -123,7 +129,6 @@ Describe 'SharePoint BFF worker contract (T-0855)' {
             script:New-GraphMock
             script:New-JobFile @{
                 Type           = 'team'
-                Sharing        = 'externalUserSharingOnly'
                 StoragePercent = '25'
                 LastActivity   = '2026-07-01T00:00:00Z'
                 Sensitivity    = 'General'
@@ -139,7 +144,8 @@ Describe 'SharePoint BFF worker contract (T-0855)' {
             $result.items[0].type | Should -Be 'team'
             $result.items[0].storageUsedPercent | Should -BeGreaterThan 0
             $result.items[0].sensitivity | Should -Be 'General'
-            $result.items[0].sharing | Should -Be 'externalUserSharingOnly'
+            # Graph has no per-site sharing setting (T-0963), so it is reported as unknown.
+            $result.items[0].sharing | Should -Be ''
             Should -Invoke Connect-WorkerTenant -ParameterFilter { $JobFile -eq $script:jobFile }
         }
 
