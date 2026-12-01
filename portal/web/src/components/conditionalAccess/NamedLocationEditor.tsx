@@ -125,8 +125,8 @@ const textareaStyle: CSSProperties = {
 
 const btnPrimary: CSSProperties = {
   padding: "8px 16px",
-  backgroundColor: "var(--primary, #2563eb)",
-  color: "#ffffff",
+  backgroundColor: "var(--accent)",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   cursor: "pointer",
@@ -137,8 +137,8 @@ const btnPrimary: CSSProperties = {
 const btnSecondary: CSSProperties = {
   padding: "8px 16px",
   backgroundColor: "transparent",
-  color: "var(--text, #374151)",
-  border: "1px solid var(--border, #d1d5db)",
+  color: "var(--text)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
   cursor: "pointer",
   fontWeight: 500,
@@ -147,8 +147,8 @@ const btnSecondary: CSSProperties = {
 
 const btnDanger: CSSProperties = {
   padding: "8px 16px",
-  backgroundColor: "#dc2626",
-  color: "#ffffff",
+  backgroundColor: "var(--danger)",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   cursor: "pointer",
@@ -159,9 +159,9 @@ const btnDanger: CSSProperties = {
 const warningBoxStyle: CSSProperties = {
   padding: "12px 16px",
   borderRadius: "6px",
-  backgroundColor: "#fffbeb",
-  border: "1px solid #fde68a",
-  color: "#92400e",
+  backgroundColor: "var(--warn-soft)",
+  border: "1px solid var(--warn)",
+  color: "var(--warn-text)",
   fontSize: "13px",
   display: "flex",
   flexDirection: "column",
@@ -171,9 +171,10 @@ const warningBoxStyle: CSSProperties = {
 const diffBoxStyle: CSSProperties = {
   padding: "12px",
   borderRadius: "6px",
-  backgroundColor: "#f9fafb",
-  border: "1px solid #e5e7eb",
-  fontFamily: "monospace",
+  backgroundColor: "var(--surface)",
+  border: "1px solid var(--border)",
+  color: "var(--text)",
+  fontFamily: "var(--font-mono, monospace)",
   fontSize: "12px",
   whiteSpace: "pre-wrap",
 };
@@ -466,7 +467,7 @@ export function NamedLocationEditor({
 
         {/* Validation Errors */}
         {validationErrors.length > 0 && displayName.trim().length > 0 && (
-          <div style={{ color: "#dc2626", fontSize: "13px" }} data-testid="validation-errors">
+          <div style={{ color: "var(--danger-text)", fontSize: "13px" }} data-testid="validation-errors">
             {validationErrors.map((err, idx) => (
               <div key={idx}>{err}</div>
             ))}
@@ -475,7 +476,7 @@ export function NamedLocationEditor({
 
         {/* Error Message */}
         {errorMsg && (
-          <div style={{ color: "#dc2626", fontSize: "13px" }} data-testid="general-error-message">
+          <div style={{ color: "var(--danger-text)", fontSize: "13px" }} data-testid="general-error-message">
             {errorMsg}
           </div>
         )}
@@ -543,7 +544,7 @@ export function NamedLocationEditor({
           <div style={{ ...warningBoxStyle, marginTop: "12px" }} data-testid="delete-warning-box">
             {inUse ? (
               <>
-                <strong style={{ color: "#b45309" }}>
+                <strong style={{ color: "var(--warn-text)" }}>
                   Warning: This named location is referenced by {referencingPolicies.length} Conditional Access policy/policies!
                 </strong>
                 <span>

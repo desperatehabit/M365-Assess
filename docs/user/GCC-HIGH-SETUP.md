@@ -115,6 +115,9 @@ commercial. The items below are the GCC-High-specific outcomes:
 
 ## 6. Power BI in GCC High
 
+A certificate (app-only) run also needs the per-tenant Fabric setting described in
+[Power BI and Fabric setup](POWER-BI-SETUP.md), in GCC High as in every cloud.
+
 Power BI **works in GCC High** once the cloud is routed correctly. The collector passes
 `-Environment USGovHigh` to `Connect-PowerBIServiceAccount`, which points it at the
 national-cloud authority and `api.high.powerbigov.us`. In a verified GCC High run this

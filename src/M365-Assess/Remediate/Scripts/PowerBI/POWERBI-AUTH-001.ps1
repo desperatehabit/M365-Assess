@@ -2,7 +2,7 @@
 .SYNOPSIS
     Remediates POWERBI-AUTH-001: Ensure 'Block ResourceKey Authentication' is 'Enabled' in Power BI
 .DESCRIPTION
-    Updates the Fabric tenant setting 'BlockResourceKeyAuthentication' through the Fabric admin API.
+    Updates the Fabric tenant setting 'BlockResourceKeyAuthentication' ('Block ResourceKey Authentication') through the Fabric admin API.
     Resource-key authentication for streaming datasets is blocked.
 
     Desired state: BlockResourceKeyAuthentication enabled = True
@@ -13,8 +13,8 @@
     and not registered in Remediate/Get-RemediationCommand.ps1. Run with
     -WhatIf first, then re-run the assessment to confirm the check passes.
 .PARAMETER SettingName
-    Fabric tenant setting name. Defaults to 'BlockResourceKeyAuthentication', the name the Power BI collector reads.
-    Override if your tenant lists the setting under a different name.
+    Fabric tenant setting name. Defaults to 'BlockResourceKeyAuthentication', the name the Fabric admin API returns
+    for 'Block ResourceKey Authentication' and the name the Power BI collector reads.
 .EXAMPLE
     PS> ./Remediate/Scripts/PowerBI/POWERBI-AUTH-001.ps1 -WhatIf
     Shows what would change without changing anything.

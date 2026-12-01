@@ -31,6 +31,33 @@ export interface FindingRemediationPanelProps {
   readonly fetcher?: typeof fetch;
   readonly onCopyPlan?: (text: string) => void;
   readonly onCopySteps?: (text: string) => void;
+  /** Where the plan's inputs are set (the Remediation page for this plan). */
+  readonly inputsHref?: string;
+}
+
+interface ActionInputSummary {
+  readonly name: string;
+  /** Required on every run. */
+  readonly mandatory: boolean;
+  /** One of several alternatives; the fix needs exactly one of them. */
+  readonly alternative: boolean;
+}
+
+/**
+ * The inputs a fix cannot run without, from what the plan recorded for the action
+ * (`result.parameters`). Optional settings, which have defaults, are left out.
+ */
+export function actionInputSummary(action: RemediationActionItem | null | undefined): ActionInputSummary[] {
+  const raw = action?.result?.["parameters"];
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): ActionInputSummary[] => {
+    if (typeof item !== "object" || item === null) return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record["name"] !== "string" || record["name"] === "") return [];
+    const mandatory = record["mandatory"] === true;
+    const alternative = Array.isArray(record["sets"]) && record["sets"].length > 0;
+    return mandatory || alternative ? [{ name: record["name"], mandatory, alternative }] : [];
+  });
 }
 
 const containerStyle: CSSProperties = {
@@ -148,7 +175,9 @@ export function FindingRemediationPanel({
   fetcher,
   onCopyPlan,
   onCopySteps,
+  inputsHref,
 }: FindingRemediationPanelProps): ReactElement {
+  const actionInputs = useMemo(() => actionInputSummary(action), [action]);
   const undetermined = action?.classification === "undetermined";
   const [tab, setTab] = useState<"auto" | "manual">(
     action?.mode === "manual" || undetermined ? "manual" : "auto",
@@ -252,6 +281,22 @@ export function FindingRemediationPanel({
               ))}
             </div>
           </div>
+          {actionInputs.length > 0 && (
+            <div data-testid="automated-inputs">
+              <div style={fieldLabelStyle}>Inputs</div>
+              <div>
+                {actionInputs.map((input) => `${input.name}${input.mandatory ? " (required)" : " (one of these)"}`).join(", ")}
+              </div>
+              <div style={{ fontSize: "13px", color: "var(--text-soft)", marginTop: "4px" }}>
+                This fix needs a value from the tenant. It is refused when applied until every required input is set.{" "}
+                {inputsHref && (
+                  <a href={inputsHref} data-testid="automated-inputs-link" style={{ color: "var(--accent-text)", fontWeight: 600 }}>
+                    Set the inputs
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
           <button type="button" style={buttonStyle} onClick={handleCopyPlan} data-testid="copy-plan">
             Copy plan
           </button>

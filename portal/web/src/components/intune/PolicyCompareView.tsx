@@ -97,7 +97,7 @@ const toggleStyle = (active: boolean): CSSProperties => ({
   cursor: "pointer",
   border: active ? "none" : "1px solid var(--border, #e5e7eb)",
   background: active ? "var(--accent, #2563eb)" : "var(--bg, #ffffff)",
-  color: active ? "#ffffff" : "var(--text, #111827)",
+  color: active ? "var(--on-accent)" : "var(--text)",
 });
 
 /** Render a leaf value compactly: strings unquoted, everything else as JSON. */

@@ -13,6 +13,7 @@ import type {
 import { CaConditionBuilder } from "./CaConditionBuilder";
 
 export interface CaPolicyEditorProps {
+  readonly tenantId?: string;
   readonly initialPolicy?: CaPolicyItem | null;
   readonly isNew?: boolean;
   readonly onSave?: (payload: CaPolicyCreateInput | CaPolicyEditInput) => Promise<void>;
@@ -29,7 +30,7 @@ const editorContainerStyle: CSSProperties = {
   maxWidth: "960px",
   margin: "0 auto",
   fontFamily: "var(--font-sans, system-ui, sans-serif)",
-  color: "var(--text, #111827)",
+  color: "var(--text)",
 };
 
 const headerStyle: CSSProperties = {
@@ -37,14 +38,14 @@ const headerStyle: CSSProperties = {
   justifyContent: "space-between",
   alignItems: "center",
   paddingBottom: "16px",
-  borderBottom: "1px solid var(--border, #e5e7eb)",
+  borderBottom: "1px solid var(--border)",
 };
 
 const sectionCardStyle: CSSProperties = {
   padding: "20px",
   borderRadius: "8px",
-  border: "1px solid var(--border, #e5e7eb)",
-  backgroundColor: "var(--bg, #ffffff)",
+  border: "1px solid var(--border)",
+  backgroundColor: "var(--bg-elev)",
   display: "flex",
   flexDirection: "column",
   gap: "16px",
@@ -54,31 +55,32 @@ const sectionTitleStyle: CSSProperties = {
   margin: 0,
   fontSize: "16px",
   fontWeight: 600,
-  color: "var(--text, #111827)",
+  color: "var(--text)",
 };
 
 const labelStyle: CSSProperties = {
   fontSize: "13px",
   fontWeight: 600,
-  color: "var(--text, #374151)",
+  color: "var(--text)",
 };
 
 const inputStyle: CSSProperties = {
   padding: "8px 12px",
-  background: "var(--bg, #ffffff)",
-  border: "1px solid var(--border, #d1d5db)",
+  background: "var(--input-bg, var(--surface))",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
-  color: "var(--text, #111827)",
+  color: "var(--text)",
   fontSize: "14px",
   width: "100%",
+  boxSizing: "border-box",
 };
 
 const bannerWarningStyle: CSSProperties = {
   padding: "14px 18px",
   borderRadius: "8px",
-  backgroundColor: "#fef3c7",
-  border: "1px solid #fcd34d",
-  color: "#92400e",
+  backgroundColor: "var(--warn-soft, var(--surface))",
+  border: "1px solid color-mix(in oklab, var(--warn) 40%, var(--border))",
+  color: "var(--warn-text, var(--text))",
   fontSize: "13px",
   display: "flex",
   justifyContent: "space-between",
@@ -89,9 +91,9 @@ const bannerWarningStyle: CSSProperties = {
 const bannerErrorStyle: CSSProperties = {
   padding: "14px 18px",
   borderRadius: "8px",
-  backgroundColor: "#fee2e2",
-  border: "1px solid #fca5a5",
-  color: "#b91c1c",
+  backgroundColor: "var(--danger-soft, var(--surface))",
+  border: "1px solid color-mix(in oklab, var(--danger) 40%, var(--border))",
+  color: "var(--danger-text, var(--text))",
   fontSize: "13px",
   display: "flex",
   flexDirection: "column",
@@ -100,9 +102,9 @@ const bannerErrorStyle: CSSProperties = {
 
 const primaryButtonStyle: CSSProperties = {
   padding: "10px 20px",
-  background: "var(--primary, #2563eb)",
-  color: "#ffffff",
-  border: "none",
+  background: "var(--accent)",
+  color: "var(--on-accent, #ffffff)",
+  border: "1px solid var(--accent)",
   borderRadius: "6px",
   fontWeight: 600,
   fontSize: "14px",
@@ -111,9 +113,9 @@ const primaryButtonStyle: CSSProperties = {
 
 const secondaryButtonStyle: CSSProperties = {
   padding: "10px 18px",
-  background: "var(--bg, #ffffff)",
-  color: "var(--text, #111827)",
-  border: "1px solid var(--border, #d1d5db)",
+  background: "var(--surface)",
+  color: "var(--text)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
   fontWeight: 600,
   fontSize: "14px",
@@ -122,10 +124,11 @@ const secondaryButtonStyle: CSSProperties = {
 
 const diffBoxStyle: CSSProperties = {
   padding: "14px",
-  backgroundColor: "#0f172a",
-  color: "#f8fafc",
+  backgroundColor: "var(--bg)",
+  color: "var(--text)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
-  fontFamily: "monospace",
+  fontFamily: "var(--font-mono, monospace)",
   fontSize: "12px",
   maxHeight: "240px",
   overflowY: "auto",
@@ -135,6 +138,7 @@ const diffBoxStyle: CSSProperties = {
 };
 
 export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
+  tenantId,
   initialPolicy = null,
   isNew = true,
   onSave,
@@ -292,7 +296,7 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
           <h1 style={{ margin: 0, fontSize: "20px", fontWeight: 700 }}>
             {isNew ? "New Conditional Access Policy" : `Edit Policy: ${displayName}`}
           </h1>
-          <span style={{ fontSize: "13px", color: "var(--text-muted, #6b7280)" }}>
+          <span style={{ fontSize: "13px", color: "var(--muted)" }}>
             Configure identity conditions, access controls, and guardrails
           </span>
         </div>
@@ -347,7 +351,8 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
                 ...primaryButtonStyle,
                 padding: "6px 12px",
                 fontSize: "12px",
-                backgroundColor: "#dc2626",
+                backgroundColor: "var(--danger)",
+                color: "var(--on-accent)",
               }}
               onClick={handleQuickAddBreakGlass}
               data-testid="hardblock-quick-add-btn"
@@ -372,8 +377,8 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
             type="button"
             style={{
               padding: "6px 12px",
-              backgroundColor: "#d97706",
-              color: "#ffffff",
+              backgroundColor: "var(--warn)",
+              color: "var(--on-accent)",
               border: "none",
               borderRadius: "4px",
               fontSize: "12px",
@@ -456,6 +461,7 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
 
       {/* Condition Builder */}
       <CaConditionBuilder
+        tenantId={tenantId}
         users={users}
         apps={apps}
         conditions={conditions}
@@ -555,7 +561,7 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
         <div style={sectionCardStyle} data-testid="ca-plan-preview-box">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <h2 style={sectionTitleStyle}>Plan Preview (JSON Diff)</h2>
-            <span style={{ fontSize: "12px", color: "#10b981", fontWeight: 600 }}>
+            <span style={{ fontSize: "12px", color: "var(--success-text)", fontWeight: 600 }}>
               Dry-run verified
             </span>
           </div>
@@ -563,12 +569,12 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
           <div style={diffBoxStyle}>
             {planPreview.diff.map((line, idx) => {
               const color = line.startsWith("+")
-                ? "#4ade80"
+                ? "var(--success-text)"
                 : line.startsWith("-")
-                ? "#f87171"
+                ? "var(--danger-text)"
                 : line.startsWith("~")
-                ? "#60a5fa"
-                : "#f8fafc";
+                ? "var(--accent-text)"
+                : "var(--text)";
               return (
                 <div key={idx} style={{ color }}>
                   {line}

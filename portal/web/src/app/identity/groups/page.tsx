@@ -65,8 +65,8 @@ const btnStyle: CSSProperties = {
 const primaryBtnStyle: CSSProperties = {
   ...btnStyle,
   border: "none",
-  background: "var(--primary, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent)",
 };
 
 const inputStyle: CSSProperties = {
@@ -167,10 +167,10 @@ function GroupConvertDialog({
               role="status"
               style={{
                 padding: "12px",
-                background: "#f0fdf4",
-                border: "1px solid #bbf7d0",
+                background: "var(--success-soft)",
+                border: "1px solid var(--success)",
                 borderRadius: "6px",
-                color: "#166534",
+                color: "var(--success-text)",
                 fontSize: "13px",
                 fontWeight: 600,
               }}
@@ -227,7 +227,7 @@ function GroupConvertDialog({
                   data-testid="group-convert-dynamic-rule"
                 />
                 {dynamicRule && !ruleCheck.valid && (
-                  <div style={{ fontSize: "12px", color: "#991b1b" }} data-testid="group-convert-rule-error">
+                  <div style={{ fontSize: "12px", color: "var(--danger-text)" }} data-testid="group-convert-rule-error">
                     {ruleCheck.error}
                   </div>
                 )}
@@ -255,10 +255,10 @@ function GroupConvertDialog({
                 data-testid="group-convert-error"
                 style={{
                   padding: "10px 12px",
-                  background: "#fef2f2",
-                  border: "1px solid #fecaca",
+                  background: "var(--danger-soft)",
+                  border: "1px solid var(--danger-border)",
                   borderRadius: "6px",
-                  color: "#991b1b",
+                  color: "var(--danger-text)",
                   fontSize: "13px",
                 }}
               >

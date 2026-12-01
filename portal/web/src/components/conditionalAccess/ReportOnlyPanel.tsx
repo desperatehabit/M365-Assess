@@ -248,7 +248,7 @@ export function ReportOnlyPanel({
           <span
             style={{
               ...kpiValueStyle,
-              color: totalWouldBlock > 0 ? "#dc2626" : "var(--text, #111827)",
+              color: totalWouldBlock > 0 ? "var(--danger-text)" : "var(--text)",
             }}
             data-testid="kpi-would-block-count"
           >
@@ -263,9 +263,9 @@ export function ReportOnlyPanel({
           style={{
             padding: "12px 16px",
             borderRadius: "6px",
-            backgroundColor: "#fef2f2",
-            border: "1px solid #fecaca",
-            color: "#991b1b",
+            backgroundColor: "var(--danger-soft)",
+            border: "1px solid var(--danger-border)",
+            color: "var(--danger-text)",
             fontSize: "14px",
           }}
           data-testid="report-only-error"
@@ -339,7 +339,7 @@ export function ReportOnlyPanel({
                       <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 600 }}>
                         {p.policyName}
                       </h3>
-                      <span style={badgeStyle("#e0e7ff", "#3730a3")}>
+                      <span style={badgeStyle("var(--accent-soft)", "var(--accent-text)")}>
                         Report-Only
                       </span>
                     </div>
@@ -374,14 +374,14 @@ export function ReportOnlyPanel({
                     <div style={{ fontSize: "18px", fontWeight: 600 }}>{p.totalEvaluated}</div>
                   </div>
                   <div>
-                    <span style={{ fontSize: "12px", color: "#dc2626" }}>Would Block / Fail</span>
-                    <div style={{ fontSize: "18px", fontWeight: 600, color: "#dc2626" }} data-testid="would-block-metric">
+                    <span style={{ fontSize: "12px", color: "var(--danger-text)" }}>Would Block / Fail</span>
+                    <div style={{ fontSize: "18px", fontWeight: 600, color: "var(--danger-text)" }} data-testid="would-block-metric">
                       {p.wouldBlockCount}
                     </div>
                   </div>
                   <div>
-                    <span style={{ fontSize: "12px", color: "#16a34a" }}>Would Grant</span>
-                    <div style={{ fontSize: "18px", fontWeight: 600, color: "#16a34a" }}>
+                    <span style={{ fontSize: "12px", color: "var(--success-text)" }}>Would Grant</span>
+                    <div style={{ fontSize: "18px", fontWeight: 600, color: "var(--success-text)" }}>
                       {p.wouldGrantCount}
                     </div>
                   </div>
@@ -477,8 +477,8 @@ export function ReportOnlyPanel({
                               <td style={tdStyle}>
                                 <span
                                   style={badgeStyle(
-                                    ev.wouldBlock ? "#fee2e2" : "#dcfce7",
-                                    ev.wouldBlock ? "#991b1b" : "#166534",
+                                    ev.wouldBlock ? "var(--danger-soft)" : "var(--success-soft)",
+                                    ev.wouldBlock ? "var(--danger-text)" : "var(--success-text)",
                                   )}
                                 >
                                   {ev.wouldBlock ? "Would Block" : "Would Grant"}

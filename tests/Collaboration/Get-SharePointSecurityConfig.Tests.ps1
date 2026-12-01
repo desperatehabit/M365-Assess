@@ -1056,6 +1056,133 @@ Describe 'Get-SharePointSecurityConfig' {
         }
     }
 
+    Context 'when the SharePoint admin settings are supplied (T-0988)' {
+        BeforeAll {
+            # What Graph returns under certificate sign-in: none of the eight settings.
+            Mock Invoke-MgGraphRequest {
+                param($Method, $Uri)
+                switch -Wildcard ($Uri) {
+                    '*/v1.0/admin/sharepoint/settings' {
+                        return @{
+                            sharingCapability                     = 'existingExternalUserSharingOnly'
+                            isResharingByExternalUsersEnabled     = $false
+                            sharingDomainRestrictionMode          = 'allowList'
+                            isUnmanagedSyncAppForTenantRestricted = $true
+                            isMacSyncAppEnabled                   = $false
+                            isLoopEnabled                         = $false
+                            oneDriveLoopSharingCapability         = 'disabled'
+                            isLegacyAuthProtocolsEnabled          = $false
+                        }
+                    }
+                    '*/beta/admin/sharepoint/settings' { throw 'beta endpoint not available' }
+                    '*/v1.0/sites*' { return @{ value = @() } }
+                    '*/v1.0/identity/conditionalAccess/policies' { return @{ value = @(@{ id = 'ca1'; displayName = 'All Apps'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('All') } } }) } }
+                    default { return @{ value = @() } }
+                }
+            }
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            $script:collector = "$PSScriptRoot/../../src/M365-Assess/Collaboration/Get-SharePointSecurityConfig.ps1"
+
+            # The admin object's own names and encodings, as the REST endpoint returns them.
+            $script:compliantAdmin = @{
+                DefaultSharingLinkType                                = 1
+                DefaultLinkPermission                                 = 1
+                ExternalUserExpirationRequired                        = $true
+                ExternalUserExpireInDays                              = 30
+                EmailAttestationRequired                              = $true
+                EmailAttestationReAuthDays                            = 15
+                EnableAzureADB2BIntegration                           = $true
+                ODBSharingCapability                                  = 3
+                DisallowInfectedFileDownload                          = $true
+                GuestSharingGroupAllowListInTenant                    = 'Sharers'
+                GuestSharingGroupAllowListInTenantByGroupId           = @('11111111-1111-1111-1111-111111111111')
+                GuestSharingGroupAllowListInTenantByPrincipalIdentity = $null
+            }
+            $script:looseAdmin = @{
+                DefaultSharingLinkType                                = 3
+                DefaultLinkPermission                                 = 2
+                ExternalUserExpirationRequired                        = $false
+                ExternalUserExpireInDays                              = 60
+                EmailAttestationRequired                              = $true
+                EmailAttestationReAuthDays                            = 30
+                EnableAzureADB2BIntegration                           = $false
+                ODBSharingCapability                                  = 2
+                DisallowInfectedFileDownload                          = $false
+                GuestSharingGroupAllowListInTenant                    = ''
+                GuestSharingGroupAllowListInTenantByGroupId           = @()
+                GuestSharingGroupAllowListInTenantByPrincipalIdentity = $null
+            }
+            $script:withAdmin = & $script:collector -TenantAdminSettings $script:compliantAdmin
+            $script:withLooseAdmin = & $script:collector -TenantAdminSettings $script:looseAdmin
+            $script:withoutAdmin = & $script:collector
+            $script:withAdminError = & $script:collector -TenantAdminSettingsError 'HTTP 401 refused' 3>&1
+        }
+
+        It 'leaves <CheckId> unanswered without the admin settings' -ForEach @(
+            @{ CheckId = 'SPO-SHARING-004' }, @{ CheckId = 'SPO-SHARING-005' }, @{ CheckId = 'SPO-SHARING-006' },
+            @{ CheckId = 'SPO-SHARING-007' }, @{ CheckId = 'SPO-B2B-001' }, @{ CheckId = 'SPO-OD-001' },
+            @{ CheckId = 'SPO-MALWARE-002' }, @{ CheckId = 'SPO-SHARING-008' }
+        ) {
+            $check = $script:withoutAdmin | Where-Object { $_.CheckId -like "$CheckId*" }
+            $check | Should -Not -BeNullOrEmpty
+            $check.Status | Should -Be 'Review'
+        }
+
+        It 'passes <CheckId> (CIS <Cis>) when the admin settings meet the recommendation' -ForEach @(
+            @{ CheckId = 'SPO-SHARING-004'; Cis = '7.2.7' }, @{ CheckId = 'SPO-SHARING-005'; Cis = '7.2.9' },
+            @{ CheckId = 'SPO-SHARING-006'; Cis = '7.2.10' }, @{ CheckId = 'SPO-SHARING-007'; Cis = '7.2.11' },
+            @{ CheckId = 'SPO-B2B-001'; Cis = '7.2.2' }, @{ CheckId = 'SPO-OD-001'; Cis = '7.2.4' },
+            @{ CheckId = 'SPO-MALWARE-002'; Cis = '7.3.1' }, @{ CheckId = 'SPO-SHARING-008'; Cis = '7.2.8' }
+        ) {
+            $check = $script:withAdmin | Where-Object { $_.CheckId -like "$CheckId*" }
+            $check | Should -Not -BeNullOrEmpty
+            $check.Status | Should -Be 'Pass'
+        }
+
+        It 'does not pass <CheckId> when the admin settings fall short' -ForEach @(
+            @{ CheckId = 'SPO-SHARING-004' }, @{ CheckId = 'SPO-SHARING-005' }, @{ CheckId = 'SPO-SHARING-006' },
+            @{ CheckId = 'SPO-SHARING-007' }, @{ CheckId = 'SPO-B2B-001' }, @{ CheckId = 'SPO-OD-001' },
+            @{ CheckId = 'SPO-MALWARE-002' }, @{ CheckId = 'SPO-SHARING-008' }
+        ) {
+            $check = $script:withLooseAdmin | Where-Object { $_.CheckId -like "$CheckId*" }
+            $check | Should -Not -BeNullOrEmpty
+            $check.Status | Should -BeIn @('Fail', 'Warning')
+        }
+
+        It 'asks for verification-code reauthentication within 15 days, not 30 (CIS 7.2.10)' {
+            $check = $script:withLooseAdmin | Where-Object { $_.CheckId -like 'SPO-SHARING-006*' }
+            $check.CurrentValue | Should -Match '30 days'
+            $check.RecommendedValue | Should -Match '15 days or less'
+        }
+
+        It 'says how many security groups external sharing is limited to' {
+            $check = $script:withAdmin | Where-Object { $_.CheckId -like 'SPO-SHARING-008*' }
+            $check.CurrentValue | Should -Be 'Restricted to 1 security group'
+        }
+
+        It 'reads a group list that arrives only as the delimited string' {
+            $onlyString = $script:compliantAdmin.Clone()
+            $onlyString['GuestSharingGroupAllowListInTenantByGroupId'] = @()
+            $onlyString['GuestSharingGroupAllowListInTenant'] = 'Sharers;Partners'
+            $check = & $script:collector -TenantAdminSettings $onlyString | Where-Object { $_.CheckId -like 'SPO-SHARING-008*' }
+            $check.Status | Should -Be 'Pass'
+            $check.CurrentValue | Should -Be 'Restricted to 2 security groups'
+        }
+
+        It 'keeps the settings Graph did return' {
+            $check = $script:withAdmin | Where-Object { $_.CheckId -like 'SPO-SHARING-001*' }
+            $check.Status | Should -Be 'Pass'
+        }
+
+        It 'warns once with the reason, and leaves the checks as Review, when the read was refused' {
+            $warnings = @($script:withAdminError | Where-Object { $_ -is [System.Management.Automation.WarningRecord] -and $_.Message -match 'tenant administration settings were not read' })
+            $warnings.Count | Should -Be 1
+            $warnings[0].Message | Should -Match 'HTTP 401 refused'
+            $check = $script:withAdminError | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] -and $_.CheckId -like 'SPO-SHARING-008*' }
+            $check.Status | Should -Be 'Review'
+        }
+    }
+
     AfterAll {
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
     }

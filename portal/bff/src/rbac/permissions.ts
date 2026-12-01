@@ -217,12 +217,16 @@ import { TENANT_GROUPS_OPENAPI } from "../routes/tenant-groups.js";
 import { TENANT_VARIABLES_OPENAPI } from "../routes/tenant-variables.js";
 import { TENANTS_OPENAPI } from "../routes/tenants.js";
 import { TEST_CONNECTION_OPENAPI } from "../routes/test-connection.js";
+import { POWER_BI_ACCESS_OPENAPI } from "../routes/power-bi-access.js";
+import { REMEDIATION_INPUTS_OPENAPI } from "../routes/remediation-inputs.js";
+import { REMEDIATION_ALLOWLIST_OPENAPI } from "../routes/remediation-allowlist.js";
 import { REPORT_TEMPLATE_PERMISSIONS } from "../routes/report-templates.js";
 import { REPORTS_PERMISSIONS } from "../routes/reports.js";
 import { REMEDIATION_OPENAPI } from "../routes/remediation.js";
 import { SCHEDULE_PERMISSIONS, SCHEDULE_SYSTEM_PATH, SCHEDULES_OPENAPI } from "../routes/schedules.js";
 import { SCRIPTS_OPENAPI } from "../routes/scripts.js";
 import { SSP_OPENAPI } from "../routes/ssp.js";
+import { CIS_OPENAPI } from "../routes/cis.js";
 import { BASELINE_ADVANCE_PATH, BASELINE_ADVANCE_PERMISSION } from "../routes/baselines-advance.js";
 import { BASELINE_ALIGNMENT_PATH, BASELINE_ALIGNMENT_PERMISSION } from "../routes/baselines-alignment.js";
 import { BASELINES_FLEET_OPENAPI } from "../routes/baselines-fleet.js";
@@ -260,6 +264,7 @@ import {
   GROUPS_WRITE_PERMISSION,
 } from "../routes/groups-crud.js";
 import { GROUP_DELIVERY_PATH, GROUP_GAL_PATH } from "../routes/groups-gal.js";
+import { DIRECTORY_RESOLVE_OPENAPI } from "../routes/directory-resolve.js";
 import { GROUPS_READ_PERMISSION } from "../routes/groups-list.js";
 import { GROUP_MEMBERS_BULK_PATH, GROUP_OWNERS_BULK_PATH } from "../routes/groups-members.js";
 import { GROUP_USAGE_PATH } from "../routes/groups-usage.js";
@@ -812,6 +817,9 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi(ONBOARD_OPENAPI),
   ...registryEntriesFromOpenApi(ONBOARDING_PREFLIGHT_OPENAPI),
   ...registryEntriesFromOpenApi(TEST_CONNECTION_OPENAPI),
+  ...registryEntriesFromOpenApi(POWER_BI_ACCESS_OPENAPI),
+  ...registryEntriesFromOpenApi(REMEDIATION_INPUTS_OPENAPI),
+  ...registryEntriesFromOpenApi(REMEDIATION_ALLOWLIST_OPENAPI),
   // EPIC-016 Intune (T-0820). Specific /intune/* paths precede the generic /intune/:kind
   // entries, mirroring the mount order in app.ts. Deploy routes also require write
   // semantics; the registry records their template permission.
@@ -903,6 +911,8 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi({ paths: SCRIPTS_OPENAPI }),
   // CMMC Level 2 SSP questionnaire and document.
   ...registryEntriesFromOpenApi({ paths: SSP_OPENAPI }),
+  // CIS Microsoft 365 benchmark worksheet and report (T-0990).
+  ...registryEntriesFromOpenApi({ paths: CIS_OPENAPI }),
   // EPIC-008 standards, EPIC-009 drift, and EPIC-010 baselines (T-0825).
   ...registryEntriesFromOpenApi({ paths: STANDARDS_CATALOG_OPENAPI }),
   ...registryEntriesFromOpenApi({ paths: STANDARDS_TEMPLATES_OPENAPI }),
@@ -1177,6 +1187,8 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi(ALLOW_BLOCK_OPENAPI),
   ...registryEntriesFromOpenApi(FILTERS_OPENAPI),
   ...registryEntriesFromOpenApi(FILTER_TEMPLATES_OPENAPI),
+  // Shared Entra directory ID-to-name resolution.
+  ...registryEntriesFromOpenApi(DIRECTORY_RESOLVE_OPENAPI),
 ]);
 
 // SPEC §11 item 2 taxonomy: `{Area}.{Resource}.{Action}` — two or three

@@ -27,6 +27,10 @@
       "types": "./dist/ssp.d.ts",
       "import": "./dist/ssp.js"
     },
+    "./cis": {
+      "types": "./dist/cis.d.ts",
+      "import": "./dist/cis.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [

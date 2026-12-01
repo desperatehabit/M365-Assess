@@ -1,3 +1,95 @@
+$script:RemediationLicensingOverlayPath = Join-Path -Path $PSScriptRoot -ChildPath '../controls/licensing-overlay.json'
+$script:RemediationLicensingOverlayCache = @{}
+
+function Get-RemediationRequiredServicePlan {
+    <#
+    .SYNOPSIS
+        Returns the service plans a check needs, from licensing-overlay.json.
+    .DESCRIPTION
+        The overlay maps each licence-gated check to the service plan names
+        that must be active in the tenant (any one of them). A check that is
+        not in the overlay runs on every tenant, whatever its registry
+        licensing.minimum says: that is the overlay's own rule, and the one
+        the assessment applies.
+    .PARAMETER CheckId
+        The finding CheckId, with or without the sub-number suffix.
+    .PARAMETER OverlayPath
+        Path to licensing-overlay.json. Defaults to the module's copy.
+    .OUTPUTS
+        [string[]] of service plan names; empty when the check is not gated.
+    .EXAMPLE
+        Get-RemediationRequiredServicePlan -CheckId 'ENTRA-PIM-001.1'
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$CheckId,
+
+        [Parameter()]
+        [string]$OverlayPath
+    )
+
+    $registryKey = $CheckId -replace '\.\d+$', ''
+    if (-not $OverlayPath) { $OverlayPath = $script:RemediationLicensingOverlayPath }
+    $OverlayPath = [System.IO.Path]::GetFullPath($OverlayPath)
+
+    if (-not $script:RemediationLicensingOverlayCache.ContainsKey($OverlayPath)) {
+        $map = @{}
+        if (Test-Path -LiteralPath $OverlayPath -PathType Leaf) {
+            $raw = Get-Content -LiteralPath $OverlayPath -Raw | ConvertFrom-Json
+            if ($null -ne $raw.PSObject.Properties['checks']) {
+                foreach ($property in $raw.checks.PSObject.Properties) {
+                    $map[$property.Name] = @($property.Value | ForEach-Object { [string]$_ } | Where-Object { $_ })
+                }
+            }
+        }
+        $script:RemediationLicensingOverlayCache[$OverlayPath] = $map
+    }
+
+    $overlay = $script:RemediationLicensingOverlayCache[$OverlayPath]
+    if ($overlay.ContainsKey($registryKey)) { return @($overlay[$registryKey]) }
+    return @()
+}
+
+function Get-RemediationTenantServicePlan {
+    <#
+    .SYNOPSIS
+        Reads the service plans active in the connected tenant.
+    .DESCRIPTION
+        Lists the tenant's subscribed SKUs through the existing Microsoft
+        Graph session and returns the names of the service plans that are
+        provisioned, the same rule Resolve-TenantLicenses uses for the
+        assessment. Returns $null when the plans cannot be read (no session,
+        or the identity lacks Organization.Read.All): unknown is not the same
+        as unlicensed, and the gate does not block on unknown.
+    .OUTPUTS
+        [string[]] of service plan names, or $null when they cannot be read.
+    .EXAMPLE
+        $plans = Get-RemediationTenantServicePlan
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    try {
+        $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $uri = '/v1.0/subscribedSkus?$select=skuPartNumber,servicePlans'
+        $response = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HashTable -ErrorAction Stop
+        foreach ($sku in @($response['value'])) {
+            foreach ($plan in @($sku['servicePlans'])) {
+                if ([string]$plan['provisioningStatus'] -eq 'Success') { $null = $names.Add([string]$plan['servicePlanName']) }
+            }
+        }
+        return , @($names)
+    }
+    catch {
+        Write-Verbose "Tenant service plans could not be read; the licence gate is not evaluated: $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Test-RemediationGate {
     <#
     .SYNOPSIS
@@ -28,10 +120,15 @@ function Test-RemediationGate {
     .PARAMETER LicenseMinimum
         Registry licensing.minimum for the check (E3, E5, or empty).
     .PARAMETER RequiredServicePlans
-        Service plan IDs from licensing-overlay.json for the check.
+        Service plan names the check needs. Omit it to have the gate read them
+        from licensing-overlay.json; a check with none there is not
+        licence-gated.
     .PARAMETER TenantServicePlans
-        Service plan IDs active in the target tenant. When no overlay plans
-        exist for the check, must contain the LicenseMinimum level itself.
+        Service plan names active in the target tenant
+        (Get-RemediationTenantServicePlan). Omit it when they are not known,
+        for example while planning without a tenant session: the licence gate
+        is then not evaluated, because unknown is not unlicensed. An explicit
+        empty list means the tenant has none.
     .PARAMETER ServiceAvailable
         Whether the backing service for the check section is connected.
     .PARAMETER TenantReadOnly
@@ -70,10 +167,10 @@ function Test-RemediationGate {
         [string]$LicenseMinimum,
 
         [Parameter()]
-        [string[]]$RequiredServicePlans = @(),
+        [string[]]$RequiredServicePlans,
 
         [Parameter()]
-        [string[]]$TenantServicePlans = @(),
+        [string[]]$TenantServicePlans,
 
         [Parameter()]
         [bool]$ServiceAvailable = $true,
@@ -135,18 +232,23 @@ function Test-RemediationGate {
         }
 
         if ($decision -eq 'planned') {
-            $overlayPlans = @($RequiredServicePlans | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-            if ($overlayPlans.Count -gt 0) {
+            # The plans a check needs come from the overlay unless the caller names them.
+            # A check with none there runs on every tenant; registry licensing.minimum
+            # alone does not gate it (the overlay's rule, and the assessment's).
+            if ($PSBoundParameters.ContainsKey('RequiredServicePlans') -and $null -ne $RequiredServicePlans) {
+                $overlayPlans = @($RequiredServicePlans | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            }
+            else {
+                $overlayPlans = @(Get-RemediationRequiredServicePlan -CheckId $registryKey)
+            }
+            # Tenant plans that were not supplied are unknown, not empty: the gate cannot
+            # say the tenant is unlicensed, so it does not block. The apply worker and the
+            # validation harness read the plans from the tenant and do supply them.
+            $tenantPlansKnown = $PSBoundParameters.ContainsKey('TenantServicePlans') -and $null -ne $TenantServicePlans
+            if ($tenantPlansKnown -and $overlayPlans.Count -gt 0) {
                 $tenantPlans = @($TenantServicePlans | ForEach-Object { [string]$_ })
                 $matched = @($overlayPlans | Where-Object { $tenantPlans -contains $_ })
                 if ($matched.Count -eq 0) {
-                    $decision = 'skipped'
-                    $reason = 'license-missing'
-                }
-            }
-            elseif ($LicenseMinimum -eq 'E5') {
-                $tenantPlans = @($TenantServicePlans | ForEach-Object { [string]$_ })
-                if ($tenantPlans -notcontains 'E5') {
                     $decision = 'skipped'
                     $reason = 'license-missing'
                 }

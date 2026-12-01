@@ -1,4 +1,4 @@
-# Invoke-VersionCleanup.Tests.ps1
+﻿# Invoke-VersionCleanup.Tests.ps1
 # Pester tests for T-0487 — version cleanup with age threshold and manual override.
 # Asserts: plan preview selects exactly the right versions (age threshold +
 # include/exclude override), nothing is deleted on preview, the current version
@@ -41,9 +41,10 @@ Describe 'Invoke-VersionCleanup worker (T-0487)' {
         }
 
         It 'selects versions older than the age threshold and performs no writes' {
+            $recentDate = (Get-Date).ToUniversalTime().AddDays(-5).ToString('o')
             $versions = @(
                 [pscustomobject]@{ versionId = 'v1'; itemId = 'item-1'; siteId = 'site-1'; size = 1024; lastModified = '2020-01-01T00:00:00Z'; isCurrent = $false }
-                [pscustomobject]@{ versionId = 'v2'; itemId = 'item-1'; siteId = 'site-1'; size = 2048; lastModified = '2026-09-01T00:00:00Z'; isCurrent = $true }
+                [pscustomobject]@{ versionId = 'v2'; itemId = 'item-1'; siteId = 'site-1'; size = 2048; lastModified = $recentDate; isCurrent = $true }
             )
             $plan = Invoke-VersionCleanup -TenantId 'tenant-a' -SiteId 'site-1' -AgeThresholdDays 90 -Mode Plan `
                 -ListVersions { param($SiteId) return $versions } `
@@ -61,9 +62,10 @@ Describe 'Invoke-VersionCleanup worker (T-0487)' {
         }
 
         It 'honors the manual include override for newer versions' {
+            $recentDate = (Get-Date).ToUniversalTime().AddDays(-5).ToString('o')
             $versions = @(
-                [pscustomobject]@{ versionId = 'v1'; itemId = 'item-1'; siteId = 'site-1'; size = 1024; lastModified = '2026-09-01T00:00:00Z'; isCurrent = $false }
-                [pscustomobject]@{ versionId = 'v2'; itemId = 'item-1'; siteId = 'site-1'; size = 2048; lastModified = '2026-09-01T00:00:00Z'; isCurrent = $false }
+                [pscustomobject]@{ versionId = 'v1'; itemId = 'item-1'; siteId = 'site-1'; size = 1024; lastModified = $recentDate; isCurrent = $false }
+                [pscustomobject]@{ versionId = 'v2'; itemId = 'item-1'; siteId = 'site-1'; size = 2048; lastModified = $recentDate; isCurrent = $false }
             )
             $plan = Invoke-VersionCleanup -TenantId 'tenant-a' -SiteId 'site-1' -AgeThresholdDays 90 -Mode Plan `
                 -IncludeVersions @('v1') `
@@ -94,8 +96,9 @@ Describe 'Invoke-VersionCleanup worker (T-0487)' {
         }
 
         It 'never selects the current version even when included' {
+            $recentDate = (Get-Date).ToUniversalTime().AddDays(-5).ToString('o')
             $versions = @(
-                [pscustomobject]@{ versionId = 'v1'; itemId = 'item-1'; siteId = 'site-1'; size = 1024; lastModified = '2026-09-01T00:00:00Z'; isCurrent = $true }
+                [pscustomobject]@{ versionId = 'v1'; itemId = 'item-1'; siteId = 'site-1'; size = 1024; lastModified = $recentDate; isCurrent = $true }
             )
             $plan = Invoke-VersionCleanup -TenantId 'tenant-a' -SiteId 'site-1' -AgeThresholdDays 90 -Mode Plan `
                 -IncludeVersions @('v1') `

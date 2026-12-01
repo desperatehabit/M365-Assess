@@ -8,8 +8,9 @@
     Desired state: External sharing limited to -SecurityGroupId
     Requires: SharePoint Online (Connect-SPOService).
 
-    Uses GuestSharingGroupAllowListInTenantByPrincipalIdentity, which takes claims in the form
-    c:0t.c|tenant|<group id>. Everyone outside the groups loses the ability to share externally.
+    Uses WhoCanShareAuthenticatedGuestAllowList on Set-SPOTenant to limit external sharing
+    to members of the specified Entra security groups. Everyone outside those groups loses
+    the ability to share externally.
 
     Triage bucket: Needs decision (Needs org-specific values).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
@@ -38,7 +39,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath '../Common/RemediationScriptHelper.ps1')
 Assert-RemediationConnection -Service 'SharePoint'
 
-$claims = @($SecurityGroupId | ForEach-Object { "c:0t.c|tenant|$_" })
+$expectedIds = @($SecurityGroupId | ForEach-Object { $_.ToString('D').ToLowerInvariant() } | Sort-Object -Unique)
 
 $step = @{
     CheckId   = 'SPO-SHARING-008'
@@ -49,12 +50,12 @@ $step = @{
     }
     TestState = {
         param($State)
-        $current = @($State.GuestSharingGroupAllowListInTenantByPrincipalIdentity | Where-Object { $_ })
-        $current.Count -gt 0 -and @($claims | Where-Object { $current -notcontains $_ }).Count -eq 0
+        $current = @($State.WhoCanShareAuthenticatedGuestAllowList | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+        $current.Count -gt 0 -and @($expectedIds | Where-Object { $current -notcontains $_ }).Count -eq 0
     }
     SetState  = {
         param($State)
-        Set-SPOTenant -GuestSharingGroupAllowListInTenantByPrincipalIdentity $claims
+        Set-SPOTenant -WhoCanShareAuthenticatedGuestAllowList @($SecurityGroupId)
     }
 }
 Invoke-RemediationStep -Cmdlet $PSCmdlet @step

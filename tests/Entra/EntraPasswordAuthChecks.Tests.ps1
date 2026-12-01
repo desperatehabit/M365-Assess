@@ -96,7 +96,7 @@ Describe 'EntraPasswordAuthChecks' {
                         # omits systemCredentialPreferences unless it has been explicitly changed.
                     }
                 }
-                '*/v1.0/settings' {
+                '*/v1.0/groupSettings' {
                     return @{ value = @(
                         @{
                             displayName = 'Password Rule Settings'
@@ -172,7 +172,7 @@ Describe 'EntraPasswordAuthChecks' {
     }
 
     It 'All Status values are valid' {
-        $validStatuses = @('Pass', 'Fail', 'Warning', 'Review', 'Info', 'N/A')
+        $validStatuses = @('Pass', 'Fail', 'Warning', 'Review', 'Info', 'N/A', 'NotApplicable', 'NotLicensed')
         foreach ($s in $settings) {
             $s.Status | Should -BeIn $validStatuses `
                 -Because "Setting '$($s.Setting)' has status '$($s.Status)'"
@@ -266,7 +266,7 @@ Describe 'EntraPasswordAuthChecks' {
         $check | Should -Not -BeNullOrEmpty
         $check.CurrentValue | Should -Not -Be 'Organization data not available'
         $check.CurrentValue | Should -Be 'Cloud-only tenant (no directory sync)'
-        $check.Status | Should -Be 'Info'
+        $check.Status | Should -Be 'NotApplicable'
     }
 
     AfterAll {
@@ -323,7 +323,7 @@ Describe 'EntraPasswordAuthChecks - Modern schema with disabled states' {
                         systemCredentialPreferences = @{ state = 'disabled' }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 2147483647 }
@@ -410,7 +410,7 @@ Describe 'EntraPasswordAuthChecks - Security Defaults ON' {
                         }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 90 }
@@ -510,7 +510,7 @@ Describe 'EntraPasswordAuthChecks - Security Defaults OFF no CA' {
                         }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 2147483647 }
@@ -618,7 +618,7 @@ Describe 'EntraPasswordAuthChecks - Modern schema with default states' {
                         systemCredentialPreferences = @{ state = 'default' }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 2147483647 }
@@ -690,7 +690,7 @@ Describe 'EntraPasswordAuthChecks - ENTRA-PASSWORD-005 without directory setting
             param($Method, $Uri, $Headers, $ErrorAction)
             switch -Wildcard ($Uri) {
                 '*/identitySecurityDefaultsEnforcementPolicy' { return @{ isEnabled = $false } }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/organization' {
                     return @{ value = @( @{ onPremisesSyncEnabled = $script:syncEnabled } ) }
                 }
@@ -738,7 +738,7 @@ Describe 'EntraPasswordAuthChecks - ENTRA-PASSWORD-005 without directory setting
 
     It 'reads the organization itself and reports PASSWORD-005 not applicable on a cloud-only tenant' {
         $check = $cloudOnly | Where-Object { $_.Setting -eq 'Password Protection On-Premises' }
-        $check.Status | Should -Be 'Info'
+        $check.Status | Should -Be 'NotApplicable'
         $check.CurrentValue | Should -Be 'Not applicable (cloud-only tenant)'
     }
 

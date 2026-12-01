@@ -2,10 +2,10 @@
 .SYNOPSIS
     Remediates FORMS-CONFIG-006: Ensure Bing image and video search is disabled in Forms
 .DESCRIPTION
-    Sets isBingImageVideoSearchEnabled on the Microsoft Forms org settings (Graph beta admin/forms/settings).
+    Sets isBingImageSearchEnabled on the Microsoft Forms org settings (Graph beta admin/forms/settings).
     Form authors can no longer insert Bing images or YouTube videos.
 
-    Desired state: isBingImageVideoSearchEnabled = $false
+    Desired state: isBingImageSearchEnabled = $false
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: OrgSettings-Forms.ReadWrite.All.
 
     Uses a Microsoft Graph beta endpoint; behavior can change without notice.
@@ -32,16 +32,16 @@ $ErrorActionPreference = 'Stop'
 Assert-RemediationConnection -Service 'Graph' -GraphScope 'OrgSettings-Forms.ReadWrite.All'
 
 $expected = @{
-    'isBingImageVideoSearchEnabled' = $false
+    'isBingImageSearchEnabled' = $false
 }
 $body = @{
-    isBingImageVideoSearchEnabled = $false
+    isBingImageSearchEnabled = $false
 }
 
 $step = @{
     CheckId   = 'FORMS-CONFIG-006'
     Target    = 'Microsoft Forms org settings'
-    Desired   = 'isBingImageVideoSearchEnabled = $false'
+    Desired   = 'isBingImageSearchEnabled = $false'
     GetState  = {
         Get-RemediationGraphObject -Uri '/beta/admin/forms/settings'
     }

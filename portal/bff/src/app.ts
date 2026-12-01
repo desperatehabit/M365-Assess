@@ -27,6 +27,8 @@ import {
   SqliteOffboardingRepository,
   SqlitePimSettingsRepository,
   SqliteRbacRepository,
+  SqliteRemediationAllowlistRepository,
+  SqliteRemediationInputRepository,
   SqliteRemediationRepository,
   SqliteReportRepository,
   SqliteReportTemplateRepository,
@@ -35,6 +37,7 @@ import {
   SqliteRunTemplateRepository,
   SqliteScheduleRepository,
   SqliteSspRepository,
+  SqliteCisWorksheetRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -93,6 +96,7 @@ import {
   createDriftTriageStore,
   withDriftIngestion,
 } from "./adapters/drift.js";
+import { createDirectoryResolveProvider } from "./adapters/directory-resolve.js";
 import { createGroupProviders } from "./adapters/groups.js";
 import { createIntuneProviders } from "./adapters/intune.js";
 import {
@@ -174,9 +178,10 @@ import {
   createGdapSyncRunner,
   createOnboardRunner,
   createEnvelopeWorker,
+  createPooledWorkerRunner,
+  createPowerBiAccessRunner,
   createTenantWorker,
   createTestConnectionRunner,
-  createWorkerRunner,
   type WorkerRunner,
 } from "./adapters/workers.js";
 import { createDevIdentityAuthenticator, ensureDevUser } from "./auth/dev-identity.js";
@@ -424,6 +429,9 @@ import { createApiClientRoutes } from "./routes/api-clients.js";
 import { createMeRoutes } from "./routes/me.js";
 import { createOpenApiRoutes } from "./routes/openapi.js";
 import { createRemediationRoutes } from "./routes/remediation.js";
+import { createRemediationInputRoutes, type RemediationInputStore } from "./routes/remediation-inputs.js";
+import { createRemediationAllowlistRoutes, type RemediationAllowlistStore } from "./routes/remediation-allowlist.js";
+import { loadRemediationContextCatalog } from "./domain/remediation/context.js";
 import { createReportTemplateRoutes } from "./routes/report-templates.js";
 import { createReportsRoutes, type ReportsAuthorizer } from "./routes/reports.js";
 import { createRoleAssignmentsRoute, createRolesRoutes } from "./routes/roles.js";
@@ -437,6 +445,9 @@ import { createRunsListRoute } from "./routes/runs-list.js";
 import { CUSTOM_SCRIPT_COMMAND, createScheduleRoutes } from "./routes/schedules.js";
 import { createScriptRoutes, type ScriptAuditPort } from "./routes/scripts.js";
 import { createSspRoutes } from "./routes/ssp.js";
+import { createCisRoutes } from "./routes/cis.js";
+import { createCisRunSource, createCisStore } from "./adapters/cis.js";
+import { loadCisCatalog } from "./domain/cis-benchmark/catalog.js";
 import { loadPracticeCheckMap } from "./domain/ssp/practice-map.js";
 import type { SspImplementationStatus, SspResponsibility } from "@m365-assess/contracts/ssp";
 import { createStandardsAlignmentRoutes } from "./routes/standards-alignment.js";
@@ -447,12 +458,14 @@ import { createTenantGroupRoutes } from "./routes/tenant-groups.js";
 import { createTenantVariableRoutes } from "./routes/tenant-variables.js";
 import { createTenantRoutes } from "./routes/tenants.js";
 import { createTestConnectionRoutes } from "./routes/test-connection.js";
+import { createPowerBiAccessRoutes } from "./routes/power-bi-access.js";
 import { createUserTemplateRoutes } from "./routes/user-templates.js";
 import { createPortalUsersRoute, createTenantUsersRoute } from "./routes/users.js";
 import { createGroupTemplatesDeployRoute } from "./routes/group-templates-deploy.js";
 import { createGroupTemplatesRoutes } from "./routes/group-templates.js";
 import { createGroupCrudRoutes } from "./routes/groups-crud.js";
 import { createGroupGalDeliveryRoutes } from "./routes/groups-gal.js";
+import { createDirectoryResolveRoutes } from "./routes/directory-resolve.js";
 import { createGroupsListRoute } from "./routes/groups-list.js";
 import { createGroupMembersRoutes } from "./routes/groups-members.js";
 import { createGroupUsageRoutes } from "./routes/groups-usage.js";
@@ -719,7 +732,10 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   if (config.devIdentityRole) ensureDevUser(db, config.devIdentityRole);
   const journalMode = String(db.pragma("journal_mode", { simple: true }) ?? "memory");
   const repo = new SqliteRepository(db, schemaVersion, journalMode);
-  const run = options.workerRunner ?? createWorkerRunner({ workersDir: config.workersDir });
+  const pooledRunner = options.workerRunner
+    ? null
+    : createPooledWorkerRunner({ workersDir: config.workersDir });
+  const run = options.workerRunner ?? pooledRunner!.run;
 
   const tenantStore = createTenantStore(repo);
   const recordAudit = createAuditSink(repo);
@@ -731,6 +747,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const keyAudit = new SqliteKeyAccessAuditRepository(db, schemaVersion);
   const caller = { resolveCaller, authorize: authorizeCaller };
   const groups = createGroupProviders(run, credentialRows);
+  const directoryResolve = createDirectoryResolveProvider(run, credentialRows);
   const ca = createCaProviders(run, credentialRows, db);
   // EPIC-025 SharePoint & OneDrive (T-0855): every read and write runs the feature
   // workers through the tenant credential block; lifecycle writes also open and
@@ -812,6 +829,44 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   // EPIC-020 vacation enable/revert rows ride the EPIC-007 custom-script scheduler (T-0894).
   const vacationScheduler = createVacationJobScheduler(scheduleRepo);
   const sspRepo = new SqliteSspRepository(db, schemaVersion);
+  // CIS benchmark worksheet (T-0990): recorded decisions; results come from the runs.
+  const cisRepo = new SqliteCisWorksheetRepository(db, schemaVersion);
+  // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
+  // the remediation routes do; the db row calls it checkId.
+  // Per-tenant remediation allowlist (T-0987): opt-in, so a tenant starts with nothing allowed.
+  const remediationAllowlistRepo = new SqliteRemediationAllowlistRepository(db, schemaVersion);
+  const toAllowed = (row: { checkId: string; addedBy: string; addedAt: string }) => ({
+    check: row.checkId,
+    addedBy: row.addedBy,
+    addedAt: row.addedAt,
+  });
+  const remediationAllowlist: RemediationAllowlistStore = {
+    listAllowed: async (tenantId) => (await remediationAllowlistRepo.listAllowed(tenantId)).map(toAllowed),
+    replaceAllowed: async (tenantId, checks, actor) =>
+      (await remediationAllowlistRepo.replaceAllowed(tenantId, checks, actor)).map(toAllowed),
+  };
+  const remediationInputRepo = new SqliteRemediationInputRepository(db, schemaVersion);
+  const remediationInputs: RemediationInputStore = {
+    listInputs: async (tenantId) =>
+      (await remediationInputRepo.listInputs(tenantId)).map((row) => ({
+        check: row.checkId,
+        name: row.name,
+        value: row.value,
+        updatedBy: row.updatedBy,
+        updatedAt: row.updatedAt,
+      })),
+    setInput: async (tenantId, input, actor) => {
+      const row = await remediationInputRepo.upsertInput({
+        tenantId,
+        checkId: input.check,
+        name: input.name,
+        value: typeof input.value === "object" ? [...input.value] : input.value,
+        updatedBy: actor,
+      });
+      return { check: row.checkId, name: row.name, value: row.value, updatedBy: row.updatedBy, updatedAt: row.updatedAt };
+    },
+    clearInput: (tenantId, check, name, actor) => remediationInputRepo.deleteInput(tenantId, check, name, actor),
+  };
   const standardsRepo = new SqliteStandardsRepository(db, schemaVersion, DEFAULT_STANDARDS_REGISTRY_PATH);
   const driftRepo = new SqliteDriftRepository(db, schemaVersion, DEFAULT_STANDARDS_REGISTRY_PATH);
   const baselinesRepo = new SqliteBaselinesRepository(db, schemaVersion);
@@ -1406,6 +1461,30 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       queue: createRemediationQueue({ jobs: runJobs, repo, credentials: credentialRows, storageRoot: config.artifactPath }),
       latestRunId: (tenantId) => reportRuns.latestRunId(tenantId),
       idempotency: createJobBackedRemediationIdempotencyStore(db),
+      inputs: remediationInputs,
+      allowlist: remediationAllowlist,
+      catalog: loadRemediationContextCatalog(),
+      ...caller,
+    }),
+    // Per-tenant remediation allowlist (T-0987): which fixes may be applied to which tenant.
+    ...createRemediationAllowlistRoutes({
+      allowlist: remediationAllowlist,
+      tenantExists: async (tenantId) => {
+        const tenant = await tenantStore.getTenant(tenantId);
+        return tenant !== undefined && tenant.deletedAt === null;
+      },
+      ...caller,
+    }),
+    // Per-tenant remediation inputs (T-0983): values a remediation needs from the
+    // tenant, stored once and sent with every apply that takes them.
+    ...createRemediationInputRoutes({
+      inputs: remediationInputs,
+      plans: createRemediationStore(remediationRepo),
+      catalog: loadRemediationContextCatalog(),
+      tenantExists: async (tenantId) => {
+        const tenant = await tenantStore.getTenant(tenantId);
+        return tenant !== undefined && tenant.deletedAt === null;
+      },
       ...caller,
     }),
     ...createScheduleRoutes({
@@ -1441,6 +1520,15 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         listFindings: (tenantId, runId) => repo.listFindings(tenantId, runId),
       },
       practiceChecks: () => loadPracticeCheckMap(),
+      ...caller,
+    }),
+    // CIS Microsoft 365 benchmark worksheet and report (T-0990). The assessment's
+    // results are read from the tenant's runs; recorded decisions persist per tenant.
+    ...createCisRoutes({
+      store: createCisStore(cisRepo),
+      runs: createCisRunSource(repo),
+      catalog: () => loadCisCatalog(),
+      tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
       ...caller,
     }),
     ...createScriptRoutes({
@@ -1543,6 +1631,14 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       tenantStore,
       credentialStore: credentialRows,
       runner: createTestConnectionRunner(run),
+      ...caller,
+    }),
+    // Power BI / Fabric access check (T-0978): read-only, and unlike the connection
+    // test it leaves the tenant's status and error count alone.
+    ...createPowerBiAccessRoutes({
+      tenantStore,
+      credentialStore: credentialRows,
+      runner: createPowerBiAccessRunner(run),
       ...caller,
     }),
 
@@ -1688,6 +1784,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       activeGrantsResolver: createActiveGrantsResolver(db, jitRepo),
       ...caller,
     }),
+
+    // Shared Entra directory ID-to-name batch resolution (cached in DirectoryCache).
+    ...createDirectoryResolveRoutes({ provider: directoryResolve, ...caller }),
 
     // EPIC-014 groups (T-0819). /groups/usage is mounted before the /groups/:groupId
     // routes so the id pattern cannot capture it.
@@ -2486,6 +2585,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     scheduler,
     close: () => {
       scheduler.stop();
+      pooledRunner?.close();
       if (!options.db) db.close();
     },
   };

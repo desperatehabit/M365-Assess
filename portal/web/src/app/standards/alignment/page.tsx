@@ -8,6 +8,8 @@
 // standard mode. Zero colour literals: report theme tokens only.
 
 import Link from "next/link";
+import { TenantHeaderControl } from "../../../components/shared";
+import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
 import React, { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import { AlignmentReport } from "../../../components/standards/AlignmentReport";
 import {
@@ -116,6 +118,7 @@ export interface AlignmentPageProps {
 
 export default function AlignmentPage({ fetcher, tenantId = "" }: AlignmentPageProps): ReactElement {
   const doFetch = fetcher ?? fetch;
+  const currentTenant = useCurrentTenantId();
   const [view, setView] = useState<AlignmentView>("summary");
   const [summary, setSummary] = useState<AlignmentSummaryRow[]>([]);
   const [byStandard, setByStandard] = useState<AlignmentByStandardRow[]>([]);
@@ -123,7 +126,12 @@ export default function AlignmentPage({ fetcher, tenantId = "" }: AlignmentPageP
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedTenant, setSelectedTenant] = useState<string>(tenantId);
+  const [selectedTenant, setSelectedTenant] = useState<string>(tenantId || currentTenant || "");
+  useEffect(() => {
+    if (!tenantId && currentTenant) {
+      setSelectedTenant(currentTenant);
+    }
+  }, [tenantId, currentTenant]);
   const [report, setReport] = useState<StandardsCompareResponse | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [search, setSearch] = useState("");
@@ -224,14 +232,11 @@ export default function AlignmentPage({ fetcher, tenantId = "" }: AlignmentPageP
           </p>
         </div>
         <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-          <input
-            type="text"
-            placeholder="Tenant id"
-            value={selectedTenant}
-            onChange={(e) => setSelectedTenant(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="alignment-tenant"
+          <TenantHeaderControl
+            currentTenant={tenantId ? null : currentTenant}
+            tenantId={selectedTenant}
+            onChangeTenantId={setSelectedTenant}
+            inputTestId="alignment-tenant"
           />
           {selectedTenant && (
             <>

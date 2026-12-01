@@ -7,6 +7,8 @@
 // preview and sends its planHash; if the live assignments moved since (409), the operator is
 // asked to preview again. Kit tokens only.
 import React, { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { lookupResolvedDirectoryObject, useResolvedDirectoryIds } from "../../lib/directoryApi";
+import { GroupPicker } from "../shared";
 
 export type AssignIntent = "required" | "available" | "uninstall";
 export type AssignTargetType = "group" | "allUsers" | "allDevices";
@@ -196,6 +198,11 @@ export function AppAssignmentPanel({ tenantId, appId, api, onDone }: AppAssignme
   }
 
   const pending = plan ? plan.changes.filter((c) => c.change !== "unchanged").length : 0;
+  const unresolvedPlanGroupIds = useMemo(
+    () => (plan ? plan.changes.filter((c) => c.groupId && !c.displayName).map((c) => c.groupId!) : []),
+    [plan],
+  );
+  const resolvedPlanGroups = useResolvedDirectoryIds(tenantId, unresolvedPlanGroupIds, { types: ["group"] });
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px", color: "var(--text)" }}>
@@ -203,20 +210,25 @@ export function AppAssignmentPanel({ tenantId, appId, api, onDone }: AppAssignme
 
       <section style={cardStyle} aria-label="Targets">
         {targets.map((t, i) => (
-          <div key={i} data-testid={`target-${i}`} style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+          <div key={i} data-testid={`target-${i}`} style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-start" }}>
             <select aria-label={`Target ${i + 1} type`} style={inputStyle} value={t.targetType} onChange={(e) => updateTarget(i, { targetType: e.target.value as AssignTargetType })}>
               <option value="group">Group</option>
               <option value="allUsers">All users</option>
               <option value="allDevices">All devices</option>
             </select>
             {t.targetType === "group" && (
-              <input
-                aria-label={`Target ${i + 1} group ID`}
-                placeholder="Group object ID"
-                style={{ ...inputStyle, minWidth: "300px", fontFamily: "var(--font-mono)" }}
-                value={t.groupId}
-                onChange={(e) => updateTarget(i, { groupId: e.target.value })}
-              />
+              <div style={{ minWidth: "300px", flex: "1 1 300px" }}>
+                <GroupPicker
+                  tenantId={tenantId}
+                  multi={false}
+                  value={t.groupId}
+                  onChange={(groupId) => updateTarget(i, { groupId })}
+                  ariaLabel={`Target ${i + 1} group ID`}
+                  placeholder="Search Entra group or paste object ID…"
+                  syncInputOnChange={true}
+                  allowManualEntry={false}
+                />
+              </div>
             )}
             <select aria-label={`Target ${i + 1} intent`} style={inputStyle} value={t.intent} onChange={(e) => updateTarget(i, { intent: e.target.value as AssignIntent })}>
               <option value="required">Required</option>
@@ -278,7 +290,9 @@ export function AppAssignmentPanel({ tenantId, appId, api, onDone }: AppAssignme
                 <tr key={c.key}>
                   <td style={cellStyle}>
                     {TARGET_LABELS[c.targetType] ?? c.targetType}
-                    {c.groupId ? `: ${c.displayName ?? c.groupId}` : ""}
+                    {c.groupId
+                      ? `: ${c.displayName ?? lookupResolvedDirectoryObject(resolvedPlanGroups, c.groupId)?.displayName ?? c.groupId}`
+                      : ""}
                   </td>
                   <td style={cellStyle}>{c.from ?? "—"}</td>
                   <td style={cellStyle}>{c.to ?? "—"}</td>

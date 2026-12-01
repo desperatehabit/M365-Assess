@@ -8,6 +8,7 @@ import type {
   OffboardingRepository,
   UserTemplateRepository,
 } from "@m365-assess/db";
+import { DirectoryCache, type DirectoryCacheOptions } from "../cache/directory-cache.js";
 import { AppError } from "../errors.js";
 import type {
   BecCheckOutcome,
@@ -46,24 +47,103 @@ export interface UserProviders {
   readonly patch: UserPatchProvider;
 }
 
-export function createUserProviders(call: EnvelopeWorkerCall): UserProviders {
+const COMPLETE_USERS_KEY = "__complete__";
+
+function isUnfilteredFirstUsersPage(filter: {
+  readonly search?: string;
+  readonly status?: string;
+  readonly type?: string;
+  readonly license?: string;
+  readonly mfaState?: string;
+  readonly department?: string;
+  readonly inactiveDays?: number;
+  readonly report?: string;
+  readonly cursor: string | null;
+}): boolean {
+  return (
+    !filter.search &&
+    !filter.status &&
+    !filter.type &&
+    !filter.license &&
+    !filter.mfaState &&
+    !filter.department &&
+    filter.inactiveDays === undefined &&
+    !filter.report &&
+    !filter.cursor
+  );
+}
+
+function usersFilterCacheKey(filter: {
+  readonly search?: string;
+  readonly status?: string;
+  readonly type?: string;
+  readonly license?: string;
+  readonly mfaState?: string;
+  readonly department?: string;
+  readonly inactiveDays?: number;
+  readonly report?: string;
+  readonly cursor: string | null;
+  readonly limit: number;
+}): string {
+  return JSON.stringify({
+    search: filter.search ?? null,
+    status: filter.status ?? null,
+    type: filter.type ?? null,
+    license: filter.license ?? null,
+    mfaState: filter.mfaState ?? null,
+    department: filter.department ?? null,
+    inactiveDays: filter.inactiveDays ?? null,
+    report: filter.report ?? null,
+    cursor: filter.cursor ?? null,
+    limit: filter.limit,
+  });
+}
+
+export function createUserProviders(
+  call: EnvelopeWorkerCall,
+  cacheOptions?: DirectoryCacheOptions,
+): UserProviders {
+  const listCache = new DirectoryCache<TenantUsersPage>(cacheOptions);
+
   return {
     list: {
       async listUsers(tenantId, filter) {
-        const page = await call<TenantUsersPage>("get-tenant-users.ps1", tenantId, {
-          filters: {
-            ...(filter.search ? { search: filter.search } : {}),
-            ...(filter.status ? { status: filter.status } : {}),
-            ...(filter.type ? { type: filter.type } : {}),
-            ...(filter.license ? { license: filter.license } : {}),
-            ...(filter.mfaState ? { mfaState: filter.mfaState } : {}),
-            ...(filter.department ? { department: filter.department } : {}),
-            ...(filter.inactiveDays !== undefined ? { inactiveDays: filter.inactiveDays } : {}),
-            top: filter.limit,
-            ...(filter.cursor ? { cursor: filter.cursor } : {}),
-          },
+        const unfilteredFirst = isUnfilteredFirstUsersPage(filter);
+        if (unfilteredFirst) {
+          const complete = listCache.get(tenantId, COMPLETE_USERS_KEY);
+          if (complete) {
+            if (complete.items.length <= filter.limit) {
+              return { items: [...complete.items], nextCursor: null };
+            }
+            return {
+              items: complete.items.slice(0, filter.limit),
+              nextCursor: Buffer.from(String(filter.limit), "utf8").toString("base64url"),
+            };
+          }
+        }
+
+        const key = usersFilterCacheKey(filter);
+        const result = await listCache.getOrLoad(tenantId, key, async () => {
+          const page = await call<TenantUsersPage>("get-tenant-users.ps1", tenantId, {
+            filters: {
+              ...(filter.search ? { search: filter.search } : {}),
+              ...(filter.status ? { status: filter.status } : {}),
+              ...(filter.type ? { type: filter.type } : {}),
+              ...(filter.license ? { license: filter.license } : {}),
+              ...(filter.mfaState ? { mfaState: filter.mfaState } : {}),
+              ...(filter.department ? { department: filter.department } : {}),
+              ...(filter.inactiveDays !== undefined ? { inactiveDays: filter.inactiveDays } : {}),
+              top: filter.limit,
+              ...(filter.cursor ? { cursor: filter.cursor } : {}),
+            },
+          });
+          return { items: asArray(page.items), nextCursor: page.nextCursor ? page.nextCursor : null };
         });
-        return { items: asArray(page.items), nextCursor: page.nextCursor ?? null };
+
+        if (unfilteredFirst && result.nextCursor === null && listCache.get(tenantId, key) !== undefined) {
+          listCache.set(tenantId, COMPLETE_USERS_KEY, result);
+        }
+        return result;
       },
     },
 
@@ -76,14 +156,15 @@ export function createUserProviders(call: EnvelopeWorkerCall): UserProviders {
           { users, dryRun: options.dryRun },
           options.dryRun ? undefined : { purpose: "operator" },
         );
+        if (!options.dryRun) listCache.invalidateTenant(tenantId);
         return asArray(rows);
       },
     },
 
     // The route has already required `confirm: true` for the actions that need it.
     execute: {
-      executeAction: (tenantId, userId, action, options) =>
-        call<ProviderActionResult>(
+      executeAction: async (tenantId, userId, action, options) => {
+        const result = await call<ProviderActionResult>(
           "invoke-user-action.ps1",
           tenantId,
           {
@@ -94,7 +175,10 @@ export function createUserProviders(call: EnvelopeWorkerCall): UserProviders {
             confirm: true,
           },
           options.dryRun ? undefined : { purpose: "operator" },
-        ),
+        );
+        if (!options.dryRun) listCache.invalidateTenant(tenantId);
+        return result;
+      },
     },
 
     patch: {
@@ -105,6 +189,7 @@ export function createUserProviders(call: EnvelopeWorkerCall): UserProviders {
           { users: patches, preview: options.preview },
           options.preview ? undefined : { purpose: "operator" },
         );
+        if (!options.preview) listCache.invalidateTenant(tenantId);
         return asArray(rows);
       },
     },

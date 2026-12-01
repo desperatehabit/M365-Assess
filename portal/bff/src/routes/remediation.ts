@@ -38,6 +38,8 @@ import {
   type RemediationApplyHandle,
   type RemediationIdempotencyStore,
 } from "../domain/remediation/apply.js";
+import { buildApplyParameters, type StoredRemediationInput } from "../domain/remediation/inputs.js";
+import type { RemediationContextCatalog } from "../domain/remediation/context.js";
 
 // ─── Paths, permissions, error codes ─────────────────────────────────────────
 
@@ -133,6 +135,19 @@ export interface RemediationRouteOptions {
   readonly now?: () => string;
   /** The tenant's latest finished run, used when a plan request names no run. */
   readonly latestRunId?: (tenantId: string) => Promise<string | null>;
+  /**
+   * The tenant's stored remediation inputs (T-0983). When supplied, apply sends
+   * each selected action the values stored for the inputs it takes.
+   */
+  readonly inputs?: { listInputs(tenantId: string): Promise<readonly StoredRemediationInput[]> };
+  /**
+   * The tenant's remediation allowlist (T-0987). When supplied, every plan and
+   * apply job carries the checks that may be applied to that tenant, and the
+   * workers allow nothing else. A tenant with no entries has nothing allowed.
+   */
+  readonly allowlist?: { listAllowed(tenantId: string): Promise<readonly { readonly check: string }[]> };
+  /** Optional control and script context catalog (T-0992). */
+  readonly catalog?: RemediationContextCatalog;
 }
 
 /** Route context carrying the parsed request body (see reports.ts). */
@@ -146,7 +161,10 @@ export interface RemediationRoute extends Route {
 
 // ─── Response mapping ─────────────────────────────────────────────────────────
 
-function mapAction(action: RemediationActionRecord): Record<string, unknown> {
+function mapAction(
+  action: RemediationActionRecord,
+  catalog?: RemediationContextCatalog,
+): Record<string, unknown> {
   // mode is the two-value view the UI keys off (auto/manual). The richer
   // three-value classification (automated/manual/undetermined) rides along so
   // triage items are not lost.
@@ -156,6 +174,7 @@ function mapAction(action: RemediationActionRecord): Record<string, unknown> {
       : action.command
         ? "automated"
         : "manual";
+  const entry = catalog?.get(action.check);
 
   return {
     id: action.id,
@@ -171,6 +190,14 @@ function mapAction(action: RemediationActionRecord): Record<string, unknown> {
     appliedBy: action.appliedBy,
     result: action.result,
     error: action.error,
+    ...(entry
+      ? {
+          finding: entry.checkInfo.name,
+          severity: entry.checkInfo.severity,
+          collector: entry.checkInfo.collector,
+          checkInfo: entry.checkInfo,
+        }
+      : {}),
   };
 }
 
@@ -377,9 +404,14 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
     // The plan worker's gate marks an action planned only for a caller who may apply
     // it (Test-RemediationGate), so the caller's apply right and scope travel with it.
     const canApply = await isAuthorized(options, caller, REMEDIATION_PERMISSIONS.apply);
+    // The plan marks an action planned only when its check is on the tenant's list.
+    const planAllowlist = options.allowlist
+      ? (await options.allowlist.listAllowed(tenantId)).map((entry) => entry.check)
+      : undefined;
     await options.queue.enqueue(
       buildRemediationEnvelope(ctx, "plan", tenantId, runId, jobId, requestId, now(), {
         planId,
+        ...(planAllowlist === undefined ? {} : { allowlist: planAllowlist }),
         createdBy: callerActor(caller) ?? "system",
         caller: {
           canApply,
@@ -415,7 +447,7 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
       status: 200,
       body: {
         plan: mapPlan(plan),
-        actions: actions.map(mapAction),
+        actions: actions.map((action) => mapAction(action, options.catalog)),
       },
     };
   }
@@ -461,15 +493,41 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
     const jobId = idGenerator();
     const requestId = idGenerator();
 
+    // Inputs only the tenant can supply (break-glass accounts, allowed domains).
+    // Each action gets the values stored for the inputs the plan lists for it; an
+    // action whose mandatory input is missing is refused by the worker, not here,
+    // so the rest of the batch still runs.
+    let parameters: Record<string, Record<string, unknown>> = {};
+    if (options.inputs) {
+      const planActions = await options.store.listRemediationActions(planId);
+      const selected =
+        parsed.actionIds.length > 0 ? planActions.filter((action) => parsed.actionIds.includes(action.id)) : planActions;
+      parameters = buildApplyParameters(selected, await options.inputs.listInputs(plan.tenantId));
+    }
+    // Read at apply time, not taken from the plan: a check removed from the tenant's
+    // list after the plan was made must not be applied.
+    const applyAllowlist = options.allowlist
+      ? (await options.allowlist.listAllowed(plan.tenantId)).map((entry) => entry.check)
+      : undefined;
+
     await options.queue.enqueue(
       buildRemediationEnvelope(ctx, "apply", plan.tenantId, plan.runId, jobId, requestId, now(), {
         planId,
         actionIds: parsed.actionIds,
+        ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+        ...(applyAllowlist === undefined ? {} : { allowlist: applyAllowlist }),
         dryRun: parsed.dryRun,
         continueOnFailure: parsed.continueOnFailure,
         reason: parsed.reason,
         idempotencyKey,
         actor: callerActor(caller),
+        // The apply worker re-checks every gate per action, RBAC and tenant scope
+        // included, so the caller's apply right and scope travel with the job as
+        // they do for a plan. Without them the worker rejects every action.
+        caller: {
+          canApply: true,
+          tenantScope: { all: caller.tenantScope.all, tenantIds: [...caller.tenantScope.tenantIds] },
+        },
       }, "operator"),
     );
 

@@ -3,9 +3,9 @@
     Remediates TEAMS-EXTACCESS-004: Ensure communication with Skype users is disabled
 .DESCRIPTION
     Updates the tenant federation configuration.
-    Users can no longer communicate with Skype (consumer) users.
+    Users can no longer communicate with accounts in trial Teams tenants (tenants with no purchased seats).
 
-    Desired state: AllowPublicUsers = $false
+    Desired state: ExternalAccessWithTrialTenants = 'Blocked'
     Requires: Microsoft Teams (Connect-MicrosoftTeams).
 
     Triage bucket: Scriptable (Tenant setting).
@@ -32,20 +32,20 @@ Assert-RemediationConnection -Service 'Teams'
 $step = @{
     CheckId   = 'TEAMS-EXTACCESS-004'
     Target    = 'Teams tenant federation configuration'
-    Desired   = 'AllowPublicUsers = $false'
+    Desired   = 'ExternalAccessWithTrialTenants = ''Blocked'''
     GetState  = {
         Get-CsTenantFederationConfiguration -Identity Global
     }
     TestState = {
         param($State)
         Test-RemediationProperty -State $State -Expected @{
-            AllowPublicUsers = $false
+            ExternalAccessWithTrialTenants = 'Blocked'
         }
     }
     SetState  = {
         param($State)
         $settings = @{
-            AllowPublicUsers = $false
+            ExternalAccessWithTrialTenants = 'Blocked'
         }
         Set-CsTenantFederationConfiguration -Identity Global @settings
     }

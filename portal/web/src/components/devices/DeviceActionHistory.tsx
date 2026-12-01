@@ -56,26 +56,26 @@ function formatDate(dt: string): string {
 function stateColor(state: string): string {
   switch (state) {
     case "applied":
-      return "#065f46";
+      return "var(--success-text)";
     case "pending-approval":
-      return "#92400e";
+      return "var(--warn-text)";
     case "failed":
-      return "#991b1b";
+      return "var(--danger-text)";
     default:
-      return "#374151";
+      return "var(--text-soft)";
   }
 }
 
 function stateBg(state: string): string {
   switch (state) {
     case "applied":
-      return "#d1fae5";
+      return "var(--success-soft)";
     case "pending-approval":
-      return "#fef3c7";
+      return "var(--warn-soft)";
     case "failed":
-      return "#fee2e2";
+      return "var(--danger-soft)";
     default:
-      return "#f3f4f6";
+      return "var(--surface)";
   }
 }
 
@@ -86,10 +86,10 @@ export function DeviceActionHistory({ actions, loading = false, error = null }: 
         role="alert"
         style={{
           padding: "12px 16px",
-          background: "#fef2f2",
-          border: "1px solid #fca5a5",
+          background: "var(--danger-soft)",
+          border: "1px solid var(--danger-border)",
           borderRadius: "8px",
-          color: "#b91c1c",
+          color: "var(--danger-text)",
         }}
       >
         {error}

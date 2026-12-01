@@ -32,6 +32,11 @@ Describe 'Connect-Service' {
             { & $script:scriptPath -Service 'PowerBI' -ErrorAction Stop 2>$null } | Should -Throw -ExpectedMessage "*MicrosoftPowerBIMgmt*"
         }
 
+        It 'Should accept Teams as a valid service' {
+            Mock Get-Module { $null }
+            { & $script:scriptPath -Service 'Teams' -ErrorAction Stop 2>$null } | Should -Throw -ExpectedMessage "*MicrosoftTeams*"
+        }
+
         It 'Should validate M365Environment values' {
             { & $script:scriptPath -Service 'Graph' -M365Environment 'invalid' } | Should -Throw
         }
@@ -136,6 +141,58 @@ Describe 'Connect-Service' {
             Should -Invoke Connect-PowerBIServiceAccount -ParameterFilter {
                 -not $PSBoundParameters.ContainsKey('Environment')
             }
+        }
+    }
+
+    Context 'Teams PowerShell sign-in (T-0982)' {
+        BeforeAll {
+            # Own stub with the parameters the script passes, for the same reason as
+            # the Power BI context above: binding must not depend on the real module.
+            function global:Connect-MicrosoftTeams {
+                [CmdletBinding()]
+                param(
+                    $TenantId, $ApplicationId, $CertificateThumbprint, $Certificate,
+                    $TeamsEnvironmentName, [switch]$Identity, [switch]$UseDeviceAuthentication
+                )
+                'teams-context-object'
+            }
+            Mock Get-Module { @{ Name = 'MicrosoftTeams' } }
+            Mock Connect-MicrosoftTeams { 'teams-context-object' }
+        }
+
+        AfterAll {
+            Remove-Item -Path 'Function:\Connect-MicrosoftTeams' -ErrorAction SilentlyContinue
+        }
+
+        It 'signs in app-only with the certificate thumbprint' {
+            & $script:scriptPath -Service 'Teams' -TenantId 'tenant-guid' -ClientId 'app-id' -CertificateThumbprint 'ABC123'
+            Should -Invoke Connect-MicrosoftTeams -Times 1 -ParameterFilter {
+                $TenantId -eq 'tenant-guid' -and $ApplicationId -eq 'app-id' -and $CertificateThumbprint -eq 'ABC123'
+            }
+        }
+
+        It 'does not return the Teams context object to the caller' {
+            $output = & $script:scriptPath -Service 'Teams' -TenantId 'tenant-guid' -ClientId 'app-id' -CertificateThumbprint 'ABC123'
+            $output | Should -BeNullOrEmpty
+        }
+
+        It 'refuses a client secret with a message that names the fix' {
+            $secret = ConvertTo-SecureString 'not-a-real-secret' -AsPlainText -Force
+            { & $script:scriptPath -Service 'Teams' -TenantId 'tenant-guid' -ClientId 'app-id' -ClientSecret $secret -ErrorAction Stop } |
+                Should -Throw -ExpectedMessage '*does not accept a client secret*'
+        }
+
+        It 'routes <Cloud> to the Teams <TeamsEnv> environment' -ForEach @(
+            @{ Cloud = 'gcchigh'; TeamsEnv = 'TeamsGCCH' }
+            @{ Cloud = 'dod';     TeamsEnv = 'TeamsDOD' }
+        ) {
+            & $script:scriptPath -Service 'Teams' -TenantId 'tenant-guid' -ClientId 'app-id' -CertificateThumbprint 'ABC123' -M365Environment $Cloud
+            Should -Invoke Connect-MicrosoftTeams -ParameterFilter { $TeamsEnvironmentName -eq $TeamsEnv }
+        }
+
+        It 'does not pass an environment name for commercial or GCC' {
+            & $script:scriptPath -Service 'Teams' -TenantId 'tenant-guid' -ClientId 'app-id' -CertificateThumbprint 'ABC123' -M365Environment 'gcc'
+            Should -Invoke Connect-MicrosoftTeams -ParameterFilter { -not $TeamsEnvironmentName }
         }
     }
 

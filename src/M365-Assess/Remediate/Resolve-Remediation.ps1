@@ -40,6 +40,9 @@ function Resolve-Remediation {
           - else remediation.portal present          -> 'manual'
           - else                                      -> 'undetermined'
 
+        A registry check that Get-RemediationCommand can execute (a typed or
+        script binding) is 'automated' whatever the registry carries.
+
         The stored finding CheckId is sub-numbered by SecurityConfigHelper
         (e.g. CA-REPORTONLY-001.1). The resolver strips the trailing \.\d+
         suffix to key the registry (CA-REPORTONLY-001). Unknown or unmatched
@@ -51,7 +54,8 @@ function Resolve-Remediation {
         Path to controls/registry.json. Defaults to the module registry.
     .OUTPUTS
         [PSCustomObject] with Mode, RegistryKey, CheckId, Command, PortalPath,
-        PortalSteps, LicenseMinimum, and Notes.
+        PortalSteps, LicenseMinimum, Notes, BindingKind
+        (typed | script | not-implemented), Services, and ParameterInfo.
     .EXAMPLE
         Resolve-Remediation -CheckId 'CA-REPORTONLY-001.1'
     #>
@@ -128,6 +132,26 @@ function Resolve-Remediation {
             }
         }
 
+        # A check the executor can run (typed or script binding) is automated even
+        # when the registry carries only portal steps for it. The binding's own
+        # name stands in for a missing registry command so the plan shows what runs.
+        $bindingKind = 'not-implemented'
+        $services = @()
+        $parameterInfo = @()
+        if ($null -ne $entry) {
+            if ($null -eq (Get-Command -Name Get-RemediationCommand -ErrorAction SilentlyContinue)) {
+                . (Join-Path -Path $PSScriptRoot -ChildPath 'Get-RemediationCommand.ps1')
+            }
+            $binding = Get-RemediationCommand -CheckId $registryKey
+            $bindingKind = [string]$binding.Kind
+            if ($bindingKind -in @('typed', 'script')) {
+                $mode = 'automated'
+                if ([string]::IsNullOrWhiteSpace($command)) { $command = [string]$binding.CommandName }
+                $services = @($binding.Services)
+                $parameterInfo = @($binding.ParameterInfo)
+            }
+        }
+
         [PSCustomObject]@{
             CheckId        = $CheckId
             RegistryKey    = $registryKey
@@ -137,6 +161,9 @@ function Resolve-Remediation {
             PortalSteps    = $portalSteps
             LicenseMinimum = $licenseMinimum
             Notes          = $notes
+            BindingKind    = $bindingKind
+            Services       = $services
+            ParameterInfo  = $parameterInfo
         }
     }
 }

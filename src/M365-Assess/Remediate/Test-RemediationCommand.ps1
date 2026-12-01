@@ -165,8 +165,15 @@ function Test-RemediationCommand {
         on the same post-apply state. Gates flow through Test-RemediationGate
         via the executor, so the record also proves the gates are expressible.
 
-        Live runs pass -TenantId (credential resolution reuses the EPIC-001
-        Resolve-TenantCredential seam inside the executor). Tests inject
+        A script binding (the check's file under Remediate/Scripts) is
+        validated the same way through the same executor. Its script reads
+        state, applies, and verifies on the first run; the second run must
+        report already-compliant, which is the idempotency proof. A tenant
+        that is already compliant on the first run proves nothing and is
+        reported with reason 'already-compliant'.
+
+        Live runs pass -TenantId from a session that is already connected to
+        the services the binding needs (the executor never signs in). Tests inject
         -GetState/-ApplyChange seams instead of touching a tenant.
     .PARAMETER CheckId
         The finding CheckId, with or without the sub-number suffix.
@@ -198,6 +205,8 @@ function Test-RemediationCommand {
         Explicit allowlist membership, forwarded to the gates.
     .PARAMETER Actor
         Optional caller identity recorded on the runs.
+    .PARAMETER ActionParameters
+        Per-tenant inputs for a script binding, passed to the executor.
     .PARAMETER GetState
         Test seam: scriptblock returning current state instead of calling the
         tenant. Production callers omit it.
@@ -205,6 +214,9 @@ function Test-RemediationCommand {
         Test seam: scriptblock performing the change and returning the
         post-apply state instead of calling the tenant. Never invoked for a
         refused check. Production callers omit it.
+    .PARAMETER InvokeScript
+        Test seam for script bindings: scriptblock (path, parameters, dryRun)
+        returning step objects instead of running the script file.
     .OUTPUTS
         [PSCustomObject] with CheckId, RegistryKey, Command, CommandName,
         CommandRuns, IsIdempotent, BeforeAfterCaptured, GatesExpressible,
@@ -262,10 +274,16 @@ function Test-RemediationCommand {
         [string]$Actor,
 
         [Parameter()]
+        [System.Collections.IDictionary]$ActionParameters,
+
+        [Parameter()]
         [scriptblock]$GetState,
 
         [Parameter()]
-        [scriptblock]$ApplyChange
+        [scriptblock]$ApplyChange,
+
+        [Parameter()]
+        [scriptblock]$InvokeScript
     )
 
     process {
@@ -319,7 +337,7 @@ function Test-RemediationCommand {
             return
         }
 
-        if ($binding.Kind -ne 'typed') {
+        if ($binding.Kind -notin @('typed', 'script')) {
             $gateDecision = $null
             try { $gateDecision = Test-RemediationGate @gateParams } catch { $gateDecision = $null }
             New-RemediationValidationRecord -CheckId $CheckId -RegistryKey $registryKey `
@@ -336,9 +354,48 @@ function Test-RemediationCommand {
         if ($null -ne $TenantCredential) { $executorParams['TenantCredential'] = $TenantCredential }
         if ($null -ne $GetState) { $executorParams['GetState'] = $GetState }
         if ($null -ne $ApplyChange) { $executorParams['ApplyChange'] = $ApplyChange }
+        if ($null -ne $ActionParameters) { $executorParams['ActionParameters'] = $ActionParameters }
+        if ($null -ne $InvokeScript) { $executorParams['InvokeScript'] = $InvokeScript }
 
         $first = Invoke-RemediationAction @executorParams -Confirm:$false
         $second = Invoke-RemediationAction @executorParams -Confirm:$false
+
+        if ($binding.Kind -eq 'script') {
+            # A script applies and verifies on the first run and reports
+            # already-compliant on the second; that second result is the
+            # idempotency proof, and the first run's re-read is the after state.
+            $secondCompliant = ($second.State -eq 'skipped') -and ($second.Reason -eq 'already-compliant')
+            $commandRuns = $first.State -eq 'applied'
+            # 'applied' means the script re-read the state and its own comparison passed.
+            # The after value can legitimately be empty: several scripts read "the objects
+            # that still violate the setting", and after a fix there are none.
+            $beforeAfterCaptured = $commandRuns -and (@($first.Steps).Count -gt 0)
+            $gatesExpressible = ($null -ne $first.GateDecision) -and ($null -ne $second.GateDecision)
+            $isIdempotent = $commandRuns -and $secondCompliant
+            $validated = $commandRuns -and $isIdempotent -and $beforeAfterCaptured -and $gatesExpressible
+
+            $specStatus = 'not-started'
+            if ($validated) { $specStatus = 'approved' }
+            elseif ($commandRuns) { $specStatus = 'drafted' }
+
+            $reason = $null
+            if (-not $validated) {
+                if (-not $commandRuns) {
+                    $reason = if ([string]::IsNullOrWhiteSpace($first.Reason)) { [string]$first.State } else { [string]$first.Reason }
+                }
+                elseif (-not $beforeAfterCaptured) { $reason = 'before-after-missing' }
+                elseif (-not $isIdempotent) { $reason = 'not-idempotent' }
+                else { $reason = 'gates-missing' }
+            }
+
+            New-RemediationValidationRecord -CheckId $CheckId -RegistryKey $registryKey `
+                -Command ([string]$resolution.Command) -CommandName ([string]$binding.CommandName) `
+                -CommandRuns $commandRuns -IsIdempotent $isIdempotent -BeforeAfterCaptured $beforeAfterCaptured `
+                -GatesExpressible $gatesExpressible -Validated $validated `
+                -SpecStatus $specStatus -Reason $reason `
+                -GateDecision $first.GateDecision -FirstRun $first -SecondRun $second -ValidatedAt $validatedAt
+            return
+        }
 
         $commandRuns = ($first.State -eq 'applied') -and ($second.State -eq 'applied')
         $beforeAfterCaptured = ($null -ne $first.Before) -and ($null -ne $first.After) -and `

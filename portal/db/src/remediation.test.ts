@@ -226,4 +226,20 @@ describe("remediation repository", () => {
 
     repo.close();
   });
+
+  it("merges a result into the stored one when asked, and replaces it otherwise (T-0983)", async () => {
+    const filename = tempDbPath();
+    await seedTenant(filename);
+    const repo = await openSqliteRemediationRepository({ filename });
+    await repo.createRemediationPlan(planInput());
+
+    await repo.updateRemediationAction("action-1", { result: { mode: "automated", parameters: [{ name: "BreakGlassAccountId" }] } });
+    const merged = await repo.updateRemediationAction("action-1", { state: "applied", result: { steps: 2 }, mergeResult: true });
+    expect(merged?.result).toEqual({ mode: "automated", parameters: [{ name: "BreakGlassAccountId" }], steps: 2 });
+
+    const replaced = await repo.updateRemediationAction("action-1", { result: { verifiedStatus: "Pass" } });
+    expect(replaced?.result).toEqual({ verifiedStatus: "Pass" });
+
+    repo.close();
+  });
 });

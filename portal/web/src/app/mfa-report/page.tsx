@@ -13,6 +13,7 @@ import { ResetMfaDialog } from "../../components/mfa/ResetMfaDialog";
 import { DefaultMethodDialog, SendPushDialog, TapDialog } from "../../components/mfa/TapDialog";
 import { fetchMfaReport, sendPushNotification, type MfaReport, type MfaUserRow } from "../../lib/mfaApi";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -161,23 +162,15 @@ export default function MfaReportPage(): ReactElement {
         </div>
 
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant ID..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant ID"
-            data-testid="mfa-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void loadReport(tenantId)}
+            ariaLabel="Tenant ID"
+            inputTestId="mfa-tenant-input"
+            buttonTestId="mfa-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void loadReport(tenantId)}
-            data-testid="mfa-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 

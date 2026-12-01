@@ -433,3 +433,227 @@ Describe 'Get-TeamsSecurityConfig - No Teams License' {
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'Get-TeamsSecurityConfig - certificate sign-in reads through Teams PowerShell (T-0982)' {
+    # Graph /teamwork/* rejects app-only tokens. When a Teams PowerShell session is open
+    # the collector reads the same settings with the Get-Cs* cmdlets instead.
+    BeforeAll {
+        function global:Update-CheckProgress {
+            param($CheckId, $Setting, $Status)
+        }
+
+        function Get-MgContext {
+            return @{ TenantId = 'test-tenant-id'; AuthType = 'AppOnly'; AppName = 'TestApp' }
+        }
+
+        function Get-MgSubscribedSku {
+            return @(@{
+                    SkuPartNumber = 'SPE_E5'
+                    ConsumedUnits = 5
+                    ServicePlans  = @(@{ ServicePlanId = '57ff2da0-773e-42df-b2af-ffb7a2317929'; ProvisioningStatus = 'Success' })
+                })
+        }
+
+        # Graph as it answers an app-only token: the app settings are refused, the
+        # workload probe works.
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri)
+            if ($Uri -like '*/teamwork/teamsAppSettings') { throw 'HTTP 412 Precondition Failed: not supported in application-only context' }
+            if ($Uri -like '*/beta/teamwork/*') { throw 'HTTP 400 Bad Request' }
+            return @{ id = 'teamwork'; isTeamsEnabled = $true }
+        }
+
+        # The tenant as Teams PowerShell returns it. Tests change these objects in place.
+        $TeamsTenant = @{
+            Federation = [PSCustomObject]@{
+                AllowFederatedUsers            = $true
+                AllowTeamsConsumer             = $false
+                AllowTeamsConsumerInbound      = $false
+                AllowedDomains                 = 'AllowAllKnownDomains'
+                ExternalAccessWithTrialTenants = 'Blocked'
+            }
+            Client     = [PSCustomObject]@{
+                AllowDropBox = $false; AllowBox = $false; AllowGoogleDrive = $false; AllowShareFile = $false; AllowEgnyte = $false
+                AllowEmailIntoChannel = $false
+            }
+            Meeting    = [PSCustomObject]@{
+                AllowAnonymousUsersToJoinMeeting           = $false
+                AllowAnonymousUsersToStartMeeting          = $false
+                AutoAdmittedUsers                          = 'EveryoneInCompanyExcludingGuests'
+                AllowPSTNUsersToBypassLobby                = $false
+                AllowExternalParticipantGiveRequestControl = $false
+                MeetingChatEnabledType                     = 'EnabledExceptAnonymous'
+                DesignatedPresenterRoleMode                = 'OrganizerOnlyUserOverride'
+                AllowExternalNonTrustedMeetingChat         = $false
+                AllowCloudRecording                        = $false
+            }
+            Messaging  = [PSCustomObject]@{ AllowSecurityEndUserReporting = $true }
+            Apps       = [PSCustomObject]@{ GlobalCatalogAppsType = 'AllowedAppList'; GlobalCatalogApps = @() }
+        }
+        function Get-CsTenantFederationConfiguration { param($Identity) $TeamsTenant.Federation }
+        function Get-CsTeamsClientConfiguration { param($Identity) $TeamsTenant.Client }
+        function Get-CsTeamsMeetingPolicy { param($Identity) $TeamsTenant.Meeting }
+        function Get-CsTeamsMessagingPolicy { param($Identity) $TeamsTenant.Messaging }
+        function Get-CsTeamsAppPermissionPolicy { param($Identity) $TeamsTenant.Apps }
+
+        function Invoke-TeamsCollector {
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            $output = @(. "$PSScriptRoot/../../src/M365-Assess/Collaboration/Get-TeamsSecurityConfig.ps1")
+            [PSCustomObject]@{
+                Rows    = @($output | Where-Object { -not ($_.PSObject.TypeNames -contains 'M365Assess.CollectorOutcome') })
+                Outcome = @($output | Where-Object { $_.PSObject.TypeNames -contains 'M365Assess.CollectorOutcome' })
+            }
+        }
+    }
+
+    Context 'a tenant set the way CIS asks' {
+        BeforeAll {
+            $TeamsTenant.Federation.AllowFederatedUsers = $false
+            $script:run = Invoke-TeamsCollector
+        }
+
+        It 'assesses every CIS Teams check instead of skipping it' {
+            $cis = @($script:run.Rows | Where-Object { $_.CheckId -notlike 'TEAMS-APPS-001*' -and $_.CheckId -notlike 'TEAMS-INFO-001*' })
+            $cis.Count | Should -Be 17
+            $cis | Where-Object { $_.Status -ne 'Pass' } | ForEach-Object { "$($_.CheckId): $($_.Status)" } | Should -BeNullOrEmpty
+        }
+
+        It 'lists the one Graph-only check as Skipped with the reason, without marking the collector Partial' {
+            $row = $script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-APPS-001*' }
+            $row.Status | Should -Be 'Skipped'
+            $row.Remediation | Should -Match 'certificate \(app-only\) sign-in'
+            $script:run.Outcome.Count | Should -Be 0
+        }
+
+        It 'reports the Teams workload as active' {
+            ($script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-INFO-001*' }).Status | Should -Be 'Info'
+        }
+
+        It 'evaluates app permission policy and security reporting, which Graph cannot read' {
+            $apps = $script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-APPS-002*' }
+            $apps.Status | Should -Be 'Pass'
+            $apps.CurrentValue | Should -Be 'Third-party apps blocked'
+            ($script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-REPORTING-001*' }).CurrentValue | Should -Be 'Enabled in the Global messaging policy'
+        }
+    }
+
+    Context 'a tenant with settings left open' {
+        BeforeAll {
+            $TeamsTenant.Federation.AllowFederatedUsers = $true
+            $TeamsTenant.Federation.AllowedDomains = 'AllowAllKnownDomains'
+            $TeamsTenant.Federation.ExternalAccessWithTrialTenants = 'Allowed'
+            $TeamsTenant.Federation.AllowTeamsConsumer = $true
+            $TeamsTenant.Client.AllowDropBox = $true
+            $TeamsTenant.Meeting.AllowAnonymousUsersToJoinMeeting = $true
+            $TeamsTenant.Meeting.AutoAdmittedUsers = 'Everyone'
+            $TeamsTenant.Messaging.AllowSecurityEndUserReporting = $false
+            $TeamsTenant.Apps.GlobalCatalogAppsType = 'BlockedAppList'
+            $script:run = Invoke-TeamsCollector
+        }
+
+        It 'fails <CheckId> with the value <Value>' -ForEach @(
+            @{ CheckId = 'TEAMS-EXTACCESS-001'; Value = 'True' }
+            @{ CheckId = 'TEAMS-EXTACCESS-003'; Value = 'Open to all domains' }
+            @{ CheckId = 'TEAMS-EXTACCESS-004'; Value = 'Allowed' }
+            @{ CheckId = 'TEAMS-CLIENT-001'; Value = 'Enabled: DropBox' }
+            @{ CheckId = 'TEAMS-MEETING-001'; Value = 'True' }
+            @{ CheckId = 'TEAMS-MEETING-003'; Value = 'Everyone' }
+            @{ CheckId = 'TEAMS-APPS-002'; Value = 'All third-party apps allowed' }
+            @{ CheckId = 'TEAMS-REPORTING-001'; Value = 'Disabled in the Global messaging policy' }
+        ) {
+            $row = $script:run.Rows | Where-Object { $_.CheckId -like "$CheckId*" }
+            $row.Status | Should -Be 'Fail'
+            $row.CurrentValue | Should -Be $Value
+        }
+
+        It 'still passes the settings that were not changed' {
+            ($script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-MEETING-009*' }).Status | Should -Be 'Pass'
+        }
+    }
+
+    Context 'external access limited to an allow list' {
+        BeforeAll {
+            $TeamsTenant.Federation.AllowFederatedUsers = $true
+            $TeamsTenant.Federation.AllowedDomains = [PSCustomObject]@{
+                AllowedDomain = @([PSCustomObject]@{ Domain = 'partner.example' }, [PSCustomObject]@{ Domain = 'supplier.example' })
+            }
+            $script:run = Invoke-TeamsCollector
+        }
+
+        It 'passes 8.2.1 and counts the domains' {
+            $row = $script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-EXTACCESS-003*' }
+            $row.Status | Should -Be 'Pass'
+            $row.CurrentValue | Should -Be 'Restricted to 2 domains'
+        }
+    }
+
+    Context 'one Teams cmdlet fails' {
+        BeforeAll {
+            function Get-CsTeamsMeetingPolicy { param($Identity) throw 'Access denied' }
+            $script:run = Invoke-TeamsCollector
+        }
+
+        It 'skips the meeting checks, names the cmdlet, and reports Partial' {
+            $meeting = @($script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-MEETING-*' })
+            $meeting.Count | Should -Be 9
+            $meeting | ForEach-Object { $_.Status | Should -Be 'Skipped' }
+            $meeting[0].Remediation | Should -Match 'Get-CsTeamsMeetingPolicy'
+            $script:run.Outcome[0].Outcome | Should -Be 'Partial'
+            $script:run.Outcome[0].Reason | Should -Match 'Get-CsTeamsMeetingPolicy'
+        }
+
+        It 'still assesses the settings other cmdlets returned' {
+            ($script:run.Rows | Where-Object { $_.CheckId -like 'TEAMS-CLIENT-002*' }).Status | Should -Be 'Pass'
+        }
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Get-TeamsSecurityConfig - CIS 8.2.4 is the trial-tenant setting (T-0981)' {
+    BeforeAll {
+        function global:Update-CheckProgress {
+            param($CheckId, $Setting, $Status)
+        }
+        function Get-MgContext {
+            return @{ TenantId = 'test-tenant-id'; AuthType = 'Delegated'; Account = 'admin@contoso.com' }
+        }
+        function Get-MgSubscribedSku {
+            return @(@{
+                    SkuPartNumber = 'SPE_E5'
+                    ConsumedUnits = 5
+                    ServicePlans  = @(@{ ServicePlanId = '57ff2da0-773e-42df-b2af-ffb7a2317929'; ProvisioningStatus = 'Success' })
+                })
+        }
+        $GraphClientConfig = @{ allowTeamsConsumer = $false; allowFederatedUsers = $false; allowedDomains = @(); allowPublicUsers = $false }
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri)
+            if ($Uri -like '*/beta/teamwork/teamsClientConfiguration') { return $GraphClientConfig }
+            return @{ id = 'teamwork' }
+        }
+        function Get-TrialTenantRow {
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            . "$PSScriptRoot/../../src/M365-Assess/Collaboration/Get-TeamsSecurityConfig.ps1" | Out-Null
+            $settings | Where-Object { $_.CheckId -like 'TEAMS-EXTACCESS-004*' }
+        }
+    }
+
+    It 'is Review, not Pass, when the source does not return the setting' {
+        $row = Get-TrialTenantRow
+        $row.Setting | Should -Be 'Communication with Trial Teams Tenants'
+        $row.Status | Should -Be 'Review'
+    }
+
+    It 'passes when trial tenants are blocked and fails when they are allowed' {
+        $GraphClientConfig['externalAccessWithTrialTenants'] = 'Blocked'
+        (Get-TrialTenantRow).Status | Should -Be 'Pass'
+        $GraphClientConfig['externalAccessWithTrialTenants'] = 'Allowed'
+        (Get-TrialTenantRow).Status | Should -Be 'Fail'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}

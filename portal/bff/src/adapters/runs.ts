@@ -25,7 +25,7 @@ import type { RunListItem, RunListStore } from "../routes/runs-list.js";
 import { resolveMembers, type TenantGroupStore } from "../routes/tenant-groups.js";
 import type { TenantStore } from "../routes/tenants.js";
 import type { RunProgressStore, RunSectionInput } from "../sse/hub.js";
-import { toCredentialBlock } from "./workers.js";
+import { sharePointAdminBlock, toCredentialBlock } from "./workers.js";
 
 export type RunStore = RunCreateStore &
   RunsDetailStore &
@@ -480,6 +480,12 @@ export function createRunQueue(options: RunQueueOptions): RunQueueAdapter {
       // against the credential store with the non-secret row in this block.
       if (secretMethods) {
         context["Credential"] = toCredentialBlock(credential);
+      }
+      // The SharePoint settings Graph does not return are read with the operator app,
+      // when the tenant has one (T-0988). The run still signs in with the reader app.
+      const sharePointAdmin = await sharePointAdminBlock(credentials, envelope.tenantId, credential.clientId);
+      if (sharePointAdmin) {
+        context["SharePointAdmin"] = sharePointAdmin;
       }
       const contextPath = path.resolve(storageRoot, envelope.payload.contextRef);
       await mkdir(path.dirname(contextPath), { recursive: true });

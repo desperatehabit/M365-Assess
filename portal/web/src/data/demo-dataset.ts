@@ -1067,6 +1067,26 @@ function resolveWriteResponse(pathname: string, method: string): DemoResolvedRes
   if (pathname === "/v1/gdap/sync") {
     return writeMarker({ syncedCount: DEMO_GDAP_RELATIONSHIPS.length, totalDiscovered: DEMO_GDAP_RELATIONSHIPS.length }, status);
   }
+  if (/^\/v1\/tenants\/[^/]+\/power-bi-access-check$/.test(pathname)) {
+    return writeMarker(
+      {
+        testedAt: new Date().toISOString(),
+        ready: true,
+        summary:
+          "Power BI is set up: the assessment can read the tenant settings and remediation can change them.",
+        reader: { clientId: "demo-reader", canRead: true, error: null },
+        operator: {
+          clientId: "demo-operator",
+          canRead: true,
+          error: null,
+          canUpdate: "yes",
+          updateDetail: "M365-Assess-Operator is in a group the setting allows (M365-Assess-Operators).",
+        },
+        settings: null,
+      },
+      status,
+    );
+  }
   if (/^\/v1\/tenants\/[^/]+\/test-connection$/.test(pathname)) {
     return writeMarker(
       {
@@ -2932,6 +2952,60 @@ export function resolveDemoResponse(url: string, method = "GET"): DemoResolvedRe
   }
   if (/^\/v1\/remediation\/plans\/[^/]+$/.test(pathname)) {
     return { status: 200, body: DEMO_REMEDIATION_PLAN };
+  }
+  // Per-tenant remediation inputs (T-0983): one value already stored, one still needed.
+  if (/^\/v1\/remediation\/plans\/[^/]+\/inputs$/.test(pathname)) {
+    const breakGlass = { name: "BreakGlassAccountId", type: "String[]", mandatory: true, validValues: [] };
+    const stored = ["demo-break-glass-1", "demo-break-glass-2"];
+    return {
+      status: 200,
+      body: {
+        planId: DEMO_REMEDIATION_PLAN.plan.id,
+        tenantId: DEMO_REMEDIATION_PLAN.plan.tenantId,
+        missingCount: 1,
+        actions: [
+          { actionId: "demo-input-ca-mfa", check: "CA-MFA-ADMIN-001.1", inputs: [{ ...breakGlass, value: stored, source: "tenant" }], missing: [] },
+          { actionId: "demo-input-ca-legacy", check: "CA-LEGACYAUTH-001.1", inputs: [{ ...breakGlass, value: stored, source: "tenant" }], missing: [] },
+          {
+            actionId: "demo-input-outbound",
+            check: "DEFENDER-OUTBOUND-001.1",
+            inputs: [{ name: "NotifyAddress", type: "String", mandatory: true, validValues: [], value: null, source: null }],
+            missing: ["NotifyAddress"],
+          },
+        ],
+      },
+    };
+  }
+  // Per-tenant remediation allowlist (T-0987): two fixes already chosen for the demo tenant.
+  if (/^\/v1\/tenants\/[^/]+\/remediation-allowlist$/.test(pathname)) {
+    return {
+      status: 200,
+      body: {
+        tenantId: DEMO_REMEDIATION_PLAN.plan.tenantId,
+        checks: ["CA-MFA-ALL-001", "EXO-MAILTIPS-001"].map((check) => ({
+          check,
+          addedBy: "demo-operator",
+          addedAt: "2026-11-29T00:00:00.000Z",
+        })),
+      },
+    };
+  }
+  if (/^\/v1\/tenants\/[^/]+\/remediation-inputs$/.test(pathname)) {
+    return {
+      status: 200,
+      body: {
+        tenantId: DEMO_REMEDIATION_PLAN.plan.tenantId,
+        items: [
+          {
+            check: "*",
+            name: "BreakGlassAccountId",
+            value: ["demo-break-glass-1", "demo-break-glass-2"],
+            updatedBy: "demo-operator",
+            updatedAt: "2026-11-29T00:00:00.000Z",
+          },
+        ],
+      },
+    };
   }
   if (/^\/v1\/remediation\/instructions\/[^/]+$/.test(pathname)) {
     const check = safeDecode(pathname.slice("/v1/remediation/instructions/".length));

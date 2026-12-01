@@ -20,11 +20,14 @@ BeforeAll {
             [string]$Directory,
 
             [Parameter(Mandatory)]
-            [hashtable]$Options
+            [hashtable]$Options,
+
+            [Parameter()]
+            [hashtable]$SharePointAdmin
         )
 
         $contextFile = Join-Path -Path $Directory -ChildPath 'context.json'
-        [ordered]@{
+        $context = [ordered]@{
             SchemaVersion = 1
             Tenant        = @{
                 TenantId      = $script:stubTenantId
@@ -38,7 +41,9 @@ BeforeAll {
             Scope         = @{ Sections = @('Identity', 'Email') }
             Output        = @{ OutputFolder = (Join-Path -Path $Directory -ChildPath 'assessment') }
             Options       = $Options
-        } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $contextFile -Encoding UTF8
+        }
+        if ($SharePointAdmin) { $context['SharePointAdmin'] = $SharePointAdmin }
+        $context | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $contextFile -Encoding UTF8
         return $contextFile
     }
 
@@ -58,6 +63,8 @@ param(
     [switch]$EvidencePackage,
     [switch]$AutoBaseline,
     [string]$BaselineRoot = '',
+    [string]$SharePointAdminClientId = '',
+    [string]$SharePointAdminCertificateThumbprint = '',
     [switch]$NonInteractive,
     [Parameter(ValueFromRemainingArguments = $true)]
     $Remaining
@@ -71,6 +78,9 @@ New-Item -Path $OutputFolder -ItemType Directory -Force | Out-Null
     EvidencePackage = ($PSBoundParameters.ContainsKey('EvidencePackage') -and [bool]$EvidencePackage)
     AutoBaseline    = ($PSBoundParameters.ContainsKey('AutoBaseline') -and [bool]$AutoBaseline)
     BaselineRoot    = $BaselineRoot
+    SharePointAdminClientId              = $SharePointAdminClientId
+    SharePointAdminCertificateThumbprint = $SharePointAdminCertificateThumbprint
+    SharePointAdminBound                 = $PSBoundParameters.ContainsKey('SharePointAdminClientId')
     NonInteractive  = ($PSBoundParameters.ContainsKey('NonInteractive') -and [bool]$NonInteractive)
 } | ConvertTo-Json | Set-Content -Path (Join-Path -Path $OutputFolder -ChildPath 'probe.json') -Encoding UTF8
 '@ | Set-Content -Path $probe -Encoding UTF8
@@ -190,5 +200,76 @@ Describe 'Invoke-WorkerAssessment run options (T-0927)' {
         $seen['Redact'] | Should -BeFalse
         $seen['EvidencePackage'] | Should -BeFalse
         $seen['AutoBaseline'] | Should -BeFalse
+    }
+}
+
+Describe 'Invoke-WorkerAssessment SharePoint admin app (T-0988)' {
+
+    It 'names the app that may read the SharePoint admin site, with its certificate' {
+        $scratch = New-WorkerScratch
+        $contextFile = New-OptionContextFile -Directory $scratch -Options @{ QuickScan = $false } -SharePointAdmin @{
+            ClientId              = 'operator-app'
+            CertificateThumbprint = 'OPERATORCERT'
+        }
+        $probe = New-ArgumentProbe -Directory $scratch
+        $output = Join-Path -Path $scratch -ChildPath 'tenant'
+        $ctx = Read-WorkerRunContext -ContextFile $contextFile
+
+        Invoke-WorkerAssessment -Context $ctx -OutputFolder $output -AssessmentScript $probe
+
+        $seen = Get-Content -LiteralPath (Join-Path -Path $output -ChildPath 'probe.json') -Raw | ConvertFrom-Json -AsHashtable
+        $seen['SharePointAdminClientId'] | Should -Be 'operator-app'
+        $seen['SharePointAdminCertificateThumbprint'] | Should -Be 'OPERATORCERT'
+    }
+
+    It 'does not name one when the context carries none' {
+        $scratch = New-WorkerScratch
+        $contextFile = New-OptionContextFile -Directory $scratch -Options @{ QuickScan = $false }
+        $probe = New-ArgumentProbe -Directory $scratch
+        $output = Join-Path -Path $scratch -ChildPath 'tenant'
+        $ctx = Read-WorkerRunContext -ContextFile $contextFile
+
+        Invoke-WorkerAssessment -Context $ctx -OutputFolder $output -AssessmentScript $probe
+
+        $seen = Get-Content -LiteralPath (Join-Path -Path $output -ChildPath 'probe.json') -Raw | ConvertFrom-Json -AsHashtable
+        $seen['SharePointAdminBound'] | Should -BeFalse
+    }
+
+    It 'does not name one without a certificate: the read could not sign in' {
+        $scratch = New-WorkerScratch
+        $contextFile = New-OptionContextFile -Directory $scratch -Options @{ QuickScan = $false } -SharePointAdmin @{
+            ClientId = 'operator-app'
+        }
+        $probe = New-ArgumentProbe -Directory $scratch
+        $output = Join-Path -Path $scratch -ChildPath 'tenant'
+        $ctx = Read-WorkerRunContext -ContextFile $contextFile
+
+        Invoke-WorkerAssessment -Context $ctx -OutputFolder $output -AssessmentScript $probe
+
+        $seen = Get-Content -LiteralPath (Join-Path -Path $output -ChildPath 'probe.json') -Raw | ConvertFrom-Json -AsHashtable
+        $seen['SharePointAdminBound'] | Should -BeFalse
+    }
+
+    It 'reads the block a verify job carries, whose keys are camelCase' {
+        $scratch = New-WorkerScratch
+        $probe = New-ArgumentProbe -Directory $scratch
+        $output = Join-Path -Path $scratch -ChildPath 'tenant'
+        $ctx = [pscustomobject]@{
+            Tenant          = [pscustomobject]@{ TenantId = $script:stubTenantId; DefaultDomain = $null; InitialDomain = $null }
+            Scope           = [pscustomobject]@{ Sections = @('Collaboration'); QuickScan = $false }
+            Auth            = [pscustomobject]@{
+                M365Environment = 'commercial'; ClientId = 'reader-app'; CertificateThumbprint = 'READERCERT'; Certificate = $null
+                CertificatePath = $null; CertificatePassword = $null; ClientSecret = $null; UserPrincipalName = $null
+                ManagedIdentity = $null; UseDeviceCode = $null
+            }
+            Options         = $null
+            SharePointAdmin = @{ clientId = 'operator-app'; certificateThumbprint = 'OPERATORCERT' }
+        }
+
+        Invoke-WorkerAssessment -Context $ctx -OutputFolder $output -AssessmentScript $probe
+
+        $seen = Get-Content -LiteralPath (Join-Path -Path $output -ChildPath 'probe.json') -Raw | ConvertFrom-Json -AsHashtable
+        $seen['SharePointAdminClientId'] | Should -Be 'operator-app'
+        $seen['SharePointAdminCertificateThumbprint'] | Should -Be 'OPERATORCERT'
     }
 }

@@ -65,6 +65,7 @@ function Connect-RequiredService {
             'ExchangeOnline' { 'Exchange Online' }
             'Purview'        { 'Purview (Security & Compliance)' }
             'PowerBI'        { 'Power BI' }
+            'Teams'          { 'Microsoft Teams' }
             default          { $svc }
         }
         Write-Host "    Connecting to $serviceDisplayName..." -ForegroundColor Yellow

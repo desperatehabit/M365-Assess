@@ -7,7 +7,7 @@ ADMIN_ROLES = ['62e90394-69f5-4237-9190-012177145e10', 'e8611ab8-c189-46e8-94e1-
                'fdd7a751-b60b-444a-984c-02652fe8fa1c', '11648597-926c-4cf3-9c36-bcebb0ba8dcc', '3a2c62db-5318-420d-8d74-23affee5d9d5',
                '158c047a-c907-4556-b7ef-446551a6b5f7', '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3', '7be44c8a-adaf-4e2a-84d6-ab2649e08a13',
                'c4e39bd9-1100-46d3-8c65-fb160da0071f', 'b0f54661-2d74-4c50-afa3-1ec803f12efe', '44367163-eba1-44c3-98af-f5787879f96a',
-               '8835291a-918c-4fd7-a9ce-faa49f0cf7d9', '112f9a7f-7249-4951-bd88-c42b60cebe72']
+               '8835291a-918c-4fd7-a9ce-faa49f0cf7d9', 'a9ea8996-122f-4c74-9520-8edcd192826c']
 ROLES_PS = "@(\n    " + ",\n    ".join(f"'{r}'" for r in ADMIN_ROLES) + "\n)"
 ROLE_PARAM = (f"AdminRoleId = {ROLES_PS}", "[Parameter()]\n[ValidateNotNullOrEmpty()]\n[string[]]",
               'Directory role template IDs the policy targets. Defaults to the admin roles the assessment\nchecks (Global, Privileged Role, Security, Exchange, SharePoint, and other administrators).')

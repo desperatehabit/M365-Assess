@@ -2,22 +2,28 @@
 .SYNOPSIS
     Remediates PBI-API-001: Ensure access to APIs by Service Principals is restricted in Power BI
 .DESCRIPTION
-    Updates the Fabric tenant setting 'ServicePrincipalAccess' through the Fabric admin API.
+    Updates the Fabric tenant setting 'ServicePrincipalAccessPermissionAPIs' ('Service principals can call Fabric public APIs') through the Fabric admin API.
     Service principals can no longer call Fabric public APIs unless re-enabled for a group.
 
-    Desired state: ServicePrincipalAccess disabled, or enabled only for -AllowedSecurityGroupId
+    Desired state: ServicePrincipalAccessPermissionAPIs disabled, or enabled only for specific security groups
     Requires: Power BI (Connect-PowerBIServiceAccount) as a Fabric administrator.
+
+    A setting that is already enabled only for specific security groups is compliant
+    and is left as it is, unless -AllowedSecurityGroupId names a different set.
+
+    This does not affect the Fabric admin APIs the assessment and remediation use:
+    those have their own tenant settings (docs/user/POWER-BI-SETUP.md).
 
     Triage bucket: Scriptable (Tenant setting).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
     and not registered in Remediate/Get-RemediationCommand.ps1. Run with
     -WhatIf first, then re-run the assessment to confirm the check passes.
 .PARAMETER SettingName
-    Fabric tenant setting name. Defaults to 'ServicePrincipalAccess', the name the Power BI collector reads.
-    Override if your tenant lists the setting under a different name.
+    Fabric tenant setting name. Defaults to 'ServicePrincipalAccessPermissionAPIs', the name the Fabric admin API returns
+    for 'Service principals can call Fabric public APIs' and the name the Power BI collector reads.
 .PARAMETER AllowedSecurityGroupId
-    Optional Entra security group object IDs. When supplied, the setting stays enabled
-    but only for these groups (the CIS-acceptable "specific security groups" option)
+    Optional Entra security group object IDs. When supplied, the setting is enabled
+    only for these groups (the CIS-acceptable "specific security groups" option)
     instead of being turned off for everyone.
 .EXAMPLE
     PS> ./Remediate/Scripts/PowerBI/PBI-API-001.ps1 -WhatIf
@@ -33,10 +39,10 @@
 param(
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$SettingName = 'ServicePrincipalAccess',
+    [string]$SettingName = 'ServicePrincipalAccessPermissionAPIs',
 
     [Parameter()]
-    [string[]]$AllowedSecurityGroupId
+    [string[]]$AllowedSecurityGroupId = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,23 +52,17 @@ Assert-RemediationConnection -Service 'PowerBI'
 $step = @{
     CheckId   = 'PBI-API-001'
     Target    = "Fabric tenant setting $SettingName"
-    Desired   = 'ServicePrincipalAccess disabled, or enabled only for -AllowedSecurityGroupId'
+    Desired   = 'ServicePrincipalAccessPermissionAPIs disabled, or enabled only for specific security groups'
     GetState  = {
         Get-PowerBITenantSettingState -SettingName $SettingName
     }
     TestState = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
-            $current = @($State.enabledSecurityGroups | ForEach-Object { $_.graphId })
-            $State.enabled -eq $true -and $current.Count -gt 0 -and @($current | Where-Object { $AllowedSecurityGroupId -notcontains $_ }).Count -eq 0
-        }
-        else {
-            $State.enabled -eq $false
-        }
+        Test-PowerBITenantSettingRestricted -State $State -AllowedSecurityGroupId $AllowedSecurityGroupId
     }
     SetState  = {
         param($State)
-        if ($AllowedSecurityGroupId.Count -gt 0) {
+        if (@($AllowedSecurityGroupId).Count -gt 0) {
             Set-PowerBITenantSettingState -SettingName $SettingName -Enabled $true -EnabledSecurityGroupIds $AllowedSecurityGroupId
         }
         else {

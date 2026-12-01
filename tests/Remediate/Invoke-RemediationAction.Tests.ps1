@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeAll {
     $script:moduleRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../src/M365-Assess')).Path
     $script:remediateDir = Join-Path $script:moduleRoot 'Remediate'
@@ -113,6 +117,42 @@ Describe 'Invoke-RemediationAction (T-0107)' {
             $command = Get-Command -Name Invoke-RemediationAction
             $command.Parameters.Keys | Should -Contain 'WhatIf'
             $command.Parameters.Keys | Should -Contain 'Confirm'
+        }
+
+        It 'Set-EntraGuestUserRole and Set-EntraInvitePolicy use Invoke-MgGraphRequest and wait for Graph to settle (T-0976)' {
+            $script:authzReads = 0
+            $script:authzState = @{
+                guestUserRoleId  = 'a0b1b346-4d3e-4e8b-98f8-753987be4970'
+                allowInvitesFrom = 'everyone'
+            }
+            $script:pending = @{}
+            function Invoke-MgGraphRequest {
+                param($Method, $Uri, $Body, $ContentType, $OutputType)
+                if ($Method -eq 'GET') {
+                    $script:authzReads++
+                    # Simulate one stale read before the PATCH shows up.
+                    if ($script:authzReads -ge 2) {
+                        foreach ($k in @($script:pending.Keys)) { $script:authzState[$k] = $script:pending[$k] }
+                    }
+                    return $script:authzState.Clone()
+                }
+                if ($Method -eq 'PATCH') {
+                    $patch = $Body | ConvertFrom-Json -AsHashtable
+                    foreach ($k in $patch.Keys) { $script:pending[$k] = $patch[$k] }
+                    $script:authzReads = 0
+                }
+            }
+            $r1 = Invoke-RemediationAction -CheckId 'ENTRA-GUEST-001' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -AllowlistCheckIds @('ENTRA-GUEST-001') -Confirm:$false
+            $r1.State | Should -Be 'applied'
+            $r1.Before | Should -Be 'a0b1b346-4d3e-4e8b-98f8-753987be4970'
+            $r1.After | Should -Be '2af84b1e-32c8-42b7-82bc-daa82404023b'
+
+            $r2 = Invoke-RemediationAction -CheckId 'ENTRA-GUEST-002' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -AllowlistCheckIds @('ENTRA-GUEST-002') -Confirm:$false
+            $r2.State | Should -Be 'applied'
+            $r2.Before | Should -Be 'everyone'
+            $r2.After | Should -Be 'adminsAndGuestInviters'
         }
     }
 

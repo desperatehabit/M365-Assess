@@ -208,6 +208,7 @@ export function RestoreView({
   return (
     <div style={viewStyle} data-testid="mailbox-restores-view">
       <RestoreWizard
+        tenantId={tenantId}
         canRestore={canRestore}
         onPreview={(input) => previewMailRestore(tenantId, input, fetcher)}
         onStart={(input) => startMailRestore(tenantId, input, fetcher)}

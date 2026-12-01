@@ -114,18 +114,18 @@ const buttonStyle: CSSProperties = {
 
 const primaryStyle: CSSProperties = {
   ...buttonStyle,
-  background: "var(--accent, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent)",
   border: "none",
   fontWeight: 600,
 };
 
 const alertStyle: CSSProperties = {
   padding: "10px 14px",
-  background: "#fef2f2",
-  border: "1px solid #fca5a5",
+  background: "var(--danger-soft)",
+  border: "1px solid var(--danger-border)",
   borderRadius: "8px",
-  color: "#b91c1c",
+  color: "var(--danger-text)",
   fontSize: "13px",
 };
 

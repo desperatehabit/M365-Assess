@@ -1,10 +1,10 @@
 # Shared helpers for the per-check remediation scripts under Remediate/Scripts.
 #
-# These scripts are NOT part of the gated typed-binding path
-# (Get-RemediationCommand.ps1 / Invoke-RemediationAction.ps1). They are
-# standalone, operator-run scripts that a maintainer hand-validates against a
-# real tenant before promoting the check into the typed-binding table
-# (EPIC-006 SPEC.md section 4.5). Every script follows the same contract:
+# Each script is a script binding in the gated apply path: Get-RemediationCommand
+# resolves a check to its script and Invoke-RemediationAction runs it by path
+# with bound parameters, once the check is approved in the validation matrix
+# (EPIC-006 SPEC.md section 4.5) and allowlisted. An operator can also run a
+# script by hand. Every script follows the same contract:
 #
 #   1. Assert the required service connection exists (no connecting here).
 #   2. Read the current state.
@@ -15,8 +15,16 @@
 #   6. Re-read the state and verify the change took.
 #
 # Each run returns one PSCustomObject per remediation step with CheckId,
-# Target, Status, Desired, Before, After, and Message. Status is one of:
+# Target, Status, Desired, Before, After, Message, and Evidence. Status is one of:
 #   AlreadyCompliant | WhatIf | Applied | VerifyFailed | Failed
+#
+# Before and After are the raw objects the service returned. Evidence holds
+# only the properties the step compared (Paths, Before, After), which is what
+# the gated executor records; it is $null when the step's comparison did not
+# go through Test-RemediationProperty.
+
+# Property paths Test-RemediationProperty compared during the current step.
+$script:RemediationComparedPaths = @()
 
 function Assert-RemediationConnection {
     <#
@@ -180,13 +188,14 @@ function Invoke-RemediationStep {
     )
 
     $result = [PSCustomObject]@{
-        CheckId = $CheckId
-        Target  = $Target
-        Status  = $null
-        Desired = $Desired
-        Before  = $null
-        After   = $null
-        Message = $null
+        CheckId  = $CheckId
+        Target   = $Target
+        Status   = $null
+        Desired  = $Desired
+        Before   = $null
+        After    = $null
+        Message  = $null
+        Evidence = $null
     }
 
     try {
@@ -195,15 +204,27 @@ function Invoke-RemediationStep {
     }
     catch {
         $result.Status = 'Failed'
-        $result.Message = "Could not read current state: $($_.Exception.Message)"
+        $result.Message = "Could not read current state: $(Get-RemediationErrorText -ErrorRecord $_)"
         return $result
     }
 
     # A comparison that throws (for example a nested property missing from
     # the tenant's response) means the state is not in the desired shape.
     $compliant = $false
+    $script:RemediationComparedPaths = @()
     try { $compliant = [bool](& $TestState $before) }
     catch { Write-Verbose "State comparison failed, treating as not compliant: $($_.Exception.Message)" }
+
+    # Record just the properties the comparison looked at, so the evidence is the
+    # setting that changed and not the whole object the service returned.
+    $comparedPaths = @($script:RemediationComparedPaths | Select-Object -Unique)
+    if ($comparedPaths.Count -gt 0) {
+        $result.Evidence = [ordered]@{
+            Paths  = $comparedPaths
+            Before = (Get-RemediationPropertySet -State $before -Path $comparedPaths)
+            After  = $null
+        }
+    }
 
     if ($compliant) {
         $result.Status = 'AlreadyCompliant'
@@ -217,46 +238,244 @@ function Invoke-RemediationStep {
         return $result
     }
 
+    $enabledCustomization = $false
     try {
         $null = & $SetState $before
     }
     catch {
-        $result.Status = 'Failed'
-        $result.Message = "Apply failed: $($_.Exception.Message)"
-        return $result
+        $applyError = $_
+        # Exchange Online refuses changes to default policies in a tenant that has never
+        # been customized ("you first need to run the command: Enable-OrganizationCustomization").
+        # It is a one-time, one-way tenant switch Microsoft requires before such a change, so
+        # the step turns it on and tries once more. The result says so.
+        if ($applyError.Exception.Message -match 'Enable-OrganizationCustomization' -and
+            (Get-Command -Name Enable-OrganizationCustomization -ErrorAction SilentlyContinue)) {
+            try {
+                Enable-OrganizationCustomization -ErrorAction Stop
+                $enabledCustomization = $true
+                $null = & $SetState $before
+                $applyError = $null
+            }
+            catch {
+                $applyError = $_
+            }
+        }
+        if ($null -ne $applyError) {
+            $result.Status = 'Failed'
+            $result.Message = "Apply failed: $(Get-RemediationErrorText -ErrorRecord $applyError)"
+            if ($enabledCustomization) {
+                $result.Message += ' Organization customization was just enabled for this tenant (required before default Exchange policies can be changed); Exchange can take up to an hour to accept such changes. Run this again later.'
+            }
+            return $result
+        }
     }
 
-    try {
-        $after = & $GetState
-        $result.After = $after
-    }
-    catch {
-        $result.Status = 'VerifyFailed'
-        $result.Message = "Applied, but could not re-read state: $($_.Exception.Message)"
-        return $result
-    }
-
+    # Re-read and compare. Microsoft Graph and the policy services often return the old
+    # value for a few seconds after accepting a change, so a re-read that is still not
+    # compliant is repeated after each wait in Get-RemediationVerifyWait before the step
+    # is reported as VerifyFailed. A re-read that throws is not retried.
     $verified = $false
-    try { $verified = [bool](& $TestState $after) }
-    catch { Write-Verbose "Post-apply comparison failed: $($_.Exception.Message)" }
+    $waited = 0
+    $waits = @(Get-RemediationVerifyWait)
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            $after = & $GetState
+            $result.After = $after
+            if ($null -ne $result.Evidence) {
+                $result.Evidence.After = Get-RemediationPropertySet -State $after -Path $comparedPaths
+            }
+        }
+        catch {
+            $result.Status = 'VerifyFailed'
+            $result.Message = "Applied, but could not re-read state: $(Get-RemediationErrorText -ErrorRecord $_)"
+            return $result
+        }
+
+        try { $verified = [bool](& $TestState $after) }
+        catch { Write-Verbose "Post-apply comparison failed: $($_.Exception.Message)" }
+
+        if ($SkipVerify.IsPresent) { break }
+        if ($verified) {
+            # One read showing the change is not every copy of the directory showing it. A
+            # change made straight after this one can be applied to a copy that has not
+            # caught up, and then overwrite this one (seen live: T-0976). So the change has
+            # to hold on two more reads before the step is done; a read that shows the old
+            # value again sends the step back to waiting.
+            $held = $true
+            foreach ($confirmWait in @(Get-RemediationVerifyWait | Select-Object -First 2)) {
+                if ($confirmWait -gt 0) { Start-Sleep -Seconds $confirmWait }
+                $waited += $confirmWait
+                $confirmed = $false
+                try {
+                    $recheck = & $GetState
+                    $confirmed = [bool](& $TestState $recheck)
+                }
+                catch { Write-Verbose "Confirming re-read failed: $($_.Exception.Message)" }
+                if (-not $confirmed) { $held = $false; break }
+            }
+            if ($held) { break }
+            $verified = $false
+        }
+        if ($attempt -ge $waits.Count) { break }
+        if ($waits[$attempt] -gt 0) { Start-Sleep -Seconds $waits[$attempt] }
+        $waited += $waits[$attempt]
+    }
 
     if ($SkipVerify.IsPresent -or $verified) {
         $result.Status = 'Applied'
-        $result.Message = if ($SkipVerify.IsPresent) { 'Applied; verification skipped (change may take time to show).' } else { 'Applied and verified.' }
+        $result.Message = if ($SkipVerify.IsPresent) { 'Applied; verification skipped (change may take time to show).' }
+                          else { 'Applied and verified.' }
+        if ($enabledCustomization) {
+            $result.Message += ' Organization customization was enabled first (one-time; required before default Exchange policies can be changed).'
+        }
     }
     else {
         $result.Status = 'VerifyFailed'
-        $result.Message = 'Applied, but the re-read state is still not compliant. Changes can take a few minutes to replicate; re-run the assessment check to confirm.'
+        $result.Message = "Applied, but the re-read state is still not compliant$(if ($waited -gt 0) { " after $waited seconds" }). Changes can take a few minutes to replicate; re-run the assessment check to confirm."
     }
     $result
+}
+
+function Get-RemediationErrorText {
+    <#
+    .SYNOPSIS
+        Returns an error's message with the service's own explanation added.
+    .DESCRIPTION
+        Microsoft Graph reports a refused request as "Response status code does not
+        indicate success: BadRequest", and puts the reason (an error code and a
+        sentence) in the response body, which PowerShell keeps in ErrorDetails. This
+        returns both, so a failed step says why. The body is trimmed to its code and
+        message, or to 400 characters when it is not the usual JSON shape.
+    .PARAMETER ErrorRecord
+        The error record caught from the failed call.
+    .EXAMPLE
+        try { ... } catch { Get-RemediationErrorText -ErrorRecord $_ }
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.ErrorRecord]$ErrorRecord
+    )
+
+    $message = [string]$ErrorRecord.Exception.Message
+    $details = $ErrorRecord.ErrorDetails
+    if ($null -eq $details -or [string]::IsNullOrWhiteSpace([string]$details.Message)) { return $message }
+
+    $body = [string]$details.Message
+    $reason = ''
+    # Invoke-MgGraphRequest puts the whole response there: the status line and headers,
+    # then the JSON body. Only the body's error object explains the refusal.
+    $json = if ($body -match '(?s)(\{\s*"error"\s*:.*\})\s*$') { $Matches[1] } else { $body }
+    try {
+        $parsed = $json | ConvertFrom-Json -ErrorAction Stop
+        $graphError = if ($null -ne $parsed.PSObject.Properties['error']) { $parsed.error } else { $null }
+        if ($null -ne $graphError) {
+            $code = if ($null -ne $graphError.PSObject.Properties['code']) { [string]$graphError.code } else { '' }
+            $text = if ($null -ne $graphError.PSObject.Properties['message']) { [string]$graphError.message } else { '' }
+            $reason = (@($code, $text) | Where-Object { $_ }) -join ': '
+        }
+    }
+    catch {
+        $reason = ''
+    }
+    if (-not $reason) {
+        $reason = ($body -replace '\s+', ' ').Trim()
+        if ($reason.Length -gt 400) { $reason = $reason.Substring(0, 400) }
+    }
+    if (-not $reason -or $message.Contains($reason)) { return $message }
+    "$message ($reason)"
+}
+
+function Get-RemediationVerifyWait {
+    <#
+    .SYNOPSIS
+        Returns the waits, in seconds, between re-reads when verifying a change.
+    .DESCRIPTION
+        After a change is accepted, the step re-reads the state. When it still shows the
+        old value the step waits and re-reads again, once per entry returned here, before
+        it reports VerifyFailed. The default (3, 7, 15, 30) allows about a minute.
+        Set the environment variable M365ASSESS_REMEDIATION_VERIFY_WAITS to a comma-separated
+        list of seconds to change it; an empty list or 'none' re-reads once, with no wait.
+    .EXAMPLE
+        Get-RemediationVerifyWait
+    #>
+    [CmdletBinding()]
+    [OutputType([int[]])]
+    param()
+
+    $configured = $env:M365ASSESS_REMEDIATION_VERIFY_WAITS
+    if ($null -eq $configured) { return @(3, 7, 15, 30) }
+    $waits = [System.Collections.Generic.List[int]]::new()
+    foreach ($part in ([string]$configured -split ',')) {
+        $seconds = 0
+        if ([int]::TryParse($part.Trim(), [ref]$seconds) -and $seconds -ge 0) { $waits.Add($seconds) }
+    }
+    $waits.ToArray()
+}
+
+$script:FabricTenantSettingsUri = 'https://api.fabric.microsoft.com/v1/admin/tenantsettings'
+# Fabric limits the tenant-settings calls to 25 a minute. A throttled call is
+# retried after this many seconds, up to FabricRetryLimit attempts in total.
+$script:FabricRetryDelaySeconds = 30
+$script:FabricRetryLimit = 5
+
+function Invoke-FabricAdminRequest {
+    <#
+    .SYNOPSIS
+        Calls the Fabric admin API, waiting and retrying when Fabric throttles.
+    .DESCRIPTION
+        Wraps Invoke-PowerBIRestMethod. Fabric answers 429 once the tenant-settings
+        limit (25 requests a minute) is reached; that call is retried after
+        $script:FabricRetryDelaySeconds. Any other failure is thrown unchanged.
+    .PARAMETER Url
+        Absolute Fabric admin API URL.
+    .PARAMETER Method
+        HTTP method: Get or Post.
+    .PARAMETER Body
+        JSON request body, for Post.
+    .EXAMPLE
+        Invoke-FabricAdminRequest -Url 'https://api.fabric.microsoft.com/v1/admin/tenantsettings' -Method Get
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Url,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Get', 'Post')]
+        [string]$Method,
+
+        [Parameter()]
+        [string]$Body
+    )
+
+    $request = @{ Url = $Url; Method = $Method; WarningAction = 'SilentlyContinue'; ErrorAction = 'Stop' }
+    if ($Body) {
+        $request['Body'] = $Body
+        $request['ContentType'] = 'application/json'
+    }
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            return Invoke-PowerBIRestMethod @request
+        }
+        catch {
+            $throttled = $_.Exception.Message -match '(^|\D)429(\D|$)|Too Many Requests'
+            if (-not $throttled -or $attempt -ge $script:FabricRetryLimit) { throw }
+            Start-Sleep -Seconds $script:FabricRetryDelaySeconds
+        }
+    }
 }
 
 function Get-PowerBITenantSettingState {
     <#
     .SYNOPSIS
-        Returns one Power BI / Fabric tenant setting object, or $null.
+        Returns one Power BI / Fabric tenant setting object.
     .DESCRIPTION
-        Uses the same admin/tenantSettings read the Power BI collector uses.
+        Reads the Fabric admin API tenant-settings list, the endpoint the Power BI
+        collector reads, following its paging until the named setting is found.
+        Throws when the setting is not in the list.
     .PARAMETER SettingName
         Fabric tenant setting name (e.g. 'PublishToWeb').
     .EXAMPLE
@@ -270,12 +489,22 @@ function Get-PowerBITenantSettingState {
         [string]$SettingName
     )
 
-    $response = Invoke-PowerBIRestMethod -Url 'admin/tenantSettings' -Method Get -WarningAction SilentlyContinue | ConvertFrom-Json
-    $setting = $response.tenantSettings | Where-Object { $_.settingName -eq $SettingName } | Select-Object -First 1
-    if ($null -eq $setting) {
-        throw "Tenant setting '$SettingName' was not returned by admin/tenantSettings. List the names with (Invoke-PowerBIRestMethod -Url 'admin/tenantSettings' -Method Get | ConvertFrom-Json).tenantSettings.settingName and re-run with -SettingName."
+    # Fabric pages the list (continuationUri). The legacy Power BI path
+    # (admin/tenantSettings) returns 404 on tenants that only expose the Fabric
+    # admin surface, so this reads the endpoint the collector reads.
+    $nextUri = $script:FabricTenantSettingsUri
+    $pageCount = 0
+    while ($nextUri -and $pageCount -lt 100) {
+        $pageCount++
+        $page = Invoke-FabricAdminRequest -Url $nextUri -Method Get | ConvertFrom-Json
+        $pageSettings = if ($page.PSObject.Properties['value']) { $page.value }
+                        elseif ($page.PSObject.Properties['tenantSettings']) { $page.tenantSettings }
+                        else { @() }
+        $setting = @($pageSettings) | Where-Object { $_.settingName -eq $SettingName } | Select-Object -First 1
+        if ($null -ne $setting) { return $setting }
+        $nextUri = if ($page.PSObject.Properties['continuationUri']) { [string]$page.continuationUri } else { '' }
     }
-    $setting
+    throw "Tenant setting '$SettingName' was not returned by $script:FabricTenantSettingsUri. List the names with ((Invoke-PowerBIRestMethod -Url '$script:FabricTenantSettingsUri' -Method Get | ConvertFrom-Json).value.settingName) and re-run with -SettingName."
 }
 
 function Set-PowerBITenantSettingState {
@@ -314,8 +543,104 @@ function Set-PowerBITenantSettingState {
     if ($Enabled -and $EnabledSecurityGroupIds.Count -gt 0) {
         $body['enabledSecurityGroups'] = @($EnabledSecurityGroupIds | ForEach-Object { @{ graphId = $_ } })
     }
-    $url = "https://api.fabric.microsoft.com/v1/admin/tenantsettings/$SettingName/update"
-    Invoke-PowerBIRestMethod -Url $url -Method Post -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -WarningAction SilentlyContinue | Out-Null
+    $url = "$script:FabricTenantSettingsUri/$SettingName/update"
+    try {
+        Invoke-FabricAdminRequest -Url $url -Method Post -Body ($body | ConvertTo-Json -Depth 5) | Out-Null
+    }
+    catch {
+        # Changing a Fabric tenant setting app-only is its own per-tenant switch, separate
+        # from the read-only one the assessment needs. Say which, instead of a bare 403.
+        if ($_.Exception.Message -match '(^|\D)(401|403)(\D|$)|Forbidden|Unauthorized') {
+            throw "Fabric refused the change to '$SettingName' ($($_.Exception.Message)). An app registration can change tenant settings only after a Fabric administrator turns on 'Service principals can access admin APIs used for updates' in the Fabric admin portal for a security group that contains the app. If this app can change other Fabric tenant settings, Fabric does not let an app change this one: a Fabric administrator must change it in the Fabric admin portal. See docs/user/POWER-BI-SETUP.md."
+        }
+        throw
+    }
+}
+
+function Get-PowerBITenantSettingGroupId {
+    <#
+    .SYNOPSIS
+        Returns the security group object IDs a Fabric tenant setting is enabled for.
+    .DESCRIPTION
+        Fabric leaves enabledSecurityGroups off a setting that applies to the entire
+        organization, so the property is read only when present.
+    .PARAMETER State
+        Tenant setting object from Get-PowerBITenantSettingState.
+    .EXAMPLE
+        Get-PowerBITenantSettingGroupId -State $state
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowNull()]
+        [object]$State
+    )
+
+    if ($null -eq $State -or -not $State.PSObject.Properties['enabledSecurityGroups']) { return @() }
+    @($State.enabledSecurityGroups | Where-Object { $_ } | ForEach-Object { [string]$_.graphId } | Where-Object { $_ })
+}
+
+function Test-PowerBITenantSettingRestricted {
+    <#
+    .SYNOPSIS
+        Tests whether a Fabric tenant setting is restricted the way CIS accepts.
+    .DESCRIPTION
+        CIS treats a setting as restricted when it is disabled, or enabled only for
+        specific security groups. With -AllowedSecurityGroupId the setting must be
+        enabled for those groups and no others. -RequiredProperty adds conditions
+        on the setting's properties that must hold while it is enabled (for example
+        'Publish to web' must not allow new embed codes).
+    .PARAMETER State
+        Tenant setting object from Get-PowerBITenantSettingState.
+    .PARAMETER AllowedSecurityGroupId
+        Entra security group object IDs the setting may be enabled for.
+    .PARAMETER RequiredProperty
+        Property name to required value, checked only while the setting is enabled.
+    .EXAMPLE
+        Test-PowerBITenantSettingRestricted -State $state
+    .EXAMPLE
+        Test-PowerBITenantSettingRestricted -State $state -RequiredProperty @{ CreateP2w = 'false' }
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowNull()]
+        [object]$State,
+
+        [Parameter()]
+        [AllowNull()]
+        [string[]]$AllowedSecurityGroupId = @(),
+
+        [Parameter()]
+        [hashtable]$RequiredProperty = @{}
+    )
+
+    if ($null -eq $State) { return $false }
+    $allowed = @($AllowedSecurityGroupId | Where-Object { $_ })
+    $current = @(Get-PowerBITenantSettingGroupId -State $State)
+    $enabled = $State.enabled -eq $true
+
+    if ($allowed.Count -gt 0) {
+        if (-not $enabled -or $current.Count -eq 0) { return $false }
+        if (@($current | Where-Object { $allowed -notcontains $_ }).Count -gt 0) { return $false }
+    }
+    elseif (-not $enabled) {
+        return $true
+    }
+    elseif ($current.Count -eq 0) {
+        return $false
+    }
+
+    foreach ($name in $RequiredProperty.Keys) {
+        $property = $null
+        if ($State.PSObject.Properties['properties']) {
+            $property = @($State.properties | Where-Object { $_.name -eq $name }) | Select-Object -First 1
+        }
+        if ($null -eq $property -or [string]$property.value -ne [string]$RequiredProperty[$name]) { return $false }
+    }
+    $true
 }
 
 function Get-RemediationGraphObject {
@@ -349,7 +674,7 @@ function Set-RemediationGraphObject {
     .PARAMETER Method
         PATCH (default), POST, or PUT.
     .EXAMPLE
-        Set-RemediationGraphObject -Uri '/beta/admin/forms/settings' -Body @{ isPhishingScanEnabled = $true }
+        Set-RemediationGraphObject -Uri '/beta/admin/forms/settings' -Body @{ isInOrgFormsPhishingScanEnabled = $true }
     #>
     [CmdletBinding()]
     param(
@@ -368,6 +693,68 @@ function Set-RemediationGraphObject {
     Invoke-MgGraphRequest -Method $Method -Uri $Uri -Body ($Body | ConvertTo-Json -Depth 20) -ContentType 'application/json' -ErrorAction Stop
 }
 
+function Get-RemediationPropertyValue {
+    <#
+    .SYNOPSIS
+        Reads one property from a state object by dotted path.
+    .PARAMETER State
+        Object (hashtable or PSObject) to read.
+    .PARAMETER Path
+        Property name, or a dotted path into nested hashtables / objects.
+    .EXAMPLE
+        Get-RemediationPropertyValue -State $policy -Path 'defaultUserRolePermissions.allowedToCreateApps'
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()]
+        [object]$State,
+
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $value = $State
+    foreach ($segment in $Path.Split('.')) {
+        if ($null -eq $value) { break }
+        if ($value -is [System.Collections.IDictionary]) { $value = $value[$segment] }
+        else { $value = $value.$segment }
+    }
+    $value
+}
+
+function Get-RemediationPropertySet {
+    <#
+    .SYNOPSIS
+        Reads the named properties from a state object into an ordered table.
+    .DESCRIPTION
+        Used to record remediation evidence: the before and after values of
+        exactly the properties a step compared.
+    .PARAMETER State
+        Object (hashtable or PSObject) to read. $null yields $null.
+    .PARAMETER Path
+        Property paths to read.
+    .EXAMPLE
+        Get-RemediationPropertySet -State (Get-OrganizationConfig) -Path 'MailTipsAllTipsEnabled'
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter()]
+        [object]$State,
+
+        [Parameter(Mandatory)]
+        [string[]]$Path
+    )
+
+    if ($null -eq $State) { return $null }
+    $set = [ordered]@{}
+    foreach ($item in ($Path | Sort-Object)) {
+        $set[$item] = Get-RemediationPropertyValue -State $State -Path $item
+    }
+    $set
+}
+
 function Test-RemediationProperty {
     <#
     .SYNOPSIS
@@ -381,7 +768,7 @@ function Test-RemediationProperty {
     .PARAMETER Expected
         Map of property path to expected value.
     .EXAMPLE
-        Test-RemediationProperty -State $s -Expected @{ isPhishingScanEnabled = $true }
+        Test-RemediationProperty -State $s -Expected @{ isInOrgFormsPhishingScanEnabled = $true }
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -393,14 +780,10 @@ function Test-RemediationProperty {
         [hashtable]$Expected
     )
 
+    $script:RemediationComparedPaths = @($script:RemediationComparedPaths) + @($Expected.Keys)
     if ($null -eq $State) { return $false }
     foreach ($path in $Expected.Keys) {
-        $value = $State
-        foreach ($segment in $path.Split('.')) {
-            if ($null -eq $value) { break }
-            if ($value -is [System.Collections.IDictionary]) { $value = $value[$segment] }
-            else { $value = $value.$segment }
-        }
+        $value = Get-RemediationPropertyValue -State $State -Path $path
         $want = $Expected[$path]
         if ($want -is [array]) {
             $have = @($value | ForEach-Object { "$_" } | Sort-Object)
@@ -442,8 +825,21 @@ function Get-RemediationCaPolicy {
 
     $escaped = $DisplayName.Replace("'", "''")
     $uri = "/v1.0/identity/conditionalAccess/policies?`$filter=displayName eq '$escaped'"
-    $response = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HashTable -ErrorAction Stop
-    @($response['value']) | Where-Object { $null -ne $_ -and $_['displayName'] -eq $DisplayName } | Select-Object -First 1
+    $read = {
+        $response = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HashTable -ErrorAction Stop
+        @($response['value']) | Where-Object { $null -ne $_ -and $_['displayName'] -eq $DisplayName } | Select-Object -First 1
+    }
+    $policy = & $read
+    # Graph can leave a policy out of this list for a few seconds after it is created, and
+    # it does not refuse a second policy with the same name. A run that follows a create too
+    # closely would add a duplicate (seen live, T-0976), so "not found" is checked again
+    # after the first two verify waits before it is believed.
+    foreach ($wait in @(Get-RemediationVerifyWait | Select-Object -First 2)) {
+        if ($null -ne $policy) { break }
+        if ($wait -gt 0) { Start-Sleep -Seconds $wait }
+        $policy = & $read
+    }
+    $policy
 }
 
 function Set-RemediationCaPolicy {
@@ -595,7 +991,7 @@ function Get-RemediationDirectorySetting {
         [string]$TemplateId
     )
 
-    $setting = @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/settings' -OutputType HashTable -ErrorAction Stop)['value']) |
+    $setting = @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/groupSettings' -OutputType HashTable -ErrorAction Stop)['value']) |
         Where-Object { $null -ne $_ -and $_['templateId'] -eq $TemplateId } | Select-Object -First 1
     if ($null -eq $setting) { return $null }
     $values = @{ '_id' = $setting['id'] }
@@ -629,19 +1025,19 @@ function Set-RemediationDirectorySetting {
 
     $current = Get-RemediationDirectorySetting -TemplateId $TemplateId
     if ($null -eq $current) {
-        $template = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/directorySettingTemplates/$TemplateId" -OutputType HashTable -ErrorAction Stop
+        $template = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/groupSettingTemplates/$TemplateId" -OutputType HashTable -ErrorAction Stop
         $merged = @{}
         foreach ($v in @($template['values'])) { $merged[$v['name']] = "$($v['defaultValue'])" }
         foreach ($k in $Values.Keys) { $merged[$k] = "$($Values[$k])" }
         $body = @{ templateId = $TemplateId; values = @($merged.Keys | ForEach-Object { @{ name = $_; value = $merged[$_] } }) }
-        Invoke-MgGraphRequest -Method POST -Uri '/v1.0/settings' -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -ErrorAction Stop | Out-Null
+        Invoke-MgGraphRequest -Method POST -Uri '/v1.0/groupSettings' -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -ErrorAction Stop | Out-Null
     }
     else {
         $merged = @{}
         foreach ($k in $current.Keys) { if ($k -ne '_id') { $merged[$k] = "$($current[$k])" } }
         foreach ($k in $Values.Keys) { $merged[$k] = "$($Values[$k])" }
         $body = @{ values = @($merged.Keys | ForEach-Object { @{ name = $_; value = $merged[$_] } }) }
-        Invoke-MgGraphRequest -Method PATCH -Uri "/v1.0/settings/$($current['_id'])" -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -ErrorAction Stop | Out-Null
+        Invoke-MgGraphRequest -Method PATCH -Uri "/v1.0/groupSettings/$($current['_id'])" -Body ($body | ConvertTo-Json -Depth 5) -ContentType 'application/json' -ErrorAction Stop | Out-Null
     }
 }
 

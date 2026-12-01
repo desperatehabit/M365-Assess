@@ -18,6 +18,7 @@ import {
   type LicensePricing,
   type LicensePricingInput,
 } from "../../lib/licensingApi";
+import { resolveLicenseSkuName } from "../../lib/skuNames";
 
 export interface PricingTableProps {
   readonly rows: readonly LicensePricing[];
@@ -249,10 +250,22 @@ export function PricingTable(props: PricingTableProps): ReactElement {
             return (
               <tr key={row.skuId} data-testid={`pricing-row-${row.skuId}`}>
                 <td style={tdStyle}>
-                  <div style={{ fontWeight: 600 }}>{row.skuPartNumber ?? row.skuId}</div>
-                  <div style={{ fontFamily: "var(--font-mono, monospace)", fontSize: "12px", color: "var(--text-soft)" }}>
-                    {row.skuId}
-                  </div>
+                  {(() => {
+                    const friendly =
+                      resolveLicenseSkuName(row.skuId) ?? resolveLicenseSkuName(row.skuPartNumber);
+                    return (
+                      <>
+                        <div style={{ fontWeight: 600 }}>
+                          {friendly ?? row.skuPartNumber ?? row.skuId}
+                        </div>
+                        <div style={{ fontFamily: "var(--font-mono, monospace)", fontSize: "12px", color: "var(--text-soft)" }}>
+                          {friendly && row.skuPartNumber
+                            ? `${row.skuPartNumber} · ${row.skuId}`
+                            : row.skuId}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </td>
                 <td style={tdStyle}>
                   <input

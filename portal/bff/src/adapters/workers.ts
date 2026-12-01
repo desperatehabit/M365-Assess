@@ -11,6 +11,7 @@ import {
   type FeatureJob,
   type RunFeatureWorkerOptions,
 } from "../jobs/feature-worker.js";
+import { FeatureWorkerPool, type FeatureWorkerPoolOptions } from "../jobs/worker-pool.js";
 import { DEFAULT_JOB_TIMEOUT_MS } from "../jobs/supervisor.js";
 import type { CredentialRecord, CredentialStoreRow } from "../routes/credentials.js";
 import type { GdapSyncResult, GdapSyncRunner } from "../routes/gdap.js";
@@ -19,6 +20,7 @@ import {
   type OnboardRunner,
   type OnboardWorkerResult,
 } from "../routes/onboard.js";
+import type { PowerBiAccessResult, PowerBiAccessRunner } from "../routes/power-bi-access.js";
 import type { TestConnectionResult, TestConnectionRunner } from "../routes/test-connection.js";
 import { summarizeWorkerDiagnostics } from "./worker-error.js";
 
@@ -91,6 +93,39 @@ export async function credentialBlock(
   return toCredentialBlock(row, purpose);
 }
 
+/** The app an assessment may use to read the SharePoint admin site (T-0988). */
+export interface SharePointAdminBlock {
+  readonly ClientId: string;
+  readonly CertificateThumbprint: string;
+}
+
+/**
+ * The tenant's app that may read the SharePoint admin site, for an assessment (T-0988).
+ *
+ * Eight SharePoint settings CIS asks about are not in Microsoft Graph. They are on the
+ * SharePoint admin site, which has no read-only permission: the app needs
+ * Sites.FullControl.All, and only the operator app holds it. The assessment still
+ * signs in with the reader app; this names the operator app for that one read, which
+ * is a GET and changes nothing.
+ *
+ * Undefined when the tenant has no operator credential, when it is not a certificate
+ * in the host's store (secret material does not travel in a run context), or when it
+ * is the same app the run already signs in with. The checks then stay Review.
+ */
+export async function sharePointAdminBlock(
+  credentials: Pick<CredentialStoreRow, "getCredential">,
+  tenantId: string,
+  readerClientId: string,
+): Promise<SharePointAdminBlock | undefined> {
+  const operator = await credentials.getCredential(tenantId, "operator");
+  if (!operator) return undefined;
+  const thumbprintMethod =
+    operator.authMethod === "certificate" || operator.authMethod === "certificate-thumbprint";
+  if (!thumbprintMethod || !operator.thumbprint || !operator.clientId) return undefined;
+  if (operator.clientId === readerClientId) return undefined;
+  return { ClientId: operator.clientId, CertificateThumbprint: operator.thumbprint };
+}
+
 /** Runs a worker entrypoint; injectable so providers are testable without pwsh. */
 export type WorkerRunner = <T>(
   entrypoint: string,
@@ -110,6 +145,23 @@ export function createWorkerRunner(options: RunFeatureWorkerOptions): WorkerRunn
         ? { onProgressLine: overrides.onProgressLine }
         : {}),
     });
+}
+
+/**
+ * Worker runner backed by a persistent warm PowerShell host pool (FeatureWorkerPool),
+ * paired with a close() handle so app shutdown terminates idle hosts cleanly.
+ */
+export function createPooledWorkerRunner(options: FeatureWorkerPoolOptions): {
+  readonly run: WorkerRunner;
+  readonly pool: FeatureWorkerPool;
+  readonly close: () => void;
+} {
+  const pool = new FeatureWorkerPool(options);
+  return {
+    run: (entrypoint, job, overrides) => pool.run(entrypoint, job, overrides),
+    pool,
+    close: () => pool.close(),
+  };
 }
 
 /** Per-call credential purpose; omitted means reader (assessment/read jobs). */
@@ -214,6 +266,20 @@ export function createTestConnectionRunner(run: WorkerRunner): TestConnectionRun
       credential: toCredentialBlock(credential),
     });
   };
+}
+
+/**
+ * Power BI / Fabric access check (T-0978). The job carries the reader credential
+ * block as `credential` and, when the tenant has one, the operator block as
+ * `operatorCredential`; the worker signs in as each to read the tenant settings.
+ */
+export function createPowerBiAccessRunner(run: WorkerRunner): PowerBiAccessRunner {
+  return (tenantId, reader, operator) =>
+    run<PowerBiAccessResult>("test-powerbi-access.ps1", {
+      tenantId,
+      credential: toCredentialBlock(reader, "reader"),
+      ...(operator ? { operatorCredential: toCredentialBlock(operator, "operator") } : {}),
+    });
 }
 
 export function createOnboardRunner(run: WorkerRunner): OnboardRunner {

@@ -31,6 +31,7 @@ const LEGACY_NAV_HREFS = [
   "/remediation",
   "/remediation/history",
   "/ssp",
+  "/cis-benchmark",
   "/standards",
   "/standards/alignment",
   "/drift",
@@ -235,6 +236,22 @@ describe("AppNav descriptions and labels (T-0921)", () => {
     expect(document.getElementById(descriptionId ?? "")?.textContent).toBe(
       "Work queue of settings that moved away from the applied standard.",
     );
+  });
+
+  it("dismisses the tooltip and blurs focus when a nav link is clicked", () => {
+    pathname.current = "/drift";
+    render(<AppNav />);
+    const link = screen.getByRole("link", { name: "Drift triage" });
+    const row = link.closest(".nav-item-row")!;
+    link.focus();
+    expect(document.activeElement).toBe(link);
+
+    fireEvent.click(link);
+    expect(document.activeElement).not.toBe(link);
+    expect(row.classList.contains("tooltip-dismissed")).toBe(true);
+
+    fireEvent.mouseLeave(row);
+    expect(row.classList.contains("tooltip-dismissed")).toBe(false);
   });
 });
 

@@ -30,7 +30,10 @@ for cid, (exp, test, eff) in meeting.items():
 for cid, (exp, eff) in {
     'TEAMS-EXTACCESS-001': ({'AllowTeamsConsumer': False}, 'Users can no longer communicate with unmanaged (personal) Teams accounts.'),
     'TEAMS-EXTACCESS-002': ({'AllowTeamsConsumerInbound': False}, 'Unmanaged Teams accounts can no longer start conversations with your users.'),
-    'TEAMS-EXTACCESS-004': ({'AllowPublicUsers': False}, 'Users can no longer communicate with Skype (consumer) users.'),
+    # CIS Microsoft 365 v6.0.1 8.2.4 is the trial-tenant setting. The Skype consumer setting this
+    # check used to change (AllowPublicUsers) is no longer a property of the federation configuration.
+    'TEAMS-EXTACCESS-004': ({'ExternalAccessWithTrialTenants': 'Blocked'},
+                            'Users can no longer communicate with accounts in trial Teams tenants (tenants with no purchased seats).'),
 }.items():
     cmdlet_props(cid, **FED, expected=exp, desc=f'Updates the tenant federation configuration.\n{eff}')
 

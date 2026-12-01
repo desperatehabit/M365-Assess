@@ -869,6 +869,13 @@ function Grant-M365AssessConsent {
             }
         ) | Select-Object -Unique
     )
+    $operatorManagedSharePointAppRoles = @(
+        @(
+            foreach ($group in @($script:OperatorWriteGroups.Keys)) {
+                @($script:OperatorWriteGroups[$group].SharePointAppRoles)
+            }
+        ) | Select-Object -Unique
+    )
     $operatorManagedExoRoleGroups = @(
         @(
             foreach ($group in @($script:OperatorWriteGroups.Keys)) {
@@ -965,6 +972,9 @@ function Grant-M365AssessConsent {
             foreach ($role in @($operatorSelection.ExchangeAppRoles)) {
                 Write-Host "    - Exchange app role: $role" -ForegroundColor DarkYellow
             }
+            foreach ($role in @($operatorSelection.SharePointAppRoles)) {
+                Write-Host "    - SharePoint app role: $role" -ForegroundColor DarkYellow
+            }
             foreach ($role in @($operatorSelection.DirectoryRoles)) {
                 Write-Host "    - Directory role: $role" -ForegroundColor DarkYellow
             }
@@ -974,6 +984,7 @@ function Grant-M365AssessConsent {
             if ($ReplaceWriteGroups) {
                 $unselectedGraph = @($operatorManagedGraphPermissions | Where-Object { @($operatorSelection.GraphPermissions) -notcontains $_ })
                 $unselectedExchange = @($operatorManagedExchangeAppRoles | Where-Object { @($operatorSelection.ExchangeAppRoles) -notcontains $_ })
+                $unselectedSharePoint = @($operatorManagedSharePointAppRoles | Where-Object { @($operatorSelection.SharePointAppRoles) -notcontains $_ })
                 $unselectedExo = @($operatorManagedExoRoleGroups | Where-Object { @($operatorSelection.ExoRoleGroups) -notcontains $_ })
                 $unselectedRoles = @($operatorManagedDirectoryRoles | Where-Object { @($operatorSelection.DirectoryRoles) -notcontains $_ })
                 Write-Host '  -ReplaceWriteGroups would remove these unselected managed operator grants:' -ForegroundColor White
@@ -982,6 +993,9 @@ function Grant-M365AssessConsent {
                 }
                 foreach ($role in $unselectedExchange) {
                     Write-Host "    - Exchange app role: $role" -ForegroundColor DarkYellow
+                }
+                foreach ($role in $unselectedSharePoint) {
+                    Write-Host "    - SharePoint app role: $role" -ForegroundColor DarkYellow
                 }
                 foreach ($role in $operatorManagedPurviewAppRoles) {
                     Write-Host "    - Purview app role (if present): $role" -ForegroundColor DarkYellow
@@ -1768,6 +1782,9 @@ function Grant-M365AssessConsent {
             foreach ($role in @($operatorSelection.ExchangeAppRoles)) {
                 Write-Host "    [WhatIf] Would add Exchange app role: $role" -ForegroundColor DarkYellow
             }
+            foreach ($role in @($operatorSelection.SharePointAppRoles)) {
+                Write-Host "    [WhatIf] Would add SharePoint app role: $role" -ForegroundColor DarkYellow
+            }
             foreach ($role in @($operatorSelection.DirectoryRoles)) {
                 Write-Host "    [WhatIf] Would assign directory role: $role" -ForegroundColor DarkYellow
             }
@@ -1968,6 +1985,41 @@ function Grant-M365AssessConsent {
                 }
             }
 
+            # --- SharePoint Online app roles (T-0975) ---
+            # Tenant settings (Get-SPOTenant / Set-SPOTenant) accept app-only access
+            # only with the SharePoint API's own Sites.FullControl.All.
+            if (@($operatorSelection.SharePointAppRoles).Count -gt 0) {
+                Write-Step 'Adding SharePoint app roles to the operator app...'
+                try {
+                    $spoResourceAppId = '00000003-0000-0ff1-ce00-000000000000'
+                    $spoSp = Get-MgServicePrincipal -Filter "appId eq '$spoResourceAppId'" -ErrorAction Stop
+                    $existingOperatorSpo = @(Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $operatorSp.Id -ErrorAction SilentlyContinue)
+                    foreach ($roleName in @($operatorSelection.SharePointAppRoles)) {
+                        $role = $spoSp.AppRoles | Where-Object { $_.Value -eq $roleName }
+                        if (-not $role) {
+                            Write-Warn "$roleName role not found on the SharePoint service principal"
+                            continue
+                        }
+                        $already = $existingOperatorSpo | Where-Object { $_.AppRoleId -eq $role.Id -and $_.ResourceId -eq $spoSp.Id }
+                        if ($already) {
+                            Write-Skip "$roleName (SharePoint) - already assigned"
+                            continue
+                        }
+                        if ($PSCmdlet.ShouldProcess("$roleName (SharePoint)", 'Grant SharePoint app role to operator app')) {
+                            New-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $operatorSp.Id -BodyParameter @{
+                                PrincipalId = $operatorSp.Id
+                                ResourceId  = $spoSp.Id
+                                AppRoleId   = $role.Id
+                            } | Out-Null
+                            Write-OK "$roleName (SharePoint)"
+                        }
+                    }
+                }
+                catch {
+                    Write-Warn "Could not assign SharePoint app roles to the operator app: $_"
+                }
+            }
+
             # --- Reconciliation of Exchange and Purview app roles ---
             # The write matrix owns Exchange.ManageAsApp, its read companions, and
             # Purview.ApplicationAccess. Remove only those on the operator app when
@@ -1983,6 +2035,12 @@ function Grant-M365AssessConsent {
                         Label    = 'Exchange'
                         Managed  = @($operatorManagedExchangeAppRoles)
                         Selected = @($operatorSelection.ExchangeAppRoles)
+                    }
+                    @{
+                        AppId    = '00000003-0000-0ff1-ce00-000000000000'
+                        Label    = 'SharePoint'
+                        Managed  = @($operatorManagedSharePointAppRoles)
+                        Selected = @($operatorSelection.SharePointAppRoles)
                     }
                     @{
                         AppId    = '00000007-0000-0ff1-ce00-000000000000'

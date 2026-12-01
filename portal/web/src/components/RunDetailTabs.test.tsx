@@ -663,6 +663,68 @@ describe("RunDetailTabs", () => {
       expect(screen.getByTestId("drawer-status").textContent).toContain("marked as remediated");
       expect(screen.getByTestId("finding-state-f-002").textContent).toBe("Remediated");
       expect(screen.getByTestId("finding-drawer-state").textContent).toBe("Remediated");
+
+      // Reopen clears the manual mark.
+      fireEvent.click(screen.getByTestId("drawer-reopen"));
+      expect(screen.getByTestId("finding-state-f-002").textContent).toBe("Open");
+      expect(screen.getByTestId("finding-drawer-state").textContent).toBe("Open");
+    });
+
+    it("lets the operator accept risk and then undo it from the drawer", () => {
+      render(
+        <RunDetailTabs
+          run={SAMPLE_RUN_FAILED}
+          findings={SAMPLE_FINDINGS}
+          defaultTab="findings"
+          fetcher={remediationFetcher() as unknown as typeof fetch}
+          streamEvents={false}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId("finding-row-f-002"));
+      fireEvent.click(screen.getByTestId("drawer-accept-risk"));
+
+      expect(screen.getByTestId("finding-state-f-002").textContent).toBe("Accepted risk");
+      expect(screen.getByTestId("finding-drawer-state").textContent).toBe("Accepted risk");
+      expect(screen.queryByTestId("drawer-accept-risk")).toBeNull();
+      expect(screen.getByTestId("drawer-reopen").textContent).toBe("Undo accept risk");
+
+      fireEvent.click(screen.getByTestId("drawer-reopen"));
+      expect(screen.getByTestId("finding-state-f-002").textContent).toBe("Open");
+      expect(screen.getByTestId("finding-drawer-state").textContent).toBe("Open");
+      expect(screen.getByTestId("drawer-accept-risk")).toBeTruthy();
+    });
+
+    it("shows Info and NotApplicable findings as No action without Remediate or Accept risk actions", () => {
+      const infoFinding: RunFindingDetail = {
+        id: "f-na-1",
+        runId: "run-failed-003",
+        tenantId: "tenant-northwind",
+        checkId: "ENTRA-HYBRID-001.1",
+        status: "NotApplicable",
+        severity: "Info",
+        controlName: "Password Hash Sync",
+        category: "Hybrid Identity",
+        currentValue: "Cloud-only tenant (no directory sync)",
+        recommendedValue: "Enabled (if hybrid)",
+      };
+      render(
+        <RunDetailTabs
+          run={SAMPLE_RUN_FAILED}
+          findings={[...SAMPLE_FINDINGS, infoFinding]}
+          defaultTab="findings"
+          canApply
+          fetcher={remediationFetcher() as unknown as typeof fetch}
+          streamEvents={false}
+        />,
+      );
+
+      expect(screen.getByTestId("finding-state-f-na-1").textContent).toBe("No action");
+      fireEvent.click(screen.getByTestId("finding-row-f-na-1"));
+      expect(screen.getByTestId("finding-drawer-state").textContent).toBe("No action");
+      expect(screen.queryByTestId("drawer-remediate")).toBeNull();
+      expect(screen.queryByTestId("drawer-accept-risk")).toBeNull();
+      expect(screen.queryByTestId("drawer-mark-remediated")).toBeNull();
     });
 
     it("creates a plan from the selected findings and lists those actions in the dialog", async () => {
@@ -769,6 +831,15 @@ describe("RunDetailTabs", () => {
       ).toBe("verified");
       expect(deriveFindingRemediationState(base, [], [], { "ENTRA-MFA-001": "accepted-risk" })).toBe(
         "accepted-risk",
+      );
+      expect(deriveFindingRemediationState({ id: "i", checkId: "ENTRA-HYBRID-001", status: "Info" })).toBe(
+        "not-applicable",
+      );
+      expect(deriveFindingRemediationState({ id: "na", checkId: "ENTRA-PASSWORD-005", status: "NotApplicable" })).toBe(
+        "not-applicable",
+      );
+      expect(deriveFindingRemediationState({ id: "nl", checkId: "CA-001", status: "NotLicensed" })).toBe(
+        "not-applicable",
       );
     });
   });

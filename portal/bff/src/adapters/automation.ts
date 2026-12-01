@@ -49,8 +49,10 @@ import type { TenantStore } from "../routes/tenants.js";
 import {
   NO_CREDENTIAL,
   NO_OPERATOR_CREDENTIAL,
+  sharePointAdminBlock,
   toCredentialBlock,
   type CredentialBlock,
+  type SharePointAdminBlock,
   type WorkerRunner,
 } from "./workers.js";
 
@@ -139,7 +141,11 @@ export function createRemediationQueue(options: RemediationQueueOptions): Remedi
       const verify = await prepareVerifyJob(envelope, credentials);
       await writeFile(
         path.resolve(storageRoot, envelope.payload.contextRef),
-        JSON.stringify({ ...verify.envelope, credential: verify.credential }),
+        JSON.stringify({
+          ...verify.envelope,
+          credential: verify.credential,
+          ...(verify.sharePointAdmin ? { sharePointAdmin: verify.sharePointAdmin } : {}),
+        }),
         { mode: 0o600 },
       );
       return jobs.enqueue(verify.envelope);
@@ -195,7 +201,7 @@ async function prepareApplyJob(
 async function prepareVerifyJob(
   envelope: JobEnvelope,
   credentials: CredentialStoreRow,
-): Promise<{ envelope: JobEnvelope; credential: CredentialBlock }> {
+): Promise<{ envelope: JobEnvelope; credential: CredentialBlock; sharePointAdmin?: SharePointAdminBlock }> {
   const credential = await credentials.getCredential(envelope.tenantId);
   if (!credential) {
     throw new AppError(
@@ -204,7 +210,10 @@ async function prepareVerifyJob(
       409,
     );
   }
-  return { envelope, credential: toCredentialBlock(credential) };
+  // Verify re-runs the check's section. A SharePoint setting Graph does not return can
+  // only be re-read with the operator app (T-0988), so the job names it when there is one.
+  const sharePointAdmin = await sharePointAdminBlock(credentials, envelope.tenantId, credential.clientId);
+  return { envelope, credential: toCredentialBlock(credential), ...(sharePointAdmin ? { sharePointAdmin } : {}) };
 }
 
 /** plan-remediation.ps1 reads the job file and findings from the job's folder. */
@@ -373,7 +382,11 @@ export function withRemediationApplyIngestion(runWorker: RunWorkerFn, options: R
         const actor = record["actor"];
         if (typeof actor === "string" && actor !== "") update.appliedBy = actor;
         const applyResult = record["result"];
-        if (applyResult !== undefined) update.result = applyResult as Record<string, unknown> | null;
+        if (applyResult !== undefined) {
+          update.result = applyResult as Record<string, unknown> | null;
+          // Keep what the plan recorded (binding, services, inputs) beside the outcome.
+          update.mergeResult = true;
+        }
         const error = record["error"];
         if (typeof error === "string" && error !== "") update.error = error;
         if (envelope.correlationId) update.correlationId = envelope.correlationId;
@@ -425,7 +438,11 @@ export function withRemediationVerifyIngestion(runWorker: RunWorkerFn, options: 
         const appliedBy = update["appliedBy"];
         if (typeof appliedBy === "string" && appliedBy !== "") actionUpdate.appliedBy = appliedBy;
         const updateResult = update["result"];
-        if (updateResult !== undefined) actionUpdate.result = updateResult as Record<string, unknown> | null;
+        if (updateResult !== undefined) {
+          actionUpdate.result = updateResult as Record<string, unknown> | null;
+          // A verify outcome adds to the apply result; it does not replace it.
+          actionUpdate.mergeResult = true;
+        }
         if (envelope.correlationId) actionUpdate.correlationId = envelope.correlationId;
         await remediation.updateRemediationAction(actionId, actionUpdate);
       }
@@ -506,6 +523,7 @@ export function createScheduleRunQueue(options: ScheduleRunQueueOptions): Schedu
           return failRun(envelope, `assessment runs need a certificate-thumbprint credential; ${credential.authMethod} is not supported yet`);
         }
         const tenant = await tenants.getTenant(envelope.tenantId);
+        const sharePointAdmin = await sharePointAdminBlock(credentials, envelope.tenantId, credential.clientId);
         const context = {
           SchemaVersion: 1,
           Tenant: {
@@ -522,6 +540,8 @@ export function createScheduleRunQueue(options: ScheduleRunQueueOptions): Schedu
           },
           Scope: { Sections: [...envelope.payload.sectionRefs] },
           Output: { OutputFolder: path.resolve(storageRoot, envelope.payload.outputRef) },
+          // Scheduled runs read the SharePoint admin settings the same way (T-0988).
+          ...(sharePointAdmin ? { SharePointAdmin: sharePointAdmin } : {}),
         };
         const contextPath = path.resolve(storageRoot, envelope.payload.contextRef);
         await mkdir(path.dirname(contextPath), { recursive: true });

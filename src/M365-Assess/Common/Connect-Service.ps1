@@ -2,11 +2,15 @@
 .SYNOPSIS
     Connects to Microsoft cloud services with standardized error handling.
 .DESCRIPTION
-    Wraps Connect-MgGraph, Connect-ExchangeOnline, and Connect-IPPSSession
-    with consistent error handling, required module checks, and scope management.
+    Wraps Connect-MgGraph, Connect-ExchangeOnline, Connect-IPPSSession,
+    Connect-PowerBIServiceAccount and Connect-MicrosoftTeams with consistent error
+    handling, required module checks, and scope management.
     Supports interactive, certificate, client secret, and managed identity authentication.
 .PARAMETER Service
-    The service to connect to: Graph, ExchangeOnline, or Purview.
+    The service to connect to: Graph, ExchangeOnline, Purview, PowerBI, or Teams.
+    Teams opens a MicrosoftTeams PowerShell session, which the assessment uses to read
+    Teams settings under certificate (app-only) sign-in; it needs a certificate, not a
+    client secret, and the app needs the Global Reader or Teams Administrator role.
 .PARAMETER Scopes
     Microsoft Graph permission scopes. Only used with the Graph service.
     Defaults to 'User.Read.All' if not specified.
@@ -74,7 +78,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Graph', 'ExchangeOnline', 'Purview', 'PowerBI')]
+    [ValidateSet('Graph', 'ExchangeOnline', 'Purview', 'PowerBI', 'Teams')]
     [string]$Service,
 
     [Parameter()]
@@ -262,6 +266,7 @@ $moduleMap = @{
     'ExchangeOnline'  = 'ExchangeOnlineManagement'
     'Purview'         = 'ExchangeOnlineManagement'
     'PowerBI'         = 'MicrosoftPowerBIMgmt'
+    'Teams'           = 'MicrosoftTeams'
 }
 
 $requiredModule = $moduleMap[$Service]
@@ -468,6 +473,44 @@ try {
 
             Connect-PowerBIServiceAccount @connectParams -WarningAction SilentlyContinue
             Write-Verbose "Connected to Power BI ($M365Environment)"
+        }
+
+        'Teams' {
+            $connectParams = @{}
+            if ($TenantId) { $connectParams['TenantId'] = $TenantId }
+
+            # Sovereign clouds have their own Teams environment names. GCC shares the
+            # commercial endpoints.
+            $teamsEnvironmentMap = @{
+                'gcchigh' = 'TeamsGCCH'
+                'dod'     = 'TeamsDOD'
+            }
+            if ($teamsEnvironmentMap.ContainsKey($M365Environment)) {
+                $connectParams['TeamsEnvironmentName'] = $teamsEnvironmentMap[$M365Environment]
+            }
+
+            if ($ManagedIdentity) {
+                $connectParams['Identity'] = $true
+            }
+            elseif ($ClientId -and $appOnlyCertificate) {
+                $connectParams['ApplicationId'] = $ClientId
+                $connectParams['Certificate'] = $appOnlyCertificate
+            }
+            elseif ($ClientId -and $CertificateThumbprint) {
+                $connectParams['ApplicationId'] = $ClientId
+                $connectParams['CertificateThumbprint'] = $CertificateThumbprint
+            }
+            elseif ($ClientId -and $ClientSecret) {
+                throw 'Teams PowerShell (Connect-MicrosoftTeams) does not accept a client secret for app-only sign-in. Use -ClientId with -CertificateThumbprint, -Certificate or -CertificatePath.'
+            }
+            elseif ($UseDeviceCode) {
+                $connectParams['UseDeviceAuthentication'] = $true
+            }
+
+            # Connect-MicrosoftTeams writes its context object to the pipeline; discard it
+            # so callers that capture this script's output are not handed a session object.
+            $null = Connect-MicrosoftTeams @connectParams
+            Write-Verbose "Connected to Microsoft Teams ($M365Environment)"
         }
     }
 }

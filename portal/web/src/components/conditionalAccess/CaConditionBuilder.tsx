@@ -4,8 +4,10 @@
 // Manages users/groups/roles, applications, client app types, platforms, locations, and risk.
 import React, { type CSSProperties } from "react";
 import type { CaPolicyConditions, CaPolicyUsersTargeted, CaPolicyAppsTargeted } from "../../lib/caApi";
+import { GroupPicker, RolePicker, UserPicker } from "../shared";
 
 export interface CaConditionBuilderProps {
+  readonly tenantId?: string;
   readonly users: CaPolicyUsersTargeted;
   readonly apps: CaPolicyAppsTargeted;
   readonly conditions: CaPolicyConditions;
@@ -18,8 +20,9 @@ export interface CaConditionBuilderProps {
 const cardStyle: CSSProperties = {
   padding: "16px",
   borderRadius: "8px",
-  border: "1px solid var(--border, #e5e7eb)",
-  backgroundColor: "var(--bg, #ffffff)",
+  border: "1px solid var(--border)",
+  backgroundColor: "var(--bg-elev)",
+  color: "var(--text)",
   display: "flex",
   flexDirection: "column",
   gap: "14px",
@@ -28,42 +31,48 @@ const cardStyle: CSSProperties = {
 const labelStyle: CSSProperties = {
   fontSize: "13px",
   fontWeight: 600,
-  color: "var(--text, #111827)",
+  color: "var(--text)",
   display: "block",
 };
 
-const inputStyle: CSSProperties = {
-  padding: "8px 12px",
-  background: "var(--bg, #ffffff)",
-  border: "1px solid var(--border, #d1d5db)",
-  borderRadius: "6px",
-  color: "var(--text, #111827)",
-  fontSize: "13px",
-  width: "100%",
-};
-
-const chipStyle: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: "6px",
-  padding: "2px 8px",
-  borderRadius: "4px",
-  backgroundColor: "#f3f4f6",
-  color: "#374151",
+const subLabelStyle: CSSProperties = {
   fontSize: "12px",
+  fontWeight: 600,
+  color: "var(--text-soft, var(--text))",
 };
 
-const removeChipBtnStyle: CSSProperties = {
-  background: "none",
-  border: "none",
-  cursor: "pointer",
-  color: "#9ca3af",
-  padding: 0,
-  fontSize: "14px",
-  lineHeight: 1,
+const mutedStyle: CSSProperties = {
+  fontSize: "12px",
+  color: "var(--muted)",
 };
+
+function computeUsersSummary(next: CaPolicyUsersTargeted): string {
+  const incUsers = next.includeUsers ?? [];
+  const incGroups = next.includeGroups ?? [];
+  const incRoles = next.includeRoles ?? [];
+  const excCount =
+    (next.excludeUsers?.length ?? 0) +
+    (next.excludeGroups?.length ?? 0) +
+    (next.excludeRoles?.length ?? 0);
+
+  const parts: string[] = [];
+  if (incUsers.includes("All")) {
+    parts.push("All users");
+  } else if (incUsers.length > 0) {
+    parts.push(`${incUsers.length} user${incUsers.length === 1 ? "" : "s"}`);
+  }
+  if (incGroups.length > 0) {
+    parts.push(`${incGroups.length} group${incGroups.length === 1 ? "" : "s"}`);
+  }
+  if (incRoles.length > 0) {
+    parts.push(`${incRoles.length} role${incRoles.length === 1 ? "" : "s"}`);
+  }
+  const base = parts.length > 0 ? parts.join(", ") : "None";
+  return excCount > 0 ? `${base} (excludes ${excCount})` : base;
+}
 
 export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
+  tenantId,
   users,
   apps,
   conditions,
@@ -72,44 +81,22 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
   onChangeConditions,
   onQuickAddBreakGlass,
 }) => {
-  const isAllUsers = (users.includeUsers || []).includes("All");
+  const includeUsers = users.includeUsers ?? [];
+  const excludeUsers = users.excludeUsers ?? [];
+  const includeGroups = users.includeGroups ?? [];
+  const excludeGroups = users.excludeGroups ?? [];
+  const includeRoles = users.includeRoles ?? [];
+  const excludeRoles = users.excludeRoles ?? [];
+
+  const isAllUsers = includeUsers.includes("All");
+
+  const updateUsers = (patch: Partial<CaPolicyUsersTargeted>) => {
+    const next: CaPolicyUsersTargeted = { ...users, ...patch };
+    onChangeUsers({ ...next, summary: computeUsersSummary(next) });
+  };
 
   const toggleAllUsers = (checked: boolean) => {
-    if (checked) {
-      onChangeUsers({
-        ...users,
-        includeUsers: ["All"],
-        summary: "All users" + (users.excludeUsers?.length ? ` (excludes ${users.excludeUsers.length})` : ""),
-      });
-    } else {
-      onChangeUsers({
-        ...users,
-        includeUsers: [],
-        summary: "None",
-      });
-    }
-  };
-
-  const addExcludeUser = (user: string) => {
-    if (!user.trim()) return;
-    const current = users.excludeUsers || [];
-    if (!current.includes(user.trim())) {
-      const next = [...current, user.trim()];
-      onChangeUsers({
-        ...users,
-        excludeUsers: next,
-        summary: (isAllUsers ? "All users" : "Selected users") + ` (excludes ${next.length})`,
-      });
-    }
-  };
-
-  const removeExcludeUser = (user: string) => {
-    const next = (users.excludeUsers || []).filter((u) => u !== user);
-    onChangeUsers({
-      ...users,
-      excludeUsers: next,
-      summary: (isAllUsers ? "All users" : "Selected users") + (next.length ? ` (excludes ${next.length})` : ""),
-    });
+    updateUsers({ includeUsers: checked ? ["All"] : [] });
   };
 
   const isAllApps = (apps.includeApplications || []).includes("All");
@@ -153,9 +140,9 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
       {/* Users and groups */}
       <div style={cardStyle}>
         <div>
-          <span style={labelStyle}>Users and Groups</span>
-          <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
-            Select which users or groups this policy includes or excludes.
+          <span style={labelStyle}>Users, Groups, and Directory Roles</span>
+          <span style={mutedStyle}>
+            Select which users, groups, or Entra directory roles this policy includes or excludes.
           </span>
         </div>
 
@@ -172,24 +159,83 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
           </label>
         </div>
 
-        {/* Exclusions & Break-glass picker */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "4px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text, #111827)" }}>
-              Excluded Users / Break-Glass Accounts:
-            </span>
+        {!isAllUsers && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "12px",
+              padding: "12px",
+              borderRadius: "6px",
+              border: "1px solid var(--border)",
+              backgroundColor: "var(--surface)",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <span style={subLabelStyle}>Included Users</span>
+              <UserPicker
+                tenantId={tenantId}
+                values={includeUsers.filter((u) => u !== "All")}
+                onChange={(next) => updateUsers({ includeUsers: next })}
+                placeholder="Search users to include…"
+                ariaLabel="Included users"
+                testId="ca-include-users-picker"
+              />
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <span style={subLabelStyle}>Included Groups</span>
+              <GroupPicker
+                tenantId={tenantId}
+                values={includeGroups}
+                onChange={(next) => updateUsers({ includeGroups: next })}
+                placeholder="Search groups to include…"
+                ariaLabel="Included groups"
+                testId="ca-include-groups-picker"
+              />
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <span style={subLabelStyle}>Included Directory Roles</span>
+              <RolePicker
+                values={includeRoles}
+                onChange={(next) => updateUsers({ includeRoles: next })}
+                placeholder="Search Entra roles to include…"
+                ariaLabel="Included roles"
+                testId="ca-include-roles-picker"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Exclusions & Break-glass pickers */}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "12px",
+            marginTop: "4px",
+            padding: "12px",
+            borderRadius: "6px",
+            border: "1px solid var(--border)",
+            backgroundColor: "var(--surface)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <span style={subLabelStyle}>Excluded Users / Break-Glass Accounts</span>
             {onQuickAddBreakGlass ? (
               <button
                 type="button"
                 style={{
-                  background: "none",
-                  border: "1px solid #3b82f6",
-                  color: "#2563eb",
+                  background: "var(--accent-soft, var(--surface))",
+                  border: "1px solid var(--accent)",
+                  color: "var(--accent-text, var(--text))",
                   borderRadius: "4px",
-                  padding: "2px 8px",
+                  padding: "3px 10px",
                   fontSize: "11px",
                   fontWeight: 600,
                   cursor: "pointer",
+                  fontFamily: "inherit",
                 }}
                 onClick={onQuickAddBreakGlass}
                 data-testid="quick-add-breakglass-btn"
@@ -199,35 +245,41 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
             ) : null}
           </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }} data-testid="exclude-users-chips">
-            {(users.excludeUsers || []).map((u) => (
-              <span key={u} style={chipStyle}>
-                {u}
-                <button
-                  type="button"
-                  style={removeChipBtnStyle}
-                  onClick={() => removeExcludeUser(u)}
-                  aria-label={`Remove exclusion ${u}`}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
+          <div data-testid="exclude-users-chips">
+            <UserPicker
+              tenantId={tenantId}
+              values={excludeUsers}
+              onChange={(next) => updateUsers({ excludeUsers: next })}
+              placeholder="Search users to exclude (e.g. break-glass accounts)…"
+              ariaLabel="Excluded users"
+              testId="ca-exclude-users-picker"
+              manualInputTestId="ca-add-exclude-user-input"
+              manualPlaceholder="Type UPN or user ID to exclude and press Enter…"
+            />
           </div>
 
-          <input
-            style={inputStyle}
-            type="text"
-            placeholder="Type UPN or user ID to exclude and press Enter..."
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addExcludeUser((e.target as HTMLInputElement).value);
-                (e.target as HTMLInputElement).value = "";
-              }
-            }}
-            data-testid="ca-add-exclude-user-input"
-          />
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <span style={subLabelStyle}>Excluded Groups</span>
+            <GroupPicker
+              tenantId={tenantId}
+              values={excludeGroups}
+              onChange={(next) => updateUsers({ excludeGroups: next })}
+              placeholder="Search groups to exclude…"
+              ariaLabel="Excluded groups"
+              testId="ca-exclude-groups-picker"
+            />
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <span style={subLabelStyle}>Excluded Directory Roles</span>
+            <RolePicker
+              values={excludeRoles}
+              onChange={(next) => updateUsers({ excludeRoles: next })}
+              placeholder="Search Entra roles to exclude…"
+              ariaLabel="Excluded roles"
+              testId="ca-exclude-roles-picker"
+            />
+          </div>
         </div>
       </div>
 
@@ -235,7 +287,7 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
       <div style={cardStyle}>
         <div>
           <span style={labelStyle}>Target Resources (Cloud Apps)</span>
-          <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+          <span style={mutedStyle}>
             Select which cloud applications this policy applies to.
           </span>
         </div>
@@ -258,7 +310,7 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
       <div style={cardStyle}>
         <div>
           <span style={labelStyle}>Client Apps</span>
-          <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+          <span style={mutedStyle}>
             Select which client application types trigger this policy.
           </span>
         </div>
@@ -280,7 +332,7 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
               onChange={(e) => toggleClientApp("mobileAppsAndDesktopClients", e.target.checked)}
               data-testid="ca-client-mobile"
             />
-            Mobile apps & desktop clients
+            Mobile apps &amp; desktop clients
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px" }}>
             <input
@@ -307,7 +359,7 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
       <div style={cardStyle}>
         <div>
           <span style={labelStyle}>Sign-in Risk</span>
-          <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+          <span style={mutedStyle}>
             Filter by user risk or sign-in risk levels.
           </span>
         </div>

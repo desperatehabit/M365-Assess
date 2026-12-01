@@ -92,8 +92,8 @@ const actionBtnStyle: CSSProperties = {
 
 const primaryStyle: CSSProperties = {
   padding: "8px 16px",
-  background: "var(--accent, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   cursor: "pointer",
@@ -159,7 +159,7 @@ export function IntuneTemplateTable({
       {error && (
         <div
           role="alert"
-          style={{ padding: "12px 16px", background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: "8px", color: "#b91c1c" }}
+          style={{ padding: "12px 16px", background: "var(--danger-soft)", border: "1px solid var(--danger-border)", borderRadius: "8px", color: "var(--danger-text)" }}
         >
           {error}
         </div>

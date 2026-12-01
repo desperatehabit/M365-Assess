@@ -94,6 +94,7 @@ See the [Changelog](CHANGELOG.md) for the full release history and version notes
 | [Execution guide](docs/user/RUN.md) | Sections, full parameter reference, connection profiles, environments, standalone scripts |
 | [Authentication](docs/user/AUTHENTICATION.md) | Interactive, certificate, device code, managed identity, and pre-existing connection methods |
 | [GCC High setup](docs/user/GCC-HIGH-SETUP.md) | Sovereign-cloud setup: app reg, consent, Power BI, known gaps |
+| [Power BI and Fabric setup](docs/user/POWER-BI-SETUP.md) | The one-time Fabric admin setting each tenant needs before a certificate run can read or change Power BI settings |
 | [Permissions](docs/reference/PERMISSIONS.md) | Generated per-section matrix: delegated Graph scopes, app permissions, EXO RBAC groups, Purview directory roles |
 | [HTML Report](docs/user/REPORT-USER-GUIDE.md) | Report features, interactive walkthrough, standalone generation, white-label |
 | [Compliance](docs/user/COMPLIANCE.md) | 15 frameworks, XLSX export, CheckId system, control registry |

@@ -13,6 +13,18 @@ import {
   type CampaignState,
   type RegistrationCampaignState,
 } from "../../lib/authMethodsApi";
+import type { DirectoryOption } from "../../lib/directoryApi";
+import { GroupPicker } from "../shared";
+
+const ALL_USERS_OPTION: readonly DirectoryOption[] = [
+  {
+    id: "all_users",
+    label: "All users",
+    sublabel: "Include every user in the tenant",
+    badge: "All",
+    type: "group",
+  },
+];
 
 export interface RegistrationCampaignPanelProps {
   readonly tenantId: string;
@@ -109,11 +121,11 @@ export function RegistrationCampaignPanel({
   const [campaign, setCampaign] = useState<RegistrationCampaignState | null>(initialCampaign);
   const [state, setState] = useState<CampaignState>(initialCampaign?.state ?? "disabled");
   const [snoozeDays, setSnoozeDays] = useState<number>(initialCampaign?.snoozeDurationInDays ?? 1);
-  const [includeTargets, setIncludeTargets] = useState<string>(
-    initialCampaign?.includeTargets.join(", ") ?? "all_users",
+  const [includeTargets, setIncludeTargets] = useState<string[]>(
+    initialCampaign ? [...initialCampaign.includeTargets] : ["all_users"],
   );
-  const [excludeTargets, setExcludeTargets] = useState<string>(
-    initialCampaign?.excludeTargets.join(", ") ?? "",
+  const [excludeTargets, setExcludeTargets] = useState<string[]>(
+    initialCampaign ? [...initialCampaign.excludeTargets] : [],
   );
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(false);
@@ -126,8 +138,8 @@ export function RegistrationCampaignPanel({
       setCampaign(initialCampaign);
       setState(initialCampaign.state);
       setSnoozeDays(initialCampaign.snoozeDurationInDays);
-      setIncludeTargets(initialCampaign.includeTargets.join(", "));
-      setExcludeTargets(initialCampaign.excludeTargets.join(", "));
+      setIncludeTargets([...initialCampaign.includeTargets]);
+      setExcludeTargets([...initialCampaign.excludeTargets]);
     } else if (tenantId.trim()) {
       void loadCampaign(tenantId);
     }
@@ -141,20 +153,13 @@ export function RegistrationCampaignPanel({
       setCampaign(data);
       setState(data.state);
       setSnoozeDays(data.snoozeDurationInDays);
-      setIncludeTargets(data.includeTargets.join(", "));
-      setExcludeTargets(data.excludeTargets.join(", "));
+      setIncludeTargets([...data.includeTargets]);
+      setExcludeTargets([...data.excludeTargets]);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  };
-
-  const parseTargetList = (input: string): string[] => {
-    return input
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
   };
 
   const handleUpdate = async (e: React.FormEvent): Promise<void> => {
@@ -170,8 +175,8 @@ export function RegistrationCampaignPanel({
       const res = await updateRegistrationCampaign(tenantId.trim(), {
         state,
         snoozeDurationInDays: Number(snoozeDays),
-        includeTargets: parseTargetList(includeTargets),
-        excludeTargets: parseTargetList(excludeTargets),
+        includeTargets,
+        excludeTargets,
         reason: reason.trim(),
         confirm: true,
       });
@@ -285,32 +290,33 @@ export function RegistrationCampaignPanel({
         </div>
 
         <div>
-          <label htmlFor="campaign-include" style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
-            Include targets (comma-separated group IDs or &apos;all_users&apos;):
-          </label>
-          <input
-            id="campaign-include"
-            type="text"
-            value={includeTargets}
-            onChange={(e) => setIncludeTargets(e.target.value)}
-            style={inputStyle}
-            data-testid="campaign-include-targets"
-            required
+          <span style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+            Include targets (All users or Entra groups):
+          </span>
+          <GroupPicker
+            tenantId={tenantId}
+            values={includeTargets}
+            onChange={setIncludeTargets}
+            specialOptions={ALL_USERS_OPTION}
+            ariaLabel="Include targets"
+            placeholder="Search groups or select All users…"
+            testId="campaign-include-targets"
+            disabled={!hasPolicyPermission}
           />
         </div>
 
         <div>
-          <label htmlFor="campaign-exclude" style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
-            Exclude targets (optional comma-separated group IDs):
-          </label>
-          <input
-            id="campaign-exclude"
-            type="text"
-            placeholder="e.g. group-id-1, group-id-2"
-            value={excludeTargets}
-            onChange={(e) => setExcludeTargets(e.target.value)}
-            style={inputStyle}
-            data-testid="campaign-exclude-targets"
+          <span style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+            Exclude targets (optional Entra groups):
+          </span>
+          <GroupPicker
+            tenantId={tenantId}
+            values={excludeTargets}
+            onChange={setExcludeTargets}
+            ariaLabel="Exclude targets"
+            placeholder="Search Entra groups to exclude (e.g. break-glass)…"
+            testId="campaign-exclude-targets"
+            disabled={!hasPolicyPermission}
           />
         </div>
 

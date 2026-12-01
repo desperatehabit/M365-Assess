@@ -15,20 +15,27 @@ if ($authPolicy) {
     try {
         $consentPolicy = $authPolicy['defaultUserRolePermissions']['permissionGrantPoliciesAssigned']
 
-        $consentValue = if ($consentPolicy -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-legacy') {
+        # User consent is the "ManagePermissionGrantsForSelf.*" entries. The list also
+        # carries "ManagePermissionGrantsForOwnedResource.*" entries (Teams resource-specific
+        # consent for chats and teams), which most tenants have and which are not user
+        # consent to apps: with user consent turned off they are all that is left.
+        # Counting them failed CIS 5.1.5.1 on a tenant that had it right (T-0986).
+        $selfConsent = @(@($consentPolicy) | Where-Object { $_ -like 'ManagePermissionGrantsForSelf.*' })
+
+        $consentValue = if ($selfConsent -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-legacy') {
             'Allow user consent (legacy)'
         }
-        elseif ($consentPolicy -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-low') {
+        elseif ($selfConsent -contains 'ManagePermissionGrantsForSelf.microsoft-user-default-low') {
             'Allow user consent for low-impact apps'
         }
-        elseif ($consentPolicy.Count -eq 0 -or $null -eq $consentPolicy) {
+        elseif ($selfConsent.Count -eq 0) {
             'Do not allow user consent'
         }
         else {
-            ($consentPolicy -join '; ')
+            ($selfConsent -join '; ')
         }
 
-        $consentStatus = if ($consentPolicy.Count -eq 0 -or $null -eq $consentPolicy) { 'Pass' } else { 'Fail' }
+        $consentStatus = if ($selfConsent.Count -eq 0) { 'Pass' } else { 'Fail' }
 
         $settingParams = @{
             Category         = 'Application Consent'
@@ -431,14 +438,76 @@ try {
         ErrorAction = 'Stop'
     }
     Invoke-MgGraphRequest @graphParams | Out-Null
-    # Graph doesn't directly expose legacy per-user MFA state (MSOnline concept).
-    # We confirm API access works, then emit Review since we can't verify enforcement mode.
+
+    # Graph states the legacy per-user MFA state one user at a time, at
+    # /beta/users/{id}/authentication/requirements (T-0991). Each read is a GET; there
+    # is no list query, and a batch would be a POST, which collectors do not send.
+    # A tenant above the limit is checked up to it and reported as Review unless a
+    # user with per-user MFA is found first, because the rest were not read.
+    $perUserMfaLimit = 1000
+    $perUserMfaUsers = [System.Collections.Generic.List[object]]::new()
+    $perUserMfaMore = $false
+    $perUserMfaUri = '/v1.0/users?$select=id,userPrincipalName&$top=999'
+    while ($perUserMfaUri) {
+        $userPage = Invoke-MgGraphRequest -Method GET -Uri $perUserMfaUri -ErrorAction Stop
+        foreach ($pageUser in @($userPage['value'])) {
+            if (-not $pageUser -or -not $pageUser['id']) { continue }
+            if ($perUserMfaUsers.Count -ge $perUserMfaLimit) { $perUserMfaMore = $true; break }
+            $perUserMfaUsers.Add($pageUser)
+        }
+        $perUserMfaUri = $null
+        if (-not $perUserMfaMore -and $userPage['@odata.nextLink']) { $perUserMfaUri = [string]$userPage['@odata.nextLink'] }
+    }
+
+    $perUserMfaOn = [System.Collections.Generic.List[string]]::new()
+    $perUserMfaUnread = 0
+    $perUserMfaRead = 0
+    foreach ($mfaUser in $perUserMfaUsers) {
+        try {
+            $requirements = Invoke-MgGraphRequest -Method GET -Uri "/beta/users/$($mfaUser['id'])/authentication/requirements" -ErrorAction Stop
+            $perUserMfaRead++
+            $perUserState = [string]$requirements['perUserMfaState']
+            if ($perUserState -and $perUserState -ne 'disabled') {
+                $perUserMfaOn.Add("$($mfaUser['userPrincipalName']) ($perUserState)")
+            }
+        }
+        catch {
+            $perUserMfaUnread++
+            # Nothing readable after the first few users means the permission is missing,
+            # not that some accounts are odd. Stop instead of failing once per user.
+            if ($perUserMfaRead -eq 0 -and $perUserMfaUnread -ge 3) { break }
+        }
+    }
+
+    $perUserMfaStatus = 'Review'
+    $perUserMfaValue = 'Review -- verify no per-user MFA states are set to Enforced or Enabled'
+    if ($perUserMfaOn.Count -gt 0) {
+        $perUserMfaStatus = 'Fail'
+        $shown = @($perUserMfaOn | Select-Object -First 5) -join ', '
+        $more = $perUserMfaOn.Count - 5
+        $perUserMfaValue = "$($perUserMfaOn.Count) of $perUserMfaRead users checked have per-user MFA on: $shown"
+        if ($more -gt 0) { $perUserMfaValue += " (and $more more)" }
+    }
+    elseif ($perUserMfaRead -eq 0) {
+        $perUserMfaValue = 'Per-user MFA state could not be read for any user -- verify manually'
+    }
+    elseif ($perUserMfaUnread -gt 0) {
+        $perUserMfaValue = "Disabled for $perUserMfaRead users; $perUserMfaUnread could not be read -- verify those manually"
+    }
+    elseif ($perUserMfaMore) {
+        $perUserMfaValue = "Disabled for the first $perUserMfaRead users; the tenant has more, which were not checked -- verify the rest manually"
+    }
+    else {
+        $perUserMfaStatus = 'Pass'
+        $perUserMfaValue = "Disabled for all $perUserMfaRead users"
+    }
+
     $settingParams = @{
         Category         = 'Authentication Methods'
         Setting          = 'Per-user MFA (Legacy)'
-        CurrentValue     = 'Review -- verify no per-user MFA states are set to Enforced or Enabled'
+        CurrentValue     = $perUserMfaValue
         RecommendedValue = 'All per-user MFA disabled (use CA policies)'
-        Status           = 'Review'
+        Status           = $perUserMfaStatus
         CheckId          = 'ENTRA-PERUSER-001'
         Remediation      = 'Entra admin center > Users > Per-user MFA > Ensure all users show Disabled. Use Conditional Access policies for MFA enforcement instead of per-user MFA.'
     }
@@ -711,27 +780,80 @@ catch {
 }
 
 # ------------------------------------------------------------------
-# 28-30. Organization Settings (Review-only CIS 1.3.5, 1.3.7, 1.3.9)
+# 28-30. Organization Settings (CIS 1.3.5, 1.3.7, 1.3.9)
 # ------------------------------------------------------------------
+# 1.3.5: the Forms admin settings carry it (T-0991). The Collaboration section reads
+# the same value as FORMS-CONFIG-004; this check is the one mapped under Identity, and
+# both must agree. Reading needs OrgSettings-Forms.Read.All, which an Identity-only
+# delegated run does not ask for, so a refused read stays Review and says why.
+$formsPhishingStatus = 'Review'
+$formsPhishingValue = 'Cannot be checked via API'
+try {
+    $formsSettings = Invoke-MgGraphRequest -Method GET -Uri '/beta/admin/forms/settings' -ErrorAction Stop
+    if ($formsSettings -and $null -ne $formsSettings['isInOrgFormsPhishingScanEnabled']) {
+        $formsPhishingOn = [bool]$formsSettings['isInOrgFormsPhishingScanEnabled']
+        $formsPhishingStatus = 'Fail'
+        $formsPhishingValue = 'Disabled'
+        if ($formsPhishingOn) {
+            $formsPhishingStatus = 'Pass'
+            $formsPhishingValue = 'Enabled'
+        }
+    }
+    else {
+        $formsPhishingValue = 'Not returned by the Forms settings API'
+    }
+}
+catch {
+    Write-Verbose "Forms settings not readable: $($_.Exception.Message)"
+    $formsPhishingValue = 'Forms settings could not be read (needs OrgSettings-Forms.Read.All) -- verify manually'
+}
 $settingParams = @{
     Category         = 'Organization Settings'
     Setting          = 'Forms Internal Phishing Protection'
-    CurrentValue     = 'Cannot be checked via API'
+    CurrentValue     = $formsPhishingValue
     RecommendedValue = 'Enabled'
-    Status           = 'Review'
+    Status           = $formsPhishingStatus
     CheckId          = 'ENTRA-ORGSETTING-002'
     Remediation      = 'M365 admin center > Settings > Org settings > Microsoft Forms > ensure internal phishing protection is enabled.'
 }
 Add-Setting @settingParams
 
+# 1.3.7: "Let users open files stored in third-party storage services in Microsoft 365
+# on the web" is the enabled state of the Microsoft 365 on the web service principal
+# (T-0991). The setting is off only when that service principal exists and is
+# disabled. A tenant without it is in the default state, which allows third-party
+# storage: the CIS remediation creates the service principal and then disables it.
+$thirdPartyStorageStatus = 'Review'
+$thirdPartyStorageValue = 'Cannot be checked via API'
+try {
+    $storageFilter = [uri]::EscapeDataString("appId eq 'c1f33bc0-bdb4-4248-ba9b-096807ddb43e'")
+    $storagePrincipals = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/servicePrincipals?`$filter=$storageFilter&`$select=id,appId,accountEnabled" -ErrorAction Stop
+    $storagePrincipal = @($storagePrincipals['value']) | Where-Object { $_ } | Select-Object -First 1
+    if (-not $storagePrincipal) {
+        $thirdPartyStorageStatus = 'Fail'
+        $thirdPartyStorageValue = 'Allowed: the Microsoft 365 on the web service principal does not exist (the default state)'
+    }
+    elseif ($storagePrincipal['accountEnabled']) {
+        $thirdPartyStorageStatus = 'Fail'
+        $thirdPartyStorageValue = 'Allowed: the Microsoft 365 on the web service principal is enabled'
+    }
+    else {
+        $thirdPartyStorageStatus = 'Pass'
+        $thirdPartyStorageValue = 'Restricted: the Microsoft 365 on the web service principal is disabled'
+    }
+}
+catch {
+    Write-Verbose "Microsoft 365 on the web service principal not readable: $($_.Exception.Message)"
+    $thirdPartyStorageValue = 'Service principal could not be read (needs Application.Read.All) -- verify manually'
+}
 $settingParams = @{
     Category         = 'Organization Settings'
     Setting          = 'Third-Party Storage in M365 Web Apps'
-    CurrentValue     = 'Cannot be checked via API'
+    CurrentValue     = $thirdPartyStorageValue
     RecommendedValue = 'Restricted (all third-party storage disabled)'
-    Status           = 'Review'
+    Status           = $thirdPartyStorageStatus
     CheckId          = 'ENTRA-ORGSETTING-003'
-    Remediation      = 'M365 admin center > Settings > Org settings > Microsoft 365 on the web > uncheck all third-party storage services.'
+    Remediation      = 'M365 admin center > Settings > Org settings > Microsoft 365 on the web > uncheck "Let users open files stored in third-party storage services in Microsoft 365 on the web".'
 }
 Add-Setting @settingParams
 

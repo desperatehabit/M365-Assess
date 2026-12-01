@@ -13,8 +13,8 @@ Get-ChildItem -Path 'src/M365-Assess' -Recurse -Filter '*.ps1' |
 
 | Status | Emissions | What it should mean |
 |---|---|---|
-| `Review` | 98 | Data was collected but a human needs to interpret the result. |
-| `Skipped` | 35 | The check did not run (license-gated, permission-gated, or env-not-applicable). |
+| `Review` | 100 | Data was collected but a human needs to interpret the result. |
+| `Skipped` | 36 | The check did not run (license-gated, permission-gated, or env-not-applicable). |
 | `Unknown` | 1 | Data could not be collected; this is different from "Skipped". |
 | **Total** | **134** | |
 
@@ -29,7 +29,7 @@ Per-collector breakdown:
 | `Collaboration/Get-FormsSecurityConfig.ps1` | 3 | 1 | 0 |
 | `Exchange-Online/Get-DnsSecurityConfig.ps1` | 4 | 0 | 0 |
 | `Exchange-Online/Get-ExoSecurityConfig.ps1` | 5 | 0 | 0 |
-| `Collaboration/Get-TeamsSecurityConfig.ps1` | 2 | 3 | 0 |
+| `Collaboration/Get-TeamsSecurityConfig.ps1` | 2 | 4 | 0 |
 | `Entra/Get-CASecurityConfig.ps1` | 3 | 0 | 0 |
 | `Security/Get-ComplianceSecurityConfig.ps1` | 6 | 0 | 0 |
 | `Invoke-M365Assessment.ps1` | 0 | 8 | 0 |
@@ -76,9 +76,15 @@ For each emission site, the question is one of three things:
 - `Exchange-Online/Get-DnsSecurityConfig.ps1` — 4 Review emissions; verify whether they're genuinely manual-validation or if a Graph endpoint would resolve them.
 - `Get-CASecurityConfig.ps1` — 3 Review emissions; 1 is by-design (CA-MFA-ADMIN-001 All-Users-exclusion, classified under genuine limitations above), 2 are triage-pending; given the CA admin-center reorg + #879 path rot, worth confirming the collector's data path.
 
+- **Power BI setting-not-returned Review emission** (T-0979, Review ceiling 98 -> 99) - the twelve Power BI checks used to compute Review inline, in a form this count does not see (`$status = if (...) { 'Review' }`). They are now evaluated by one helper, `Get-TenantSettingEvaluation`, whose `Status = 'Review'` is counted. +1 counted site standing for the same twelve cases, six of which could not be anything but Review before the fix. Genuine limitation: Review is returned only when the tenant does not return the setting at all.
+
+- **Teams chat resource-specific consent Skipped emission** (T-0982, Skipped ceiling 35 -> 36) - with certificate sign-in the Teams checks are now read through Teams PowerShell, which turns 17 checks from Skipped into real results. `TEAMS-APPS-001` is the exception: Graph `/v1.0/teamwork/teamsAppSettings` is its only source and rejects app-only tokens (HTTP 412), so it is emitted as Skipped with that reason. +1 static Skipped site. Genuine limitation. The two Review sites for `TEAMS-APPS-002` and `TEAMS-REPORTING-001` remain for the Graph path only; the Teams PowerShell path evaluates both.
+
+- **Directory settings unreadable Review emission** (T-0984, Review ceiling 99 -> 100) - the password protection checks read the tenant's directory settings from `/v1.0/settings`, a path that does not exist, and treated the resulting 400 as "the tenant uses the defaults", so every tenant got an Info row whatever it had configured. They now read `/v1.0/groupSettings`, and a read that fails emits `ENTRA-PASSWORD-002` as Review with the error instead of guessing. +1 static Review site. Genuine limitation: the state could not be read.
+
 ## Lock-down regression
 
-`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (98 / 35 / 1 = 134 total). When a new emission is added the test fails, forcing the contributor to:
+`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (100 / 36 / 1 = 137 total). When a new emission is added the test fails, forcing the contributor to:
 
 1. Justify the new emission (genuine limitation? collector bug?)
 2. Update this doc to add the new site to the audit catalogue

@@ -59,6 +59,16 @@
     Target cloud environment for all service connections. Commercial and GCC
     use standard endpoints. GCCHigh and DoD use sovereign cloud endpoints.
     Auto-detected from tenant metadata when not explicitly specified.
+.PARAMETER SharePointAdminClientId
+    Application (client) ID of an app that may read the SharePoint admin site
+    (SharePoint application permission Sites.FullControl.All). Eight CIS SharePoint
+    settings are not in Microsoft Graph; with this they are read from the SharePoint
+    admin site and evaluated, instead of reported as Review. It can be the same app
+    the run signs in with, or a separate one so the run's own app stays read-only.
+    Needs a certificate: -SharePointAdminCertificateThumbprint, or the run's own.
+.PARAMETER SharePointAdminCertificateThumbprint
+    Thumbprint of the certificate for -SharePointAdminClientId. Defaults to the
+    certificate the run signs in with.
 .PARAMETER SkipPurview
     Skips all Purview-connected collectors (DLP Policies, Compliance Security
     Config, Purview Retention Config) and their Security and Compliance
@@ -569,6 +579,12 @@ param(
     [Parameter()]
     [ValidateSet('commercial', 'gcc', 'gcchigh', 'dod')]
     [string]$M365Environment = 'commercial',
+
+    [Parameter()]
+    [string]$SharePointAdminClientId,
+
+    [Parameter()]
+    [string]$SharePointAdminCertificateThumbprint,
 
     [Parameter()]
     [switch]$SkipPurview,
@@ -1183,6 +1199,37 @@ if ($DryRun) {
 Send-AssessmentProgress -EventName 'AssessmentStarted' -Sections @($Section)
 $progressSection = $null
 
+# Services that only a certificate (app-only) run needs (T-0982) are connected before
+# any section runs. Order matters: the MicrosoftTeams module cannot be loaded once
+# ExchangeOnlineManagement is in the process ("the module could not be loaded"), and
+# both work when Teams is loaded first. The Email and Security sections load Exchange
+# Online before Collaboration reaches the Teams collector, so connecting just in time
+# would fail on every full run. Graph goes first: every section that declares an
+# app-only service uses it as well. A missing module or failed sign-in is recorded
+# and the run continues; the collector then reports its checks as Skipped.
+$isAppOnlyRun = [bool]($ctx.Auth.ClientId -and ($ctx.Auth.CertificateThumbprint -or $ctx.Auth.Certificate -or $ctx.Auth.CertificatePath))
+if ($isAppOnlyRun -and -not $SkipConnection) {
+    $earlyServices = [System.Collections.Generic.List[string]]::new()
+    $earlySection = $null
+    foreach ($name in @($Section)) {
+        if (-not $collectorMap.Contains($name)) { continue }
+        foreach ($entry in @($collectorMap[$name])) {
+            if (-not $entry.ContainsKey('AppOnlyServices')) { continue }
+            if (-not $earlySection) { $earlySection = $name }
+            foreach ($service in @($entry.AppOnlyServices)) {
+                if (-not $earlyServices.Contains($service)) { $earlyServices.Add($service) }
+            }
+        }
+    }
+    if ($earlyServices.Count -gt 0) {
+        Connect-RequiredService -Context $ctx -Services (@('Graph') + $earlyServices.ToArray()) -SectionName $earlySection
+        $assessmentFolder    = $ctx.Output.AssessmentFolder
+        $script:domainPrefix = $ctx.Output.DomainPrefix
+        $script:logFileName  = $ctx.Output.LogFileName
+        $script:logFilePath  = $ctx.Output.LogFilePath
+    }
+}
+
 foreach ($sectionName in $Section) {
     if ($progressSection) {
         Send-AssessmentProgress -EventName 'SectionCompleted' -Section $progressSection -Status (Get-SectionProgressStatus -SummaryResults @($summaryResults) -Section $progressSection)
@@ -1334,6 +1381,19 @@ foreach ($sectionName in $Section) {
             }
         }
 
+        # Services a collector needs only under certificate (app-only) sign-in (T-0982).
+        # They are connected before the first section (see above); this is a no-op then,
+        # and is kept so the requirement is stated where the collector runs. Optional by
+        # design: if the module is missing or the sign-in fails, the service is recorded
+        # as failed and the collector still runs and reports what it could not read.
+        if ($collector.ContainsKey('AppOnlyServices') -and $isAppOnlyRun -and -not $SkipConnection) {
+            Connect-RequiredService -Context $ctx -Services $collector.AppOnlyServices -SectionName $sectionName
+            $assessmentFolder    = $ctx.Output.AssessmentFolder
+            $script:domainPrefix = $ctx.Output.DomainPrefix
+            $script:logFileName  = $ctx.Output.LogFileName
+            $script:logFilePath  = $ctx.Output.LogFilePath
+        }
+
         $collectorStart = Get-Date
         $scriptPath = Join-Path -Path $projectRoot -ChildPath $collector.Script
         $csvPath = Join-Path -Path $assessmentFolder -ChildPath "$($collector.Name).csv"
@@ -1370,6 +1430,28 @@ foreach ($sectionName in $Section) {
             if ($collector.ContainsKey('HasSecondary') -and $collector.HasSecondary) {
                 $secondaryCsvPath = Join-Path -Path $assessmentFolder -ChildPath "$($collector.SecondaryName).csv"
                 $collectorParams['ImprovementActionsPath'] = $secondaryCsvPath
+            }
+
+            # Settings Microsoft Graph does not return are read from the SharePoint admin
+            # site when the caller named an app that may read it (T-0988). A failed read
+            # is handed to the collector as the reason, and the collector warns once.
+            if ($collector.ContainsKey('SharePointAdminSettings') -and $collector.SharePointAdminSettings -and
+                $SharePointAdminClientId -and -not $SkipConnection) {
+                $adminReadParams = @{
+                    TenantId              = $TenantId
+                    ClientId              = $SharePointAdminClientId
+                    CertificateThumbprint = $SharePointAdminCertificateThumbprint
+                    Auth                  = $ctx.Auth
+                    M365Environment       = $M365Environment
+                    ProjectRoot           = $projectRoot
+                }
+                $adminCollectorParams = Get-SharePointAdminCollectorParameter @adminReadParams
+                foreach ($adminKey in $adminCollectorParams.Keys) {
+                    $collectorParams[$adminKey] = $adminCollectorParams[$adminKey]
+                }
+                if ($adminCollectorParams.ContainsKey('TenantAdminSettings')) {
+                    Write-AssessmentLog -Level INFO -Message 'SharePoint tenant administration settings read from the admin site.' -Section $sectionName -Collector $collector.Label
+                }
             }
 
             # Child-process collectors (e.g., PowerBI) run in an isolated pwsh
@@ -1890,6 +1972,7 @@ if (Test-Path -Path $reportScriptPath) {
         }
         if ($ctx.Output.DomainPrefix) { $reportParams['TenantName'] = $ctx.Output.DomainPrefix }
         elseif ($TenantId)        { $reportParams['TenantName'] = $TenantId }
+        if ($TenantId)          { $reportParams['TenantId']          = $TenantId }
         $reportParams['ReportTheme']   = $ReportTheme
         $reportParams['ReportDensity'] = $ReportDensity
         if ($WhiteLabel)        { $reportParams['WhiteLabel']        = $true }
@@ -2024,6 +2107,10 @@ if (-not $SkipConnection) {
                 'Purview' {
                     Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
                     Write-AssessmentLog -Level INFO -Message "Disconnected from Purview."
+                }
+                'Teams' {
+                    Disconnect-MicrosoftTeams -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+                    Write-AssessmentLog -Level INFO -Message "Disconnected from Microsoft Teams."
                 }
             }
         }

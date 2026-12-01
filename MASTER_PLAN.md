@@ -20,6 +20,69 @@ Evidence is collected automatically, and remediation is automated where a safe p
 Sources are chosen **per client**: one client may be NinjaOne for endpoints and network; another
 may be Automate for endpoints and Auvik for network.
 
+## Priority track — CIS Microsoft 365 engagement (added 2026-11-28)
+
+A customer tenant needs a full CIS Microsoft 365 v6.0.1 assessment, remediation and report,
+run through the portal. This is the highest priority and is worked ahead of the remaining
+Phase 2 walk; it uses the same test tenant and closes the Phase 2 remediation item on the way.
+
+**Scope (2026-11-29):** the customer is on Microsoft 365 Business Premium and wants a better
+security posture, not full conformance: implement as many recommendations as the licence and the
+business allow. 12 of the 139 recommendations need a licence Business Premium does not include
+(Entra ID P2, Defender for Office 365 Plan 2, Customer Lockbox, Teams DLP; T-0980), leaving 127.
+The test tenant has both an E5 and a Business Premium licence, but no Entra ID P2.
+
+- [x] Executor reaches the per-check scripts; the apply path works against a live tenant
+      (T-0973).
+- [x] Verify re-collects the finding (T-0974). _Live on the test tenant 2026-11-28: a remediated
+      check verified as Pass, a still-failing one as failed._
+- [x] Operator app permissions for the CIS scripts, SharePoint API permission, Fabric setting
+      (T-0975). _Consent re-run on the test tenant 2026-11-29: the operator app holds the new
+      Graph permissions and the SharePoint API permission, and the Entra policy, Conditional
+      Access and SharePoint scripts ran with them. The Fabric setting is a manual step per
+      tenant; onboarding, the Access tab and `docs/user/POWER-BI-SETUP.md` give the steps
+      (T-0977)._
+- [x] Per-tenant inputs for the 50 checks that need them (T-0983): stored per tenant, entered
+      on the Remediation page, sent with every apply. _Live 2026-11-29 through a BFF process and
+      the worker. Not yet used in a browser._
+- [x] Per-tenant allowlist (T-0987): opt-in per tenant, chosen on the Remediation page, sent
+      with every plan and apply. _Live 2026-11-29 through a BFF process and the workers. Not
+      yet used in a browser._
+- [x] SharePoint (8 controls) under certificate auth (T-0988): the settings Graph does not
+      return are read from the SharePoint admin site with the operator app, for that one read;
+      the run still signs in with the reader app. 7.2.10 is assessed and fixed at 15 days.
+      _Live 2026-11-29, direct and through the worker path: all eight evaluated. Not yet run
+      from the portal in a browser._
+- [x] A run that leaves out the Tenant section writes its findings export (T-0989), so one
+      section can be re-assessed from the portal after a fix.
+- [x] Manual attestation and recorded decisions (T-0990): on the CIS benchmark page a person
+      records, per recommendation, that it was checked by hand, is not implemented, is an
+      accepted risk, or does not apply, with the reason and evidence. _Not yet used in a
+      browser._
+- [x] Teams (17 controls) under certificate auth, read through Teams PowerShell (T-0982), with
+      8.2.4 assessed as the trial-tenant setting (T-0981). _Live 2026-11-29: 16 Pass, 1 Fail.
+      The host running the assessment needs the MicrosoftTeams module._
+- [x] Power BI (12 controls): setup steps (T-0977), access check (T-0978), and correct setting
+      names and pass rule (T-0979). _Live 2026-11-29: the section re-collects with 11 Pass and
+      1 Fail, no Review._
+- [ ] Validate each CIS script on the test tenant and mark it approved (T-0976). _126 of 149
+      approved by 2026-11-29: Exchange Online, Defender for Office 365, Teams, Power BI,
+      SharePoint, Conditional Access, Entra policy and group settings, Intune compliance
+      baseline, and Purview DLP/labels. Of the 127 recommendations in the Business Premium
+      scope, 106 have an approved script, 11 have an unvalidated one (all environment-blocked
+      on this test tenant: custom domain, synced admin, company branding, Intune Enrollment SP,
+      Log Analytics, Security Defaults, slow audit toggle, or Fabric app-write refusal) and 10
+      are manual; T-0976 lists each remaining item._
+- [x] Four Identity controls the collector never read are assessed (T-0991): 5.1.4.6, 5.1.2.1,
+      1.3.5 and 1.3.7. _Live 2026-11-29. Full portal run on the test tenant with T-0991 in:
+      279 findings; 98 of the 131 recommendations that apply to the test tenant in place (75%),
+      16 fail, 3 partial, 8 not licensed, and 14 needing a person (down from 18 before T-0991).
+      Sections 6 (Exchange, 12/12), 7 (SharePoint, 13/13) and 8 (Teams, 17/17) all pass 100%._
+- [x] CIS deliverable (T-0990): the report, as Word, HTML or CSV, with the tenant at the
+      baseline run and now, and the reason for every accepted risk, manual check, not
+      applicable and not licensed item. _Not yet opened in Word._
+- [ ] Onboard the customer tenant and run it.
+
 ## How to read this plan
 
 - Phases run in order. Within a phase, items run top to bottom unless marked _parallel_.
@@ -161,6 +224,10 @@ Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-
   - [ ] Platform: T-0867, T-0869, T-0870, T-0887, T-0891
 - [ ] Verify the Phase 1 tickets the same way.
 - [ ] Run one remediation end to end (plan, apply, verify, rollback) on the test tenant.
+      _Partly done 2026-11-28 (T-0973): the plan and apply workers ran against the live tenant
+      as the portal launches them and applied `EXO-MAILTIPS-001` with before/after evidence,
+      after four defects that stopped every apply were fixed. Verify works since T-0974.
+      Still open: the same run through the BFF route and UI; rollback, which was done by hand._
 
 **Exit:** zero `fixed-unverified`; the M365 portal is usable for a real client.
 
