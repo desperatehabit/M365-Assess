@@ -9,6 +9,7 @@
 // callbacks. Strictly uses report theme tokens with zero colour literals.
 
 import React, { useState, type CSSProperties, type ReactElement } from "react";
+import { UserPicker } from "../shared";
 
 export type MailRestoreScope = "mailbox" | "items" | "date";
 export type MailRestoreState = "planned" | "running" | "completed" | "failed";
@@ -54,6 +55,7 @@ export interface MailRestoreResult {
 }
 
 export interface RestoreWizardProps {
+  readonly tenantId?: string;
   readonly canRestore?: boolean;
   readonly onPreview: (input: MailRestoreInput) => Promise<MailRestorePlan>;
   readonly onStart: (input: MailRestoreInput) => Promise<MailRestoreResult>;
@@ -228,6 +230,7 @@ function itemCount(value: Record<string, unknown> | null | undefined): number | 
 }
 
 export function RestoreWizard({
+  tenantId,
   canRestore = true,
   onPreview,
   onStart,
@@ -356,18 +359,18 @@ export function RestoreWizard({
 
       {step === "mailbox" && (
         <div style={fieldStyle} data-testid="restore-wizard-step-mailbox">
-          <label htmlFor="restore-wizard-mailbox" style={fieldLabelStyle}>
-            Mailbox
-          </label>
-          <input
-            id="restore-wizard-mailbox"
-            style={inputStyle}
-            type="text"
-            placeholder="mailbox id or primary SMTP address"
+          <span style={fieldLabelStyle}>Mailbox</span>
+          <UserPicker
+            tenantId={tenantId}
+            multi={false}
+            valueField="upn"
             value={mailboxId}
-            onChange={(event) => setMailboxId(event.target.value)}
-            aria-label="Mailbox to restore"
-            data-testid="restore-wizard-mailbox"
+            onChange={setMailboxId}
+            ariaLabel="Mailbox to restore"
+            inputTestId="restore-wizard-mailbox"
+            placeholder="Search tenant mailbox/user or enter SMTP address…"
+            syncInputOnChange={true}
+            allowManualEntry={false}
           />
           <p style={noticeStyle}>Select the soft-deleted mailbox or mailbox to restore.</p>
         </div>

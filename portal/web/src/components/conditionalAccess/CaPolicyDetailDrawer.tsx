@@ -1,11 +1,14 @@
 "use client";
 
 // CaPolicyDetailDrawer — Full inspection drawer for a Conditional Access policy (EPIC-015 SPEC.md §3.1; T-0283).
-import React, { type CSSProperties } from "react";
+import React, { useMemo, type CSSProperties } from "react";
 import { asStringArray, type CaPolicyItem } from "../../lib/caApi";
+import { useResolvedDirectoryIds } from "../../lib/directoryApi";
+import { ResolvedEntityList } from "../shared/ResolvedEntity";
 
 export interface CaPolicyDetailDrawerProps {
   readonly policy: CaPolicyItem | null;
+  readonly tenantId?: string;
   readonly isOpen: boolean;
   readonly onClose: () => void;
   readonly onAction?: (action: string, policy: CaPolicyItem) => void;
@@ -25,7 +28,7 @@ const overlayStyle: CSSProperties = {
 
 const drawerStyle: CSSProperties = {
   width: "100%",
-  maxWidth: "520px",
+  maxWidth: "560px",
   height: "100%",
   backgroundColor: "var(--bg)",
   color: "var(--text)",
@@ -103,6 +106,22 @@ const badgeBaseStyle: CSSProperties = {
   whiteSpace: "nowrap",
 };
 
+const rowLineStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "flex-start",
+  gap: "8px",
+  marginTop: "6px",
+  flexWrap: "wrap",
+};
+
+const rowLabelStyle: CSSProperties = {
+  fontSize: "12px",
+  fontWeight: 600,
+  color: "var(--muted)",
+  minWidth: "60px",
+  paddingTop: "3px",
+};
+
 function getStateBadge(state: string) {
   const s = state.toLowerCase();
   if (s === "enabled" || s === "on") {
@@ -170,31 +189,92 @@ const buttonStyle: CSSProperties = {
 
 export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
   policy,
+  tenantId,
   isOpen,
   onClose,
   onAction,
 }) => {
+  const users = policy?.usersTargeted || {};
+  const apps = policy?.apps || {};
+  const grant = policy?.grantControls || {};
+  const conds = policy?.conditions || {};
+
+  const includeUsers = useMemo(() => asStringArray(users.includeUsers), [users.includeUsers]);
+  const excludeUsers = useMemo(() => asStringArray(users.excludeUsers), [users.excludeUsers]);
+  const includeGroups = useMemo(() => asStringArray(users.includeGroups), [users.includeGroups]);
+  const excludeGroups = useMemo(() => asStringArray(users.excludeGroups), [users.excludeGroups]);
+  const includeRoles = useMemo(() => asStringArray(users.includeRoles), [users.includeRoles]);
+  const excludeRoles = useMemo(() => asStringArray(users.excludeRoles), [users.excludeRoles]);
+  const includeApps = useMemo(() => asStringArray(apps.includeApplications), [apps.includeApplications]);
+  const excludeApps = useMemo(() => asStringArray(apps.excludeApplications), [apps.excludeApplications]);
+  const clientAppTypes = useMemo(() => asStringArray(conds.clientAppTypes), [conds.clientAppTypes]);
+  const signInRiskLevels = useMemo(() => asStringArray(conds.signInRiskLevels), [conds.signInRiskLevels]);
+  const userRiskLevels = useMemo(() => asStringArray(conds.userRiskLevels), [conds.userRiskLevels]);
+  const builtInControls = useMemo(() => asStringArray(grant.builtInControls), [grant.builtInControls]);
+
+  const locationsObj = (conds.locations ?? null) as
+    | { includeLocations?: unknown; excludeLocations?: unknown }
+    | null;
+  const includeLocations = useMemo(
+    () => asStringArray(locationsObj?.includeLocations),
+    [locationsObj?.includeLocations],
+  );
+  const excludeLocations = useMemo(
+    () => asStringArray(locationsObj?.excludeLocations),
+    [locationsObj?.excludeLocations],
+  );
+
+  const platformsObj = (conds.platforms ?? null) as
+    | { includePlatforms?: unknown; excludePlatforms?: unknown }
+    | null;
+  const includePlatforms = useMemo(
+    () => asStringArray(platformsObj?.includePlatforms),
+    [platformsObj?.includePlatforms],
+  );
+  const excludePlatforms = useMemo(
+    () => asStringArray(platformsObj?.excludePlatforms),
+    [platformsObj?.excludePlatforms],
+  );
+
+  const allResolvableIds = useMemo(
+    () =>
+      isOpen && policy
+        ? [
+            ...includeUsers,
+            ...excludeUsers,
+            ...includeGroups,
+            ...excludeGroups,
+            ...includeRoles,
+            ...excludeRoles,
+            ...includeApps,
+            ...excludeApps,
+            ...includeLocations,
+            ...excludeLocations,
+          ]
+        : [],
+    [
+      isOpen,
+      policy,
+      includeUsers,
+      excludeUsers,
+      includeGroups,
+      excludeGroups,
+      includeRoles,
+      excludeRoles,
+      includeApps,
+      excludeApps,
+      includeLocations,
+      excludeLocations,
+    ],
+  );
+
+  const resolved = useResolvedDirectoryIds(tenantId, allResolvableIds, {
+    includeNamedLocations: includeLocations.length > 0 || excludeLocations.length > 0,
+  });
+
   if (!isOpen || !policy) {
     return null;
   }
-
-  const users = policy.usersTargeted || {};
-  const apps = policy.apps || {};
-  const grant = policy.grantControls || {};
-  const conds = policy.conditions || {};
-
-  const includeUsers = asStringArray(users.includeUsers);
-  const excludeUsers = asStringArray(users.excludeUsers);
-  const includeGroups = asStringArray(users.includeGroups);
-  const excludeGroups = asStringArray(users.excludeGroups);
-  const includeRoles = asStringArray(users.includeRoles);
-  const excludeRoles = asStringArray(users.excludeRoles);
-  const includeApps = asStringArray(apps.includeApplications);
-  const excludeApps = asStringArray(apps.excludeApplications);
-  const clientAppTypes = asStringArray(conds.clientAppTypes);
-  const signInRiskLevels = asStringArray(conds.signInRiskLevels);
-  const userRiskLevels = asStringArray(conds.userRiskLevels);
-  const builtInControls = asStringArray(grant.builtInControls);
 
   return (
     <div style={overlayStyle} onClick={onClose} data-testid="ca-drawer-overlay">
@@ -238,22 +318,50 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
             <h3 style={sectionTitleStyle}>Users &amp; Groups Targeted</h3>
             <div style={{ fontSize: "13px" }}>
               <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {users.summary || "None"}</div>
-              <div style={{ marginTop: "6px" }}>
-                <strong style={{ color: "var(--text)" }}>Include:</strong>
-                <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>
-                  {includeUsers.length ? <li>Users: {includeUsers.join(", ")}</li> : null}
-                  {includeGroups.length ? <li>Groups: {includeGroups.join(", ")}</li> : null}
-                  {includeRoles.length ? <li>Roles: {includeRoles.join(", ")}</li> : null}
-                </ul>
-              </div>
-              {(excludeUsers.length || excludeGroups.length || excludeRoles.length) ? (
-                <div style={{ marginTop: "6px" }}>
-                  <strong style={{ color: "var(--text)" }}>Exclude:</strong>
-                  <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>
-                    {excludeUsers.length ? <li>Users: {excludeUsers.join(", ")}</li> : null}
-                    {excludeGroups.length ? <li>Groups: {excludeGroups.join(", ")}</li> : null}
-                    {excludeRoles.length ? <li>Roles: {excludeRoles.join(", ")}</li> : null}
-                  </ul>
+              {(includeUsers.length > 0 || includeGroups.length > 0 || includeRoles.length > 0) ? (
+                <div style={{ marginTop: "8px" }}>
+                  <strong style={{ color: "var(--text)" }}>Include</strong>
+                  {includeUsers.length > 0 && (
+                    <div style={rowLineStyle}>
+                      <span style={rowLabelStyle}>Users:</span>
+                      <ResolvedEntityList ids={includeUsers} resolved={resolved} showSubtitle={true} />
+                    </div>
+                  )}
+                  {includeGroups.length > 0 && (
+                    <div style={rowLineStyle}>
+                      <span style={rowLabelStyle}>Groups:</span>
+                      <ResolvedEntityList ids={includeGroups} resolved={resolved} />
+                    </div>
+                  )}
+                  {includeRoles.length > 0 && (
+                    <div style={rowLineStyle}>
+                      <span style={rowLabelStyle}>Roles:</span>
+                      <ResolvedEntityList ids={includeRoles} resolved={resolved} />
+                    </div>
+                  )}
+                </div>
+              ) : null}
+              {(excludeUsers.length > 0 || excludeGroups.length > 0 || excludeRoles.length > 0) ? (
+                <div style={{ marginTop: "10px", paddingTop: "8px", borderTop: "1px solid var(--border)" }}>
+                  <strong style={{ color: "var(--text)" }}>Exclude</strong>
+                  {excludeUsers.length > 0 && (
+                    <div style={rowLineStyle}>
+                      <span style={rowLabelStyle}>Users:</span>
+                      <ResolvedEntityList ids={excludeUsers} resolved={resolved} showSubtitle={true} />
+                    </div>
+                  )}
+                  {excludeGroups.length > 0 && (
+                    <div style={rowLineStyle}>
+                      <span style={rowLabelStyle}>Groups:</span>
+                      <ResolvedEntityList ids={excludeGroups} resolved={resolved} />
+                    </div>
+                  )}
+                  {excludeRoles.length > 0 && (
+                    <div style={rowLineStyle}>
+                      <span style={rowLabelStyle}>Roles:</span>
+                      <ResolvedEntityList ids={excludeRoles} resolved={resolved} />
+                    </div>
+                  )}
                 </div>
               ) : null}
             </div>
@@ -264,14 +372,16 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
             <h3 style={sectionTitleStyle}>Target Resources (Cloud Apps)</h3>
             <div style={{ fontSize: "13px" }}>
               <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {apps.summary || "None"}</div>
-              {includeApps.length ? (
-                <div style={{ marginTop: "4px" }}>
-                  <strong style={{ color: "var(--text)" }}>Include:</strong> {includeApps.join(", ")}
+              {includeApps.length > 0 ? (
+                <div style={rowLineStyle}>
+                  <span style={rowLabelStyle}>Include:</span>
+                  <ResolvedEntityList ids={includeApps} resolved={resolved} />
                 </div>
               ) : null}
-              {excludeApps.length ? (
-                <div style={{ marginTop: "4px" }}>
-                  <strong style={{ color: "var(--text)" }}>Exclude:</strong> {excludeApps.join(", ")}
+              {excludeApps.length > 0 ? (
+                <div style={rowLineStyle}>
+                  <span style={rowLabelStyle}>Exclude:</span>
+                  <ResolvedEntityList ids={excludeApps} resolved={resolved} />
                 </div>
               ) : null}
             </div>
@@ -282,18 +392,36 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
             <h3 style={sectionTitleStyle}>Conditions</h3>
             <div style={{ fontSize: "13px" }}>
               <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {conds.summary || "Any"}</div>
-              {clientAppTypes.length ? (
-                <div style={{ marginTop: "4px" }}>
+              {includeLocations.length > 0 ? (
+                <div style={rowLineStyle}>
+                  <span style={rowLabelStyle}>Locations:</span>
+                  <ResolvedEntityList ids={includeLocations} resolved={resolved} />
+                </div>
+              ) : null}
+              {excludeLocations.length > 0 ? (
+                <div style={rowLineStyle}>
+                  <span style={rowLabelStyle}>Excl. loc:</span>
+                  <ResolvedEntityList ids={excludeLocations} resolved={resolved} />
+                </div>
+              ) : null}
+              {includePlatforms.length > 0 ? (
+                <div style={{ marginTop: "6px" }}>
+                  <strong style={{ color: "var(--text)" }}>Platforms:</strong> {includePlatforms.join(", ")}
+                  {excludePlatforms.length > 0 ? ` (excludes ${excludePlatforms.join(", ")})` : ""}
+                </div>
+              ) : null}
+              {clientAppTypes.length > 0 ? (
+                <div style={{ marginTop: "6px" }}>
                   <strong style={{ color: "var(--text)" }}>Client apps:</strong> {clientAppTypes.join(", ")}
                 </div>
               ) : null}
-              {signInRiskLevels.length ? (
-                <div style={{ marginTop: "4px" }}>
+              {signInRiskLevels.length > 0 ? (
+                <div style={{ marginTop: "6px" }}>
                   <strong style={{ color: "var(--text)" }}>Sign-in risk:</strong> {signInRiskLevels.join(", ")}
                 </div>
               ) : null}
-              {userRiskLevels.length ? (
-                <div style={{ marginTop: "4px" }}>
+              {userRiskLevels.length > 0 ? (
+                <div style={{ marginTop: "6px" }}>
                   <strong style={{ color: "var(--text)" }}>User risk:</strong> {userRiskLevels.join(", ")}
                 </div>
               ) : null}
@@ -306,7 +434,7 @@ export const CaPolicyDetailDrawer: React.FC<CaPolicyDetailDrawerProps> = ({
             <div style={{ fontSize: "13px" }}>
               <div><strong style={{ color: "var(--text)" }}>Summary:</strong> {grant.summary || "None"}</div>
               <div><strong style={{ color: "var(--text)" }}>Operator:</strong> {grant.operator || "OR"}</div>
-              {builtInControls.length ? (
+              {builtInControls.length > 0 ? (
                 <div style={{ marginTop: "4px" }}>
                   <strong style={{ color: "var(--text)" }}>Controls:</strong> {builtInControls.join(", ")}
                 </div>

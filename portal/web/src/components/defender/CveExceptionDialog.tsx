@@ -6,6 +6,7 @@
 // device/software require a target id while all forbids one. Kit tokens only.
 
 import React, { useState, type CSSProperties, type ReactElement } from "react";
+import { DevicePicker } from "../shared";
 import {
   CVE_EXCEPTION_SCOPES,
   type CveException,
@@ -21,6 +22,7 @@ export interface CveExceptionFormValues {
 }
 
 export interface CveExceptionDialogProps {
+  readonly tenantId?: string;
   readonly initial?: CveException | null;
   readonly submitting?: boolean;
   readonly serverError?: string | null;
@@ -160,6 +162,7 @@ const submitButtonStyle: CSSProperties = {
 };
 
 export function CveExceptionDialog({
+  tenantId,
   initial = null,
   submitting = false,
   serverError = null,
@@ -239,19 +242,34 @@ export function CveExceptionDialog({
           </label>
           <p style={hintStyle}>All suppresses the CVE everywhere; device and software narrow it to one target.</p>
 
-          <label style={labelStyle}>
-            Scope target
-            <input
-              type="text"
-              value={scopeTargetId}
-              onChange={(e) => setScopeTargetId(e.target.value)}
-              placeholder="Device or software id"
-              style={inputStyle}
-              aria-label="Scope target"
-              data-testid="input-scope-target"
-              disabled={submitting}
-            />
-          </label>
+          <div style={labelStyle}>
+            <span>Scope target</span>
+            {scope === "device" ? (
+              <DevicePicker
+                tenantId={tenantId}
+                multi={false}
+                value={scopeTargetId}
+                onChange={setScopeTargetId}
+                ariaLabel="Scope target"
+                inputTestId="input-scope-target"
+                placeholder="Search managed device or enter device ID…"
+                disabled={submitting}
+                syncInputOnChange={true}
+                allowManualEntry={false}
+              />
+            ) : (
+              <input
+                type="text"
+                value={scopeTargetId}
+                onChange={(e) => setScopeTargetId(e.target.value)}
+                placeholder="Device or software id"
+                style={inputStyle}
+                aria-label="Scope target"
+                data-testid="input-scope-target"
+                disabled={submitting}
+              />
+            )}
+          </div>
           <p style={hintStyle}>Required for device and software scopes; leave empty when scope is all.</p>
 
           <label style={labelStyle}>

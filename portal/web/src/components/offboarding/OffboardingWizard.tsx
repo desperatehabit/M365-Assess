@@ -11,6 +11,8 @@
 // literals.
 
 import React, { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../shared";
 import {
   getOffboardingProgress,
   listUserTemplates,
@@ -136,7 +138,14 @@ export function OffboardingWizard({
   initialUserIds = [],
   pollIntervalMs = 2500,
 }: OffboardingWizardProps): ReactElement {
-  const [tenantId, setTenantId] = useState(initialTenantId);
+  const currentTenant = useCurrentTenantId();
+  const [tenantId, setTenantId] = useState(initialTenantId || currentTenant || "");
+
+  useEffect(() => {
+    if (!initialTenantId && currentTenant) {
+      setTenantId(currentTenant);
+    }
+  }, [initialTenantId, currentTenant]);
   const [templates, setTemplates] = useState<readonly UserTemplate[]>([]);
   const [users, setUsers] = useState<readonly TenantUser[]>([]);
   const [selectedUsers, setSelectedUsers] = useState<Set<string>>(new Set(initialUserIds));
@@ -277,18 +286,16 @@ export function OffboardingWizard({
       <div style={cardStyle} data-testid="wizard-step-tenant">
         <h3 style={{ margin: 0 }}>1. Tenant selection</h3>
         <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="wizard-tenant-input"
+          <TenantHeaderControl
+            currentTenant={initialTenantId ? null : currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void loadUsers()}
+            loadLabel="Load users"
+            refreshLabel="Load users"
+            inputTestId="wizard-tenant-input"
+            buttonTestId="wizard-load-users-button"
           />
-          <button type="button" style={buttonStyle} onClick={() => void loadUsers()} data-testid="wizard-load-users-button">
-            Load users
-          </button>
         </div>
         {templates.length > 0 && (
           <div style={{ fontSize: "13px", color: "var(--text-soft)" }} data-testid="wizard-templates-note">

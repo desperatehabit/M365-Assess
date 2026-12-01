@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { MdeCoverage, type MdeOnboardingCoverage } from "../../../../components/defender/MdeCoverage";
 import { useCurrentTenantId } from "../../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -110,23 +111,14 @@ export default function MdeOnboardingPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="mde-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void fetchCoverage(tenantId)}
+            inputTestId="mde-tenant-input"
+            buttonTestId="mde-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void fetchCoverage(tenantId)}
-            data-testid="mde-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 

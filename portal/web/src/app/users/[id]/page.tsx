@@ -7,7 +7,9 @@
 // Strictly uses report theme tokens with zero colour literals.
 
 import React, { use, useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { TenantHeaderControl } from "../../../components/shared";
 import { UserDetailTabs, type UserDetailTabId } from "../../../components/users/UserDetailTabs";
+import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
 import { listTenantUsers, type TenantUser } from "../../../lib/usersApi";
 import {
   listBecFindings,
@@ -67,6 +69,7 @@ export default function UserDetailPage(props: UserDetailPageProps): ReactElement
       : (props.params as { id: string });
   const userId = decodeURIComponent(resolvedParams.id);
 
+  const currentTenant = useCurrentTenantId();
   const [tenantId, setTenantId] = useState("");
   const [user, setUser] = useState<TenantUser | null>(null);
   const [loading, setLoading] = useState(false);
@@ -106,6 +109,13 @@ export default function UserDetailPage(props: UserDetailPageProps): ReactElement
     },
     [userId],
   );
+
+  useEffect(() => {
+    if (currentTenant) {
+      setTenantId(currentTenant);
+      void fetchUser(currentTenant);
+    }
+  }, [currentTenant, fetchUser]);
 
   const handleRunBecCheck = useCallback(async (): Promise<void> => {
     const tenant = tenantId.trim();
@@ -165,18 +175,14 @@ export default function UserDetailPage(props: UserDetailPageProps): ReactElement
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
         <h1 style={titleStyle}>{user ? (user.displayName ?? user.userPrincipalName) : "User detail"}</h1>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="user-detail-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void fetchUser(tenantId)}
+            inputTestId="user-detail-tenant-input"
+            buttonTestId="user-detail-load-button"
           />
-          <button type="button" style={buttonStyle} onClick={() => void fetchUser(tenantId)} data-testid="user-detail-load-button">
-            Load
-          </button>
         </div>
       </div>
 

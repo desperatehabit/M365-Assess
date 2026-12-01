@@ -6,7 +6,7 @@
 // echoing the preview's planHash for a removal. Bulk operations render per-row
 // results. Report theme tokens only, zero colour literals.
 
-import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import {
   applyLicenseChange,
   previewLicenseChange,
@@ -15,6 +15,7 @@ import {
   type LicenseChangeRowState,
   type LicensePlanPreview,
 } from "../../lib/licensingApi";
+import { resolveLicenseSkuName } from "../../lib/skuNames";
 
 export interface LicenseAssignDialogProps {
   readonly tenantId: string;
@@ -138,7 +139,24 @@ export function LicenseAssignDialog({
 
   const isBulk = userIds.length > 1;
   const title = action === "assign" ? "Assign licence" : "Remove licence";
-  const sku = skuPartNumber ?? skuId;
+  const sku =
+    resolveLicenseSkuName(skuId) ??
+    resolveLicenseSkuName(skuPartNumber) ??
+    skuPartNumber ??
+    skuId;
+
+  const previewUserLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of preview?.rows ?? []) {
+      const label = row.displayName
+        ? row.userPrincipalName && row.userPrincipalName !== row.displayName
+          ? `${row.displayName} (${row.userPrincipalName})`
+          : row.displayName
+        : row.userPrincipalName || row.userId;
+      map.set(row.userId, label);
+    }
+    return map;
+  }, [preview]);
 
   useEffect(() => {
     let active = true;
@@ -253,15 +271,18 @@ export function LicenseAssignDialog({
             <div style={{ fontSize: "12px", color: "var(--text-soft)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "6px" }}>
               Results ({outcome.summary?.total ?? outcome.rows.length})
             </div>
-            {outcome.rows.map((row) => (
-              <div key={`${row.userId}-${row.skuId}`} style={planRowStyle} data-testid={`license-result-row-${row.userId}`}>
-                <span style={{ fontFamily: "var(--font-mono, monospace)" }}>{row.userId}</span>
-                <span style={{ color: stateColor[row.state] ?? "var(--text)" }} data-testid={`license-result-state-${row.userId}`}>
-                  {row.state}
-                  {row.error ? `: ${row.error}` : ""}
-                </span>
-              </div>
-            ))}
+            {outcome.rows.map((row) => {
+              const userLabel = previewUserLabels.get(row.userId) ?? row.userId;
+              return (
+                <div key={`${row.userId}-${row.skuId}`} style={planRowStyle} data-testid={`license-result-row-${row.userId}`}>
+                  <span title={row.userId}>{userLabel}</span>
+                  <span style={{ color: stateColor[row.state] ?? "var(--text)" }} data-testid={`license-result-state-${row.userId}`}>
+                    {row.state}
+                    {row.error ? `: ${row.error}` : ""}
+                  </span>
+                </div>
+              );
+            })}
             <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "12px" }}>
               <button type="button" style={primaryButtonStyle} onClick={onClose} data-testid="license-dialog-done">
                 Done

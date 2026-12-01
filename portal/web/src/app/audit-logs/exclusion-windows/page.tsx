@@ -14,6 +14,7 @@ import {
   type AuditExclusionWindowInput,
 } from "../../../components/audit/ExclusionWindowsTable";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -105,13 +106,12 @@ export default function ExclusionWindowsPage({ fetcher }: ExclusionWindowsPagePr
             Schedule periods during which scheduled audit searches are skipped.
           </p>
         </div>
-        <input
-          style={inputStyle}
-          aria-label="Tenant id"
-          data-testid="exclusion-windows-tenant-input"
-          placeholder="Tenant id…"
-          value={tenant}
-          onChange={(event) => setTenant(event.target.value)}
+        <TenantHeaderControl
+          currentTenant={currentTenant}
+          tenantId={tenant}
+          onChangeTenantId={setTenant}
+          onLoad={() => void load()}
+          inputTestId="exclusion-windows-tenant-input"
         />
       </div>
 

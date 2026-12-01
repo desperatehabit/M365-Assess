@@ -251,8 +251,16 @@ describe("CaPolicyTable component (T-0283)", () => {
     fireEvent.click(screen.getByTestId("action-view-ca-scalar"));
 
     const drawer = screen.getByTestId("ca-drawer-overlay");
-    expect(within(drawer).getByText("Users: All")).toBeTruthy();
-    expect(within(drawer).getByText("Users: breakglass@example.invalid")).toBeTruthy();
+    expect(within(drawer).getAllByText("All").length).toBeGreaterThanOrEqual(1);
+    expect(within(drawer).getByText("breakglass@example.invalid")).toBeTruthy();
     expect(within(drawer).getByText(/Client apps:/)).toBeTruthy();
+  });
+
+  it("resolves well-known Entra role template IDs to human names in the detail drawer", () => {
+    render(<CaPolicyTable policies={SAMPLE_POLICIES} />);
+    fireEvent.click(screen.getByTestId("action-view-ca-001"));
+
+    const drawer = screen.getByTestId("ca-drawer-overlay");
+    expect(within(drawer).getByText("Global Administrator")).toBeTruthy();
   });
 });

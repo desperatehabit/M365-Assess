@@ -7,6 +7,7 @@
 
 import React, { useState, type CSSProperties, type ReactElement } from "react";
 import { submitPimScheduleRequest, type RoleChangeRequest } from "../../lib/jitApi";
+import { RolePicker, UserPicker } from "../shared";
 
 export interface ScheduleRequestDialogProps {
   readonly tenantId: string;
@@ -72,9 +73,9 @@ const btnStyle: CSSProperties = {
 
 const submitBtnStyle: CSSProperties = {
   ...btnStyle,
-  background: "var(--primary, var(--surface))",
-  color: "var(--text)",
-  border: "1px solid var(--border)",
+  background: "var(--accent)",
+  color: "var(--on-accent, var(--text))",
+  border: "1px solid var(--accent)",
 };
 
 export function ScheduleRequestDialog({
@@ -178,29 +179,34 @@ export function ScheduleRequestDialog({
               </p>
             )}
 
-            <label style={labelStyle}>
-              Principal ID (User UPN or ID)
-              <input
-                type="text"
+            <div style={labelStyle}>
+              <span>User (Principal)</span>
+              <UserPicker
+                tenantId={tenantId}
+                multi={false}
                 value={principalId}
-                onChange={(e) => setPrincipalId(e.target.value)}
-                placeholder="user@example.com"
-                style={inputStyle}
-                data-testid="input-principal"
+                onChange={setPrincipalId}
+                ariaLabel="Principal ID"
+                inputTestId="input-principal"
+                placeholder="Search tenant users or enter UPN…"
+                syncInputOnChange={true}
+                allowManualEntry={false}
               />
-            </label>
+            </div>
 
-            <label style={labelStyle}>
-              Role ID (or Definition ID)
-              <input
-                type="text"
+            <div style={labelStyle}>
+              <span>Entra Directory Role</span>
+              <RolePicker
+                multi={false}
                 value={roleId}
-                onChange={(e) => setRoleId(e.target.value)}
-                placeholder="Global Administrator"
-                style={inputStyle}
-                data-testid="input-role"
+                onChange={setRoleId}
+                ariaLabel="Role ID"
+                inputTestId="input-role"
+                placeholder="Search Entra directory roles…"
+                syncInputOnChange={true}
+                allowManualEntry={false}
               />
-            </label>
+            </div>
 
             <label style={labelStyle}>
               Justification (Required)

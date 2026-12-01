@@ -75,7 +75,7 @@ const containerStyle: CSSProperties = {
   flexDirection: "column",
   gap: "24px",
   fontFamily: "var(--font-sans, system-ui, sans-serif)",
-  color: "var(--text, #111827)",
+  color: "var(--text)",
 };
 
 const kpiGridStyle: CSSProperties = {
@@ -87,8 +87,8 @@ const kpiGridStyle: CSSProperties = {
 const kpiCardStyle: CSSProperties = {
   padding: "16px",
   borderRadius: "8px",
-  border: "1px solid var(--border, #e5e7eb)",
-  backgroundColor: "var(--bg, #ffffff)",
+  border: "1px solid var(--border)",
+  backgroundColor: "var(--bg-elev)",
   display: "flex",
   flexDirection: "column",
   gap: "4px",
@@ -96,21 +96,21 @@ const kpiCardStyle: CSSProperties = {
 
 const kpiLabelStyle: CSSProperties = {
   fontSize: "13px",
-  color: "var(--text-secondary, #4b5563)",
+  color: "var(--text-soft)",
   fontWeight: 500,
 };
 
 const kpiValueStyle: CSSProperties = {
   fontSize: "24px",
   fontWeight: 700,
-  color: "var(--text, #111827)",
+  color: "var(--text)",
 };
 
 const gapCardStyle: CSSProperties = {
   padding: "14px 18px",
   borderRadius: "8px",
-  border: "1px solid #fed7aa",
-  backgroundColor: "#fff7ed",
+  border: "1px solid var(--warn)",
+  backgroundColor: "var(--warn-soft)",
   display: "flex",
   flexDirection: "column",
   gap: "4px",
@@ -119,7 +119,7 @@ const gapCardStyle: CSSProperties = {
 const tabNavStyle: CSSProperties = {
   display: "flex",
   gap: "8px",
-  borderBottom: "1px solid var(--border, #e5e7eb)",
+  borderBottom: "1px solid var(--border)",
   paddingBottom: "8px",
 };
 
@@ -127,8 +127,8 @@ const tabBtnStyle = (active: boolean): CSSProperties => ({
   padding: "8px 16px",
   borderRadius: "6px",
   border: "none",
-  backgroundColor: active ? "var(--primary, #2563eb)" : "transparent",
-  color: active ? "#ffffff" : "var(--text-secondary, #4b5563)",
+  backgroundColor: active ? "var(--accent)" : "transparent",
+  color: active ? "var(--on-accent)" : "var(--text-soft)",
   fontWeight: active ? 600 : 500,
   cursor: "pointer",
   fontSize: "13px",
@@ -143,15 +143,15 @@ const tableStyle: CSSProperties = {
 const thStyle: CSSProperties = {
   textAlign: "left",
   padding: "10px 12px",
-  borderBottom: "1px solid var(--border, #e5e7eb)",
-  color: "var(--text-secondary, #4b5563)",
+  borderBottom: "1px solid var(--border)",
+  color: "var(--text-soft)",
   fontWeight: 600,
-  backgroundColor: "var(--bg-secondary, #f9fafb)",
+  backgroundColor: "var(--surface)",
 };
 
 const tdStyle: CSSProperties = {
   padding: "10px 12px",
-  borderBottom: "1px solid var(--border, #f3f4f6)",
+  borderBottom: "1px solid var(--border)",
 };
 
 const badgeStyle = (bgColor: string, textColor: string): CSSProperties => ({
@@ -268,13 +268,13 @@ export function CoverageView({
           <span
             style={{
               ...kpiValueStyle,
-              color: gaps.length > 0 ? "#ea580c" : "var(--text, #111827)",
+              color: gaps.length > 0 ? "var(--warn-text)" : "var(--text)",
             }}
             data-testid="gaps-count"
           >
             {summary?.totalGapsCount ?? gaps.length}
           </span>
-          <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+          <span style={{ fontSize: "12px", color: "var(--muted)" }}>
             Uncovered categories
           </span>
         </div>
@@ -284,7 +284,7 @@ export function CoverageView({
           <span style={kpiValueStyle} data-testid="active-policies-count">
             {summary?.activePoliciesCount ?? 0}
           </span>
-          <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+          <span style={{ fontSize: "12px", color: "var(--muted)" }}>
             Enforced policies
           </span>
         </div>
@@ -296,9 +296,9 @@ export function CoverageView({
           style={{
             padding: "12px 16px",
             borderRadius: "6px",
-            backgroundColor: "#fef2f2",
-            border: "1px solid #fecaca",
-            color: "#991b1b",
+            backgroundColor: "var(--danger-soft)",
+            border: "1px solid var(--danger-border)",
+            color: "var(--danger-text)",
             fontSize: "14px",
           }}
           data-testid="coverage-error"
@@ -309,7 +309,7 @@ export function CoverageView({
 
       {/* Loading */}
       {loading && (
-        <div style={{ textAlign: "center", padding: "40px", color: "var(--text-muted, #6b7280)" }} data-testid="coverage-loading">
+        <div style={{ textAlign: "center", padding: "40px", color: "var(--muted)" }} data-testid="coverage-loading">
           Evaluating directory accounts and cloud applications coverage...
         </div>
       )}
@@ -322,15 +322,15 @@ export function CoverageView({
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <span
                   style={badgeStyle(
-                    g.severity === "high" ? "#fee2e2" : "#fef3c7",
-                    g.severity === "high" ? "#991b1b" : "#92400e",
+                    g.severity === "high" ? "var(--danger-soft)" : "var(--warn-soft)",
+                    g.severity === "high" ? "var(--danger-text)" : "var(--warn-text)",
                   )}
                 >
                   {g.severity.toUpperCase()}
                 </span>
-                <strong style={{ fontSize: "14px", color: "#9a3412" }}>{g.title}</strong>
+                <strong style={{ fontSize: "14px", color: "var(--warn-text)" }}>{g.title}</strong>
               </div>
-              <span style={{ fontSize: "13px", color: "#7c2d12" }}>{g.description}</span>
+              <span style={{ fontSize: "13px", color: "var(--text-soft)" }}>{g.description}</span>
             </div>
           ))}
         </div>
@@ -411,10 +411,10 @@ export function CoverageView({
                       <td style={tdStyle}><strong>{u.displayName}</strong></td>
                       <td style={tdStyle}>{u.userPrincipalName}</td>
                       <td style={tdStyle}>
-                        <span style={badgeStyle("#f3f4f6", "#374151")}>{u.userType}</span>
+                        <span style={badgeStyle("var(--surface)", "var(--text-soft)")}>{u.userType}</span>
                       </td>
                       <td style={tdStyle}>
-                        <span style={badgeStyle("#fee2e2", "#991b1b")}>Unprotected</span>
+                        <span style={badgeStyle("var(--danger-soft)", "var(--danger-text)")}>Unprotected</span>
                       </td>
                     </tr>
                   ))}
@@ -449,7 +449,7 @@ export function CoverageView({
                       <td style={tdStyle}><strong>{a.displayName}</strong></td>
                       <td style={{ ...tdStyle, fontFamily: "monospace" }}>{a.appId}</td>
                       <td style={tdStyle}>
-                        <span style={badgeStyle("#fee2e2", "#991b1b")}>Unprotected</span>
+                        <span style={badgeStyle("var(--danger-soft)", "var(--danger-text)")}>Unprotected</span>
                       </td>
                     </tr>
                   ))}
@@ -482,12 +482,12 @@ export function CoverageView({
                   <td style={tdStyle}><strong>{u.displayName}</strong></td>
                   <td style={tdStyle}>{u.userPrincipalName}</td>
                   <td style={tdStyle}>
-                    <span style={badgeStyle("#f3f4f6", "#374151")}>{u.userType}</span>
+                    <span style={badgeStyle("var(--surface)", "var(--text-soft)")}>{u.userType}</span>
                   </td>
                   <td style={tdStyle}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                       {u.policies.map((p) => (
-                        <span key={p.id} style={badgeStyle("#dbeafe", "#1e40af")}>
+                        <span key={p.id} style={badgeStyle("var(--accent-soft)", "var(--accent-text)")}>
                           {p.displayName}
                         </span>
                       ))}
@@ -519,7 +519,7 @@ export function CoverageView({
                   <td style={tdStyle}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                       {a.policies.map((p) => (
-                        <span key={p.id} style={badgeStyle("#dbeafe", "#1e40af")}>
+                        <span key={p.id} style={badgeStyle("var(--accent-soft)", "var(--accent-text)")}>
                           {p.displayName}
                         </span>
                       ))}

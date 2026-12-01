@@ -96,6 +96,7 @@ import {
   createDriftTriageStore,
   withDriftIngestion,
 } from "./adapters/drift.js";
+import { createDirectoryResolveProvider } from "./adapters/directory-resolve.js";
 import { createGroupProviders } from "./adapters/groups.js";
 import { createIntuneProviders } from "./adapters/intune.js";
 import {
@@ -464,6 +465,7 @@ import { createGroupTemplatesDeployRoute } from "./routes/group-templates-deploy
 import { createGroupTemplatesRoutes } from "./routes/group-templates.js";
 import { createGroupCrudRoutes } from "./routes/groups-crud.js";
 import { createGroupGalDeliveryRoutes } from "./routes/groups-gal.js";
+import { createDirectoryResolveRoutes } from "./routes/directory-resolve.js";
 import { createGroupsListRoute } from "./routes/groups-list.js";
 import { createGroupMembersRoutes } from "./routes/groups-members.js";
 import { createGroupUsageRoutes } from "./routes/groups-usage.js";
@@ -745,6 +747,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const keyAudit = new SqliteKeyAccessAuditRepository(db, schemaVersion);
   const caller = { resolveCaller, authorize: authorizeCaller };
   const groups = createGroupProviders(run, credentialRows);
+  const directoryResolve = createDirectoryResolveProvider(run, credentialRows);
   const ca = createCaProviders(run, credentialRows, db);
   // EPIC-025 SharePoint & OneDrive (T-0855): every read and write runs the feature
   // workers through the tenant credential block; lifecycle writes also open and
@@ -1781,6 +1784,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       activeGrantsResolver: createActiveGrantsResolver(db, jitRepo),
       ...caller,
     }),
+
+    // Shared Entra directory ID-to-name batch resolution (cached in DirectoryCache).
+    ...createDirectoryResolveRoutes({ provider: directoryResolve, ...caller }),
 
     // EPIC-014 groups (T-0819). /groups/usage is mounted before the /groups/:groupId
     // routes so the id pattern cannot capture it.

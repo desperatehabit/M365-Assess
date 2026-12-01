@@ -10,6 +10,60 @@
   --on-accent: #000000;
 }
 
+/* Semantic token aliases so every component resolves cleanly across all themes and light/dark modes. */
+:root,
+[data-theme] {
+  --text-muted: var(--muted);
+  --text-secondary: var(--text-soft);
+  --primary: var(--accent);
+  --primary-contrast: var(--on-accent);
+  --bg-muted: var(--surface);
+  --bg-secondary: var(--surface);
+  --surface-raised: var(--bg-elev-2);
+  --code-bg: var(--surface);
+  --muted-soft: var(--surface);
+  --accent-light: var(--accent-soft);
+  --warning: var(--warn);
+  --warning-soft: var(--warn-soft);
+  --warning-text: var(--warn-text);
+  --error: var(--danger);
+  --error-soft: var(--danger-soft);
+  --danger-bg: var(--danger-soft);
+  --info-soft: var(--accent-soft);
+  --info-text: var(--accent-text);
+  --overlay: rgba(0, 0, 0, 0.55);
+  --overlay-bg: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --backdrop: rgba(0, 0, 0, 0.55);
+  --r-md: var(--radius);
+  --r-lg: var(--radius);
+  --shadow-lg: var(--shadow-card);
+  --diff-added-bg: var(--success-soft);
+  --diff-added-fg: var(--success-text);
+  --diff-removed-bg: var(--danger-soft);
+  --diff-removed-fg: var(--danger-text);
+  --diff-changed-bg: var(--warn-soft);
+  --diff-changed-fg: var(--warn-text);
+}
+
+/* Native controls (select popups, date pickers, scrollbars) match active mode,
+   and buttons/inputs inherit theme text color instead of browser-default black. */
+[data-mode="dark"] {
+  color-scheme: dark;
+}
+
+[data-mode="light"] {
+  color-scheme: light;
+}
+
+button,
+input,
+select,
+textarea {
+  color: inherit;
+  font-family: inherit;
+}
+
 /* ---------- Collapsible portal nav (T-0920) ----------
    The sidebar lists every page, but a group shows only its heading until opened. The
    tighter section spacing lets the default (one open group) fit a 1080p screen. */
@@ -226,8 +280,8 @@
   transition: opacity 0.12s ease, transform 0.12s ease;
 }
 
-.nav-item-row:hover .nav-tooltip,
-.nav-item-row:focus-within .nav-tooltip {
+.nav-item-row:not(.tooltip-dismissed):hover .nav-tooltip,
+.nav-item-row:not(.tooltip-dismissed) .nav-item:focus-visible + .nav-tooltip {
   opacity: 1;
   transform: none;
 }

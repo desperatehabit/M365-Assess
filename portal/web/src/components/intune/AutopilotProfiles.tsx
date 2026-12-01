@@ -6,7 +6,9 @@
 // through the T-0845 write routes. Templates tab: portal-wide profile templates (T-0328) with
 // create / edit / delete and deploy to tenants (preview, explicit count confirmation for more
 // than one, per-target results). Every write previews first and shows the plan. Kit tokens only.
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { lookupResolvedDirectoryObject, useResolvedDirectoryIds, type ResolvedDirectoryObject } from "../../lib/directoryApi";
+import { GroupPicker } from "../shared";
 import { badge, errorText, parseJsonObject, requestJson, splitLines, tenantPath, ui } from "./intuneFetch";
 
 export interface LiveProfile {
@@ -73,11 +75,15 @@ const STARTER_PROFILE = JSON.stringify(
 type LiveAction = { kind: "edit" | "assign"; profile: LiveProfile } | { kind: "create" };
 
 /** Plan summary for display: changed keys, or assignment steps. */
-function planSummary(result: WriteResult): string {
-  if (result.steps && result.steps.length > 0) return result.steps.map((s) => `${s.step} ${s.groupId}: ${s.status}${s.error ? ` (${s.error})` : ""}`).join("; ");
+function planSummary(
+  result: WriteResult,
+  resolved: Readonly<Record<string, ResolvedDirectoryObject>> = {},
+): string {
+  const labelFor = (groupId: string) => lookupResolvedDirectoryObject(resolved, groupId)?.displayName ?? groupId;
+  if (result.steps && result.steps.length > 0) return result.steps.map((s) => `${s.step} ${labelFor(s.groupId)}: ${s.status}${s.error ? ` (${s.error})` : ""}`).join("; ");
   const plan = result.plan ?? {};
   const steps = plan["steps"] as { step: string; groupId: string }[] | undefined;
-  if (steps) return steps.length === 0 ? "No assignment changes." : steps.map((s) => `${s.step} ${s.groupId}`).join("; ");
+  if (steps) return steps.length === 0 ? "No assignment changes." : steps.map((s) => `${s.step} ${labelFor(s.groupId)}`).join("; ");
   const after = plan["after"] as Record<string, unknown> | null | undefined;
   return after ? `Profile: ${String(after["displayName"] ?? "")}` : "No changes.";
 }
@@ -87,11 +93,21 @@ function LiveTab({ tenantId, api }: { tenantId: string; api: AutopilotProfilesAp
   const [templates, setTemplates] = useState<readonly ProfileTemplate[]>([]);
   const [action, setAction] = useState<LiveAction | null>(null);
   const [text, setText] = useState("");
-  const [removeText, setRemoveText] = useState("");
+  const [addGroups, setAddGroups] = useState<string[]>([]);
+  const [removeGroups, setRemoveGroups] = useState<string[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [preview, setPreview] = useState<WriteResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const previewGroupIds = useMemo(() => {
+    const ids: string[] = [];
+    if (preview?.steps) for (const s of preview.steps) ids.push(s.groupId);
+    const planSteps = preview?.plan?.["steps"] as { groupId?: string }[] | undefined;
+    if (planSteps) for (const s of planSteps) if (s.groupId) ids.push(s.groupId);
+    return ids;
+  }, [preview]);
+  const resolvedPreviewGroups = useResolvedDirectoryIds(tenantId, previewGroupIds, { types: ["group"] });
 
   const load = useCallback(async () => {
     try {
@@ -109,7 +125,8 @@ function LiveTab({ tenantId, api }: { tenantId: string; api: AutopilotProfilesAp
   const open = (a: LiveAction) => {
     setAction(a);
     setText(a.kind === "edit" ? JSON.stringify({ description: a.profile.description ?? "", deviceNameTemplate: a.profile.deviceNameTemplate ?? "" }, null, 2) : "");
-    setRemoveText("");
+    setAddGroups([]);
+    setRemoveGroups([]);
     setPreview(null);
     setError(null);
   };
@@ -117,7 +134,7 @@ function LiveTab({ tenantId, api }: { tenantId: string; api: AutopilotProfilesAp
   function body(previewing: boolean): Record<string, unknown> | null {
     if (!action) return null;
     if (action.kind === "create") return templateId ? { templateId, preview: previewing } : (setError("Choose a template."), null);
-    if (action.kind === "assign") return { add: splitLines(text), remove: splitLines(removeText), preview: previewing };
+    if (action.kind === "assign") return { add: addGroups, remove: removeGroups, preview: previewing };
     const parsed = parseJsonObject(text);
     if ("error" in parsed) return (setError(parsed.error), null);
     return { profile: parsed.value, preview: previewing };
@@ -136,7 +153,7 @@ function LiveTab({ tenantId, api }: { tenantId: string; api: AutopilotProfilesAp
             : await api.assign(tenantId, action.profile.id, payload);
       if (previewing) setPreview(result);
       else {
-        setNotice(action.kind === "assign" ? `Assignments: ${planSummary(result)}` : "Saved.");
+        setNotice(action.kind === "assign" ? `Assignments: ${planSummary(result, resolvedPreviewGroups)}` : "Saved.");
         setAction(null);
         setPreview(null);
         await load();
@@ -184,12 +201,32 @@ function LiveTab({ tenantId, api }: { tenantId: string; api: AutopilotProfilesAp
             <textarea aria-label="Profile changes (JSON)" style={{ ...ui.input, ...ui.mono, minHeight: "120px" }} value={text} onChange={(e) => { setText(e.target.value); setPreview(null); }} />
           )}
           {action.kind === "assign" && (
-            <>
-              <textarea aria-label="Groups to add" placeholder="Group object IDs to add, one per line" style={{ ...ui.input, ...ui.mono, minHeight: "50px" }} value={text} onChange={(e) => { setText(e.target.value); setPreview(null); }} />
-              <textarea aria-label="Groups to remove" placeholder="Group object IDs to remove, one per line" style={{ ...ui.input, ...ui.mono, minHeight: "50px" }} value={removeText} onChange={(e) => { setRemoveText(e.target.value); setPreview(null); }} />
-            </>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text)" }}>Groups to add</span>
+                <GroupPicker
+                  tenantId={tenantId}
+                  values={addGroups}
+                  onChange={(next) => { setAddGroups(next); setPreview(null); }}
+                  ariaLabel="Groups to add"
+                  placeholder="Search Entra groups to add…"
+                  syncInputOnChange={true}
+                />
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text)" }}>Groups to remove</span>
+                <GroupPicker
+                  tenantId={tenantId}
+                  values={removeGroups}
+                  onChange={(next) => { setRemoveGroups(next); setPreview(null); }}
+                  ariaLabel="Groups to remove"
+                  placeholder="Search Entra groups to remove…"
+                  syncInputOnChange={true}
+                />
+              </div>
+            </div>
           )}
-          {preview && <div role="status" aria-label="Plan" style={ui.notice}>{planSummary(preview)}</div>}
+          {preview && <div role="status" aria-label="Plan" style={ui.notice}>{planSummary(preview, resolvedPreviewGroups)}</div>}
           <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
             <button type="button" style={ui.button} onClick={() => setAction(null)}>
               Cancel

@@ -848,14 +848,28 @@ function domId(value: string): string {
 
 function NavLink({ item, active }: { readonly item: NavItem; readonly active: string | null }): ReactElement {
   const descriptionId = `${domId(item.href)}-desc`;
+  const [dismissed, setDismissed] = useState(false);
+
   return (
-    <div className="nav-item-row">
+    <div
+      className={dismissed ? "nav-item-row tooltip-dismissed" : "nav-item-row"}
+      onMouseLeave={() => {
+        if (dismissed) setDismissed(false);
+      }}
+    >
       <Link
         href={item.href}
         className={item.href === active ? "nav-item active" : "nav-item"}
         aria-current={item.href === active ? "page" : undefined}
         aria-describedby={descriptionId}
         title={item.description}
+        onClick={(event) => {
+          setDismissed(true);
+          event.currentTarget.blur();
+        }}
+        onFocus={() => {
+          if (dismissed) setDismissed(false);
+        }}
       >
         {item.label}
       </Link>

@@ -12,6 +12,7 @@ import {
   type DefenderAreaStatus,
 } from "../../../components/defender/DefenderStatusCards";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -112,23 +113,14 @@ export default function DefenderStatusPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="defender-status-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void fetchStatus(tenantId)}
+            inputTestId="defender-status-tenant-input"
+            buttonTestId="defender-status-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void fetchStatus(tenantId)}
-            data-testid="defender-status-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 

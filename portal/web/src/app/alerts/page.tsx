@@ -20,6 +20,7 @@ import {
 } from "../../components/incidents/AlertTriageDialog";
 import { CheckAlertsPanel, type CheckAlertRow } from "../../components/incidents/CheckAlertsPanel";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -221,23 +222,14 @@ export default function AlertsPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(event) => setTenantId(event.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="alerts-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void load(tenantId)}
+            inputTestId="alerts-tenant-input"
+            buttonTestId="alerts-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void load(tenantId)}
-            data-testid="alerts-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 
@@ -278,6 +270,7 @@ export default function AlertsPage(): ReactElement {
       {triage && (
         <AlertTriageDialog
           open
+          tenantId={tenantId.trim() || undefined}
           action={triage.action}
           alertTitle={triage.alert.title}
           busy={triageBusy}

@@ -2,6 +2,7 @@
 
 // ActionDialogs for hide-from-GAL and delivery management using EXO (EPIC-014 SPEC.md §3.4, §4.4; T-0269).
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { UserPicker } from "../shared";
 
 const EMPTY_SEND_ON_BEHALF: readonly string[] = [];
 
@@ -35,22 +36,23 @@ const dialogStyle: CSSProperties = {
   maxWidth: "560px",
   maxHeight: "90vh",
   overflowY: "auto",
-  background: "var(--bg-elev, #ffffff)",
-  border: "1px solid var(--border, #e5e7eb)",
+  background: "var(--bg-elev)",
+  border: "1px solid var(--border)",
   borderRadius: "var(--radius, 10px)",
   padding: "24px",
   display: "flex",
   flexDirection: "column",
   gap: "20px",
   fontFamily: "var(--font-sans, system-ui, sans-serif)",
-  color: "var(--text, #111827)",
-  boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)",
+  color: "var(--text)",
+  boxShadow: "0 20px 25px -5px var(--shadow, rgba(0, 0, 0, 0.25))",
 };
 
 const titleStyle: CSSProperties = {
   fontSize: "18px",
   fontWeight: 700,
   margin: 0,
+  color: "var(--text)",
 };
 
 const fieldStyle: CSSProperties = {
@@ -62,16 +64,16 @@ const fieldStyle: CSSProperties = {
 const labelStyle: CSSProperties = {
   fontSize: "13px",
   fontWeight: 600,
-  color: "var(--text, #111827)",
+  color: "var(--text)",
 };
 
 const inputStyle: CSSProperties = {
   padding: "8px 12px",
-  background: "var(--input-bg, var(--bg, #ffffff))",
-  border: "1px solid var(--border, #d1d5db)",
+  background: "var(--input-bg, var(--surface))",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
   fontSize: "14px",
-  color: "inherit",
+  color: "var(--text)",
 };
 
 const btnStyle: CSSProperties = {
@@ -85,15 +87,16 @@ const btnStyle: CSSProperties = {
 
 const primaryBtnStyle: CSSProperties = {
   ...btnStyle,
-  background: "var(--primary, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent, #ffffff)",
+  border: "1px solid var(--accent)",
 };
 
 const secondaryBtnStyle: CSSProperties = {
   ...btnStyle,
-  background: "var(--bg-muted, #f3f4f6)",
-  border: "1px solid var(--border, #d1d5db)",
-  color: "var(--text, #111827)",
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  color: "var(--text)",
 };
 
 const badgeStyle: CSSProperties = {
@@ -101,9 +104,10 @@ const badgeStyle: CSSProperties = {
   alignItems: "center",
   gap: "6px",
   padding: "4px 8px",
-  background: "var(--bg-muted, #f3f4f6)",
-  border: "1px solid var(--border, #d1d5db)",
-  borderRadius: "4px",
+  background: "var(--chip, var(--surface))",
+  border: "1px solid var(--border)",
+  color: "var(--text)",
+  borderRadius: "999px",
   fontSize: "12px",
 };
 
@@ -223,12 +227,12 @@ export function GalDeliveryDialog({
           <h2 style={titleStyle}>
             {mode === "gal" ? "Hide from GAL" : "Delivery Management"}
           </h2>
-          <div style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)", marginTop: "4px" }}>
-            Target: <strong>{groupName || groupId}</strong>
+          <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>
+            Target: <strong style={{ color: "var(--text)" }}>{groupName || groupId}</strong>
           </div>
         </div>
 
-        <div style={{ fontSize: "13px", color: "var(--text-muted, #4b5563)", background: "var(--bg-muted, #f9fafb)", padding: "10px", borderRadius: "6px" }}>
+        <div style={{ fontSize: "13px", color: "var(--text-soft, var(--muted))", background: "var(--surface)", border: "1px solid var(--border)", padding: "10px", borderRadius: "6px" }}>
           Changes are applied using an isolated Exchange Online session inside the per-tenant child process.
         </div>
 
@@ -237,10 +241,10 @@ export function GalDeliveryDialog({
             data-testid="error-message"
             style={{
               padding: "10px 12px",
-              background: "#fef2f2",
-              border: "1px solid #fecaca",
+              background: "var(--danger-soft, var(--surface))",
+              border: "1px solid color-mix(in oklab, var(--danger) 40%, var(--border))",
               borderRadius: "6px",
-              color: "#991b1b",
+              color: "var(--danger-text, var(--text))",
               fontSize: "13px",
             }}
           >
@@ -253,10 +257,10 @@ export function GalDeliveryDialog({
             <div
               style={{
                 padding: "12px",
-                background: "#f0fdf4",
-                border: "1px solid #bbf7d0",
+                background: "var(--success-soft, var(--surface))",
+                border: "1px solid color-mix(in oklab, var(--success) 40%, var(--border))",
                 borderRadius: "6px",
-                color: "#166534",
+                color: "var(--success-text, var(--text))",
                 fontSize: "13px",
                 fontWeight: 600,
               }}
@@ -264,7 +268,7 @@ export function GalDeliveryDialog({
               Changes successfully applied!
             </div>
             {applyResult.auditEvent && (
-              <div style={{ fontSize: "12px", color: "var(--text-muted, #4b5563)" }}>
+              <div style={{ fontSize: "12px", color: "var(--muted)" }}>
                 Audited action: <code>{applyResult.auditEvent.action}</code>
               </div>
             )}
@@ -318,10 +322,24 @@ export function GalDeliveryDialog({
 
                 <div style={fieldStyle}>
                   <label style={labelStyle}>Grant Send-On-Behalf Permissions</label>
-                  <div style={{ display: "flex", gap: "8px" }}>
+                  <UserPicker
+                    tenantId={tenantId}
+                    valueField="upn"
+                    values={sendOnBehalfList}
+                    onChange={(next) => {
+                      setSendOnBehalfList(next);
+                      setError(null);
+                      setPreviewPlan(null);
+                    }}
+                    placeholder="Search tenant users to grant Send-On-Behalf…"
+                    ariaLabel="Search Send-On-Behalf users"
+                    testId="picker-send-on-behalf"
+                    allowManualEntry={false}
+                  />
+                  <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
                     <input
                       type="text"
-                      placeholder="user@example.com"
+                      placeholder="Or enter user@example.com manually"
                       value={sendOnBehalfInput}
                       onChange={(e) => setSendOnBehalfInput(e.target.value)}
                       onKeyDown={(e) => {
@@ -345,7 +363,7 @@ export function GalDeliveryDialog({
 
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }} data-testid="send-on-behalf-list">
                     {sendOnBehalfList.length === 0 ? (
-                      <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+                      <span style={{ fontSize: "12px", color: "var(--muted)" }}>
                         No users granted send-on-behalf.
                       </span>
                     ) : (
@@ -358,6 +376,7 @@ export function GalDeliveryDialog({
                             style={{
                               background: "transparent",
                               border: "none",
+                              color: "var(--muted)",
                               cursor: "pointer",
                               padding: 0,
                               fontWeight: "bold",

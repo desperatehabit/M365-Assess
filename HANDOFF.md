@@ -1,77 +1,43 @@
 # Handoff — M365-Assess portal
 
-_Last updated: 2026-11-30._
+_Last updated: 2026-11-30 (Portal End-User Friendliness Overhaul complete)._
 
 ## Current Branch & Uncommitted Work
 
-- Branch: `feat/remediation-inputs-context-picker` (working tree has uncommitted changes from the 2026-11-30 session — commit or branch cleanly before starting the next epic).
-- Completed & verified in the 2026-11-30 session:
-  1. **Warm PowerShell worker pool + session reuse:** Added `portal/workers/worker-host.ps1`, `portal/bff/src/jobs/worker-pool.ts`, pooled Graph/EXO session reuse in `Connect-WorkerTenant.ps1`, and single-pass `-ContinueOnError` in `get-groups.ps1`. Wired into `portal/bff/src/app.ts` with clean teardown in `app.close()`. Benchmarked dispatch overhead: 898ms cold → 14ms warm.
-  2. **In-memory directory TTL cache:** Added `portal/bff/src/cache/directory-cache.ts` (2-min TTL, in-flight coalescing, automatic write invalidation, complete-list reuse across page limits) wired into `portal/bff/src/adapters/groups.ts` and `portal/bff/src/adapters/users.ts`.
-  3. **Group membership user picker + UPN fix:** Replaced raw textarea-only UX in `BulkMembershipWizard.tsx` with a searchable multi-select tenant user picker (keeping manual/CSV in a collapsible fallback) and fixed UPN-to-object-ID resolution in `Invoke-GroupMembershipBulk.ps1`.
-  4. **Sidebar navigation hierarchy:** Fixed inverted font sizes in `portal/web/src/app/portal.css` and `AppNav.tsx` (13.5px bold groups > 12.5px semibold sub-headings with accent pip & dividers > 12px indented links with tree rail).
-  5. **Conditional Access Policies styling & crash fix:** Fixed black-on-navy invisible action buttons, hardcoded light-mode badges, and empty column clutter in `CaPolicyTable.tsx` / `CaPolicyDetailDrawer.tsx` / `policies/page.tsx`. Fixed PowerShell single-item array unrolling crash (`users.includeUsers.join is not a function`) via `asStringArray` / `normalizeCaPolicyItem` in `caApi.ts`, drawer, table, and `-Depth 10` in `get-ca-policies.ps1`.
-  - Note: `portal/bff` `dist/` was rebuilt (`npm run build`), and all targeted web, BFF (including `guard.test.ts` and `app.test.ts`), Pester, and PSScriptAnalyzer checks passed.
+- Branch: `feat/remediation-inputs-context-picker`
+  - Commit `5af4aa98`: Warm PowerShell worker pool + session reuse, in-memory `DirectoryCache`, bulk membership user picker, sidebar nav hierarchy, and CA policies polish.
+  - **Working tree (uncommitted, ready to review & commit):** Completed the full **Portal End-User Friendliness Audit & Overhaul** plus sticky sidebar tooltip fix:
+    1. **Workstream 1 — Shared Directory ID-to-Name Resolution & Friendly License SKUs:**
+       - Worker: `portal/workers/M365Portal.Workers/Resolve-DirectoryObjects.ps1` (`Resolve-DirectoryObject`) + `portal/workers/resolve-directory-objects.ps1` + Pester tests (`tests/Portal/Workers/Resolve-DirectoryObjects.Tests.ps1`, 3/3 passing, 0 PSScriptAnalyzer warnings). Uses Graph `POST /v1.0/directoryObjects/getByIds` with servicePrincipal `appId` and CA named-location fallbacks.
+       - BFF: `POST /v1/tenants/:tenantId/directory/resolve` (`portal/bff/src/routes/directory-resolve.ts`, `portal/bff/src/adapters/directory-resolve.ts`), RBAC `Identity.Directory.Read`, `DirectoryCache` integration, well-known Entra role template / first-party app / CA token resolution, and regenerated `portal/contracts/openapi/portal.v1.yaml`.
+       - Web: `portal/web/src/lib/directoryApi.ts` (`useResolvedDirectoryIds`, `resolveDirectoryIds`, `fetchDirectoryUsers`, `fetchDirectoryGroups`, `fetchDirectoryDevices`, 60s client TTL cache + coalescing) and `portal/web/src/components/shared/ResolvedEntity.tsx` (`ResolvedEntityBadge`, `ResolvedEntityText`, `ResolvedEntityList`).
+       - Friendly Microsoft 365 license SKU resolution: generated `portal/web/src/lib/skuNames.ts` (610 SKU GUIDs, 609 part numbers from `src/M365-Assess/assets/sku-friendly-names.csv`) wired into `UsersTable.tsx`, `LicenseAssignDialog.tsx`, and `PricingTable.tsx`.
+       - Wired ID resolution into Conditional Access (`CaPolicyDetailDrawer.tsx`, `CaPolicyTable.tsx`, `CaConditionBuilder.tsx`), Intune (`AppAssignmentPanel.tsx`, `AutopilotProfiles.tsx`, `IntunePolicyDetailDrawer.tsx`), Roles/JIT (`JitGrantsTable.tsx`, `RolesAssignmentsTable.tsx`), Group Bulk breadcrumb (`identity/groups/[id]/bulk/page.tsx`), and Directory Audits (`DirectoryAuditsTable.tsx`).
+    2. **Workstream 2 — Reusable Directory Pickers & Redundant `Tenant id...` Cleanup:**
+       - Shared pickers under `portal/web/src/components/shared/`: `DirectoryEntityPicker.tsx`, `DirectoryPickers.tsx` (`UserPicker`, `GroupPicker`, `RolePicker`, `DevicePicker`), and `TenantHeaderControl.tsx`.
+       - Rolled out pickers across Conditional Access (`CaConditionBuilder.tsx`, `CaPolicyEditor.tsx`), Intune (`AppAssignmentPanel.tsx`, `AutopilotProfiles.tsx`, `IntunePolicyEditor.tsx`), MFA Registration Campaign (`RegistrationCampaignPanel.tsx`), Groups GAL/Delivery (`GalDeliveryDialog.tsx`), Roles/JIT/PIM (`JitGrantsTable.tsx`, `ScheduleRequestDialog.tsx`), Incident/Alert Triage (`AlertTriageDialog.tsx`, `BulkTriageDialog.tsx`, `TriagePanel.tsx`), Mailbox Restore (`email-tools/RestoreWizard.tsx`), SharePoint Site Permissions (`SiteDetailViews.tsx`), Audit Manual Search (`ManualSearchForm.tsx`), and Defender CVE Exceptions (`CveExceptionDialog.tsx`).
+       - Replaced redundant raw `placeholder="Tenant id..."` inputs with `<TenantHeaderControl />` across 23 active pages + `OffboardingWizard.tsx` (hides raw input when shell `TenantBar` selects a tenant, falls back cleanly when in All-tenants mode).
+    3. **Sidebar Nav Sticky Tooltip Fix:**
+       - Fixed `portal/web/src/app/portal.css` and `portal/web/src/components/shell/AppNav.tsx` so clicking a sidebar nav item dismisses the tooltip and blurs focus (re-arming on `onMouseLeave` / keyboard `focus-visible`), with regression test in `AppNav.test.tsx`.
+    4. **Workstream 3 — Dark-Mode & Theme Token Sweep:**
+       - Added semantic CSS token aliases (`--text-muted`, `--text-secondary`, `--primary`, `--primary-contrast`, `--warning*`, `--error*`, `--overlay*`, `--bg-muted`, `--diff-*`, etc.), `[data-mode="dark"|"light"] { color-scheme: ... }`, and `button, input, select, textarea { color: inherit; font-family: inherit; }` to `portal/web/src/app/portal.css`.
+       - Replaced all remaining bare hardcoded light-mode hex colors across 23 components/pages (CA `CoverageView`, `CaDeployDrawer`, `ReportOnlyPanel`, `ChangeHistoryPanel`, `NamedLocationEditor`, `CaPolicyEditor`, `CaTemplateTable`, CA pages; Groups `GroupUsageReport`, `GroupDeleteDialog`, `GroupsTable`, `GroupTemplateTable`, `identity/groups/page.tsx`; Intune & Devices `DeviceActionHistory`, `DeviceActionDialogs`, `DeviceTable`, `IntuneDeployDrawer`, `IntunePolicyTable`, `IntuneTemplateTable`, `AssignmentFilterTable`, `PolicyCompareView`, `devices/[deviceId]/page.tsx`).
+  - **Verification (2026-11-30):**
+    - `cd portal && npm run typecheck`: clean across all 4 workspaces (`contracts`, `db`, `bff`, `web`).
+    - `npm run build --workspace @m365-assess/bff`: clean.
+    - BFF core + new route tests (`guard`, `directory-resolve`, `permissions`, `openapi`, `app`): **5 files / 96 tests passed**.
+    - Web full suite (`npm test --workspace @m365-assess/web`): **173 files / 1,689 tests passed**.
+    - Pester (`tests/Portal/Workers/Resolve-DirectoryObjects.Tests.ps1`): **3/3 passed**.
 
 ---
 
-## Next Session Goal: Portal End-User Friendliness Audit & Overhaul
+## Next Session Goals
 
-**Problem statement:** Across the portal, several screens expose raw Entra/M365 GUIDs instead of human-readable names, ask admins to manually type/paste object IDs or UPNs instead of using pickers, or still have broken dark-mode styling from legacy hardcoded colors.
-
-### Workstream 1 — Shared Directory Resolution (IDs → Human-Readable Names)
-
-Build a reusable directory lookup/resolution layer (worker-side enrichment where practical + lightweight BFF/web cache backed by the new warm worker pool and `DirectoryCache`) so GUIDs are displayed as **Name (UPN / subtitle)** with the raw ID only as secondary metadata or tooltip.
-
-**Priority screens currently displaying raw IDs:**
-1. **Conditional Access detail drawer & editor** (`portal/web/src/components/conditionalAccess/CaPolicyDetailDrawer.tsx`, `CaConditionBuilder.tsx`, `portal/workers/M365Portal.Workers/Get-CaPolicies.ps1`):
-   - `includeUsers` / `excludeUsers` → resolve user GUIDs to Display Name + UPN (keep well-known tokens like `All`, `None`, `GuestsOrExternalUsers`).
-   - `includeGroups` / `excludeGroups` → resolve group GUIDs to Group Display Name.
-   - `includeRoles` / `excludeRoles` → resolve Entra directory role template IDs to Role Name (e.g., `62e90394-69f5-4237-9190-012177145e10` → `Global Administrator`).
-   - `includeApplications` / `excludeApplications` → resolve well-known app IDs (`All`, `Office365`, Microsoft first-party apps) and service principal GUIDs to App Display Name.
-   - `locations` (`includeLocations` / `excludeLocations`) → resolve named location GUIDs to Location Name.
-2. **JIT Grants & Roles** (`portal/web/src/components/roles/JitGrantsTable.tsx`, `RolesAssignmentsTable.tsx`):
-   - `JitGrantsTable.tsx:251` renders raw `g.userId` instead of display name / UPN, and role IDs where unresolved.
-3. **Users & Licensing** (`portal/web/src/components/users/UsersTable.tsx`, `portal/web/src/components/licensing/LicenseAssignDialog.tsx`, `PricingTable.tsx`):
-   - `UsersTable.tsx` displays raw license `skuId` GUIDs from `Get-TenantUsers.ps1` instead of friendly product names (reuse SKU map from `src/M365-Assess/` or Graph `/subscribedSkus`).
-   - `LicenseAssignDialog.tsx:258` shows raw `row.skuId` in result rows.
-4. **Intune App Assignments & Profiles** (`portal/web/src/components/intune/AppAssignmentPanel.tsx`, `AutopilotProfiles.tsx`, `IntunePolicyDetailDrawer.tsx`):
-   - Resolve target `groupId`s to group display names (not raw GUIDs).
-5. **Group Detail Drawer & Bulk Membership page** (`portal/web/src/components/groups/GroupDetailDrawer.tsx`, `portal/web/src/app/identity/groups/[id]/bulk/page.tsx`):
-   - `bulk/page.tsx` breadcrumb shows raw `{groupId}` and doesn't pass `groupName` to `BulkMembershipWizard`.
-   - `GroupDetailDrawer.tsx` shows counts only unless members/owners are fetched on demand.
-6. **Audit / Sharing / OneDrive / Defender**:
-   - Spot-check `PermissionsTable.tsx`, `ExternalUsersTable.tsx`, `DirectoryAuditsTable.tsx`, `ChangeHistoryPanel.tsx` for any unresolved `principalId`, `objectId`, or `deviceId` values.
-
-### Workstream 2 — Reusable Pickers (Replace Raw ID / UPN Text Inputs)
-
-Extract the picker pattern already built in `RemediationInputsPanel.tsx` (`DirectoryPicker`) and `BulkMembershipWizard.tsx` into shared components under `portal/web/src/components/shared/` (e.g., `UserPicker`, `GroupPicker`, `RolePicker`, `DirectoryEntityPicker` supporting single & multi-select + optional manual/CSV fallback, backed by cached BFF reads):
-
-**Screens currently requiring manual ID/UPN entry:**
-1. **Conditional Access** (`CaConditionBuilder.tsx:221`, `CaPolicyEditor.tsx`) — break-glass user/group/role exclusions & inclusions currently ask `"Type UPN or user ID to exclude and press Enter..."`.
-2. **MFA Registration Campaign** (`portal/web/src/components/mfa/RegistrationCampaignPanel.tsx:309`) — `"e.g. group-id-1, group-id-2"` raw comma-separated group IDs.
-3. **Intune Assignments** (`AppAssignmentPanel.tsx:215` `"Group object ID"`, `AutopilotProfiles.tsx:188-189` `"Groups to add/remove"`, `IntunePolicyEditor.tsx:453` `"Group name or ID"`).
-4. **Groups GAL / Delivery Management** (`GalDeliveryDialog.tsx:324`) — `grantSendOnBehalfTo` asks for manual `"user@example.com"`.
-5. **Roles / JIT / PIM** (`JitGrantsTable.tsx:346`, `ScheduleRequestDialog.tsx:187`) — manual `userId` / `principalId` input.
-6. **Incident / Alert Triage** (`AlertTriageDialog.tsx:170`, `BulkTriageDialog.tsx:188`, `TriagePanel.tsx:186`) — manual `"Analyst UPN"`.
-7. **Mail / SharePoint / Audit / Defender** (`RestoreWizard.tsx:366` mailbox picker, `SiteDetailViews.tsx:502` site owner picker, `ManualSearchForm.tsx:384` audit UPN picker, `CveExceptionDialog.tsx:248` device picker).
-8. **Redundant `Tenant id...` text inputs (25 pages):** Pages like `alerts/page.tsx`, `audit-logs/*/page.tsx`, `auth-methods/page.tsx`, `drift/page.tsx`, `incidents/page.tsx`, `mfa-report/page.tsx`, `onedrive/page.tsx`, `security/defender/*/page.tsx`, `sharepoint/sites/page.tsx`, `standards/alignment/page.tsx`, `users/page.tsx`, `users/reports/page.tsx`, and `OffboardingWizard.tsx` still render a raw `placeholder="Tenant id..."` input box instead of relying cleanly on the shell `TenantBar` (`RequireTenant` / `useCurrentTenantId`) or a tenant selector dropdown.
-
-### Workstream 3 — Dark-Mode & Theme Token Sweep (Same Class of Bug as CA Policies)
-
-Multiple components still use hardcoded light-mode hex values (`#dcfce7`, `#fef3c7`, `#f3f4f6`, `#fee2e2`), invalid CSS variables (`var(--text-muted)` instead of `var(--muted)`, `var(--primary)` instead of `var(--accent)`), or `<button>` styles missing `color:` (rendering black text on dark backgrounds).
-
-**Top offenders by hit count (from 2026-11-30 scan):**
-- `BulkMembershipWizard.tsx`, `GroupUsageReport.tsx`, `GroupsTable.tsx`, `GroupDetailDrawer.tsx`, `GroupForm.tsx`, `GroupTemplateTable.tsx`, `GalDeliveryDialog.tsx`
-- `CoverageView.tsx`, `ReportOnlyPanel.tsx`, `CaDeployDrawer.tsx`, `CaConditionBuilder.tsx`, `CaPolicyEditor.tsx`, `CaTemplateTable.tsx`, `ChangeHistoryPanel.tsx`
-- `IntunePolicyTable.tsx`, `IntunePolicyDetailDrawer.tsx`, `IntunePolicyEditor.tsx`, `IntuneTemplateTable.tsx`, `PolicyCompareView.tsx`, `DeviceOverviewTabs.tsx`, `DeviceActionHistory.tsx`, `DeviceTable.tsx`
-- `TeamsActivityTable.tsx`, `LisLocations.tsx`, `DeployWizard.tsx`
-
-### Suggested Execution Order for Next Session
-1. **Commit or branch** the current 2026-11-30 work first (confirm with user).
-2. **Directory lookup / resolution API + cache:** Add a lightweight BFF directory-resolution helper (or `/v1/tenants/:tenantId/directory/resolve` endpoint backed by Graph `/directoryObjects/getByIds` + well-known Entra role/SKU maps, cached in `DirectoryCache`).
-3. **Build shared `DirectoryPicker` component(s)** (`portal/web/src/components/shared/`) reusing the cached Users/Groups/Roles endpoints.
-4. **Roll out in vertical slices** (starting with Conditional Access drawer + editor, then Intune assignments, MFA/Roles/JIT, Groups/Users/Licensing, and cleaning up the redundant `Tenant id...` inputs + dark-mode CSS token sweep).
+1. Commit the Portal End-User Friendliness Overhaul on `feat/remediation-inputs-context-picker` (or split into logical commits) and visually smoke-test against a live tenant (`npm run dev` in `portal/web` + BFF) in both dark and light themes.
+2. Optional follow-ups from the audit:
+   - On-demand member/owner loading inside `GroupDetailDrawer.tsx` when opening a group whose members weren't pre-populated in the list payload.
+   - Clean up the two parked EPIC-041 pages (`copilot/settings/page.tsx`, `copilot/shadow-ai/page.tsx`) if/when EPIC-041 is unparked.
+3. Resume Phase 2 live verification (`T-0941` / `T-0917` below).
 
 ---
 

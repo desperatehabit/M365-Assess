@@ -120,25 +120,25 @@ export function getTypeBadgeStyle(type: GroupType): CSSProperties {
   let color = "var(--text)";
   switch (type) {
     case "m365":
-      bg = "rgba(59, 130, 246, 0.15)";
-      color = "#2563eb";
+      bg = "var(--accent-soft)";
+      color = "var(--accent-text)";
       break;
     case "dynamic":
-      bg = "rgba(168, 85, 247, 0.15)";
-      color = "#9333ea";
+      bg = "var(--accent-soft)";
+      color = "var(--accent-text)";
       break;
     case "distribution":
-      bg = "rgba(16, 185, 129, 0.15)";
-      color = "#059669";
+      bg = "var(--success-soft)";
+      color = "var(--success-text)";
       break;
     case "mailEnabledSecurity":
-      bg = "rgba(245, 158, 11, 0.15)";
-      color = "#d97706";
+      bg = "var(--warn-soft)";
+      color = "var(--warn-text)";
       break;
     case "security":
     default:
-      bg = "rgba(107, 114, 128, 0.15)";
-      color = "var(--text-muted, #4b5563)";
+      bg = "var(--surface)";
+      color = "var(--text-soft)";
       break;
   }
   return {

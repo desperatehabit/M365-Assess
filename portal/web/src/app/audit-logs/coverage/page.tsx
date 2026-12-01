@@ -9,6 +9,7 @@
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { CoverageTable } from "../../../components/audit/CoverageTable";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -71,13 +72,11 @@ export default function CoveragePage({ fetcher }: CoveragePageProps): ReactEleme
             so you know where audit visibility is missing.
           </p>
         </div>
-        <input
-          style={inputStyle}
-          aria-label="Tenant id"
-          data-testid="coverage-tenant-input"
-          placeholder="Tenant id…"
-          value={tenant}
-          onChange={(event) => setTenant(event.target.value)}
+        <TenantHeaderControl
+          currentTenant={currentTenant}
+          tenantId={tenant}
+          onChangeTenantId={setTenant}
+          inputTestId="coverage-tenant-input"
         />
       </div>
 

@@ -18,6 +18,7 @@ export type CaPolicyRowAction =
   | "assessCoverage";
 
 export interface CaPolicyTableProps {
+  readonly tenantId?: string;
   readonly policies?: readonly CaPolicyItem[];
   readonly loading?: boolean;
   readonly error?: string | null;
@@ -248,6 +249,7 @@ function renderStateBadge(state: string) {
 }
 
 export const CaPolicyTable: React.FC<CaPolicyTableProps> = ({
+  tenantId,
   policies = [],
   loading = false,
   error = null,
@@ -658,6 +660,7 @@ export const CaPolicyTable: React.FC<CaPolicyTableProps> = ({
       {/* Detail Drawer */}
       <CaPolicyDetailDrawer
         policy={selectedPolicy}
+        tenantId={tenantId}
         isOpen={isDrawerOpen}
         onClose={handleCloseDrawer}
         onAction={(action, policy) => handleAction(action as CaPolicyRowAction, policy)}
