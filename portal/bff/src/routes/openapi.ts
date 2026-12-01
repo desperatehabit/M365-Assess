@@ -134,6 +134,8 @@ import { FILTERS_OPENAPI } from "./filters.js";
 import { FILTER_TEMPLATES_OPENAPI } from "./filter-templates.js";
 // EPIC-003 run starting points (T-0922).
 import { RUN_TEMPLATES_OPENAPI } from "./run-templates.js";
+// Shared Entra directory ID-to-name resolution.
+import { DIRECTORY_RESOLVE_OPENAPI } from "./directory-resolve.js";
 
 export type OpenApiOperation = Record<string, unknown>;
 
@@ -308,6 +310,8 @@ export const ROUTE_OPENAPI_FRAGMENTS: readonly OpenApiFragment[] = [
   FILTER_TEMPLATES_OPENAPI as unknown as OpenApiFragment,
   // EPIC-003 run starting points (T-0922).
   { paths: RUN_TEMPLATES_OPENAPI } as unknown as OpenApiFragment,
+  // Shared Entra directory ID-to-name resolution.
+  DIRECTORY_RESOLVE_OPENAPI as unknown as OpenApiFragment,
 ];
 
 // Fragment operations that carry no `permission` because they require only an

@@ -5,7 +5,9 @@
 // Activity · Initiated by · Target · Result) and filters by category and date.
 // Zero colour literals: report theme tokens only.
 
-import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import { isGuid, useResolvedDirectoryIds } from "../../lib/directoryApi";
+import { ResolvedEntityText } from "../shared";
 
 export const AUDIT_DIRECTORY_CATEGORIES = [
   "UserManagement",
@@ -233,6 +235,16 @@ export function DirectoryAuditsTable({ tenantId, fetcher }: DirectoryAuditsTable
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const resolvableIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const entry of entries) {
+      if (isGuid(entry.initiatedBy)) ids.push(entry.initiatedBy);
+      if (isGuid(entry.target)) ids.push(entry.target);
+    }
+    return ids;
+  }, [entries]);
+  const resolvedMap = useResolvedDirectoryIds(tenantId.trim() || undefined, resolvableIds);
+
   const load = useCallback(
     async (filters: AuditDirectoryFilters): Promise<void> => {
       const id = tenantId.trim();
@@ -356,10 +368,18 @@ export function DirectoryAuditsTable({ tenantId, fetcher }: DirectoryAuditsTable
                     {entry.activity}
                   </td>
                   <td style={tdStyle} data-testid={`directory-audit-initiatedby-${index}`}>
-                    {entry.initiatedBy}
+                    {isGuid(entry.initiatedBy) ? (
+                      <ResolvedEntityText id={entry.initiatedBy} resolved={resolvedMap} />
+                    ) : (
+                      entry.initiatedBy
+                    )}
                   </td>
                   <td style={{ ...tdStyle, ...monoStyle }} data-testid={`directory-audit-target-${index}`}>
-                    {entry.target}
+                    {isGuid(entry.target) ? (
+                      <ResolvedEntityText id={entry.target} resolved={resolvedMap} />
+                    ) : (
+                      entry.target
+                    )}
                   </td>
                   <td style={tdStyle} data-testid={`directory-audit-result-${index}`}>
                     <span

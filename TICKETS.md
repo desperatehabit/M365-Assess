@@ -4,16 +4,16 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29; T-0990 and T-0991 added and fixed 2026-11-29). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29; T-0990 and T-0991 added and fixed 2026-11-29; T-0992 added and fixed 2026-11-30; T-0993 added 2026-11-30; T-0994 added and fixed 2026-11-30). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**158 open · 470 closed**
+**161 open · 470 closed**
 
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 96 |
-| open | 13 |
+| fixed-unverified | 98 |
+| open | 14 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -165,6 +165,9 @@ the same commit. The ticket file is the source of truth._
 | [T-0981](ISSUES/T-0981.md) | medium | fixed-unverified | 1 | CIS 8.2.4 is still assessed as the retired Skype setting |
 | [T-0985](ISSUES/T-0985.md) | medium | fixed-unverified | 4 | The Fabric Administrator role is listed under an id that does not exist |
 | [T-0991](ISSUES/T-0991.md) | medium | fixed-unverified | 2 | Four CIS controls always report Review although Graph can answer them |
+| [T-0992](ISSUES/T-0992.md) | medium | fixed-unverified | 10 | Remediation inputs show generic labels without control context or Entra group/user pickers |
+| [T-0993](ISSUES/T-0993.md) | medium | open | 3 | Integrate standalone HTML Assessment Report views natively into the portal |
+| [T-0994](ISSUES/T-0994.md) | medium | fixed-unverified | 4 | Teams Access skips under certificate auth, cloud-only hybrid checks show Open, and Accept Risk cannot be undone |
 | [EPIC-023](ISSUES/epics/EPIC-023.md) | low | epic | 0 | Contacts & Resources |
 | [EPIC-035](ISSUES/epics/EPIC-035.md) | low | epic | 0 | Backup & Restore |
 | [EPIC-041](ISSUES/epics/EPIC-041.md) | low | closed | 0 | Integrations, Copilot & Shadow AI |

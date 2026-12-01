@@ -8,6 +8,7 @@
 // Report theme tokens only, zero colour literals.
 
 import React, { useState, type CSSProperties, type ReactElement } from "react";
+import { UserPicker } from "../shared";
 
 export type IncidentTriageAction = "assign" | "status" | "classify" | "comment";
 
@@ -26,6 +27,7 @@ export interface TriagePayload {
 }
 
 export interface TriagePanelProps {
+  readonly tenantId?: string;
   readonly incidentId: string;
   readonly status?: string;
   readonly classification?: string;
@@ -92,6 +94,7 @@ const errorStyle: CSSProperties = {
 };
 
 export function TriagePanel({
+  tenantId,
   incidentId,
   status,
   classification,
@@ -176,18 +179,22 @@ export function TriagePanel({
         Classify
       </button>
 
-      <label style={fieldStyle}>
-        Assign to
-        <input
-          type="text"
-          style={controlStyle}
+      <div style={{ ...fieldStyle, minWidth: "240px" }}>
+        <span>Assign to</span>
+        <UserPicker
+          tenantId={tenantId}
+          multi={false}
+          valueField="upn"
           value={assignValue}
-          onChange={(e) => setAssignValue(e.target.value)}
-          placeholder="Analyst UPN"
+          onChange={setAssignValue}
+          ariaLabel="Assign to"
+          inputTestId="triage-assign-value"
+          placeholder="Search analyst or enter UPN…"
           disabled={blocked}
-          data-testid="triage-assign-value"
+          syncInputOnChange={true}
+          allowManualEntry={false}
         />
-      </label>
+      </div>
       <button
         type="button"
         style={{ ...buttonStyle, ...(blocked || reasonMissing || assignValue.trim().length === 0 ? disabledButtonStyle : {}) }}

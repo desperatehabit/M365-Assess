@@ -1,10 +1,49 @@
 # Handoff — M365-Assess portal
 
-_Last updated: 2026-11-20, after the Phase 2 ticket batch._
+_Last updated: 2026-11-30 (Portal End-User Friendliness Overhaul complete)._
 
-## State
+## Current Branch & Uncommitted Work
 
-- Branch: `fix/phase2-ticket-batch`, based on `main`.
+- Branch: `feat/remediation-inputs-context-picker`
+  - Commit `5af4aa98`: Warm PowerShell worker pool + session reuse, in-memory `DirectoryCache`, bulk membership user picker, sidebar nav hierarchy, and CA policies polish.
+  - **Working tree (uncommitted, ready to review & commit):** Completed the full **Portal End-User Friendliness Audit & Overhaul** plus sticky sidebar tooltip fix:
+    1. **Workstream 1 — Shared Directory ID-to-Name Resolution & Friendly License SKUs:**
+       - Worker: `portal/workers/M365Portal.Workers/Resolve-DirectoryObjects.ps1` (`Resolve-DirectoryObject`) + `portal/workers/resolve-directory-objects.ps1` + Pester tests (`tests/Portal/Workers/Resolve-DirectoryObjects.Tests.ps1`, 3/3 passing, 0 PSScriptAnalyzer warnings). Uses Graph `POST /v1.0/directoryObjects/getByIds` with servicePrincipal `appId` and CA named-location fallbacks.
+       - BFF: `POST /v1/tenants/:tenantId/directory/resolve` (`portal/bff/src/routes/directory-resolve.ts`, `portal/bff/src/adapters/directory-resolve.ts`), RBAC `Identity.Directory.Read`, `DirectoryCache` integration, well-known Entra role template / first-party app / CA token resolution, and regenerated `portal/contracts/openapi/portal.v1.yaml`.
+       - Web: `portal/web/src/lib/directoryApi.ts` (`useResolvedDirectoryIds`, `resolveDirectoryIds`, `fetchDirectoryUsers`, `fetchDirectoryGroups`, `fetchDirectoryDevices`, 60s client TTL cache + coalescing) and `portal/web/src/components/shared/ResolvedEntity.tsx` (`ResolvedEntityBadge`, `ResolvedEntityText`, `ResolvedEntityList`).
+       - Friendly Microsoft 365 license SKU resolution: generated `portal/web/src/lib/skuNames.ts` (610 SKU GUIDs, 609 part numbers from `src/M365-Assess/assets/sku-friendly-names.csv`) wired into `UsersTable.tsx`, `LicenseAssignDialog.tsx`, and `PricingTable.tsx`.
+       - Wired ID resolution into Conditional Access (`CaPolicyDetailDrawer.tsx`, `CaPolicyTable.tsx`, `CaConditionBuilder.tsx`), Intune (`AppAssignmentPanel.tsx`, `AutopilotProfiles.tsx`, `IntunePolicyDetailDrawer.tsx`), Roles/JIT (`JitGrantsTable.tsx`, `RolesAssignmentsTable.tsx`), Group Bulk breadcrumb (`identity/groups/[id]/bulk/page.tsx`), and Directory Audits (`DirectoryAuditsTable.tsx`).
+    2. **Workstream 2 — Reusable Directory Pickers & Redundant `Tenant id...` Cleanup:**
+       - Shared pickers under `portal/web/src/components/shared/`: `DirectoryEntityPicker.tsx`, `DirectoryPickers.tsx` (`UserPicker`, `GroupPicker`, `RolePicker`, `DevicePicker`), and `TenantHeaderControl.tsx`.
+       - Rolled out pickers across Conditional Access (`CaConditionBuilder.tsx`, `CaPolicyEditor.tsx`), Intune (`AppAssignmentPanel.tsx`, `AutopilotProfiles.tsx`, `IntunePolicyEditor.tsx`), MFA Registration Campaign (`RegistrationCampaignPanel.tsx`), Groups GAL/Delivery (`GalDeliveryDialog.tsx`), Roles/JIT/PIM (`JitGrantsTable.tsx`, `ScheduleRequestDialog.tsx`), Incident/Alert Triage (`AlertTriageDialog.tsx`, `BulkTriageDialog.tsx`, `TriagePanel.tsx`), Mailbox Restore (`email-tools/RestoreWizard.tsx`), SharePoint Site Permissions (`SiteDetailViews.tsx`), Audit Manual Search (`ManualSearchForm.tsx`), and Defender CVE Exceptions (`CveExceptionDialog.tsx`).
+       - Replaced redundant raw `placeholder="Tenant id..."` inputs with `<TenantHeaderControl />` across 23 active pages + `OffboardingWizard.tsx` (hides raw input when shell `TenantBar` selects a tenant, falls back cleanly when in All-tenants mode).
+    3. **Sidebar Nav Sticky Tooltip Fix:**
+       - Fixed `portal/web/src/app/portal.css` and `portal/web/src/components/shell/AppNav.tsx` so clicking a sidebar nav item dismisses the tooltip and blurs focus (re-arming on `onMouseLeave` / keyboard `focus-visible`), with regression test in `AppNav.test.tsx`.
+    4. **Workstream 3 — Dark-Mode & Theme Token Sweep:**
+       - Added semantic CSS token aliases (`--text-muted`, `--text-secondary`, `--primary`, `--primary-contrast`, `--warning*`, `--error*`, `--overlay*`, `--bg-muted`, `--diff-*`, etc.), `[data-mode="dark"|"light"] { color-scheme: ... }`, and `button, input, select, textarea { color: inherit; font-family: inherit; }` to `portal/web/src/app/portal.css`.
+       - Replaced all remaining bare hardcoded light-mode hex colors across 23 components/pages (CA `CoverageView`, `CaDeployDrawer`, `ReportOnlyPanel`, `ChangeHistoryPanel`, `NamedLocationEditor`, `CaPolicyEditor`, `CaTemplateTable`, CA pages; Groups `GroupUsageReport`, `GroupDeleteDialog`, `GroupsTable`, `GroupTemplateTable`, `identity/groups/page.tsx`; Intune & Devices `DeviceActionHistory`, `DeviceActionDialogs`, `DeviceTable`, `IntuneDeployDrawer`, `IntunePolicyTable`, `IntuneTemplateTable`, `AssignmentFilterTable`, `PolicyCompareView`, `devices/[deviceId]/page.tsx`).
+  - **Verification (2026-11-30):**
+    - `cd portal && npm run typecheck`: clean across all 4 workspaces (`contracts`, `db`, `bff`, `web`).
+    - `npm run build --workspace @m365-assess/bff`: clean.
+    - BFF core + new route tests (`guard`, `directory-resolve`, `permissions`, `openapi`, `app`): **5 files / 96 tests passed**.
+    - Web full suite (`npm test --workspace @m365-assess/web`): **173 files / 1,689 tests passed**.
+    - Pester (`tests/Portal/Workers/Resolve-DirectoryObjects.Tests.ps1`): **3/3 passed**.
+
+---
+
+## Next Session Goals
+
+1. Commit the Portal End-User Friendliness Overhaul on `feat/remediation-inputs-context-picker` (or split into logical commits) and visually smoke-test against a live tenant (`npm run dev` in `portal/web` + BFF) in both dark and light themes.
+2. Optional follow-ups from the audit:
+   - On-demand member/owner loading inside `GroupDetailDrawer.tsx` when opening a group whose members weren't pre-populated in the list payload.
+   - Clean up the two parked EPIC-041 pages (`copilot/settings/page.tsx`, `copilot/shadow-ai/page.tsx`) if/when EPIC-041 is unparked.
+3. Resume Phase 2 live verification (`T-0941` / `T-0917` below).
+
+---
+
+## Previous State (2026-11-20 Phase 2 batch)
+
+- Previous branch: `fix/phase2-ticket-batch`, based on `main`.
 - 119 active tickets: 69 `fixed-unverified`, 2 `open` (T-0917, T-0941),
   39 epics, 9 closed epics. T-0899, T-0906, T-0907, T-0908 and T-0913 were
   verified from CI/local checks and closed on 2026-11-22. T-0942 adds the

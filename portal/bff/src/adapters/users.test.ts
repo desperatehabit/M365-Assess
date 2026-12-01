@@ -112,6 +112,34 @@ describe("user providers (T-0818)", () => {
       job: { payload: { userId: "u-1", action: "resetPassword", password: "x", dryRun: false, confirm: true } },
     });
   });
+
+  it("caches unfiltered user reads across limits and invalidates on writes", async () => {
+    const { call, calls } = harness((entrypoint) =>
+      entrypoint === "get-tenant-users.ps1"
+        ? { tenantId: "t-a", items: [{ id: "u-1" }, { id: "u-2" }], nextCursor: "" }
+        : { status: "applied" },
+    );
+    const providers = createUserProviders(call);
+
+    const first = await providers.list.listUsers("t-a", { cursor: null, limit: 100 });
+    expect(first).toEqual({ items: [{ id: "u-1" }, { id: "u-2" }], nextCursor: null });
+    expect(calls).toHaveLength(1);
+
+    // Picker requesting limit=200 reuses the cached complete user list.
+    const second = await providers.list.listUsers("t-a", { cursor: null, limit: 200 });
+    expect(second).toEqual({ items: [{ id: "u-1" }, { id: "u-2" }], nextCursor: null });
+    expect(calls).toHaveLength(1);
+
+    // Dry-run writes do not invalidate the cache.
+    await providers.execute.executeAction("t-a", "u-1", "disable", { dryRun: true });
+    await providers.list.listUsers("t-a", { cursor: null, limit: 100 });
+    expect(calls.filter((c) => c.entrypoint === "get-tenant-users.ps1")).toHaveLength(1);
+
+    // Live writes invalidate the tenant's cache.
+    await providers.execute.executeAction("t-a", "u-1", "disable", { dryRun: false });
+    await providers.list.listUsers("t-a", { cursor: null, limit: 100 });
+    expect(calls.filter((c) => c.entrypoint === "get-tenant-users.ps1")).toHaveLength(2);
+  });
 });
 
 describe("BEC providers (T-0818)", () => {

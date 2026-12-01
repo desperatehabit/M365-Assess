@@ -11,6 +11,7 @@ import {
   type FeatureJob,
   type RunFeatureWorkerOptions,
 } from "../jobs/feature-worker.js";
+import { FeatureWorkerPool, type FeatureWorkerPoolOptions } from "../jobs/worker-pool.js";
 import { DEFAULT_JOB_TIMEOUT_MS } from "../jobs/supervisor.js";
 import type { CredentialRecord, CredentialStoreRow } from "../routes/credentials.js";
 import type { GdapSyncResult, GdapSyncRunner } from "../routes/gdap.js";
@@ -144,6 +145,23 @@ export function createWorkerRunner(options: RunFeatureWorkerOptions): WorkerRunn
         ? { onProgressLine: overrides.onProgressLine }
         : {}),
     });
+}
+
+/**
+ * Worker runner backed by a persistent warm PowerShell host pool (FeatureWorkerPool),
+ * paired with a close() handle so app shutdown terminates idle hosts cleanly.
+ */
+export function createPooledWorkerRunner(options: FeatureWorkerPoolOptions): {
+  readonly run: WorkerRunner;
+  readonly pool: FeatureWorkerPool;
+  readonly close: () => void;
+} {
+  const pool = new FeatureWorkerPool(options);
+  return {
+    run: (entrypoint, job, overrides) => pool.run(entrypoint, job, overrides),
+    pool,
+    close: () => pool.close(),
+  };
 }
 
 /** Per-call credential purpose; omitted means reader (assessment/read jobs). */

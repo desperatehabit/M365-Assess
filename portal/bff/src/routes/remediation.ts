@@ -39,6 +39,7 @@ import {
   type RemediationIdempotencyStore,
 } from "../domain/remediation/apply.js";
 import { buildApplyParameters, type StoredRemediationInput } from "../domain/remediation/inputs.js";
+import type { RemediationContextCatalog } from "../domain/remediation/context.js";
 
 // ─── Paths, permissions, error codes ─────────────────────────────────────────
 
@@ -145,6 +146,8 @@ export interface RemediationRouteOptions {
    * workers allow nothing else. A tenant with no entries has nothing allowed.
    */
   readonly allowlist?: { listAllowed(tenantId: string): Promise<readonly { readonly check: string }[]> };
+  /** Optional control and script context catalog (T-0992). */
+  readonly catalog?: RemediationContextCatalog;
 }
 
 /** Route context carrying the parsed request body (see reports.ts). */
@@ -158,7 +161,10 @@ export interface RemediationRoute extends Route {
 
 // ─── Response mapping ─────────────────────────────────────────────────────────
 
-function mapAction(action: RemediationActionRecord): Record<string, unknown> {
+function mapAction(
+  action: RemediationActionRecord,
+  catalog?: RemediationContextCatalog,
+): Record<string, unknown> {
   // mode is the two-value view the UI keys off (auto/manual). The richer
   // three-value classification (automated/manual/undetermined) rides along so
   // triage items are not lost.
@@ -168,6 +174,7 @@ function mapAction(action: RemediationActionRecord): Record<string, unknown> {
       : action.command
         ? "automated"
         : "manual";
+  const entry = catalog?.get(action.check);
 
   return {
     id: action.id,
@@ -183,6 +190,14 @@ function mapAction(action: RemediationActionRecord): Record<string, unknown> {
     appliedBy: action.appliedBy,
     result: action.result,
     error: action.error,
+    ...(entry
+      ? {
+          finding: entry.checkInfo.name,
+          severity: entry.checkInfo.severity,
+          collector: entry.checkInfo.collector,
+          checkInfo: entry.checkInfo,
+        }
+      : {}),
   };
 }
 
@@ -432,7 +447,7 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
       status: 200,
       body: {
         plan: mapPlan(plan),
-        actions: actions.map(mapAction),
+        actions: actions.map((action) => mapAction(action, options.catalog)),
       },
     };
   }

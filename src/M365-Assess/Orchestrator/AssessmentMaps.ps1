@@ -1,4 +1,4 @@
-function Get-AssessmentMaps {
+﻿function Get-AssessmentMaps {
     [CmdletBinding()]
     param()
 
@@ -126,7 +126,7 @@ $collectorMap = [ordered]@{
         # settings Graph does not return from the SharePoint admin site and passes them in
         # (T-0988). Without it the collector runs as before and those checks stay Review.
         @{ Name = '20b-SharePoint-Security-Config'; Script = 'Collaboration\Get-SharePointSecurityConfig.ps1'; Label = 'SharePoint Security Config'; SharePointAdminSettings = $true }
-        @{ Name = '21-Teams-Access';        Script = 'Collaboration\Get-TeamsAccessReport.ps1';         Label = 'Teams Access' }
+        @{ Name = '21-Teams-Access';        Script = 'Collaboration\Get-TeamsAccessReport.ps1';         Label = 'Teams Access'; AppOnlyServices = @('Teams') }
         # AppOnlyServices: connected just before this collector, and only when the run
         # signs in with a certificate. The Teams Graph endpoints reject app-only tokens,
         # so those runs read Teams through Teams PowerShell instead (T-0982). A failed or

@@ -69,13 +69,22 @@ export function filterRecommendations(
   });
 }
 
-/** The form's starting values: the recorded decision, or an empty "checked by hand". */
+/** The form's starting values: the recorded decision, or a sensible default. */
 export function initialDecision(view: CisRecommendationView): CisDecisionInput {
   if (view.decision) {
     const { decision, justification, evidence, owner, reviewDate } = view.decision;
     return { decision, justification, evidence, owner, reviewDate };
   }
-  return { decision: "implemented", justification: "", evidence: [], owner: null, reviewDate: null };
+  const defaultDecision: CisDecision = view.current.outcome === "pass" ? "not-applicable" : "implemented";
+  return { decision: defaultDecision, justification: "", evidence: [], owner: null, reviewDate: null };
+}
+
+function isSettledAutomatically(view: CisRecommendationView): boolean {
+  return (
+    view.decision === null &&
+    view.statusSource === "automated" &&
+    (view.status === "pass" || view.status === "not-licensed" || view.status === "not-applicable")
+  );
 }
 
 /** How a run reads in the baseline picker. */
@@ -161,11 +170,14 @@ function RecommendationCard({
   onSaved: () => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
+  const [showOverrideForm, setShowOverrideForm] = useState(false);
   const [answer, setAnswer] = useState<CisDecisionInput>(() => initialDecision(view));
   const [evidenceText, setEvidenceText] = useState(() => initialDecision(view).evidence.join("\n"));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const { recommendation, current } = view;
+  const settledAutomatically = isSettledAutomatically(view);
+  const showForm = !settledAutomatically || showOverrideForm;
   // Start the form again from what is saved only when the saved decision itself
   // changed. Saving another recommendation reloads the whole worksheet, and that
   // must not throw away what is being typed here.
@@ -253,61 +265,85 @@ function RecommendationCard({
             )}
           </div>
 
-          <div style={gridStyle}>
-            <label style={labelStyle}>
-              Decision
-              <select
-                style={inputStyle}
-                value={answer.decision}
-                onChange={(event) => setAnswer({ ...answer, decision: event.target.value as CisDecision })}
+          {settledAutomatically && (
+            <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }} data-testid={`auto-settled-${recommendation.id}`}>
+              <span style={mutedStyle}>
+                {view.status === "pass"
+                  ? "Verified automatically by the assessment — this evidence is included in the report and no manual answer is needed."
+                  : view.status === "not-licensed"
+                    ? "Marked Not licensed by the assessment — no manual answer is needed unless you want to override it."
+                    : "Marked Not applicable by the assessment — no manual answer is needed unless you want to override it."}
+              </span>
+              <button
+                type="button"
+                style={buttonStyle}
+                onClick={() => setShowOverrideForm((visible) => !visible)}
+                data-testid={`override-toggle-${recommendation.id}`}
               >
-                {CIS_DECISIONS.map((decision) => (
-                  <option key={decision} value={decision}>{CIS_DECISION_LABELS[decision]}</option>
-                ))}
-              </select>
-            </label>
-            <label style={labelStyle}>
-              Owner
-              <input style={inputStyle} value={answer.owner ?? ""} onChange={(event) => setAnswer({ ...answer, owner: event.target.value || null })} />
-            </label>
-            <label style={labelStyle}>
-              Review by
-              <input
-                type="date"
-                style={inputStyle}
-                value={answer.reviewDate ?? ""}
-                onChange={(event) => setAnswer({ ...answer, reviewDate: event.target.value || null })}
-              />
-            </label>
-          </div>
-          <label style={labelStyle}>
-            {needsReason ? "Reason (required)" : "What was checked, or why"}
-            <textarea
-              style={{ ...inputStyle, minHeight: "80px", resize: "vertical" }}
-              value={answer.justification}
-              onChange={(event) => setAnswer({ ...answer, justification: event.target.value })}
-            />
-          </label>
-          <label style={labelStyle}>
-            Evidence (one reference per line)
-            <textarea
-              style={{ ...inputStyle, minHeight: "56px", resize: "vertical" }}
-              value={evidenceText}
-              onChange={(event) => setEvidenceText(event.target.value)}
-            />
-          </label>
-          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-            <button type="button" style={primaryButtonStyle} disabled={saving || missingReason} onClick={() => void save()}>
-              {saving ? "Saving…" : "Save decision"}
-            </button>
-            {view.decision && (
-              <button type="button" style={buttonStyle} disabled={saving} onClick={() => void clear()}>
-                Clear decision
+                {showOverrideForm ? "Hide override form" : "Record an override"}
               </button>
-            )}
-            {missingReason && <span style={mutedStyle}>Write the reason down to save this decision.</span>}
-            {message && <span style={mutedStyle} role="status">{message}</span>}
-          </div>
+            </div>
+          )}
+
+          {showForm && (
+            <>
+              <div style={gridStyle}>
+                <label style={labelStyle}>
+                  Decision
+                  <select
+                    style={inputStyle}
+                    value={answer.decision}
+                    onChange={(event) => setAnswer({ ...answer, decision: event.target.value as CisDecision })}
+                  >
+                    {CIS_DECISIONS.map((decision) => (
+                      <option key={decision} value={decision}>{CIS_DECISION_LABELS[decision]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label style={labelStyle}>
+                  Owner
+                  <input style={inputStyle} value={answer.owner ?? ""} onChange={(event) => setAnswer({ ...answer, owner: event.target.value || null })} />
+                </label>
+                <label style={labelStyle}>
+                  Review by
+                  <input
+                    type="date"
+                    style={inputStyle}
+                    value={answer.reviewDate ?? ""}
+                    onChange={(event) => setAnswer({ ...answer, reviewDate: event.target.value || null })}
+                  />
+                </label>
+              </div>
+              <label style={labelStyle}>
+                {needsReason ? "Reason (required)" : "What was checked, or why"}
+                <textarea
+                  style={{ ...inputStyle, minHeight: "80px", resize: "vertical" }}
+                  value={answer.justification}
+                  onChange={(event) => setAnswer({ ...answer, justification: event.target.value })}
+                />
+              </label>
+              <label style={labelStyle}>
+                Evidence (one reference per line)
+                <textarea
+                  style={{ ...inputStyle, minHeight: "56px", resize: "vertical" }}
+                  value={evidenceText}
+                  onChange={(event) => setEvidenceText(event.target.value)}
+                />
+              </label>
+              <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+                <button type="button" style={primaryButtonStyle} disabled={saving || missingReason} onClick={() => void save()}>
+                  {saving ? "Saving…" : "Save decision"}
+                </button>
+                {view.decision && (
+                  <button type="button" style={buttonStyle} disabled={saving} onClick={() => void clear()}>
+                    Clear decision
+                  </button>
+                )}
+                {missingReason && <span style={mutedStyle}>Write the reason down to save this decision.</span>}
+                {message && <span style={mutedStyle} role="status">{message}</span>}
+              </div>
+            </>
+          )}
           {view.decision && (
             <div style={mutedStyle}>
               Recorded by {view.decision.updatedBy} on {view.decision.updatedAt.slice(0, 10)}.

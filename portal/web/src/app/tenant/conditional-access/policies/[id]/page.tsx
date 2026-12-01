@@ -74,7 +74,7 @@ function CaPolicyEditorView({ tenantId }: { readonly tenantId: string }) {
 
   if (loading) {
     return (
-      <div style={{ padding: "32px", textAlign: "center", color: "#6b7280" }}>
+      <div style={{ padding: "32px", textAlign: "center", color: "var(--muted)" }}>
         Loading policy configuration...
       </div>
     );
@@ -83,17 +83,18 @@ function CaPolicyEditorView({ tenantId }: { readonly tenantId: string }) {
   if (error) {
     return (
       <div style={{ padding: "32px", maxWidth: "800px", margin: "0 auto" }}>
-        <div style={{ padding: "16px", backgroundColor: "#fee2e2", color: "#dc2626", borderRadius: "8px" }}>
+        <div style={{ padding: "16px", backgroundColor: "var(--danger-soft)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", borderRadius: "8px" }}>
           {error}
         </div>
         <button
           style={{
             marginTop: "16px",
             padding: "8px 16px",
-            border: "1px solid #d1d5db",
+            border: "1px solid var(--border)",
             borderRadius: "6px",
             cursor: "pointer",
-            background: "#ffffff",
+            background: "var(--surface)",
+            color: "var(--text)",
           }}
           onClick={handleCancel}
         >
@@ -106,6 +107,7 @@ function CaPolicyEditorView({ tenantId }: { readonly tenantId: string }) {
   return (
     <div style={{ padding: "24px 16px" }}>
       <CaPolicyEditor
+        tenantId={tenantId}
         initialPolicy={policy}
         isNew={isNew}
         onSave={handleSave}

@@ -25,6 +25,7 @@ import {
   restoreSite,
 } from "../../../lib/sharepointApi";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -60,15 +61,6 @@ const subtitleStyle: CSSProperties = {
   fontSize: "14px",
 };
 
-const inputStyle: CSSProperties = {
-  padding: "8px 12px",
-  background: "var(--input-bg, var(--bg))",
-  border: "1px solid var(--border)",
-  borderRadius: "6px",
-  color: "var(--text)",
-  fontSize: "14px",
-};
-
 const buttonStyle: CSSProperties = {
   padding: "8px 14px",
   background: "var(--surface)",
@@ -84,7 +76,7 @@ const activeToggleStyle: CSSProperties = {
   ...buttonStyle,
   background: "var(--accent)",
   color: "var(--on-accent)",
-  borderColor: "var(--accent)",
+  border: "1px solid var(--accent)",
 };
 
 const noticeStyle: CSSProperties = {
@@ -231,23 +223,14 @@ export default function SharePointSitesPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="sites-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void loadSites(tenantId, view)}
+            inputTestId="sites-tenant-input"
+            buttonTestId="sites-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void loadSites(tenantId, view)}
-            data-testid="sites-load-button"
-          >
-            Load
-          </button>
           <button
             type="button"
             style={view === "active" ? activeToggleStyle : buttonStyle}

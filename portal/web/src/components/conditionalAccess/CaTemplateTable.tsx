@@ -40,8 +40,8 @@ const headerBarStyle: CSSProperties = {
 
 const primaryButtonStyle: CSSProperties = {
   padding: "8px 16px",
-  background: "var(--primary, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   fontWeight: 600,
@@ -133,11 +133,11 @@ export const CaTemplateTable: React.FC<CaTemplateTableProps> = ({
       </div>
 
       {loading ? (
-        <div style={{ padding: "32px", textAlign: "center", color: "#6b7280" }}>Loading CA templates...</div>
+        <div style={{ padding: "32px", textAlign: "center", color: "var(--muted)" }}>Loading CA templates...</div>
       ) : null}
 
       {error ? (
-        <div style={{ padding: "16px", backgroundColor: "#fee2e2", color: "#dc2626", borderRadius: "6px" }}>
+        <div style={{ padding: "16px", backgroundColor: "var(--danger-soft)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", borderRadius: "6px" }}>
           {error}
         </div>
       ) : null}
@@ -158,7 +158,7 @@ export const CaTemplateTable: React.FC<CaTemplateTableProps> = ({
             <tbody>
               {templates.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ ...tdStyle, textAlign: "center", padding: "32px", color: "#6b7280" }}>
+                  <td colSpan={6} style={{ ...tdStyle, textAlign: "center", padding: "32px", color: "var(--muted)" }}>
                     No CA templates found.
                   </td>
                 </tr>
@@ -172,7 +172,9 @@ export const CaTemplateTable: React.FC<CaTemplateTableProps> = ({
                         style={{
                           padding: "2px 8px",
                           borderRadius: "4px",
-                          backgroundColor: "#f3f4f6",
+                          backgroundColor: "var(--surface)",
+                          color: "var(--text-soft)",
+                          border: "1px solid var(--border)",
                           fontSize: "12px",
                           fontWeight: 500,
                         }}
@@ -185,7 +187,7 @@ export const CaTemplateTable: React.FC<CaTemplateTableProps> = ({
                     <td style={tdStyle}>
                       <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                         <button
-                          style={{ ...actionBtnStyle, background: "#2563eb", color: "#ffffff", border: "none" }}
+                          style={{ ...actionBtnStyle, background: "var(--accent)", color: "var(--on-accent)", border: "none" }}
                           onClick={() => handleAction("deploy", t)}
                           data-testid={`action-deploy-${t.id}`}
                         >
@@ -220,7 +222,7 @@ export const CaTemplateTable: React.FC<CaTemplateTableProps> = ({
                           Export
                         </button>
                         <button
-                          style={{ ...actionBtnStyle, color: "#dc2626" }}
+                          style={{ ...actionBtnStyle, color: "var(--danger-text)" }}
                           onClick={() => handleAction("delete", t)}
                           data-testid={`action-delete-${t.id}`}
                         >

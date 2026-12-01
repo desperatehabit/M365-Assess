@@ -8,6 +8,7 @@
 // and create-incident on `confirm: true`, which the dialog always sends.
 
 import React, { useState, type CSSProperties, type ReactElement } from "react";
+import { UserPicker } from "../shared";
 
 export type AlertDialogAction = "status" | "assign" | "comment" | "create-incident";
 
@@ -20,6 +21,7 @@ export interface AlertTriagePayload {
 
 export interface AlertTriageDialogProps {
   readonly open: boolean;
+  readonly tenantId?: string;
   readonly action: AlertDialogAction;
   readonly alertTitle: string;
   readonly busy?: boolean;
@@ -102,6 +104,7 @@ const ACTION_TITLES: Readonly<Record<AlertDialogAction, string>> = {
 
 export function AlertTriageDialog({
   open,
+  tenantId,
   action,
   alertTitle,
   busy = false,
@@ -160,18 +163,22 @@ export function AlertTriageDialog({
         )}
 
         {action === "assign" && (
-          <label style={fieldStyle}>
-            Assignee
-            <input
-              type="text"
-              style={controlStyle}
+          <div style={fieldStyle}>
+            <span>Assignee</span>
+            <UserPicker
+              tenantId={tenantId}
+              multi={false}
+              valueField="upn"
               value={value}
-              onChange={(event) => setValue(event.target.value)}
-              placeholder="Analyst UPN"
+              onChange={setValue}
+              ariaLabel="Assignee"
+              inputTestId="alert-triage-value"
+              placeholder="Search analyst or enter UPN…"
               disabled={busy}
-              data-testid="alert-triage-value"
+              syncInputOnChange={true}
+              allowManualEntry={false}
             />
-          </label>
+          </div>
         )}
 
         {(action === "comment" || action === "create-incident") && (

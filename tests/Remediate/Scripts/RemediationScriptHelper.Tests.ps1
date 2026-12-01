@@ -583,3 +583,69 @@ Describe 'Power BI tenant setting helpers' {
             Should -Throw 'The setting name is not valid.'
     }
 }
+
+Describe 'Live-validation script regressions (T-0976)' {
+    It 'SPO-SHARING-008 sets WhoCanShareAuthenticatedGuestAllowList on Set-SPOTenant' {
+        $fakeState = @{ Tenant = [PSCustomObject]@{ WhoCanShareAuthenticatedGuestAllowList = @() } }
+        function Get-SPOTenant { $fakeState['Tenant'] }
+        function Set-SPOTenant {
+            param([guid[]]$WhoCanShareAuthenticatedGuestAllowList)
+            $fakeState['Tenant'] = [PSCustomObject]@{ WhoCanShareAuthenticatedGuestAllowList = @($WhoCanShareAuthenticatedGuestAllowList) }
+        }
+        $gid = [guid]'11111111-2222-3333-4444-555555555555'
+        $scriptPath = Join-Path $script:moduleRoot 'Remediate/Scripts/SharePoint/SPO-SHARING-008.ps1'
+        $first = & $scriptPath -SecurityGroupId $gid -Confirm:$false
+        $first.Status | Should -Be 'Applied'
+        $second = & $scriptPath -SecurityGroupId $gid -Confirm:$false
+        $second.Status | Should -Be 'AlreadyCompliant'
+    }
+
+    It 'ENTRA-GROUP-002 creates the dynamic guest group when none exist instead of reporting AlreadyCompliant' {
+        $fakeState = @{ Groups = @() }
+        function Get-MgContext { [PSCustomObject]@{ Scopes = @('Group.ReadWrite.All') } }
+        function Invoke-MgGraphRequest {
+            param($Method, $Uri, $Body, $ContentType, $OutputType)
+            if ($Method -eq 'GET') { return @{ value = @($fakeState['Groups']) } }
+            if ($Method -eq 'POST') {
+                $obj = $Body | ConvertFrom-Json -AsHashtable
+                $obj['id'] = 'group-1'
+                $fakeState['Groups'] = @($obj)
+                return $obj
+            }
+        }
+        $scriptPath = Join-Path $script:moduleRoot 'Remediate/Scripts/Entra/ENTRA-GROUP-002.ps1'
+        $first = & $scriptPath -Confirm:$false
+        $first.Status | Should -Be 'Applied'
+        $fakeState['Groups'].Count | Should -Be 1
+        $second = & $scriptPath -Confirm:$false
+        $second.Status | Should -Be 'AlreadyCompliant'
+    }
+
+    It 'INTUNE-SECURITY-001 serializes assignments as a JSON array for a single group' {
+        $fakeState = @{ Policies = @(); AssignBody = $null }
+        function Get-MgContext { [PSCustomObject]@{ Scopes = @('DeviceManagementConfiguration.ReadWrite.All') } }
+        function Invoke-MgGraphRequest {
+            param($Method, $Uri, $Body, $ContentType, $OutputType)
+            if ($Method -eq 'GET') { return @{ value = @($fakeState['Policies']) } }
+            if ($Method -eq 'POST' -and $Uri -match '/assign$') {
+                $fakeState['AssignBody'] = $Body
+                $parsed = $Body | ConvertFrom-Json -AsHashtable
+                $fakeState['Policies'][0]['assignments'] = @($parsed['assignments'])
+                return @{}
+            }
+            if ($Method -eq 'POST') {
+                $obj = $Body | ConvertFrom-Json -AsHashtable
+                $obj['id'] = 'policy-1'
+                $obj['assignments'] = @()
+                $fakeState['Policies'] = @($obj)
+                return $obj
+            }
+        }
+        $scriptPath = Join-Path $script:moduleRoot 'Remediate/Scripts/Intune/INTUNE-SECURITY-001.ps1'
+        $first = & $scriptPath -AssignToGroupId '11111111-2222-3333-4444-555555555555' -Confirm:$false
+        $first.Status | Should -Be 'Applied'
+        $fakeState['AssignBody'] | Should -Match '"assignments"\s*:\s*\['
+        $second = & $scriptPath -AssignToGroupId '11111111-2222-3333-4444-555555555555' -Confirm:$false
+        $second.Status | Should -Be 'AlreadyCompliant'
+    }
+}

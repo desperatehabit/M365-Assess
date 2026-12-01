@@ -374,4 +374,19 @@ describe("CisWorksheet", () => {
     render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} />);
     expect((await screen.findByRole("alert")).textContent).toContain("tenant is outside the caller scope");
   });
+
+  it("hides the manual decision form on controls that already pass automatically until override is requested", async () => {
+    const { fetcher } = fakeFetcher();
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} />);
+    fireEvent.click(await screen.findByText(/administrative accounts are cloud-only/));
+
+    const card = screen.getByTestId("recommendation-1.1.1");
+    expect(card.textContent).toContain("ENTRA-CLOUDADMIN-001.1");
+    expect(card.textContent).toContain("Verified automatically by the assessment");
+    expect(card.querySelector("textarea")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("override-toggle-1.1.1"));
+    expect(card.querySelector("textarea")).not.toBeNull();
+    expect((card.querySelector("select") as HTMLSelectElement).value).toBe("not-applicable");
+  });
 });

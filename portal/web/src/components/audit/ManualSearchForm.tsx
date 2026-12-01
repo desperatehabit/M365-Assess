@@ -8,6 +8,7 @@
 // literals: report theme tokens only.
 
 import React, { useState, type CSSProperties, type ReactElement } from "react";
+import { UserPicker } from "../shared";
 import {
   AUDIT_SEARCH_WORKLOADS,
   createSavedSearch,
@@ -374,18 +375,21 @@ export function ManualSearchForm({ tenantId, fetcher }: ManualSearchFormProps): 
             onChange={(event) => setEndDate(event.target.value)}
           />
         </label>
-        <label style={fieldStyle}>
-          User
-          <input
-            type="text"
-            style={inputStyle}
-            aria-label="User"
-            data-testid="manual-filter-user"
-            placeholder="User principal name…"
+        <div style={{ ...fieldStyle, minWidth: "240px" }}>
+          <span>User</span>
+          <UserPicker
+            tenantId={tenantId}
+            multi={false}
+            valueField="upn"
             value={user}
-            onChange={(event) => setUser(event.target.value)}
+            onChange={setUser}
+            ariaLabel="User"
+            inputTestId="manual-filter-user"
+            placeholder="Search user or enter UPN…"
+            syncInputOnChange={true}
+            allowManualEntry={false}
           />
-        </label>
+        </div>
         <label style={fieldStyle}>
           Activity
           <input

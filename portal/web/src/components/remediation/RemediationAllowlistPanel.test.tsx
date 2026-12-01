@@ -178,4 +178,36 @@ describe("RemediationAllowlistPanel", () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalled());
     expect(container.querySelector("[data-testid='remediation-allowlist-panel']")).toBeNull();
   });
+
+  it("shows CIS control badge, user-impacting badge, and expandable context for candidates (T-0992)", async () => {
+    const enrichedPlan = plan([
+      action("CA-MFA-ALL-001.1", {
+        finding: "Require MFA for all users",
+        checkInfo: {
+          checkId: "CA-MFA-ALL-001",
+          name: "Require MFA for all users",
+          collector: "CA",
+          severity: "Critical",
+          cisControlId: "5.2.2.2",
+          cisProfiles: ["E3 Level 1"],
+          rationale: "MFA blocks over 99% of credential-based account compromise.",
+          impact: "Users must register an MFA method on next sign-in.",
+          disruptionRisk: true,
+          disruptionNote: "Exclude emergency break-glass accounts before enabling.",
+          remediationSummary: "Creates a Conditional Access policy requiring MFA for all users.",
+        },
+      }),
+    ]);
+    const { fetcher } = fakeBff([]);
+    render(<RemediationAllowlistPanel tenantId={TENANT} plan={enrichedPlan} canEdit fetcher={fetcher} />);
+
+    const item = await screen.findByTestId("allowlist-item-CA-MFA-ALL-001");
+    expect(item.textContent).toContain("CIS 5.2.2.2");
+    expect(item.textContent).toContain("User-impacting");
+    const details = screen.getByTestId("allowlist-context-CA-MFA-ALL-001");
+    expect(details.textContent).toContain("Why & what this changes");
+    expect(details.textContent).toContain("Creates a Conditional Access policy requiring MFA for all users.");
+    expect(details.textContent).toContain("MFA blocks over 99% of credential-based account compromise.");
+    expect(details.textContent).toContain("Users must register an MFA method on next sign-in.");
+  });
 });

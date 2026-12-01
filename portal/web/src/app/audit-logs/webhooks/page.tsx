@@ -16,6 +16,7 @@ import {
   type WebhookSubscription,
 } from "../../../components/audit/WebhooksTable";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -102,13 +103,12 @@ export default function WebhooksPage({ fetcher }: WebhooksPageProps): ReactEleme
             Graph change-notification subscriptions for this tenant; renew them before expiry.
           </p>
         </div>
-        <input
-          style={inputStyle}
-          aria-label="Tenant id"
-          data-testid="webhooks-tenant-input"
-          placeholder="Tenant id…"
-          value={tenant}
-          onChange={(event) => setTenant(event.target.value)}
+        <TenantHeaderControl
+          currentTenant={currentTenant}
+          tenantId={tenant}
+          onChangeTenantId={setTenant}
+          onLoad={() => void load()}
+          inputTestId="webhooks-tenant-input"
         />
       </div>
 

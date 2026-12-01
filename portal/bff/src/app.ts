@@ -96,6 +96,7 @@ import {
   createDriftTriageStore,
   withDriftIngestion,
 } from "./adapters/drift.js";
+import { createDirectoryResolveProvider } from "./adapters/directory-resolve.js";
 import { createGroupProviders } from "./adapters/groups.js";
 import { createIntuneProviders } from "./adapters/intune.js";
 import {
@@ -177,10 +178,10 @@ import {
   createGdapSyncRunner,
   createOnboardRunner,
   createEnvelopeWorker,
+  createPooledWorkerRunner,
   createPowerBiAccessRunner,
   createTenantWorker,
   createTestConnectionRunner,
-  createWorkerRunner,
   type WorkerRunner,
 } from "./adapters/workers.js";
 import { createDevIdentityAuthenticator, ensureDevUser } from "./auth/dev-identity.js";
@@ -430,6 +431,7 @@ import { createOpenApiRoutes } from "./routes/openapi.js";
 import { createRemediationRoutes } from "./routes/remediation.js";
 import { createRemediationInputRoutes, type RemediationInputStore } from "./routes/remediation-inputs.js";
 import { createRemediationAllowlistRoutes, type RemediationAllowlistStore } from "./routes/remediation-allowlist.js";
+import { loadRemediationContextCatalog } from "./domain/remediation/context.js";
 import { createReportTemplateRoutes } from "./routes/report-templates.js";
 import { createReportsRoutes, type ReportsAuthorizer } from "./routes/reports.js";
 import { createRoleAssignmentsRoute, createRolesRoutes } from "./routes/roles.js";
@@ -463,6 +465,7 @@ import { createGroupTemplatesDeployRoute } from "./routes/group-templates-deploy
 import { createGroupTemplatesRoutes } from "./routes/group-templates.js";
 import { createGroupCrudRoutes } from "./routes/groups-crud.js";
 import { createGroupGalDeliveryRoutes } from "./routes/groups-gal.js";
+import { createDirectoryResolveRoutes } from "./routes/directory-resolve.js";
 import { createGroupsListRoute } from "./routes/groups-list.js";
 import { createGroupMembersRoutes } from "./routes/groups-members.js";
 import { createGroupUsageRoutes } from "./routes/groups-usage.js";
@@ -729,7 +732,10 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   if (config.devIdentityRole) ensureDevUser(db, config.devIdentityRole);
   const journalMode = String(db.pragma("journal_mode", { simple: true }) ?? "memory");
   const repo = new SqliteRepository(db, schemaVersion, journalMode);
-  const run = options.workerRunner ?? createWorkerRunner({ workersDir: config.workersDir });
+  const pooledRunner = options.workerRunner
+    ? null
+    : createPooledWorkerRunner({ workersDir: config.workersDir });
+  const run = options.workerRunner ?? pooledRunner!.run;
 
   const tenantStore = createTenantStore(repo);
   const recordAudit = createAuditSink(repo);
@@ -741,6 +747,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const keyAudit = new SqliteKeyAccessAuditRepository(db, schemaVersion);
   const caller = { resolveCaller, authorize: authorizeCaller };
   const groups = createGroupProviders(run, credentialRows);
+  const directoryResolve = createDirectoryResolveProvider(run, credentialRows);
   const ca = createCaProviders(run, credentialRows, db);
   // EPIC-025 SharePoint & OneDrive (T-0855): every read and write runs the feature
   // workers through the tenant credential block; lifecycle writes also open and
@@ -1456,6 +1463,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       idempotency: createJobBackedRemediationIdempotencyStore(db),
       inputs: remediationInputs,
       allowlist: remediationAllowlist,
+      catalog: loadRemediationContextCatalog(),
       ...caller,
     }),
     // Per-tenant remediation allowlist (T-0987): which fixes may be applied to which tenant.
@@ -1472,6 +1480,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     ...createRemediationInputRoutes({
       inputs: remediationInputs,
       plans: createRemediationStore(remediationRepo),
+      catalog: loadRemediationContextCatalog(),
       tenantExists: async (tenantId) => {
         const tenant = await tenantStore.getTenant(tenantId);
         return tenant !== undefined && tenant.deletedAt === null;
@@ -1775,6 +1784,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       activeGrantsResolver: createActiveGrantsResolver(db, jitRepo),
       ...caller,
     }),
+
+    // Shared Entra directory ID-to-name batch resolution (cached in DirectoryCache).
+    ...createDirectoryResolveRoutes({ provider: directoryResolve, ...caller }),
 
     // EPIC-014 groups (T-0819). /groups/usage is mounted before the /groups/:groupId
     // routes so the id pattern cannot capture it.
@@ -2573,6 +2585,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     scheduler,
     close: () => {
       scheduler.stop();
+      pooledRunner?.close();
       if (!options.db) db.close();
     },
   };

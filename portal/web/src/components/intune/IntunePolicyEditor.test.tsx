@@ -134,10 +134,15 @@ describe("IntunePolicyEditor — create (T-0304)", () => {
 
   it("previews the plan (settings diff + assignments) before applying", async () => {
     const onDone = vi.fn();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(200, PLAN))
-      .mockResolvedValueOnce(jsonResponse(201, { success: true, plan: { ...PLAN, dryRun: false } }));
+    let policyCalls = 0;
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes("/groups")) {
+        return jsonResponse(200, { items: [] });
+      }
+      policyCalls += 1;
+      if (policyCalls === 1) return jsonResponse(200, PLAN);
+      return jsonResponse(201, { success: true, plan: { ...PLAN, dryRun: false } });
+    });
     vi.stubGlobal("fetch", fetchMock);
     render(<IntunePolicyEditor kind="compliance" tenantId="t-1" policyId={null} onDone={onDone} />);
 
@@ -153,10 +158,11 @@ describe("IntunePolicyEditor — create (T-0304)", () => {
     expect(within(assignments).getByText("IT Group")).toBeDefined();
     expect(onDone).not.toHaveBeenCalled();
 
-    const [url, init] = fetchMock.mock.calls[0]!;
+    const intuneCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/intune/compliance"));
+    const [url, init] = intuneCalls[0]!;
     expect(url).toBe("/v1/tenants/t-1/intune/compliance");
-    expect(init.method).toBe("POST");
-    const body = JSON.parse(init.body);
+    expect(init?.method).toBe("POST");
+    const body = JSON.parse(String(init?.body));
     expect(body).toMatchObject({
       preview: true,
       displayName: "Baseline",
@@ -167,7 +173,8 @@ describe("IntunePolicyEditor — create (T-0304)", () => {
 
     fireEvent.click(screen.getByText("Apply"));
     await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(JSON.parse(fetchMock.mock.calls[1]![1].body).preview).toBe(false);
+    const afterApplyCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/intune/compliance"));
+    expect(JSON.parse(String(afterApplyCalls[1]?.[1]?.body)).preview).toBe(false);
   });
 
   it("disables Apply when the plan is invalid", async () => {

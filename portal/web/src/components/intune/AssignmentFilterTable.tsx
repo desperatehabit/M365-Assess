@@ -121,7 +121,7 @@ const btnStyle: CSSProperties = {
   cursor: "pointer",
   marginRight: "4px",
 };
-const primaryStyle: CSSProperties = { ...btnStyle, background: "var(--accent, #2563eb)", color: "#ffffff", border: "none", fontWeight: 600 };
+const primaryStyle: CSSProperties = { ...btnStyle, background: "var(--accent)", color: "var(--on-accent)", border: "none", fontWeight: 600 };
 const errorStyle: CSSProperties = { color: "var(--danger, #dc2626)", fontSize: "12px" };
 const dialogOverlay: CSSProperties = {
   position: "fixed",

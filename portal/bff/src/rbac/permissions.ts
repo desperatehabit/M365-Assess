@@ -264,6 +264,7 @@ import {
   GROUPS_WRITE_PERMISSION,
 } from "../routes/groups-crud.js";
 import { GROUP_DELIVERY_PATH, GROUP_GAL_PATH } from "../routes/groups-gal.js";
+import { DIRECTORY_RESOLVE_OPENAPI } from "../routes/directory-resolve.js";
 import { GROUPS_READ_PERMISSION } from "../routes/groups-list.js";
 import { GROUP_MEMBERS_BULK_PATH, GROUP_OWNERS_BULK_PATH } from "../routes/groups-members.js";
 import { GROUP_USAGE_PATH } from "../routes/groups-usage.js";
@@ -1186,6 +1187,8 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi(ALLOW_BLOCK_OPENAPI),
   ...registryEntriesFromOpenApi(FILTERS_OPENAPI),
   ...registryEntriesFromOpenApi(FILTER_TEMPLATES_OPENAPI),
+  // Shared Entra directory ID-to-name resolution.
+  ...registryEntriesFromOpenApi(DIRECTORY_RESOLVE_OPENAPI),
 ]);
 
 // SPEC §11 item 2 taxonomy: `{Area}.{Resource}.{Action}` — two or three

@@ -21,6 +21,7 @@ import {
 } from "../../../../components/defender/VulnerabilityTable";
 import { VulnerabilityTable } from "../../../../components/defender/VulnerabilityTable";
 import { useCurrentTenantId } from "../../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -173,23 +174,14 @@ export default function VulnerabilitiesPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="vuln-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void fetchVulnerabilities(tenantId, filters)}
+            inputTestId="vuln-tenant-input"
+            buttonTestId="vuln-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void fetchVulnerabilities(tenantId, filters)}
-            data-testid="vuln-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 

@@ -9,6 +9,7 @@ import React, { useEffect, useState, type CSSProperties, type ReactElement } fro
 import { AuthMethodsPolicyEditor } from "../../components/auth-methods/AuthMethodsPolicyEditor";
 import { RegistrationCampaignPanel } from "../../components/auth-methods/RegistrationCampaignPanel";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -80,32 +81,15 @@ export default function AuthMethodsPage(): ReactElement {
         </div>
 
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant ID..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant ID"
-            data-testid="auth-methods-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={handleLoad}
+            ariaLabel="Tenant ID"
+            inputTestId="auth-methods-tenant-input"
+            buttonTestId="auth-methods-load-button"
           />
-          <button
-            type="button"
-            style={{
-              padding: "8px 14px",
-              background: "var(--surface)",
-              border: "1px solid var(--border)",
-              borderRadius: "6px",
-              color: "var(--text)",
-              fontSize: "14px",
-              fontWeight: 500,
-              cursor: "pointer",
-            }}
-            onClick={handleLoad}
-            data-testid="auth-methods-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 

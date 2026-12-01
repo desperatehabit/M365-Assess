@@ -39,14 +39,31 @@ function recordedBy(view: CisRecommendationView): string {
   return view.decision ? `${view.decision.updatedBy}, ${day(view.decision.updatedAt)}` : "—";
 }
 
-/** The short note beside a recommendation in the section tables. */
+/** Automated evidence observed by the latest assessment for a recommendation. */
+function automatedEvidence(view: CisRecommendationView): string {
+  const all = view.current.findings;
+  if (all.length === 0) return "";
+  let relevant = all;
+  if (view.status === "pass") {
+    const passing = all.filter((finding) => finding.status.toLowerCase() === "pass");
+    if (passing.length > 0) relevant = passing;
+  } else if (view.status === "fail" || view.status === "partial") {
+    const failing = all.filter((finding) => !["pass", "info"].includes(finding.status.toLowerCase()));
+    if (failing.length > 0) relevant = failing;
+  }
+  return relevant
+    .map((finding) => `${finding.setting ?? finding.checkId}: ${finding.currentValue ?? finding.status}`)
+    .join("; ");
+}
+
+/** The short note or observed evidence beside a recommendation in the section tables. */
 function note(view: CisRecommendationView): string {
   if (view.conflict) return view.conflict;
   if (view.decision && view.statusSource === "decision") {
     const reason = view.decision.justification.trim();
     return reason === "" ? CIS_DECISION_LABELS[view.decision.decision] : reason;
   }
-  return "";
+  return automatedEvidence(view);
 }
 
 /** What the assessment found, for a recommendation that is still open. */
@@ -167,7 +184,7 @@ export function buildCisReportBlocks(view: CisWorksheetView): ReportBlock[] {
     blocks.push({ kind: "heading", level: 2, text: `${section}. ${CIS_SECTIONS[section] ?? "Other"}` });
     blocks.push({
       kind: "table",
-      header: ["ID", "Recommendation", "Level", "Baseline", "Now", "Note"],
+      header: ["ID", "Recommendation", "Level", "Baseline", "Now", "Evidence / Note"],
       rows: items.map((item) => [
         item.recommendation.id,
         item.recommendation.title,
@@ -307,7 +324,7 @@ export function renderCisCsv(view: CisWorksheetView): string {
     CIS_OUTCOME_LABELS[item.current.outcome],
     item.decision ? CIS_DECISION_LABELS[item.decision.decision] : "",
     item.decision?.justification ?? "",
-    item.decision?.evidence.join("; ") ?? "",
+    item.decision && item.decision.evidence.length > 0 ? item.decision.evidence.join("; ") : automatedEvidence(item),
     item.decision?.owner ?? "",
     item.decision?.reviewDate ?? "",
     item.decision?.updatedBy ?? "",

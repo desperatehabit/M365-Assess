@@ -311,6 +311,7 @@ export function IncidentDetailView({
           <span data-testid="incident-detail-assignee">{overview.assignee || "Unassigned"}</span>
         </div>
         <TriagePanel
+          tenantId={tenantId}
           incidentId={incidentId}
           status={overview.status}
           classification={overview.classification}
@@ -326,6 +327,7 @@ export function IncidentDetailView({
       {bulk !== undefined && (
         <BulkTriageDialog
           open={bulkOpen}
+          tenantId={tenantId}
           action={bulk.action}
           incidentIds={bulk.targets.map((target) => target.incidentId)}
           busy={bulkBusy}

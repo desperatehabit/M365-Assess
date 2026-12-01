@@ -6,6 +6,7 @@
 
 import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { useRouter } from "next/navigation";
+import { UserPicker } from "../shared";
 import { SiteBrowser, type SiteBrowserData, type SiteBrowserSection } from "./SiteBrowser";
 import { SiteDeleteDialog, type SiteDeleteTarget } from "./SiteDeleteDialog";
 import { StoragePanel, type SiteStorageComposition } from "./StoragePanel";
@@ -248,6 +249,7 @@ export function SiteEditView({ tenantId, siteId }: SiteViewProps): ReactElement 
   const [displayName, setDisplayName] = useState("");
   const [sharing, setSharing] = useState<SharePointSharing | "">("");
   const [lockState, setLockState] = useState<SharePointLockState | "">("");
+  const [pickedOwners, setPickedOwners] = useState<string[]>([]);
   const [ownersInput, setOwnersInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -279,9 +281,23 @@ export function SiteEditView({ tenantId, siteId }: SiteViewProps): ReactElement 
     ? { id: siteId, name: siteName ?? browser.siteUrl, url: browser.siteUrl }
     : null;
 
+  function combinedOwners(): string[] {
+    const merged = [...pickedOwners, ...parseOwnerUpns(ownersInput)];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const o of merged) {
+      const lower = o.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        out.push(o);
+      }
+    }
+    return out;
+  }
+
   function buildEditInput(preview: boolean): SiteEditInput | null {
     const trimmedName = displayName.trim();
-    const owners = parseOwnerUpns(ownersInput);
+    const owners = combinedOwners();
     if (!trimmedName && !sharing && !lockState && owners.length === 0) {
       return null;
     }
@@ -333,6 +349,7 @@ export function SiteEditView({ tenantId, siteId }: SiteViewProps): ReactElement 
       } else if (input.displayName) {
         setSiteName(input.displayName);
       }
+      setPickedOwners([]);
       setOwnersInput("");
       setSavedMessage("Site properties updated.");
     } catch (err) {
@@ -346,6 +363,7 @@ export function SiteEditView({ tenantId, siteId }: SiteViewProps): ReactElement 
     displayName.trim().length > 0 ||
     sharing !== "" ||
     lockState !== "" ||
+    pickedOwners.length > 0 ||
     parseOwnerUpns(ownersInput).length > 0;
 
   return (
@@ -490,8 +508,19 @@ export function SiteEditView({ tenantId, siteId }: SiteViewProps): ReactElement 
             </div>
 
             <div style={fieldStyle}>
-              <label style={labelStyle} htmlFor="site-edit-owners">
-                Add owners (optional, comma or line separated UPNs)
+              <span style={labelStyle}>Add owners (optional)</span>
+              <UserPicker
+                tenantId={tenantId}
+                valueField="upn"
+                values={pickedOwners}
+                onChange={setPickedOwners}
+                ariaLabel="Select site owners"
+                placeholder="Search tenant users to add as site owners…"
+                testId="site-edit-owners-picker"
+                allowManualEntry={false}
+              />
+              <label style={{ fontSize: "11px", color: "var(--muted)" }} htmlFor="site-edit-owners">
+                Or paste UPNs (comma or line separated)
               </label>
               <textarea
                 id="site-edit-owners"

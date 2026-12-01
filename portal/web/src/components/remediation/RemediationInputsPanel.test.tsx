@@ -292,4 +292,224 @@ describe("RemediationInputsPanel", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("403");
     expect(box.value).toBe("id-1");
   });
+
+  it("lists which checks require each input with CIS control context and rationale (T-0992)", async () => {
+    const { fetcher } = fakeBff(
+      planInputs({
+        missingCount: 1,
+        actions: [
+          {
+            actionId: "a1",
+            check: "INTUNE-FIREWALL-001.1",
+            checkInfo: {
+              checkId: "INTUNE-FIREWALL-001",
+              name: "Enable Windows Defender Firewall via Intune",
+              collector: "Intune",
+              severity: "High",
+              cisControlId: "9.1.1",
+              cisProfiles: ["E3 Level 1"],
+              rationale: "Blocks unauthorized inbound network traffic on managed endpoints.",
+              impact: "Apps listening on blocked ports require explicit allow rules.",
+              disruptionRisk: true,
+              disruptionNote: "Test on a pilot device group before tenant-wide assignment.",
+              remediationSummary: "Creates an Intune Endpoint Security firewall policy and assigns it.",
+            },
+            inputs: [
+              {
+                name: "AssignToGroupId",
+                type: "String[]",
+                mandatory: true,
+                validValues: [],
+                value: null,
+                source: null,
+                description: "Entra group object IDs to target with this Intune policy.",
+                picker: null,
+              },
+            ],
+            missing: ["AssignToGroupId"],
+          },
+        ],
+      }),
+    );
+
+    render(<RemediationInputsPanel planId="plan-1" canEdit fetcher={fetcher} />);
+
+    expect((await screen.findByTestId("input-desc-AssignToGroupId")).textContent).toContain(
+      "Entra group object IDs to target with this Intune policy.",
+    );
+    const usedBy = screen.getByTestId("input-used-by-AssignToGroupId");
+    expect(usedBy.textContent).toContain("INTUNE-FIREWALL-001.1");
+    expect(usedBy.textContent).toContain("CIS 9.1.1");
+    expect(usedBy.textContent).toContain("Enable Windows Defender Firewall via Intune");
+    expect(usedBy.textContent).toContain("User-impacting");
+    expect(usedBy.textContent).toContain("Creates an Intune Endpoint Security firewall policy and assigns it.");
+    expect(usedBy.textContent).toContain("Blocks unauthorized inbound network traffic on managed endpoints.");
+    expect(usedBy.textContent).toContain("Apps listening on blocked ports require explicit allow rules.");
+    expect(usedBy.textContent).toContain("Test on a pilot device group before tenant-wide assignment.");
+  });
+
+  it("loads tenant Entra groups for a group-picker input, filters by search, and saves selected IDs (T-0992)", async () => {
+    const writes: { check: string; name: string; value: unknown }[] = [];
+    let current = planInputs({
+      missingCount: 1,
+      actions: [
+        {
+          actionId: "a1",
+          check: "INTUNE-FIREWALL-001.1",
+          inputs: [
+            {
+              name: "AssignToGroupId",
+              type: "String[]",
+              mandatory: true,
+              validValues: [],
+              value: null,
+              source: null,
+              description: "Entra group object IDs to assign the policy to.",
+              picker: "group",
+            },
+          ],
+          missing: ["AssignToGroupId"],
+        },
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.startsWith(`/v1/tenants/${TENANT}/groups`)) {
+        return json({
+          items: [
+            { id: "grp-pilot-1", displayName: "Intune Pilot Devices", mail: null, groupType: "Security", membershipType: "Assigned" },
+            { id: "grp-all-2", displayName: "All Corporate Workstations", mail: null, groupType: "Security", membershipType: "Dynamic" },
+          ],
+        });
+      }
+      if (init?.method === "PUT") {
+        const write = JSON.parse(String(init.body)) as { check: string; name: string; value: unknown };
+        writes.push(write);
+        current = {
+          ...current,
+          missingCount: 0,
+          actions: current.actions.map((a) => ({
+            ...a,
+            missing: [],
+            inputs: a.inputs.map((inp) => ({ ...inp, value: write.value as string[], source: "tenant" as const })),
+          })),
+        };
+        return json({ tenantId: TENANT, ...write });
+      }
+      return json(current);
+    }) as unknown as typeof fetch;
+
+    render(<RemediationInputsPanel planId="plan-1" canEdit fetcher={fetcher} />);
+
+    // Wait for groups to load into the picker listbox.
+    const listbox = await screen.findByRole("listbox", { name: /Entra groups/i });
+    expect(listbox.textContent).toContain("Intune Pilot Devices");
+    expect(listbox.textContent).toContain("All Corporate Workstations");
+
+    // Search narrows the visible list.
+    const search = screen.getByLabelText(/Search Entra groups/i);
+    fireEvent.change(search, { target: { value: "Pilot" } });
+    expect(listbox.textContent).toContain("Intune Pilot Devices");
+    expect(listbox.textContent).not.toContain("All Corporate Workstations");
+
+    // Tick the pilot group and save.
+    const checkbox = listbox.querySelector("input[type='checkbox']") as HTMLInputElement;
+    fireEvent.click(checkbox);
+    expect(screen.getByLabelText("Remove Intune Pilot Devices")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("input-save-AssignToGroupId"));
+    await waitFor(() =>
+      expect(writes).toEqual([{ check: "*", name: "AssignToGroupId", value: ["grp-pilot-1"] }]),
+    );
+  });
+
+  it("loads tenant Entra users for a user-picker input and saves selected user IDs (T-0992)", async () => {
+    const writes: { check: string; name: string; value: unknown }[] = [];
+    const current = planInputs({
+      missingCount: 1,
+      actions: [
+        {
+          actionId: "a1",
+          check: "CA-MFA-ADMIN-001.1",
+          inputs: [
+            {
+              ...BREAK_GLASS,
+              value: null,
+              source: null,
+              picker: "user",
+            },
+          ],
+          missing: ["BreakGlassAccountId"],
+        },
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.startsWith(`/v1/tenants/${TENANT}/users`)) {
+        return json({
+          items: [
+            { id: "usr-bg-1", displayName: "Break Glass Admin", userPrincipalName: "bg@contoso.example", userType: "Member" },
+          ],
+        });
+      }
+      if (init?.method === "PUT") {
+        const write = JSON.parse(String(init.body)) as { check: string; name: string; value: unknown };
+        writes.push(write);
+        return json({ tenantId: TENANT, ...write });
+      }
+      return json(current);
+    }) as unknown as typeof fetch;
+
+    render(<RemediationInputsPanel planId="plan-1" canEdit fetcher={fetcher} />);
+
+    const listbox = await screen.findByRole("listbox", { name: /Entra users/i });
+    expect(listbox.textContent).toContain("Break Glass Admin");
+    expect(listbox.textContent).toContain("bg@contoso.example");
+
+    fireEvent.click(listbox.querySelector("input[type='checkbox']") as HTMLInputElement);
+    fireEvent.click(screen.getByTestId("input-save-BreakGlassAccountId"));
+
+    await waitFor(() =>
+      expect(writes).toEqual([{ check: "*", name: "BreakGlassAccountId", value: ["usr-bg-1"] }]),
+    );
+  });
+
+  it("falls back to manual entry with a Retry button when the tenant group lookup fails (T-0992)", async () => {
+    const current = planInputs({
+      missingCount: 1,
+      actions: [
+        {
+          actionId: "a1",
+          check: "INTUNE-FIREWALL-001.1",
+          inputs: [
+            {
+              name: "AssignToGroupId",
+              type: "String[]",
+              mandatory: true,
+              validValues: [],
+              value: null,
+              source: null,
+              picker: "group",
+            },
+          ],
+          missing: ["AssignToGroupId"],
+        },
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).startsWith(`/v1/tenants/${TENANT}/groups`)) {
+        return json({ message: "Graph returned 403" }, 502);
+      }
+      return json(current);
+    }) as unknown as typeof fetch;
+
+    render(<RemediationInputsPanel planId="plan-1" canEdit fetcher={fetcher} />);
+
+    expect(await screen.findByText(/Could not load Entra groups/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByLabelText("AssignToGroupId for every check in this tenant").tagName).toBe("TEXTAREA");
+  });
 });

@@ -160,4 +160,37 @@ describe("group providers (T-0819)", () => {
       auditEvent: { action: "group-template.deploy", result: "failure" },
     });
   });
+
+  it("caches unfiltered group reads across limits and invalidates on writes", async () => {
+    const { providers, calls } = harness((entrypoint) =>
+      entrypoint === "get-groups.ps1"
+        ? {
+            tenantId: "t-a",
+            totalCount: 2,
+            items: [{ id: "g-1" }, { id: "g-2" }],
+            nextCursor: null,
+          }
+        : { success: true },
+    );
+
+    const first = await providers.list.listGroups("t-a", { cursor: null, limit: 1000 });
+    expect(first.items).toHaveLength(2);
+    expect(calls).toHaveLength(1);
+
+    // A second request with a different limit is served from the cached complete list without re-running pwsh.
+    const second = await providers.list.listGroups("t-a", { cursor: null, limit: 200 });
+    expect(second.items).toHaveLength(2);
+    expect(second.nextCursor).toBeNull();
+    expect(calls).toHaveLength(1);
+
+    // Preview writes do not invalidate the cache.
+    await providers.members.invokeBulkMembership("t-a", "g-1", "members", { operation: "add", users: ["u-1"] }, true);
+    await providers.list.listGroups("t-a", { cursor: null, limit: 1000 });
+    expect(calls.filter((c) => c.entrypoint === "get-groups.ps1")).toHaveLength(1);
+
+    // Live writes invalidate the tenant's cache so the next read fetches fresh data.
+    await providers.members.invokeBulkMembership("t-a", "g-1", "members", { operation: "add", users: ["u-1"] }, false);
+    await providers.list.listGroups("t-a", { cursor: null, limit: 1000 });
+    expect(calls.filter((c) => c.entrypoint === "get-groups.ps1")).toHaveLength(2);
+  });
 });

@@ -188,6 +188,14 @@ function Invoke-GroupMembershipBulk {
 
         if ($planRow.action -eq 'add') {
             try {
+                if ($userId -match '@') {
+                    $encodedUpn = [System.Uri]::EscapeDataString($userId)
+                    $resolvedUser = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/users/${encodedUpn}?`$select=id"
+                    if (-not $resolvedUser -or -not $resolvedUser.id) {
+                        throw "Could not resolve user '$userId' to a directory object ID."
+                    }
+                    $userId = [string]$resolvedUser.id
+                }
                 $body = @{
                     "@odata.id" = "https://graph.microsoft.com/v1.0/directoryObjects/$userId"
                 }

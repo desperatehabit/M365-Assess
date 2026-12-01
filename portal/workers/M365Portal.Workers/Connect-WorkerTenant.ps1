@@ -206,6 +206,77 @@ function Connect-WorkerSharePointSession {
     $null = Connect-SPOService @params
 }
 
+function Get-WorkerPoolState {
+    <#
+    .SYNOPSIS
+        Returns the process-wide pooled session state used by worker-host.ps1.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    $existing = Get-Variable -Name 'M365WorkerPoolState' -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $existing) {
+        $global:M365WorkerPoolState = @{
+            SessionKey     = ''
+            Services       = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            FailedServices = @{}
+            ConnectedAt    = [DateTimeOffset]::MinValue
+        }
+        $existing = $global:M365WorkerPoolState
+    }
+    return $existing
+}
+
+function Close-WorkerServiceList {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string[]]$Services = @()
+    )
+
+    foreach ($svc in @($Services)) {
+        try {
+            if ($svc -eq 'Graph' -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
+                $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
+            }
+            elseif ($svc -in @('ExchangeOnline', 'Purview') -and (Get-Command -Name 'Disconnect-ExchangeOnline' -ErrorAction SilentlyContinue)) {
+                Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
+            }
+            elseif ($svc -eq 'Teams' -and (Get-Command -Name 'Disconnect-MicrosoftTeams' -ErrorAction SilentlyContinue)) {
+                Disconnect-MicrosoftTeams -Confirm:$false -ErrorAction SilentlyContinue
+            }
+            elseif ($svc -eq 'SharePoint' -and (Get-Command -Name 'Disconnect-SPOService' -ErrorAction SilentlyContinue)) {
+                Disconnect-SPOService -ErrorAction SilentlyContinue
+            }
+            elseif ($svc -eq 'PowerBI' -and (Get-Command -Name 'Disconnect-PowerBIServiceAccount' -ErrorAction SilentlyContinue)) {
+                $null = Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue
+            }
+        }
+        catch {
+            Write-Verbose "Disconnect of $svc failed: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Reset-WorkerTenantPoolSession {
+    <#
+    .SYNOPSIS
+        Disconnects all pooled services in this warm worker host and resets pool state.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $pool = Get-WorkerPoolState
+    if ($pool.Services.Count -gt 0) {
+        Close-WorkerServiceList -Services @($pool.Services)
+    }
+    $pool.SessionKey = ''
+    $pool.Services.Clear()
+    $pool.FailedServices.Clear()
+    $pool.ConnectedAt = [DateTimeOffset]::MinValue
+}
+
 function Connect-WorkerTenant {
     <#
     .SYNOPSIS
@@ -284,10 +355,26 @@ function Connect-WorkerTenant {
     }
 
     $session = [pscustomobject]@{
-        TenantId  = $block.TenantId
-        Services  = [System.Collections.Generic.List[string]]::new()
-        Errors    = @{}
+        TenantId = $block.TenantId
+        Services = [System.Collections.Generic.List[string]]::new()
+        Errors   = @{}
     }
+    $isPooled = ((Get-Variable -Name 'M365WorkerHostMode' -Scope Global -ValueOnly -ErrorAction SilentlyContinue) -eq $true)
+    $pool = $null
+    if ($isPooled) {
+        $pool = Get-WorkerPoolState
+        $sessionKey = "{0}|{1}|{2}|{3}|{4}" -f $block.TenantId, $block.Purpose, [string]$auth['ClientId'], [string]$auth['CertificateThumbprint'], [string]$auth['M365Environment']
+        $sessionExpired = ($pool.ConnectedAt -ne [DateTimeOffset]::MinValue) -and (([DateTimeOffset]::UtcNow - $pool.ConnectedAt).TotalMinutes -ge 45)
+        if ($pool.SessionKey -and ($pool.SessionKey -ne $sessionKey -or $sessionExpired)) {
+            Reset-WorkerTenantPoolSession
+        }
+        $pool.SessionKey = $sessionKey
+        if ($pool.ConnectedAt -eq [DateTimeOffset]::MinValue) {
+            $pool.ConnectedAt = [DateTimeOffset]::UtcNow
+        }
+        $session | Add-Member -NotePropertyName Pooled -NotePropertyValue $true -Force
+    }
+
     # App-only Exchange Online / Purview sign-in needs the tenant's initial (*.onmicrosoft.*)
     # domain, which Connect-Service resolves through Graph. An EXO-only worker (mailboxes,
     # filters, permissions) must therefore connect Graph first; the extra session is tracked
@@ -305,6 +392,19 @@ function Connect-WorkerTenant {
     foreach ($svc in $Service) { if ($orderedServices -notcontains $svc) { $orderedServices += $svc } }
 
     foreach ($svc in $orderedServices) {
+        if ($isPooled -and $pool.Services.Contains($svc)) {
+            $session.Services.Add($svc)
+            continue
+        }
+        if ($isPooled -and $ContinueOnError -and $pool.FailedServices.ContainsKey($svc)) {
+            $cachedFailure = $pool.FailedServices[$svc]
+            if ([DateTimeOffset]::UtcNow -lt $cachedFailure.ExpiresAt) {
+                $session.Errors[$svc] = $cachedFailure.Message
+                continue
+            }
+            $pool.FailedServices.Remove($svc)
+        }
+
         $connectParams = @{ Service = $svc; TenantId = $block.TenantId }
         foreach ($key in @('ClientId', 'CertificateThumbprint', 'Certificate', 'CertificatePath', 'CertificatePassword', 'ClientSecret', 'M365Environment')) {
             if ($null -ne $auth[$key] -and [string]$auth[$key] -ne '') { $connectParams[$key] = $auth[$key] }
@@ -325,6 +425,10 @@ function Connect-WorkerTenant {
             }
             if ($connected -eq $false) { throw "Connect-Service returned false" }
             $session.Services.Add($svc)
+            if ($isPooled) {
+                $null = $pool.Services.Add($svc)
+                $pool.FailedServices.Remove($svc)
+            }
         }
         catch {
             # Indexers, not dot access: a certificate credential has no ClientSecret key,
@@ -332,10 +436,22 @@ function Connect-WorkerTenant {
             # connection error with "property cannot be found" (T-0983).
             $message = Protect-WorkerSecret -Message $_.Exception.Message -Secrets @($auth['ClientSecret'], $auth['CertificatePassword'])
             if ($ContinueOnError) {
-                $session.Errors[$svc] = "Failed to connect $svc (code: worker.connect_failed): $message"
+                $errText = "Failed to connect $svc (code: worker.connect_failed): $message"
+                $session.Errors[$svc] = $errText
+                if ($isPooled) {
+                    $pool.FailedServices[$svc] = @{
+                        Message   = $errText
+                        ExpiresAt = [DateTimeOffset]::UtcNow.AddMinutes(5)
+                    }
+                }
                 continue
             }
-            Disconnect-WorkerTenant -Session $session
+            if ($isPooled) {
+                Reset-WorkerTenantPoolSession
+            }
+            else {
+                Disconnect-WorkerTenant -Session $session
+            }
             throw "Failed to connect $svc for tenant '$($block.TenantId)' (code: worker.connect_failed): $message"
         }
     }
@@ -356,27 +472,9 @@ function Disconnect-WorkerTenant {
     )
 
     if ($null -eq $Session) { return }
-    foreach ($svc in @($Session.Services)) {
-        try {
-            if ($svc -eq 'Graph' -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
-                $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
-            }
-            elseif ($svc -in @('ExchangeOnline', 'Purview') -and (Get-Command -Name 'Disconnect-ExchangeOnline' -ErrorAction SilentlyContinue)) {
-                Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
-            }
-            elseif ($svc -eq 'Teams' -and (Get-Command -Name 'Disconnect-MicrosoftTeams' -ErrorAction SilentlyContinue)) {
-                Disconnect-MicrosoftTeams -Confirm:$false -ErrorAction SilentlyContinue
-            }
-            elseif ($svc -eq 'SharePoint' -and (Get-Command -Name 'Disconnect-SPOService' -ErrorAction SilentlyContinue)) {
-                Disconnect-SPOService -ErrorAction SilentlyContinue
-            }
-            elseif ($svc -eq 'PowerBI' -and (Get-Command -Name 'Disconnect-PowerBIServiceAccount' -ErrorAction SilentlyContinue)) {
-                $null = Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue
-            }
-        }
-        catch {
-            Write-Verbose "Disconnect of $svc failed: $($_.Exception.Message)"
-        }
+    if ($Session.PSObject.Properties['Pooled'] -and $Session.Pooled -eq $true) {
+        return
     }
+    Close-WorkerServiceList -Services @($Session.Services)
     $Session.Services.Clear()
 }

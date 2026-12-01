@@ -122,8 +122,8 @@ const inputStyle: CSSProperties = {
 
 const createBtnStyle: CSSProperties = {
   padding: "8px 16px",
-  background: "var(--accent, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   cursor: "pointer",
@@ -342,10 +342,10 @@ export function IntunePolicyTable({
           role="alert"
           style={{
             padding: "12px 16px",
-            background: "#fef2f2",
-            border: "1px solid #fca5a5",
+            background: "var(--danger-soft)",
+            border: "1px solid var(--danger-border)",
             borderRadius: "8px",
-            color: "#b91c1c",
+            color: "var(--danger-text)",
           }}
         >
           {error}

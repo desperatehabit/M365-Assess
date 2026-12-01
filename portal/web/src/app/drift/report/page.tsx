@@ -12,6 +12,8 @@ import {
   ExecutiveDriftReport,
   type ExecutiveDriftReportData,
 } from "../../../components/drift/ExecutiveDriftReport";
+import { TenantHeaderControl } from "../../../components/shared";
+import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -103,7 +105,8 @@ async function readError(response: Response, what: string): Promise<never> {
 
 export default function DriftReportPage({ fetcher, tenantId = "" }: DriftReportPageProps): ReactElement {
   const doFetch = fetcher ?? fetch;
-  const [tenant, setTenant] = useState(tenantId);
+  const currentTenant = useCurrentTenantId();
+  const [tenant, setTenant] = useState(tenantId || currentTenant || "");
   const [report, setReport] = useState<ExecutiveDriftReportData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -187,20 +190,14 @@ export default function DriftReportPage({ fetcher, tenantId = "" }: DriftReportP
           </p>
         </div>
         <div style={controlsStyle}>
-          <input
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="drift-report-tenant-input"
-            placeholder="Tenant id…"
-            value={tenant}
-            onChange={(event) => setTenant(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void load();
-            }}
+          <TenantHeaderControl
+            currentTenant={tenantId ? null : currentTenant}
+            tenantId={tenant}
+            onChangeTenantId={setTenant}
+            onLoad={() => void load()}
+            inputTestId="drift-report-tenant-input"
+            buttonTestId="drift-report-load"
           />
-          <button type="button" style={primaryButtonStyle} data-testid="drift-report-load" onClick={() => void load()}>
-            Load
-          </button>
           <button
             type="button"
             style={buttonStyle}

@@ -106,6 +106,65 @@ export interface CaPolicyEditInput {
   readonly preview?: boolean;
 }
 
+/**
+ * Normalizes array fields that PowerShell's ConvertTo-Json may serialize as a bare
+ * string, null, or `{ value: [...] }` wrapper into a plain string array.
+ */
+export function asStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item)).filter((s) => s.length > 0);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? [trimmed] : [];
+  }
+  if (
+    value &&
+    typeof value === "object" &&
+    "value" in value &&
+    Array.isArray((value as { value: unknown }).value)
+  ) {
+    return (value as { value: unknown[] }).value
+      .map((item) => String(item))
+      .filter((s) => s.length > 0);
+  }
+  return [];
+}
+
+export function normalizeCaPolicyItem(item: CaPolicyItem): CaPolicyItem {
+  const users = item.usersTargeted ?? {};
+  const apps = item.apps ?? {};
+  const grant = item.grantControls ?? {};
+  const conds = item.conditions ?? {};
+  return {
+    ...item,
+    usersTargeted: {
+      ...users,
+      includeUsers: asStringArray(users.includeUsers),
+      excludeUsers: asStringArray(users.excludeUsers),
+      includeGroups: asStringArray(users.includeGroups),
+      excludeGroups: asStringArray(users.excludeGroups),
+      includeRoles: asStringArray(users.includeRoles),
+      excludeRoles: asStringArray(users.excludeRoles),
+    },
+    apps: {
+      ...apps,
+      includeApplications: asStringArray(apps.includeApplications),
+      excludeApplications: asStringArray(apps.excludeApplications),
+    },
+    grantControls: {
+      ...grant,
+      builtInControls: asStringArray(grant.builtInControls),
+    },
+    conditions: {
+      ...conds,
+      clientAppTypes: asStringArray(conds.clientAppTypes),
+      signInRiskLevels: asStringArray(conds.signInRiskLevels),
+      userRiskLevels: asStringArray(conds.userRiskLevels),
+    },
+  };
+}
+
 export async function listCaPolicies(
   tenantId: string,
   filter?: CaPoliciesFilter,
@@ -127,7 +186,12 @@ export async function listCaPolicies(
     const errorBody = await res.json().catch(() => ({}));
     throw new Error(errorBody.message || `Failed to list CA policies: HTTP ${res.status}`);
   }
-  return res.json();
+  const page = (await res.json()) as CaPoliciesPage;
+  const rawItems = Array.isArray(page.items) ? page.items : page.items ? [page.items] : [];
+  return {
+    ...page,
+    items: rawItems.map(normalizeCaPolicyItem),
+  };
 }
 
 export async function createCaPolicy(
