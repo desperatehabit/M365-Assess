@@ -10,6 +10,7 @@ import {
   useOnboardingSignInProgress,
   writeGroupName,
 } from "./AddTenantWizard";
+import { PowerBiSetupGuide } from "./PowerBiSetupGuide";
 
 /** One credential row from GET /v1/tenants/{id}/credentials (T-0942). */
 export interface TenantCredentialSummary {
@@ -24,6 +25,26 @@ export interface TenantCredentialSummary {
   readonly state: CredentialState;
   readonly permissionGroups: readonly string[];
 }
+
+/** Result of POST /v1/tenants/{id}/power-bi-access-check (T-0978). */
+export interface PowerBiAccessCheck {
+  readonly testedAt: string;
+  readonly ready: boolean;
+  readonly summary: string;
+  readonly reader: { readonly canRead: boolean; readonly error: string | null };
+  readonly operator: {
+    readonly canRead: boolean;
+    readonly error: string | null;
+    readonly canUpdate: "yes" | "no" | "unknown";
+    readonly updateDetail: string;
+  } | null;
+}
+
+const UPDATE_LABELS: Record<"yes" | "no" | "unknown", string> = {
+  yes: "Allowed",
+  no: "Not allowed",
+  unknown: "Not confirmed",
+};
 
 export interface TenantAccessPanelProps {
   readonly tenantId: string;
@@ -150,6 +171,9 @@ export function TenantAccessPanel({
   const [disabling, setDisabling] = useState(false);
   const [cliCopyState, setCliCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [urlCopyState, setUrlCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [powerBiCheck, setPowerBiCheck] = useState<PowerBiAccessCheck | null>(null);
+  const [powerBiChecking, setPowerBiChecking] = useState(false);
+  const [powerBiError, setPowerBiError] = useState<string | null>(null);
 
   const {
     deviceCode,
@@ -300,6 +324,27 @@ export function TenantAccessPanel({
     } finally {
       resetProgressWatch();
       setSubmitting(false);
+    }
+  };
+
+  // Read-only: signs in to Power BI as each app and reads the Fabric tenant settings.
+  // It does not change the tenant, or its connection status in the portal (T-0978).
+  const handlePowerBiCheck = async (): Promise<void> => {
+    setPowerBiChecking(true);
+    setPowerBiError(null);
+    try {
+      const response = await fetch(`/v1/tenants/${tenantId}/power-bi-access-check`, {
+        method: "POST",
+      });
+      if (!response.ok) {
+        throw await responseError(response, "Power BI access check failed");
+      }
+      setPowerBiCheck((await response.json()) as PowerBiAccessCheck);
+    } catch (err) {
+      setPowerBiCheck(null);
+      setPowerBiError(err instanceof Error ? err.message : "Power BI access check failed");
+    } finally {
+      setPowerBiChecking(false);
     }
   };
 
@@ -564,6 +609,89 @@ export function TenantAccessPanel({
             {resultWarning}
           </div>
         )}
+      </section>
+
+      {/* Power BI is the one access step the portal cannot grant: each tenant opens its
+          Fabric admin API to the apps by hand (T-0977). */}
+      <section className="access-card" data-testid="power-bi-card">
+        <div className="access-card-header">
+          <h3 className="access-card-title">Power BI and Fabric</h3>
+          <span
+            className={`access-status ${powerBiCheck?.ready ? "enabled" : "disabled"}`}
+            data-testid="power-bi-status"
+          >
+            {powerBiCheck === null ? "Manual step" : powerBiCheck.ready ? "Ready" : "Not set up"}
+          </span>
+        </div>
+        <p className="access-card-intro">
+          Power BI tenant settings are read and changed through the Fabric admin API. Microsoft
+          opens that API to an app only when a Fabric administrator allows it in the tenant, so
+          it is not part of the consent above.
+        </p>
+
+        {reader && (
+          <div className="access-actions">
+            <button
+              type="button"
+              className="access-button"
+              onClick={() => void handlePowerBiCheck()}
+              disabled={powerBiChecking}
+              data-testid="check-power-bi-access"
+            >
+              {powerBiChecking ? "Checking… this takes up to a minute" : "Check Power BI access"}
+            </button>
+          </div>
+        )}
+
+        {powerBiError && (
+          <div className="access-alert danger" role="alert" data-testid="power-bi-check-error">
+            {powerBiError}
+          </div>
+        )}
+
+        {powerBiCheck && (
+          <div
+            className={`access-alert ${powerBiCheck.ready ? "success" : "warning"}`}
+            data-testid="power-bi-check-result"
+          >
+            <strong>{powerBiCheck.summary}</strong>
+            <ul style={{ margin: "8px 0 0", paddingLeft: "20px", lineHeight: 1.6 }}>
+              <li data-testid="power-bi-check-reader">
+                Assessment (<code>M365-Assess-Reader</code>):{" "}
+                {powerBiCheck.reader.canRead
+                  ? "can read the tenant settings."
+                  : (powerBiCheck.reader.error ?? "cannot read the tenant settings.")}
+              </li>
+              {powerBiCheck.operator && (
+                <>
+                  <li data-testid="power-bi-check-operator-read">
+                    Remediation (<code>M365-Assess-Operator</code>):{" "}
+                    {powerBiCheck.operator.canRead
+                      ? "can read the tenant settings."
+                      : (powerBiCheck.operator.error ?? "cannot read the tenant settings.")}
+                  </li>
+                  <li data-testid="power-bi-check-operator-update">
+                    Changing settings: <strong>{UPDATE_LABELS[powerBiCheck.operator.canUpdate]}</strong>.{" "}
+                    {powerBiCheck.operator.updateDetail}
+                  </li>
+                </>
+              )}
+            </ul>
+            <p style={{ margin: "8px 0 0" }} data-testid="power-bi-check-time">
+              Checked {new Date(powerBiCheck.testedAt).toLocaleString()}. Nothing in the tenant was
+              changed.
+            </p>
+          </div>
+        )}
+
+        {/* Re-mounted when a check finishes so the steps open if they are still needed. */}
+        <PowerBiSetupGuide
+          key={powerBiCheck === null ? "unchecked" : String(powerBiCheck.ready)}
+          hasOperator={writeEnabled}
+          environment={reader?.environment}
+          defaultOpen={powerBiCheck !== null && !powerBiCheck.ready}
+          testId="access-power-bi-guide"
+        />
       </section>
 
       {dialogMode && (

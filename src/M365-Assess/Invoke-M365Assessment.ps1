@@ -59,6 +59,16 @@
     Target cloud environment for all service connections. Commercial and GCC
     use standard endpoints. GCCHigh and DoD use sovereign cloud endpoints.
     Auto-detected from tenant metadata when not explicitly specified.
+.PARAMETER SharePointAdminClientId
+    Application (client) ID of an app that may read the SharePoint admin site
+    (SharePoint application permission Sites.FullControl.All). Eight CIS SharePoint
+    settings are not in Microsoft Graph; with this they are read from the SharePoint
+    admin site and evaluated, instead of reported as Review. It can be the same app
+    the run signs in with, or a separate one so the run's own app stays read-only.
+    Needs a certificate: -SharePointAdminCertificateThumbprint, or the run's own.
+.PARAMETER SharePointAdminCertificateThumbprint
+    Thumbprint of the certificate for -SharePointAdminClientId. Defaults to the
+    certificate the run signs in with.
 .PARAMETER SkipPurview
     Skips all Purview-connected collectors (DLP Policies, Compliance Security
     Config, Purview Retention Config) and their Security and Compliance
@@ -331,6 +341,179 @@ function Write-CollectorOutcome {
     })
 }
 
+function Send-AssessmentProgress {
+    <#
+    .SYNOPSIS
+        Reports run and section progress to an optional host hook.
+    .DESCRIPTION
+        A host that runs the assessment (the portal worker) can define a function named
+        Invoke-M365AssessProgressHook to receive progress. Without one, this does nothing.
+        A failing hook is logged at Verbose and never stops the assessment.
+    .PARAMETER EventName
+        AssessmentStarted (with -Sections), SectionStarted, or SectionCompleted (with -Status).
+    .PARAMETER Section
+        The section the event is about.
+    .PARAMETER Status
+        The section outcome for SectionCompleted: succeeded, failed, or skipped.
+    .PARAMETER Sections
+        Every section that will run, in order, for AssessmentStarted.
+    .EXAMPLE
+        Send-AssessmentProgress -EventName 'SectionStarted' -Section 'Identity'
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('AssessmentStarted', 'SectionStarted', 'SectionCompleted')]
+        [string]$EventName,
+
+        [Parameter()]
+        [string]$Section = '',
+
+        [Parameter()]
+        [string]$Status = '',
+
+        [Parameter()]
+        [string[]]$Sections = @()
+    )
+
+    $hook = Get-Command -Name 'Invoke-M365AssessProgressHook' -CommandType Function -ErrorAction SilentlyContinue
+    if (-not $hook) { return }
+    try {
+        & $hook -EventName $EventName -Section $Section -Status $Status -Sections $Sections
+    }
+    catch {
+        Write-Verbose "Progress hook failed on $EventName $Section`: $($_.Exception.Message)"
+    }
+}
+
+function Get-SectionProgressStatus {
+    <#
+    .SYNOPSIS
+        Summarises a section's collector results as succeeded, failed, or skipped.
+    .DESCRIPTION
+        Every collector skipped is skipped; any collector failed is failed; anything else
+        is succeeded. A mix of complete and skipped collectors reads succeeded here; the
+        portal's ingestion of the summary CSV refines that to partial afterwards.
+    .PARAMETER SummaryResults
+        The run's collector summary rows.
+    .PARAMETER Section
+        The section to summarise.
+    .EXAMPLE
+        Get-SectionProgressStatus -SummaryResults $summaryResults -Section 'Email'
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]]$SummaryResults,
+
+        [Parameter(Mandatory)]
+        [string]$Section
+    )
+
+    $statuses = @($SummaryResults | Where-Object { $_.Section -eq $Section } | ForEach-Object { [string]$_.Status })
+    if ($statuses.Count -eq 0) { return 'succeeded' }
+    if (@($statuses | Where-Object { $_ -notlike 'Skipped*' }).Count -eq 0) { return 'skipped' }
+    if (@($statuses | Where-Object { $_ -like 'Failed*' }).Count -gt 0) { return 'failed' }
+    return 'succeeded'
+}
+
+function Get-SectionPrerequisiteFailure {
+    <#
+    .SYNOPSIS
+        Returns why a section cannot run on this host, or $null when it can (T-0949).
+    .DESCRIPTION
+        Some sections need a local prerequisite that every one of their collectors would
+        otherwise check and fail on separately. Checking once per section lets the orchestrator
+        skip the whole section with a single issue.
+    .PARAMETER Section
+        Assessment section name.
+    .EXAMPLE
+        Get-SectionPrerequisiteFailure -Section 'ActiveDirectory'
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Section
+    )
+
+    if ($Section -eq 'ActiveDirectory') {
+        if (-not (Get-Module -ListAvailable -Name 'ActiveDirectory' -ErrorAction SilentlyContinue)) {
+            return 'The ActiveDirectory module is not installed. Install RSAT or run from a domain controller.'
+        }
+    }
+    return $null
+}
+
+function Add-SectionPrerequisiteSkip {
+    <#
+    .SYNOPSIS
+        Records every collector in a section as Skipped, with one issue for the section (T-0949).
+    .DESCRIPTION
+        Adds a Skipped summary row per collector (so the section still shows each collector),
+        and a single WARNING issue naming the missing prerequisite, instead of one identical
+        issue per collector.
+    .PARAMETER Section
+        Assessment section name.
+    .PARAMETER Collectors
+        The section's collector definitions (hashtables with Name and Label).
+    .PARAMETER Reason
+        Why the section cannot run.
+    .PARAMETER SummaryResults
+        The run's collector summary list.
+    .PARAMETER IssueList
+        The run context's issue list.
+    .EXAMPLE
+        Add-SectionPrerequisiteSkip -Section 'ActiveDirectory' -Collectors $collectors -Reason $reason -SummaryResults $summaryResults -IssueList $ctx.Issues
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Section,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]]$Collectors,
+
+        [Parameter(Mandatory)]
+        [string]$Reason,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[PSCustomObject]]$SummaryResults,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[PSCustomObject]]$IssueList
+    )
+
+    foreach ($collector in $Collectors) {
+        $SummaryResults.Add([PSCustomObject]@{
+            Section   = $Section
+            Collector = $collector.Label
+            FileName  = "$($collector.Name).csv"
+            Status    = 'Skipped'
+            Items     = 0
+            Duration  = '00:00'
+            Error     = $Reason
+        })
+        Show-CollectorResult -Label $collector.Label -Status 'Skipped' -Items 0 -DurationSeconds 0 -ErrorMessage $Reason
+        Write-AssessmentLog -Level INFO -Message "Skipped: $($collector.Label) -- prerequisite not met" -Section $Section -Collector $collector.Label
+    }
+
+    Write-AssessmentLog -Level WARN -Message 'Prerequisite not met' -Section $Section -Detail $Reason
+    $IssueList.Add([PSCustomObject]@{
+        Severity     = 'WARNING'
+        Section      = $Section
+        Collector    = "All $Section collectors"
+        Description  = 'Prerequisite not met'
+        ErrorMessage = $Reason
+        Action       = Get-RecommendedAction -ErrorMessage $Reason
+    })
+}
+
 function Invoke-M365Assessment {
 [CmdletBinding(DefaultParameterSetName = 'Interactive')]
 param(
@@ -396,6 +579,12 @@ param(
     [Parameter()]
     [ValidateSet('commercial', 'gcc', 'gcchigh', 'dod')]
     [string]$M365Environment = 'commercial',
+
+    [Parameter()]
+    [string]$SharePointAdminClientId,
+
+    [Parameter()]
+    [string]$SharePointAdminCertificateThumbprint,
 
     [Parameter()]
     [switch]$SkipPurview,
@@ -1005,11 +1194,56 @@ if ($DryRun) {
     return
 }
 
+# Section progress for a host hook (the portal worker). A section is closed when the next
+# one starts or the loop ends, so every early 'continue' below still reports an outcome.
+Send-AssessmentProgress -EventName 'AssessmentStarted' -Sections @($Section)
+$progressSection = $null
+
+# Services that only a certificate (app-only) run needs (T-0982) are connected before
+# any section runs. Order matters: the MicrosoftTeams module cannot be loaded once
+# ExchangeOnlineManagement is in the process ("the module could not be loaded"), and
+# both work when Teams is loaded first. The Email and Security sections load Exchange
+# Online before Collaboration reaches the Teams collector, so connecting just in time
+# would fail on every full run. Graph goes first: every section that declares an
+# app-only service uses it as well. A missing module or failed sign-in is recorded
+# and the run continues; the collector then reports its checks as Skipped.
+$isAppOnlyRun = [bool]($ctx.Auth.ClientId -and ($ctx.Auth.CertificateThumbprint -or $ctx.Auth.Certificate -or $ctx.Auth.CertificatePath))
+if ($isAppOnlyRun -and -not $SkipConnection) {
+    $earlyServices = [System.Collections.Generic.List[string]]::new()
+    $earlySection = $null
+    foreach ($name in @($Section)) {
+        if (-not $collectorMap.Contains($name)) { continue }
+        foreach ($entry in @($collectorMap[$name])) {
+            if (-not $entry.ContainsKey('AppOnlyServices')) { continue }
+            if (-not $earlySection) { $earlySection = $name }
+            foreach ($service in @($entry.AppOnlyServices)) {
+                if (-not $earlyServices.Contains($service)) { $earlyServices.Add($service) }
+            }
+        }
+    }
+    if ($earlyServices.Count -gt 0) {
+        Connect-RequiredService -Context $ctx -Services (@('Graph') + $earlyServices.ToArray()) -SectionName $earlySection
+        $assessmentFolder    = $ctx.Output.AssessmentFolder
+        $script:domainPrefix = $ctx.Output.DomainPrefix
+        $script:logFileName  = $ctx.Output.LogFileName
+        $script:logFilePath  = $ctx.Output.LogFilePath
+    }
+}
+
 foreach ($sectionName in $Section) {
+    if ($progressSection) {
+        Send-AssessmentProgress -EventName 'SectionCompleted' -Section $progressSection -Status (Get-SectionProgressStatus -SummaryResults @($summaryResults) -Section $progressSection)
+        $progressSection = $null
+    }
+
     if (-not $collectorMap.Contains($sectionName)) {
         Write-AssessmentLog -Level WARN -Message "Unknown section '$sectionName' — skipping."
+        Send-AssessmentProgress -EventName 'SectionCompleted' -Section $sectionName -Status 'skipped'
         continue
     }
+
+    $progressSection = $sectionName
+    Send-AssessmentProgress -EventName 'SectionStarted' -Section $sectionName
 
     $collectors = $collectorMap[$sectionName]
 
@@ -1105,6 +1339,14 @@ foreach ($sectionName in $Section) {
         continue
     }
 
+    # A local prerequisite every collector in the section needs (the ActiveDirectory module):
+    # check it once and skip the section with one issue, not one per collector (T-0949).
+    $prerequisiteFailure = Get-SectionPrerequisiteFailure -Section $sectionName
+    if ($prerequisiteFailure) {
+        Add-SectionPrerequisiteSkip -Section $sectionName -Collectors @($collectors) -Reason $prerequisiteFailure -SummaryResults $summaryResults -IssueList $ctx.Issues
+        continue
+    }
+
     # Import Graph submodules required by this section's collectors
     if ($sectionModuleMap.ContainsKey($sectionName)) {
         foreach ($mod in $sectionModuleMap[$sectionName]) {
@@ -1137,6 +1379,19 @@ foreach ($sectionName in $Section) {
                 Write-AssessmentLog -Level WARN -Message "Skipped: $($collector.Label) — $skipReason" -Section $sectionName -Collector $collector.Label
                 continue
             }
+        }
+
+        # Services a collector needs only under certificate (app-only) sign-in (T-0982).
+        # They are connected before the first section (see above); this is a no-op then,
+        # and is kept so the requirement is stated where the collector runs. Optional by
+        # design: if the module is missing or the sign-in fails, the service is recorded
+        # as failed and the collector still runs and reports what it could not read.
+        if ($collector.ContainsKey('AppOnlyServices') -and $isAppOnlyRun -and -not $SkipConnection) {
+            Connect-RequiredService -Context $ctx -Services $collector.AppOnlyServices -SectionName $sectionName
+            $assessmentFolder    = $ctx.Output.AssessmentFolder
+            $script:domainPrefix = $ctx.Output.DomainPrefix
+            $script:logFileName  = $ctx.Output.LogFileName
+            $script:logFilePath  = $ctx.Output.LogFilePath
         }
 
         $collectorStart = Get-Date
@@ -1175,6 +1430,28 @@ foreach ($sectionName in $Section) {
             if ($collector.ContainsKey('HasSecondary') -and $collector.HasSecondary) {
                 $secondaryCsvPath = Join-Path -Path $assessmentFolder -ChildPath "$($collector.SecondaryName).csv"
                 $collectorParams['ImprovementActionsPath'] = $secondaryCsvPath
+            }
+
+            # Settings Microsoft Graph does not return are read from the SharePoint admin
+            # site when the caller named an app that may read it (T-0988). A failed read
+            # is handed to the collector as the reason, and the collector warns once.
+            if ($collector.ContainsKey('SharePointAdminSettings') -and $collector.SharePointAdminSettings -and
+                $SharePointAdminClientId -and -not $SkipConnection) {
+                $adminReadParams = @{
+                    TenantId              = $TenantId
+                    ClientId              = $SharePointAdminClientId
+                    CertificateThumbprint = $SharePointAdminCertificateThumbprint
+                    Auth                  = $ctx.Auth
+                    M365Environment       = $M365Environment
+                    ProjectRoot           = $projectRoot
+                }
+                $adminCollectorParams = Get-SharePointAdminCollectorParameter @adminReadParams
+                foreach ($adminKey in $adminCollectorParams.Keys) {
+                    $collectorParams[$adminKey] = $adminCollectorParams[$adminKey]
+                }
+                if ($adminCollectorParams.ContainsKey('TenantAdminSettings')) {
+                    Write-AssessmentLog -Level INFO -Message 'SharePoint tenant administration settings read from the admin site.' -Section $sectionName -Collector $collector.Label
+                }
             }
 
             # Child-process collectors (e.g., PowerBI) run in an isolated pwsh
@@ -1518,6 +1795,11 @@ foreach ($sectionName in $Section) {
     }
 }
 
+if ($progressSection) {
+    Send-AssessmentProgress -EventName 'SectionCompleted' -Section $progressSection -Status (Get-SectionProgressStatus -SummaryResults @($summaryResults) -Section $progressSection)
+    $progressSection = $null
+}
+
 
 # ------------------------------------------------------------------
 # Deferred DNS checks (runs after all sections, uses prefetch cache)
@@ -1690,6 +1972,7 @@ if (Test-Path -Path $reportScriptPath) {
         }
         if ($ctx.Output.DomainPrefix) { $reportParams['TenantName'] = $ctx.Output.DomainPrefix }
         elseif ($TenantId)        { $reportParams['TenantName'] = $TenantId }
+        if ($TenantId)          { $reportParams['TenantId']          = $TenantId }
         $reportParams['ReportTheme']   = $ReportTheme
         $reportParams['ReportDensity'] = $ReportDensity
         if ($WhiteLabel)        { $reportParams['WhiteLabel']        = $true }
@@ -1824,6 +2107,10 @@ if (-not $SkipConnection) {
                 'Purview' {
                     Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
                     Write-AssessmentLog -Level INFO -Message "Disconnected from Purview."
+                }
+                'Teams' {
+                    Disconnect-MicrosoftTeams -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+                    Write-AssessmentLog -Level INFO -Message "Disconnected from Microsoft Teams."
                 }
             }
         }

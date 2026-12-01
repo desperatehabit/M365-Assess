@@ -32,6 +32,18 @@ export const ALL_SECTIONS: readonly string[] = Object.freeze([
   "ValueOpportunity",
 ]);
 
+// Sections the portal worker host cannot run, with the reason shown in the picker (T-0949).
+// ActiveDirectory needs the RSAT ActiveDirectory module on a domain-joined machine.
+export const PORTAL_UNAVAILABLE_SECTIONS: Readonly<Record<string, string>> = Object.freeze({
+  ActiveDirectory:
+    "Not available in the portal: needs the RSAT ActiveDirectory module on a domain-joined machine. Run it with the CLI.",
+});
+
+// Sections the portal can run: "Select All" picks these.
+export const PORTAL_AVAILABLE_SECTIONS: readonly string[] = Object.freeze(
+  ALL_SECTIONS.filter((section) => !(section in PORTAL_UNAVAILABLE_SECTIONS)),
+);
+
 // 9 CLI default sections defined in SPEC.md §11.4
 export const CLI_DEFAULT_SECTIONS: readonly string[] = Object.freeze([
   "Tenant",
@@ -444,12 +456,12 @@ export function NewRunDialog({
   };
 
   // Toggle All sections
-  const allSelected = selectedSections.length === ALL_SECTIONS.length;
+  const allSelected = PORTAL_AVAILABLE_SECTIONS.every((s) => selectedSections.includes(s));
   const handleToggleAllSections = (): void => {
     if (allSelected) {
       setSelectedSections([...CLI_DEFAULT_SECTIONS]);
     } else {
-      setSelectedSections([...ALL_SECTIONS]);
+      setSelectedSections([...PORTAL_AVAILABLE_SECTIONS]);
     }
   };
 
@@ -749,7 +761,7 @@ export function NewRunDialog({
                   style={buttonStyle}
                   data-testid="toggle-all-sections-btn"
                 >
-                  {allSelected ? "Reset to Defaults" : "Select All (13)"}
+                  {allSelected ? "Reset to Defaults" : `Select All (${PORTAL_AVAILABLE_SECTIONS.length})`}
                 </button>
               </div>
 
@@ -757,24 +769,37 @@ export function NewRunDialog({
                 {ALL_SECTIONS.map((sec) => {
                   const isChecked = selectedSections.includes(sec);
                   const isPowerBI = sec === "PowerBI";
+                  const unavailableReason = PORTAL_UNAVAILABLE_SECTIONS[sec];
+                  // A section the worker cannot run cannot be ticked; if a template ticked it,
+                  // it stays clickable so the operator can clear it.
+                  const isDisabled = unavailableReason !== undefined && !isChecked;
 
                   return (
                     <label
                       key={sec}
-                      style={checkboxCardStyle(isChecked)}
+                      style={{ ...checkboxCardStyle(isChecked), ...(isDisabled ? { opacity: 0.6, cursor: "not-allowed" } : {}) }}
                       data-testid={`section-checkbox-${sec}`}
                     >
                       <input
                         type="checkbox"
                         checked={isChecked}
+                        disabled={isDisabled}
                         onChange={() => handleToggleSection(sec)}
-                        style={{ marginTop: "3px", cursor: "pointer" }}
+                        style={{ marginTop: "3px", cursor: isDisabled ? "not-allowed" : "pointer" }}
                       />
                       <div style={{ fontSize: "13px" }}>
                         <div style={{ fontWeight: 500 }}>{sec}</div>
                         {isPowerBI && (
                           <div style={{ fontSize: "11px", color: "var(--text-soft)", marginTop: "2px" }}>
                             Runs in an isolated child process for memory management.
+                          </div>
+                        )}
+                        {unavailableReason && (
+                          <div
+                            style={{ fontSize: "11px", color: "var(--text-soft)", marginTop: "2px" }}
+                            data-testid={`section-unavailable-${sec}`}
+                          >
+                            {unavailableReason}
                           </div>
                         )}
                       </div>

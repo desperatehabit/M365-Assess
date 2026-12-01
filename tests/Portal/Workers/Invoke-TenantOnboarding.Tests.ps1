@@ -653,4 +653,38 @@ function Grant-M365AssessConsent {
             ($event | ConvertTo-Json -Compress -Depth 4) | Should -Match '"code":"LINE-CODE"'
         }
     }
+
+    Context 'organization identity (T-0947)' {
+        It 'returns the organization name and domains reported by the consent run' {
+            $handler = {
+                param($TenantId, $Force)
+                return [pscustomobject]@{
+                    ClientId                = 'app-id-123'
+                    CertificateThumbprint   = 'THUMB123'
+                    AppDisplayName          = 'M365-Assess-Reader'
+                    OrganizationDisplayName = 'Contoso Ltd'
+                    DefaultDomain           = 'contoso.com'
+                    InitialDomain           = 'contoso.onmicrosoft.com'
+                    TotalFailed             = 0
+                }
+            }
+
+            $result = Invoke-TenantOnboarding -TenantId $script:stubTenantId -Confirmed $true -CmdletHandler $handler
+
+            $result.organizationDisplayName | Should -Be 'Contoso Ltd'
+            $result.defaultDomain | Should -Be 'contoso.com'
+            $result.initialDomain | Should -Be 'contoso.onmicrosoft.com'
+            $result.appDisplayName | Should -Be 'M365-Assess-Reader'
+        }
+
+        It 'returns empty organization fields when the run fails' {
+            $handler = { param($TenantId, $Force) throw 'sign-in cancelled' }
+
+            $result = Invoke-TenantOnboarding -TenantId $script:stubTenantId -Confirmed $true -CmdletHandler $handler
+
+            $result.status | Should -Be 'failed'
+            $result.organizationDisplayName | Should -Be ''
+            $result.defaultDomain | Should -Be ''
+        }
+    }
 }

@@ -1,0 +1,11 @@
+[31;1mGet-Sites: [0mC:\Projects\M365-Assess\portal\workers\M365Portal.Workers\Get-SharePointSites.ps1:22
+[36;1mLine |[0m
+[36;1m[36;1m  22 | [0m [36;1mGet-Sites[0m
+[36;1m     | [31;1m ~~~~~~~~~[0m
+[36;1m[31;1m[31;1m[36;1m     | [31;1mGET https://graph.microsoft.com/v1.0/sites/getAllSites?$select=id,displayName,webUrl,sharingCapability&$top=999[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m     | [31;1mHTTP/2.0 400 Bad Request Vary: Accept-Encoding Strict-Transport-Security: max-age=31536000 request-id:[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m     | [31;1m00000000-0000-0000-0000-000000000001 x-ms-ags-diagnostic: {"ServerInfo":{"DataCenter":"East[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m     | [31;1mUS","Slice":"E","Ring":"5"}}  {"error":{"code":"BadRequest","message":"Parsing OData Select and Expand failed:[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m     | [31;1mCould not find a property named 'sharingCapability' on type[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m     | [31;1m'microsoft.graph.site'.","innerError":{"date":"2026-11-28T22:03:25","request-id":"00000000-0000-0000-0000-000000000001"}}}[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[36;1m[31;1m[0m

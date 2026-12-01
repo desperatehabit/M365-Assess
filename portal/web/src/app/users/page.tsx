@@ -11,6 +11,7 @@
 import React, { useEffect, useCallback, useState, type CSSProperties, type ReactElement } from "react";
 import { UsersTable, type UserRowAction } from "../../components/users/UsersTable";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../components/shared";
 import {
   createTenantUsers,
   executeUserAction,
@@ -265,18 +266,14 @@ export default function UsersPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="users-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void fetchUsers(tenantId)}
+            inputTestId="users-tenant-input"
+            buttonTestId="users-load-button"
           />
-          <button type="button" style={buttonStyle} onClick={() => void fetchUsers(tenantId)} data-testid="users-load-button">
-            Load
-          </button>
           <a href="/users/reports" style={{ ...buttonStyle, textDecoration: "none" }} data-testid="users-reports-link">
             Reports
           </a>

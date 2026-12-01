@@ -132,10 +132,10 @@ export function GroupUsageReport({
         data-testid="usage-error"
         style={{
           padding: "16px",
-          background: "#fef2f2",
-          border: "1px solid #fecaca",
+          background: "var(--danger-soft)",
+          border: "1px solid var(--danger-border)",
           borderRadius: "8px",
-          color: "#991b1b",
+          color: "var(--danger-text)",
           fontSize: "14px",
         }}
       >
@@ -214,18 +214,18 @@ export function GroupUsageReport({
           <div style={{ fontSize: "24px", fontWeight: 700, color: "var(--text, #111827)" }}>{summary.totalMembersCount}</div>
         </div>
         <div style={cardStyle} data-testid="kpi-total-guests">
-          <div style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)", fontWeight: 500 }}>Total Guests</div>
-          <div style={{ fontSize: "24px", fontWeight: 700, color: "#d97706" }}>{summary.totalGuestsCount}</div>
+          <div style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 500 }}>Total Guests</div>
+          <div style={{ fontSize: "24px", fontWeight: 700, color: "var(--warn-text)" }}>{summary.totalGuestsCount}</div>
         </div>
         <div style={cardStyle} data-testid="kpi-ownerless-groups">
-          <div style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)", fontWeight: 500 }}>Ownerless Groups</div>
-          <div style={{ fontSize: "24px", fontWeight: 700, color: summary.ownerlessGroupsCount > 0 ? "#dc2626" : "#166534" }}>
+          <div style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 500 }}>Ownerless Groups</div>
+          <div style={{ fontSize: "24px", fontWeight: 700, color: summary.ownerlessGroupsCount > 0 ? "var(--danger-text)" : "var(--success-text)" }}>
             {summary.ownerlessGroupsCount}
           </div>
         </div>
         <div style={cardStyle} data-testid="kpi-inactive-groups">
-          <div style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)", fontWeight: 500 }}>Inactive Groups ({report.inactiveDaysThreshold}d)</div>
-          <div style={{ fontSize: "24px", fontWeight: 700, color: summary.inactiveGroupsCount > 0 ? "#ea580c" : "#166534" }}>
+          <div style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 500 }}>Inactive Groups ({report.inactiveDaysThreshold}d)</div>
+          <div style={{ fontSize: "24px", fontWeight: 700, color: summary.inactiveGroupsCount > 0 ? "var(--warn-text)" : "var(--success-text)" }}>
             {summary.inactiveGroupsCount}
           </div>
         </div>
@@ -262,7 +262,7 @@ export function GroupUsageReport({
         </div>
 
         {ownerlessGroups.length === 0 ? (
-          <div style={{ fontSize: "13px", color: "#166534" }}>
+          <div style={{ fontSize: "13px", color: "var(--success-text)" }}>
             No ownerless groups detected.
           </div>
         ) : (
@@ -314,7 +314,7 @@ export function GroupUsageReport({
         </div>
 
         {inactiveGroups.length === 0 ? (
-          <div style={{ fontSize: "13px", color: "#166534" }}>
+          <div style={{ fontSize: "13px", color: "var(--success-text)" }}>
             No inactive groups detected within this threshold.
           </div>
         ) : (
@@ -341,7 +341,7 @@ export function GroupUsageReport({
                   <td style={tdStyle}>{g.membersCount}</td>
                   <td style={tdStyle}>{g.ownersCount}</td>
                   <td style={tdStyle}>
-                    <span style={{ color: "#ea580c", fontWeight: 600 }}>{g.daysInactive} days</span>
+                    <span style={{ color: "var(--warn-text)", fontWeight: 600 }}>{g.daysInactive} days</span>
                   </td>
                   <td style={tdStyle}>{g.lastActivityDate ? new Date(g.lastActivityDate).toLocaleDateString() : "Never / Unknown"}</td>
                   <td style={tdStyle}>

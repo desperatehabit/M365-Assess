@@ -96,7 +96,7 @@ Describe 'EntraPasswordAuthChecks' {
                         # omits systemCredentialPreferences unless it has been explicitly changed.
                     }
                 }
-                '*/v1.0/settings' {
+                '*/v1.0/groupSettings' {
                     return @{ value = @(
                         @{
                             displayName = 'Password Rule Settings'
@@ -172,7 +172,7 @@ Describe 'EntraPasswordAuthChecks' {
     }
 
     It 'All Status values are valid' {
-        $validStatuses = @('Pass', 'Fail', 'Warning', 'Review', 'Info', 'N/A')
+        $validStatuses = @('Pass', 'Fail', 'Warning', 'Review', 'Info', 'N/A', 'NotApplicable', 'NotLicensed')
         foreach ($s in $settings) {
             $s.Status | Should -BeIn $validStatuses `
                 -Because "Setting '$($s.Setting)' has status '$($s.Status)'"
@@ -266,7 +266,7 @@ Describe 'EntraPasswordAuthChecks' {
         $check | Should -Not -BeNullOrEmpty
         $check.CurrentValue | Should -Not -Be 'Organization data not available'
         $check.CurrentValue | Should -Be 'Cloud-only tenant (no directory sync)'
-        $check.Status | Should -Be 'Info'
+        $check.Status | Should -Be 'NotApplicable'
     }
 
     AfterAll {
@@ -323,7 +323,7 @@ Describe 'EntraPasswordAuthChecks - Modern schema with disabled states' {
                         systemCredentialPreferences = @{ state = 'disabled' }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 2147483647 }
@@ -410,7 +410,7 @@ Describe 'EntraPasswordAuthChecks - Security Defaults ON' {
                         }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 90 }
@@ -510,7 +510,7 @@ Describe 'EntraPasswordAuthChecks - Security Defaults OFF no CA' {
                         }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 2147483647 }
@@ -618,7 +618,7 @@ Describe 'EntraPasswordAuthChecks - Modern schema with default states' {
                         systemCredentialPreferences = @{ state = 'default' }
                     }
                 }
-                '*/v1.0/settings' { return @{ value = @() } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
                 '*/v1.0/domains' {
                     return @{ value = @(
                         @{ id = 'contoso.com'; isVerified = $true; passwordValidityPeriodInDays = 2147483647 }
@@ -674,5 +674,77 @@ Describe 'EntraPasswordAuthChecks - Modern schema with default states' {
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
         Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
         Remove-Item Function:\Add-Setting -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'EntraPasswordAuthChecks - ENTRA-PASSWORD-005 without directory settings (T-0956)' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function global:Get-MgContext { return @{ TenantId = 'test-tenant-id' } }
+
+        Mock Import-Module { }
+
+        # Hybrid tenant whose directory has no 'Password Rule Settings' object.
+        $script:syncEnabled = $true
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri, $Headers, $ErrorAction)
+            switch -Wildcard ($Uri) {
+                '*/identitySecurityDefaultsEnforcementPolicy' { return @{ isEnabled = $false } }
+                '*/v1.0/groupSettings' { return @{ value = @() } }
+                '*/v1.0/organization' {
+                    return @{ value = @( @{ onPremisesSyncEnabled = $script:syncEnabled } ) }
+                }
+                default { return @{ value = @() } }
+            }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Common/SecurityConfigHelper.ps1"
+
+        function Invoke-PasswordChecks {
+            $ctx            = Initialize-SecurityConfig
+            $settings       = $ctx.Settings
+            $checkIdCounter = $ctx.CheckIdCounter
+            function Add-Setting {
+                param([string]$Category, [string]$Setting, [string]$CurrentValue,
+                      [string]$RecommendedValue, [string]$Status,
+                      [string]$CheckId = '', [string]$Remediation = '')
+                Add-SecuritySetting -Settings $settings -CheckIdCounter $checkIdCounter -Category $Category -Setting $Setting -CurrentValue $CurrentValue -RecommendedValue $RecommendedValue -Status $Status -CheckId $CheckId -Remediation $Remediation
+            }
+            # Matches Get-EntraSecurityConfig: section 14 has not run yet, so $orgSettings is $null.
+            $sspr        = $null
+            $orgSettings = $null
+            $pwSettings  = $null
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraPasswordAuthChecks.ps1" -WarningAction SilentlyContinue
+            return , $settings
+        }
+
+        $hybrid = Invoke-PasswordChecks
+        $script:syncEnabled = $false
+        $cloudOnly = Invoke-PasswordChecks
+    }
+
+    It 'reports PASSWORD-005 as Info with the PASSWORD-002 wording on a hybrid tenant' {
+        $check = $hybrid | Where-Object { $_.Setting -eq 'Password Protection On-Premises' }
+        $check.Status | Should -Be 'Info'
+        $check.CurrentValue | Should -Be 'Directory settings not configured (using Entra defaults)'
+    }
+
+    It 'reports PASSWORD-002 as Info when the settings list has no Password Rule Settings' {
+        $check = $hybrid | Where-Object { $_.Setting -eq 'Custom Banned Password Protection' }
+        $check.Status | Should -Be 'Info'
+        $check.CurrentValue | Should -Be 'Directory settings not configured (using Entra defaults)'
+    }
+
+    It 'reads the organization itself and reports PASSWORD-005 not applicable on a cloud-only tenant' {
+        $check = $cloudOnly | Where-Object { $_.Setting -eq 'Password Protection On-Premises' }
+        $check.Status | Should -Be 'NotApplicable'
+        $check.CurrentValue | Should -Be 'Not applicable (cloud-only tenant)'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
+        Remove-Item Function:\Invoke-PasswordChecks -ErrorAction SilentlyContinue
     }
 }

@@ -2,13 +2,17 @@
 .SYNOPSIS
     Collects Microsoft Teams security and meeting configuration settings.
 .DESCRIPTION
-    Queries Microsoft Graph for Teams security-relevant settings including meeting
-    policies, external access, messaging policies, and third-party app restrictions.
-    Returns a structured inventory of settings with current values and CIS benchmark
-    recommendations.
+    Collects Teams security-relevant settings including meeting policies, external
+    access, messaging policies, and third-party app restrictions. Returns a structured
+    inventory of settings with current values and CIS benchmark recommendations.
 
-    Requires the following Graph API permissions:
-    TeamSettings.Read.All, TeamworkAppSettings.Read.All
+    Two read paths:
+    - Teams PowerShell (the MicrosoftTeams module), used whenever a Teams session is
+      open. This is the only path that works with certificate (app-only) sign-in:
+      the orchestrator opens the session for those runs. The app needs the Global
+      Reader or Teams Administrator role.
+    - Microsoft Graph /teamwork/* endpoints, used for delegated sign-in when no Teams
+      session is open. Requires TeamSettings.Read.All and TeamworkAppSettings.Read.All.
 .PARAMETER OutputPath
     Optional path to export results as CSV. If not specified, results are returned to the pipeline.
 .EXAMPLE
@@ -40,15 +44,44 @@ $context = Get-MgContext
 $_scriptDir = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocation.MyCommand.Path } else { $PSScriptRoot }
 . (Join-Path -Path $_scriptDir -ChildPath '..\Common\SecurityConfigHelper.ps1')
 
+# Teams PowerShell read path (T-0982). When a MicrosoftTeams session is open the
+# settings are read with the Get-Cs* cmdlets, which work with certificate (app-only)
+# sign-in. The orchestrator opens that session for app-only runs; the module is
+# optional, so its absence is reported, never assumed.
+$useTeamsModule = $false
+$teamsModuleProblem = 'no Teams PowerShell session is open (the MicrosoftTeams module is not installed where the assessment runs, or the sign-in failed)'
+$teamsFederation = $null
+# Only an already-loaded module counts: probing with Get-Command would auto-load
+# MicrosoftTeams into a delegated run that never asked for it.
+$teamsModuleLoaded = [bool](Get-Module -Name MicrosoftTeams) -or (Test-Path -Path 'Function:\Get-CsTenantFederationConfiguration')
+if ($teamsModuleLoaded) {
+    try {
+        $teamsFederation = Get-CsTenantFederationConfiguration -Identity Global -ErrorAction Stop
+        $useTeamsModule = $null -ne $teamsFederation
+    }
+    catch {
+        $teamsModuleProblem = "Teams PowerShell did not answer: $($_.Exception.Message)"
+    }
+}
+
+function ConvertTo-TeamsSettingTable {
+    # Teams cmdlet output -> a hashtable keyed by property name. Hashtable keys are
+    # case-insensitive, so the checks below read Graph's camelCase names from either source.
+    param([object]$InputObject)
+    $table = @{}
+    if ($null -eq $InputObject) { return $table }
+    foreach ($property in $InputObject.PSObject.Properties) { $table[$property.Name] = $property.Value }
+    $table
+}
+
 # Detect app-only auth — Teams Graph APIs (/v1.0/teamwork/*) do not support
 # application-only context and return HTTP 412 "not supported in application-only context".
-# T-0937: an app-only run is a skip, not a clean run. The MicrosoftTeams module is
-# not a dependency of this module, so no Teams check can be collected here. Record
-# every check the delegated path would emit as Skipped (with the reason) and report
-# the collector as Skipped, instead of returning nothing and being logged Complete.
+# T-0937: an app-only run with no Teams PowerShell session is a skip, not a clean run.
+# Record every check as Skipped (with the reason) and report the collector as Skipped,
+# instead of returning nothing and being logged Complete.
 $isAppOnly = $context.AuthType -eq 'AppOnly' -or (-not $context.Account -and $context.AppName)
-if ($isAppOnly) {
-    $appOnlyReason = 'app-only not supported: Teams security checks read Graph /teamwork/* endpoints, which reject application-only (certificate) tokens with HTTP 412, and the MicrosoftTeams module is not available for app-only collection. Re-run with delegated auth, or verify these settings in Teams admin center.'
+if ($isAppOnly -and -not $useTeamsModule) {
+    $appOnlyReason = "app-only not supported without Teams PowerShell: Teams security checks read Graph /teamwork/* endpoints, which reject application-only (certificate) tokens with HTTP 412. With certificate sign-in they are read through the MicrosoftTeams module instead, and $teamsModuleProblem. Install the MicrosoftTeams module where the assessment runs and give the app the Global Reader or Teams Administrator role; or re-run with delegated auth; or verify these settings in Teams admin center."
     $appOnlyChecks = @(
         @{ CheckId = 'TEAMS-APPS-001';       Category = 'Teams Apps';          Setting = 'Chat Resource-Specific Consent' }
         @{ CheckId = 'TEAMS-EXTACCESS-001';  Category = 'External Access';     Setting = 'Communication with Unmanaged Teams Users' }
@@ -56,7 +89,7 @@ if ($isAppOnly) {
         @{ CheckId = 'TEAMS-CLIENT-001';     Category = 'Client Configuration'; Setting = 'Third-Party Cloud Storage' }
         @{ CheckId = 'TEAMS-CLIENT-002';     Category = 'Client Configuration'; Setting = 'Email Into Channel' }
         @{ CheckId = 'TEAMS-EXTACCESS-003';  Category = 'External Access';     Setting = 'External Domain Access' }
-        @{ CheckId = 'TEAMS-EXTACCESS-004';  Category = 'External Access';     Setting = 'Skype for Business/Consumer Interop' }
+        @{ CheckId = 'TEAMS-EXTACCESS-004';  Category = 'External Access';     Setting = 'Communication with Trial Teams Tenants' }
         @{ CheckId = 'TEAMS-MEETING-001';    Category = 'Meeting Policy';      Setting = 'Anonymous Users Can Join Meeting' }
         @{ CheckId = 'TEAMS-MEETING-002';    Category = 'Meeting Policy';      Setting = 'Anonymous Users Can Start Meeting' }
         @{ CheckId = 'TEAMS-MEETING-003';    Category = 'Meeting Policy';      Setting = 'Auto-Admitted Users (Lobby Bypass)' }
@@ -86,7 +119,7 @@ if ($isAppOnly) {
         Add-Setting @skipParams
     }
 
-    Write-Warning "Teams security checks skipped: app-only auth is not supported by the Teams Graph APIs."
+    Write-Warning "Teams security checks skipped: app-only auth needs a Teams PowerShell session, and $teamsModuleProblem."
     Export-SecurityConfigReport -Settings $settings -OutputPath $OutputPath -ServiceLabel 'Teams'
     [PSCustomObject]@{
         PSTypeName = 'M365Assess.CollectorOutcome'
@@ -173,21 +206,60 @@ try {
     Add-Setting @settingParams
 }
 catch {
-    Write-Warning "Could not retrieve Teams app settings: $_"
-    $endpointGaps.Add('/v1.0/teamwork/teamsAppSettings')
+    if (-not $isAppOnly) {
+        Write-Warning "Could not retrieve Teams app settings: $_"
+        $endpointGaps.Add('/v1.0/teamwork/teamsAppSettings')
+    }
+    else {
+        # Graph is the only source for this setting and it rejects app-only tokens
+        # (HTTP 412). That is a known limit of certificate sign-in, not a failure of
+        # this run, so the check is listed as Skipped with the reason and the
+        # collector is not marked Partial for it.
+        $skipParams = @{
+            Category         = 'Teams Apps'
+            Setting          = 'Chat Resource-Specific Consent'
+            CurrentValue     = 'Not assessed'
+            RecommendedValue = 'n/a'
+            Status           = 'Skipped'
+            CheckId          = 'TEAMS-APPS-001'
+            Remediation      = 'Not readable with certificate (app-only) sign-in: Graph /v1.0/teamwork/teamsAppSettings rejects application-only tokens and Teams PowerShell has no equivalent. Verify in Teams admin center > Teams apps > Permission policies, or re-run with delegated auth.'
+        }
+        Add-Setting @skipParams
+    }
 }
 
 # ------------------------------------------------------------------
 # 1b. Teams Client Configuration — unmanaged users (CIS 8.2.2, 8.2.3)
 # ------------------------------------------------------------------
+$clientConfigSource = if ($useTeamsModule) { 'Get-CsTenantFederationConfiguration / Get-CsTeamsClientConfiguration' } else { '/beta/teamwork/teamsClientConfiguration' }
 try {
     Write-Verbose "Checking Teams client configuration for unmanaged users..."
-    $graphParams = @{
-        Method      = 'GET'
-        Uri         = '/beta/teamwork/teamsClientConfiguration'
-        ErrorAction = 'Stop'
+    if ($useTeamsModule) {
+        # Federation and client configuration are two objects in Teams PowerShell;
+        # Graph serves them as one. Merge them under the names the checks read.
+        $teamsClientConfig = ConvertTo-TeamsSettingTable -InputObject $teamsFederation
+        $clientConfiguration = ConvertTo-TeamsSettingTable -InputObject (Get-CsTeamsClientConfiguration -Identity Global -ErrorAction Stop)
+        foreach ($key in $clientConfiguration.Keys) {
+            if (-not $teamsClientConfig.ContainsKey($key)) { $teamsClientConfig[$key] = $clientConfiguration[$key] }
+        }
+        # AllowedDomains is 'AllowAllKnownDomains', or an allow list of domain objects.
+        $allowList = @()
+        $allowedDomainsObject = $teamsFederation.AllowedDomains
+        if ($null -ne $allowedDomainsObject -and $allowedDomainsObject.PSObject.Properties['AllowedDomain']) {
+            $allowList = @($allowedDomainsObject.AllowedDomain | Where-Object { $_ } | ForEach-Object {
+                    if ($_.PSObject.Properties['Domain'] -and $_.Domain) { [string]$_.Domain } else { [string]$_ }
+                })
+        }
+        $teamsClientConfig['allowedDomains'] = $allowList
     }
-    $teamsClientConfig = Invoke-MgGraphRequest @graphParams
+    else {
+        $graphParams = @{
+            Method      = 'GET'
+            Uri         = '/beta/teamwork/teamsClientConfiguration'
+            ErrorAction = 'Stop'
+        }
+        $teamsClientConfig = Invoke-MgGraphRequest @graphParams
+    }
 
     if ($teamsClientConfig) {
         $allowConsumer = $teamsClientConfig['allowTeamsConsumer']
@@ -263,23 +335,26 @@ try {
         }
         Add-Setting @settingParams
 
-        # CIS 8.2.4 — Skype for Business interop disabled
-        $allowPublicUsers = $teamsClientConfig['allowPublicUsers']
+        # CIS 8.2.4 — no communication with trial Teams tenants (T-0981). In v5 of the
+        # benchmark this number was the Skype consumer setting (AllowPublicUsers), which
+        # is no longer part of the federation configuration. A source that does not
+        # return the trial-tenant setting is Review, never a Pass.
+        $trialAccess = if ($teamsClientConfig.ContainsKey('externalAccessWithTrialTenants')) { [string]$teamsClientConfig['externalAccessWithTrialTenants'] } else { '' }
         $settingParams = @{
             Category         = 'External Access'
-            Setting          = 'Skype for Business/Consumer Interop'
-            CurrentValue     = "$allowPublicUsers"
-            RecommendedValue = 'False'
-            Status           = if (-not $allowPublicUsers) { 'Pass' } else { 'Fail' }
+            Setting          = 'Communication with Trial Teams Tenants'
+            CurrentValue     = if ($trialAccess) { $trialAccess } else { 'Not returned by this API' }
+            RecommendedValue = 'Blocked'
+            Status           = if (-not $trialAccess) { 'Review' } elseif ($trialAccess -eq 'Blocked') { 'Pass' } else { 'Fail' }
             CheckId          = 'TEAMS-EXTACCESS-004'
-            Remediation      = 'Run: Set-CsTenantFederationConfiguration -AllowPublicUsers $false. Teams admin center > Users > External access > Skype users > Off.'
+            Remediation      = 'Run: Set-CsTenantFederationConfiguration -ExternalAccessWithTrialTenants Blocked. Teams admin center > Users > External access > People in my organization can communicate with accounts in trial Teams tenants > Off.'
         }
         Add-Setting @settingParams
     }
 }
 catch {
-    Write-Warning "Teams client configuration endpoint unavailable: $($_.Exception.Message)"
-    $endpointGaps.Add('/beta/teamwork/teamsClientConfiguration')
+    Write-Warning "Teams client configuration unavailable ($clientConfigSource): $($_.Exception.Message)"
+    $endpointGaps.Add($clientConfigSource)
     # The /beta/teamwork/teamsClientConfiguration endpoint is beta-only with no v1.0
     # equivalent and is not served in sovereign clouds (GCC High/DoD), where it 400s.
     # Emit Skipped for the dependent checks so they surface in the report's
@@ -290,7 +365,7 @@ catch {
         @{ CheckId = 'TEAMS-CLIENT-001';    Category = 'Client Configuration'; Setting = 'Third-Party Cloud Storage' }
         @{ CheckId = 'TEAMS-CLIENT-002';    Category = 'Client Configuration'; Setting = 'Email Into Channel' }
         @{ CheckId = 'TEAMS-EXTACCESS-003'; Category = 'External Access';      Setting = 'External Domain Access' }
-        @{ CheckId = 'TEAMS-EXTACCESS-004'; Category = 'External Access';      Setting = 'Skype for Business/Consumer Interop' }
+        @{ CheckId = 'TEAMS-EXTACCESS-004'; Category = 'External Access';      Setting = 'Communication with Trial Teams Tenants' }
     )
     foreach ($gap in $clientConfigGapChecks) {
         $skipParams = @{
@@ -300,7 +375,8 @@ catch {
             RecommendedValue = 'n/a'
             Status           = 'Skipped'
             CheckId          = $gap.CheckId
-            Remediation      = 'The Teams client configuration endpoint (/beta/teamwork/teamsClientConfiguration) is not available in this cloud environment. Sovereign clouds (GCC High/DoD) do not serve it and there is no v1.0 equivalent. Verify manually in Teams admin center > Users > External access.'
+            Remediation      = if ($useTeamsModule) { "Teams PowerShell could not read the federation or client configuration ($clientConfigSource). Verify manually in Teams admin center > Users > External access." }
+                               else { 'The Teams client configuration endpoint (/beta/teamwork/teamsClientConfiguration) is not available in this cloud environment. Sovereign clouds (GCC High/DoD) do not serve it and there is no v1.0 equivalent. Verify manually in Teams admin center > Users > External access.' }
         }
         Add-Setting @skipParams
     }
@@ -309,14 +385,20 @@ catch {
 # ------------------------------------------------------------------
 # 2. Teams Meeting Policies (via beta API)
 # ------------------------------------------------------------------
+$meetingPolicySource = if ($useTeamsModule) { 'Get-CsTeamsMeetingPolicy' } else { '/beta/teamwork/teamsMeetingPolicy' }
 try {
     Write-Verbose "Checking Teams meeting policy..."
-    $graphParams = @{
-        Method      = 'GET'
-        Uri         = '/beta/teamwork/teamsMeetingPolicy'
-        ErrorAction = 'Stop'
+    if ($useTeamsModule) {
+        $meetingPolicy = ConvertTo-TeamsSettingTable -InputObject (Get-CsTeamsMeetingPolicy -Identity Global -ErrorAction Stop)
     }
-    $meetingPolicy = Invoke-MgGraphRequest @graphParams
+    else {
+        $graphParams = @{
+            Method      = 'GET'
+            Uri         = '/beta/teamwork/teamsMeetingPolicy'
+            ErrorAction = 'Stop'
+        }
+        $meetingPolicy = Invoke-MgGraphRequest @graphParams
+    }
 
     if ($meetingPolicy) {
         $anonymousJoin = $meetingPolicy['allowAnonymousUsersToJoinMeeting']
@@ -440,8 +522,8 @@ try {
     }
 }
 catch {
-    Write-Warning "Teams meeting policy endpoint unavailable: $($_.Exception.Message)"
-    $endpointGaps.Add('/beta/teamwork/teamsMeetingPolicy')
+    Write-Warning "Teams meeting policy unavailable ($meetingPolicySource): $($_.Exception.Message)"
+    $endpointGaps.Add($meetingPolicySource)
     # /beta/teamwork/teamsMeetingPolicy is beta-only with no v1.0 equivalent and is
     # not served in sovereign clouds (GCC High/DoD), where it 400s. Emit Skipped for
     # the dependent checks so they surface in the report's not-assessed group (#940).
@@ -464,7 +546,8 @@ catch {
             RecommendedValue = 'n/a'
             Status           = 'Skipped'
             CheckId          = $gap.CheckId
-            Remediation      = 'The Teams meeting policy endpoint (/beta/teamwork/teamsMeetingPolicy) is not available in this cloud environment. Sovereign clouds (GCC High/DoD) do not serve it and there is no v1.0 equivalent. Verify manually in Teams admin center > Meetings > Meeting policies.'
+            Remediation      = if ($useTeamsModule) { "Teams PowerShell could not read the Global meeting policy ($meetingPolicySource). Verify manually in Teams admin center > Meetings > Meeting policies." }
+                               else { 'The Teams meeting policy endpoint (/beta/teamwork/teamsMeetingPolicy) is not available in this cloud environment. Sovereign clouds (GCC High/DoD) do not serve it and there is no v1.0 equivalent. Verify manually in Teams admin center > Meetings > Meeting policies.' }
         }
         Add-Setting @skipParams
     }
@@ -501,9 +584,10 @@ catch {
 }
 
 # ------------------------------------------------------------------
-# Teams App Permission Policies (CIS 8.4.1 - Review)
+# Teams App Permission Policies (CIS 8.4.1)
 # ------------------------------------------------------------------
-$settingParams = @{
+# Readable only through Teams PowerShell; the Graph path reports Review.
+$appPolicyParams = @{
     Category         = 'Teams Apps'
     Setting          = 'Third-Party App Permission Policies'
     CurrentValue     = 'Cannot be fully checked via API'
@@ -512,12 +596,41 @@ $settingParams = @{
     CheckId          = 'TEAMS-APPS-002'
     Remediation      = 'Teams admin center > Teams apps > Permission policies > Org-wide app settings > Third-party apps > Off (or restrict to approved apps).'
 }
-Add-Setting @settingParams
+if ($useTeamsModule) {
+    try {
+        $appPolicy = Get-CsTeamsAppPermissionPolicy -Identity Global -ErrorAction Stop
+        $catalogType = [string]$appPolicy.GlobalCatalogAppsType
+        $catalogApps = @($appPolicy.GlobalCatalogApps | Where-Object { $_ })
+        # AllowedAppList = only the listed third-party apps (none listed blocks them all).
+        # BlockedAppList = everything except the listed apps, which is open by default.
+        if ($catalogType -eq 'AllowedAppList') {
+            $appPolicyParams['Status'] = 'Pass'
+            $appPolicyParams['CurrentValue'] = if ($catalogApps.Count -eq 0) { 'Third-party apps blocked' } else { "Third-party apps limited to $($catalogApps.Count) approved app$(if ($catalogApps.Count -ne 1) { 's' })" }
+        }
+        else {
+            $appPolicyParams['Status'] = 'Fail'
+            $appPolicyParams['CurrentValue'] = if ($catalogApps.Count -eq 0) { 'All third-party apps allowed' } else { "All third-party apps allowed except $($catalogApps.Count) blocked" }
+        }
+        $appPolicyParams['Remediation'] = 'Run: Set-CsTeamsAppPermissionPolicy -Identity Global -GlobalCatalogAppsType AllowedAppList -GlobalCatalogApps @() (or list the approved apps). Teams admin center > Teams apps > Permission policies > Global > Third-party apps.'
+    }
+    catch {
+        Write-Warning "Teams app permission policy unavailable (Get-CsTeamsAppPermissionPolicy): $($_.Exception.Message)"
+        $endpointGaps.Add('Get-CsTeamsAppPermissionPolicy')
+        $appPolicyParams['Status'] = 'Skipped'
+        $appPolicyParams['CurrentValue'] = 'Not assessed'
+        $appPolicyParams['RecommendedValue'] = 'n/a'
+        $appPolicyParams['Remediation'] = "Teams PowerShell could not read the Global app permission policy: $($_.Exception.Message)"
+    }
+}
+Add-Setting @appPolicyParams
 
 # ------------------------------------------------------------------
-# Teams Report a Security Concern (CIS 8.6.1 - Review)
+# Teams Report a Security Concern (CIS 8.6.1)
 # ------------------------------------------------------------------
-$settingParams = @{
+# Readable only through Teams PowerShell; the Graph path reports Review. CIS also
+# asks that reports reach a monitored destination in Defender; that half is the
+# Defender user-reported settings and is not read here.
+$reportingParams = @{
     Category         = 'Teams Settings'
     Setting          = 'Report a Security Concern Enabled'
     CurrentValue     = 'Cannot be checked via API'
@@ -526,7 +639,24 @@ $settingParams = @{
     CheckId          = 'TEAMS-REPORTING-001'
     Remediation      = 'Teams admin center > Messaging policies > Global (Org-wide default) > Report a security concern > On.'
 }
-Add-Setting @settingParams
+if ($useTeamsModule) {
+    try {
+        $messagingPolicy = Get-CsTeamsMessagingPolicy -Identity Global -ErrorAction Stop
+        $reportingOn = $messagingPolicy.AllowSecurityEndUserReporting -eq $true
+        $reportingParams['Status'] = if ($reportingOn) { 'Pass' } else { 'Fail' }
+        $reportingParams['CurrentValue'] = if ($reportingOn) { 'Enabled in the Global messaging policy' } else { 'Disabled in the Global messaging policy' }
+        $reportingParams['Remediation'] = 'Run: Set-CsTeamsMessagingPolicy -Identity Global -AllowSecurityEndUserReporting $true. Then confirm the destination under Microsoft Defender portal > Settings > Email & collaboration > User reported settings.'
+    }
+    catch {
+        Write-Warning "Teams messaging policy unavailable (Get-CsTeamsMessagingPolicy): $($_.Exception.Message)"
+        $endpointGaps.Add('Get-CsTeamsMessagingPolicy')
+        $reportingParams['Status'] = 'Skipped'
+        $reportingParams['CurrentValue'] = 'Not assessed'
+        $reportingParams['RecommendedValue'] = 'n/a'
+        $reportingParams['Remediation'] = "Teams PowerShell could not read the Global messaging policy: $($_.Exception.Message)"
+    }
+}
+Add-Setting @reportingParams
 
 # ------------------------------------------------------------------
 # Output
@@ -539,6 +669,6 @@ if ($endpointGaps.Count -gt 0) {
     [PSCustomObject]@{
         PSTypeName = 'M365Assess.CollectorOutcome'
         Outcome    = 'Partial'
-        Reason     = "Some Teams endpoints were unavailable, so their checks are Skipped: $($endpointGaps -join ', ')"
+        Reason     = "Some Teams settings could not be read, so their checks are Skipped: $($endpointGaps -join ', ')"
     }
 }

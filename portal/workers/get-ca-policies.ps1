@@ -80,7 +80,7 @@ try {
     }
 
     $result = Get-CaPolicies @invokeParams
-    $result | ConvertTo-Json -Depth 6 -Compress
+    $result | ConvertTo-Json -Depth 10 -Compress
 }
 finally {
     Disconnect-WorkerTenant -Session $tenantSession

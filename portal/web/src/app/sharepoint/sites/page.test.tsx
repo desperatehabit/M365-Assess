@@ -55,8 +55,8 @@ function installFetch(): void {
   global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (method === "GET" && url.startsWith("/v1/tenants/t-a/sharepoint/sites?")) {
-      return jsonResponse({ tenantId: "t-a", totalCount: 1, items: [SITE], nextCursor: null });
+    if (method === "GET" && (url.startsWith("/v1/tenants/t-a/sharepoint/sites?") || url.startsWith("/v1/tenants/t-b/sharepoint/sites?"))) {
+      return jsonResponse({ tenantId: url.includes("/t-b/") ? "t-b" : "t-a", totalCount: 1, items: [SITE], nextCursor: null });
     }
     if (method === "GET" && url === "/v1/sharepoint/templates") {
       return jsonResponse({
@@ -116,10 +116,17 @@ describe("SharePoint sites page wiring (T-0855)", () => {
     ]);
   });
 
-  it("carries a tenant typed into the box that differs from the shell's selection", async () => {
-    render(<SharePointSitesPage />);
+  it("hides the raw tenant input when the shell selects a tenant, and carries a typed tenant when none is selected", async () => {
+    const { unmount } = render(<SharePointSitesPage />);
     await screen.findByText("Team Alpha");
+    expect(screen.queryByTestId("sites-tenant-input")).toBeNull();
+    unmount();
+
+    currentTenant = null;
+    render(<SharePointSitesPage />);
     fireEvent.change(screen.getByTestId("sites-tenant-input"), { target: { value: "t-b" } });
+    fireEvent.click(screen.getByTestId("sites-load-button"));
+    await screen.findByText("Team Alpha");
     fireEvent.click(screen.getByTestId(`action-browse-${SITE.id}`));
     expect(push).toHaveBeenCalledWith(`/sharepoint/sites/${encodeURIComponent(SITE.id)}/browse?tenantId=t-b`);
   });

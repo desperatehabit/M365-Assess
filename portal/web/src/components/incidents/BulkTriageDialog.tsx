@@ -9,6 +9,7 @@
 // tokens; the scrim follows the portal dialog convention.
 
 import React, { useState, type CSSProperties, type ReactElement } from "react";
+import { UserPicker } from "../shared";
 import { INCIDENT_STATUS_OPTIONS } from "./TriagePanel";
 
 export type BulkTriageAction = "assign" | "status";
@@ -21,6 +22,7 @@ export interface BulkTriagePayload {
 
 export interface BulkTriageDialogProps {
   readonly open: boolean;
+  readonly tenantId?: string;
   readonly action: BulkTriageAction;
   readonly incidentIds: readonly string[];
   readonly busy?: boolean;
@@ -113,6 +115,7 @@ const cancelStyle: CSSProperties = {
 
 export function BulkTriageDialog({
   open,
+  tenantId,
   action,
   incidentIds,
   busy = false,
@@ -163,8 +166,8 @@ export function BulkTriageDialog({
           ))}
         </ul>
 
-        <label style={fieldStyle}>
-          {action === "status" ? "New status" : "Assignee"}
+        <div style={fieldStyle}>
+          <span>{action === "status" ? "New status" : "Assignee"}</span>
           {action === "status" ? (
             <select
               style={controlStyle}
@@ -180,17 +183,21 @@ export function BulkTriageDialog({
               ))}
             </select>
           ) : (
-            <input
-              type="text"
-              style={controlStyle}
+            <UserPicker
+              tenantId={tenantId}
+              multi={false}
+              valueField="upn"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder="Analyst UPN"
+              onChange={setValue}
+              ariaLabel="Assignee"
+              inputTestId="bulk-triage-value"
+              placeholder="Search analyst or enter UPN…"
               disabled={busy}
-              data-testid="bulk-triage-value"
+              syncInputOnChange={true}
+              allowManualEntry={false}
             />
           )}
-        </label>
+        </div>
 
         <label style={fieldStyle}>
           Reason

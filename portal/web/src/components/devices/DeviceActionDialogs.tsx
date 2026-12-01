@@ -48,8 +48,8 @@ const inputStyle: CSSProperties = {
 
 const primaryStyle: CSSProperties = {
   padding: "8px 16px",
-  background: "var(--accent, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   cursor: "pointer",
@@ -59,14 +59,14 @@ const primaryStyle: CSSProperties = {
 
 const dangerStyle: CSSProperties = {
   ...primaryStyle,
-  background: "var(--danger, #dc2626)",
+  background: "var(--danger)",
 };
 
 const cancelStyle: CSSProperties = {
   padding: "8px 16px",
-  background: "var(--bg, #ffffff)",
-  color: "var(--text, #111827)",
-  border: "1px solid var(--border, #e5e7eb)",
+  background: "var(--surface)",
+  color: "var(--text)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
   cursor: "pointer",
   fontSize: "13px",
@@ -74,10 +74,10 @@ const cancelStyle: CSSProperties = {
 
 const warningStyle: CSSProperties = {
   padding: "12px 16px",
-  background: "#fef2f2",
-  border: "1px solid #fca5a5",
+  background: "var(--danger-soft)",
+  border: "1px solid var(--danger-border)",
   borderRadius: "8px",
-  color: "#b91c1c",
+  color: "var(--danger-text)",
   fontSize: "13px",
 };
 
@@ -171,10 +171,10 @@ export function DeviceActionDialogs({ device, action, onConfirm, onClose }: Devi
             role="alert"
             style={{
               padding: "8px 12px",
-              background: "#fef2f2",
-              border: "1px solid #fca5a5",
+              background: "var(--danger-soft)",
+              border: "1px solid var(--danger-border)",
               borderRadius: "6px",
-              color: "#b91c1c",
+              color: "var(--danger-text)",
               fontSize: "13px",
             }}
           >

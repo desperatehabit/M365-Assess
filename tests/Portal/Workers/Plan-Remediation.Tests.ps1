@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 # Plan-Remediation.Tests.ps1
 # Pester tests for T-0105 — remediation plan generation.
 # Asserts: finding-status selection, automated/manual/undetermined classification,
@@ -229,5 +233,59 @@ Describe 'plan-remediation entrypoint' {
             $plan.Actions[0].error | Should -Not -Be 'rbac-denied'
             $plan.Actions[0].error | Should -Not -Be 'tenant-out-of-scope'
         }
+    }
+}
+
+Describe 'plan-remediation entrypoint: the tenant allowlist comes with the job (T-0987)' {
+    BeforeAll {
+        $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+        $script:entrypoint = Join-Path $script:repoRoot 'portal/workers/plan-remediation.ps1'
+
+        function Invoke-PlanWithAllowlist {
+            param([string]$Name, [object]$Allowlist, [switch]$NoAllowlist)
+            $folder = Join-Path -Path $TestDrive -ChildPath $Name
+            New-Item -Path $folder -ItemType Directory -Force | Out-Null
+            $payload = @{
+                contextRef = 'x'; outputRef = 'x'; credentialRef = 'x'; sectionRefs = @(); artifactRefs = @()
+                operation = 'plan'; planId = 'plan-1'; createdBy = 'user-1'
+                caller = @{ canApply = $true; tenantScope = @{ all = $false; tenantIds = @('t-a') } }
+            }
+            if (-not $NoAllowlist) { $payload['allowlist'] = @($Allowlist) }
+            $job = @{
+                schemaVersion = 'v1'; jobId = 'job-1'; jobType = 'remediation'; tenantId = 't-a'; runId = 'run-1'
+                requestId = 'req-1'; correlationId = 'corr-1'; createdAt = '2026-11-29T00:00:00.000Z'; payload = $payload
+            }
+            $jobFile = Join-Path -Path $folder -ChildPath 'job.json'
+            $job | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $jobFile
+            $findingsFile = Join-Path -Path $folder -ChildPath 'findings.json'
+            ConvertTo-Json -InputObject @(@{ id = 'run-1:0'; checkId = 'ENTRA-SECDEFAULT-001.1'; status = 'Fail' }) | Set-Content -LiteralPath $findingsFile
+            $out = Join-Path -Path $folder -ChildPath 'out'
+            & pwsh -NoProfile -File $script:entrypoint -JobFile $jobFile -OutputFolder $out -FindingsFile $findingsFile | Out-Null
+            (Get-Content -LiteralPath (Join-Path -Path $out -ChildPath 'remediation-plan.json') -Raw | ConvertFrom-Json).Actions[0]
+        }
+    }
+
+    It 'plans an action whose check is on the tenant''s list' {
+        $action = Invoke-PlanWithAllowlist -Name 'allowed' -Allowlist @('ENTRA-SECDEFAULT-001')
+        $action.state | Should -Be 'planned'
+        $action.error | Should -BeNullOrEmpty
+    }
+
+    It 'skips an action whose check is not on the list' {
+        $action = Invoke-PlanWithAllowlist -Name 'other' -Allowlist @('EXO-MAILTIPS-001')
+        $action.state | Should -Be 'skipped'
+        $action.error | Should -Be 'not-allowlisted'
+    }
+
+    It 'allows nothing for a tenant with an empty list' {
+        $action = Invoke-PlanWithAllowlist -Name 'empty' -Allowlist @()
+        $action.state | Should -Be 'skipped'
+        $action.error | Should -Be 'not-allowlisted'
+    }
+
+    It 'says whether the fix has been validated' {
+        $action = Invoke-PlanWithAllowlist -Name 'validated' -Allowlist @('ENTRA-SECDEFAULT-001')
+        $action.result.PSObject.Properties.Name | Should -Contain 'validated'
+        $action.result.validated | Should -BeOfType [bool]
     }
 }

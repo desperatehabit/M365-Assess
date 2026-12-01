@@ -15,6 +15,7 @@ import {
   type IncidentRowAction,
 } from "../../components/incidents/IncidentsTable";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -156,23 +157,14 @@ export default function IncidentsPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(event) => setTenantId(event.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="incidents-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void load(tenantId, allTenants)}
+            inputTestId="incidents-tenant-input"
+            buttonTestId="incidents-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void load(tenantId, allTenants)}
-            data-testid="incidents-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 

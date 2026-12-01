@@ -110,6 +110,61 @@ Describe 'Get-TeamsAccessReport - app-only auth reports Skipped (T-0937)' {
     }
 }
 
+Describe 'Get-TeamsAccessReport - app-only auth uses Teams PowerShell when connected (T-0994)' {
+    BeforeAll {
+        function global:Assert-GraphConnection { return $true }
+        function global:Write-AssessmentLog { param($Message, $Level) }
+        function global:Get-MgContext {
+            return @{ TenantId = 'test-tenant-id'; AuthType = 'AppOnly'; AppName = 'TestApp' }
+        }
+        function global:Get-CsTeamsClientConfiguration {
+            param($Identity)
+            return [PSCustomObject]@{ AllowGuestUser = $true }
+        }
+        function global:Get-CsTeamsAppPermissionPolicy {
+            param($Identity)
+            return [PSCustomObject]@{ GlobalCatalogAppsType = 'AllowedAppList'; GlobalCatalogApps = @() }
+        }
+        function global:Get-CsTeamsAppSetupPolicy {
+            param($Identity)
+            return [PSCustomObject]@{ AllowSideLoading = $false }
+        }
+
+        Mock Invoke-MgGraphRequest {
+            param($Method, $Uri)
+            if ($Uri -like '*/v1.0/groupSettings') {
+                return @{ value = @() }
+            }
+            throw "Unexpected Graph call in app-only Teams PowerShell path: $Uri"
+        }
+
+        $script:appOnlyTeamsResult = @(& "$PSScriptRoot/../../src/M365-Assess/Collaboration/Get-TeamsAccessReport.ps1")
+    }
+
+    It 'does not emit CollectorOutcome Skipped when Teams PowerShell is connected' {
+        @($script:appOnlyTeamsResult | Where-Object { $_.PSObject.TypeNames -contains 'M365Assess.CollectorOutcome' }).Count |
+            Should -Be 0
+    }
+
+    It 'reads guest access, third-party apps, and sideloading from Teams PowerShell' {
+        $row = $script:appOnlyTeamsResult | Where-Object { $_.PSObject.Properties.Name -contains 'AllowGuestAccess' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.AllowGuestAccess | Should -BeTrue
+        $row.AllowThirdPartyApps | Should -BeFalse
+        $row.AllowSideLoading | Should -BeFalse
+        $row.IsUserPersonalScopeResourceSpecificConsentEnabled | Should -Be 'N/A'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Assert-GraphConnection -ErrorAction SilentlyContinue
+        Remove-Item Function:\Write-AssessmentLog -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-CsTeamsClientConfiguration -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-CsTeamsAppPermissionPolicy -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-CsTeamsAppSetupPolicy -ErrorAction SilentlyContinue
+    }
+}
+
 Describe 'Get-TeamsAccessReport - beta endpoint unavailable' {
     BeforeAll {
         function global:Assert-GraphConnection { return $true }

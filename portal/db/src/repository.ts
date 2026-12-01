@@ -704,6 +704,12 @@ export interface RemediationActionUpdate {
   appliedAt?: string | null;
   appliedBy?: string | null;
   result?: Record<string, unknown> | null;
+  /**
+   * Merge `result` into the stored result instead of replacing it. The plan
+   * records what an action will run and which inputs it takes; an apply or verify
+   * result adds to that and must not erase it.
+   */
+  mergeResult?: boolean;
   error?: string | null;
   correlationId?: string | null;
 }
@@ -1484,6 +1490,8 @@ export interface Repository {
 
   createRunSection(input: RunSectionInput): Promise<RunSection>;
   listRunSections(tenantId: string, runId: string): Promise<RunSection[]>;
+  /** Sets one section row's status, keeping its timing; false when no row matched. */
+  updateRunSectionStatus(tenantId: string, sectionId: string, status: string, updatedAt?: string): Promise<boolean>;
 
   createFinding(input: FindingInput): Promise<Finding>;
   /** Replaces a run's findings in one transaction, so re-ingesting a run is idempotent. */

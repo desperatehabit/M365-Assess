@@ -9,6 +9,8 @@
 // Zero colour literals: report theme tokens only.
 
 import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { TenantHeaderControl } from "../../components/shared";
+import { useCurrentTenantId } from "../../lib/useCurrentTenant";
 import {
   ScriptEditor,
   renderScriptOutput,
@@ -163,6 +165,7 @@ export default function CustomScriptsPage({
   tenantId = "",
 }: CustomScriptsPageProps): ReactElement {
   const doFetch = fetcher ?? fetch;
+  const currentTenant = useCurrentTenantId();
   const [scripts, setScripts] = useState<CustomScriptItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -171,7 +174,13 @@ export default function CustomScriptsPage({
   const [versionsScriptId, setVersionsScriptId] = useState<string | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [runResult, setRunResult] = useState<{ scriptId: string; rendered: string; raw: string } | null>(null);
-  const [runTenant, setRunTenant] = useState(tenantId);
+  const [runTenant, setRunTenant] = useState(tenantId || currentTenant || "");
+
+  useEffect(() => {
+    if (!tenantId && currentTenant) {
+      setRunTenant(currentTenant);
+    }
+  }, [tenantId, currentTenant]);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -274,14 +283,12 @@ export default function CustomScriptsPage({
           </p>
         </div>
         <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id for dry runs"
-            value={runTenant}
-            onChange={(e) => setRunTenant(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id for dry runs"
-            data-testid="run-tenant"
+          <TenantHeaderControl
+            currentTenant={tenantId ? null : currentTenant}
+            tenantId={runTenant}
+            onChangeTenantId={setRunTenant}
+            ariaLabel="Tenant id for dry runs"
+            inputTestId="run-tenant"
           />
           <button
             type="button"

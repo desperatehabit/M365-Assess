@@ -12,6 +12,22 @@ export type RemediationActionState =
 
 export type RemediationMode = "auto" | "manual";
 
+export type RemediationInputPicker = "group" | "user";
+
+export interface RemediationCheckContext {
+  readonly checkId: string;
+  readonly name: string;
+  readonly collector: string | null;
+  readonly severity: string | null;
+  readonly cisControlId: string | null;
+  readonly cisProfiles: readonly string[];
+  readonly rationale: string | null;
+  readonly impact: string | null;
+  readonly disruptionRisk: boolean;
+  readonly disruptionNote: string | null;
+  readonly remediationSummary: string | null;
+}
+
 export interface RemediationActionItem {
   readonly id: string;
   readonly check: string;
@@ -26,6 +42,7 @@ export interface RemediationActionItem {
   readonly severity?: string | null;
   readonly collector?: string | null;
   readonly license?: string | null;
+  readonly checkInfo?: RemediationCheckContext | null;
   readonly before?: Record<string, unknown> | null;
   readonly after?: Record<string, unknown> | null;
   readonly error?: string | null;
@@ -319,4 +336,354 @@ export function downloadPlan(
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+// ─── Per-tenant inputs (T-0983) ─────────────────────────────────────────────
+// Some remediations need a value only the tenant can supply (break-glass
+// accounts, an allowed domain). A value is stored for one check, or for "*":
+// every check in the tenant that takes an input of that name.
+
+export const SHARED_INPUT_CHECK = "*";
+
+export type RemediationInputValue = string | number | boolean | readonly string[];
+
+export interface RemediationResolvedInput {
+  readonly name: string;
+  /** The script's parameter type, for example "String[]" or "SwitchParameter". */
+  readonly type: string;
+  /** Required on every run. */
+  readonly mandatory: boolean;
+  /** Alternatives this input belongs to; the action needs exactly one alternative supplied. */
+  readonly sets?: readonly string[];
+  readonly validValues: readonly string[];
+  readonly value: RemediationInputValue | null;
+  /** Where the value came from: this check's own value, or the tenant-wide one. */
+  readonly source: "check" | "tenant" | null;
+  /** Plain-English explanation of what this input parameter is for. */
+  readonly description?: string | null;
+  /** Directory picker kind when the parameter expects Entra group or user object IDs. */
+  readonly picker?: RemediationInputPicker | null;
+}
+
+export interface RemediationActionInputs {
+  readonly actionId: string;
+  readonly check: string;
+  readonly inputs: readonly RemediationResolvedInput[];
+  readonly missing: readonly string[];
+  /** Alternative inputs, none of which is set; setting any one lets the action run. */
+  readonly missingOneOf?: readonly string[];
+  /** Control and remediation context for this check (T-0992). */
+  readonly checkInfo?: RemediationCheckContext | null;
+}
+
+export interface RemediationPlanInputs {
+  readonly planId: string;
+  readonly tenantId: string;
+  readonly actions: readonly RemediationActionInputs[];
+  /** Actions that cannot run until an input is set. */
+  readonly missingCount: number;
+}
+
+export async function fetchRemediationPlanInputs(planId: string, fetcher?: Fetcher): Promise<RemediationPlanInputs> {
+  const response = await asFetcher(fetcher)(`/v1/remediation/plans/${encodeURIComponent(planId)}/inputs`);
+  return (await expectOk(response, "Loading remediation inputs")) as RemediationPlanInputs;
+}
+
+/** Stores one input for a tenant. A null value clears it. */
+export async function saveRemediationInput(
+  tenantId: string,
+  input: { check: string; name: string; value: RemediationInputValue | null },
+  fetcher?: Fetcher,
+): Promise<void> {
+  const response = await asFetcher(fetcher)(`/v1/tenants/${encodeURIComponent(tenantId)}/remediation-inputs`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  await expectOk(response, "Saving remediation input");
+}
+
+export type RemediationInputKind = "list" | "choice" | "switch" | "number" | "text";
+
+/** Which editor an input gets, from the type and allowed values the plan recorded. */
+export function inputKind(input: Pick<RemediationResolvedInput, "type" | "validValues">): RemediationInputKind {
+  const type = input.type.toLowerCase();
+  if (type.endsWith("[]")) return "list";
+  if (input.validValues.length > 0) return "choice";
+  if (type === "switchparameter" || type === "switch" || type === "boolean" || type === "bool") return "switch";
+  if (/^(u?int(16|32|64)?|double|single|decimal)$/.test(type)) return "number";
+  return "text";
+}
+
+/** The text an editor shows for a stored value: a list is one item per line. */
+export function inputValueToText(value: RemediationInputValue | null): string {
+  if (value === null) return "";
+  if (Array.isArray(value)) return value.join("\n");
+  return String(value);
+}
+
+/** Reads an editor's text back into the value to store. Empty text clears the input. */
+export function textToInputValue(text: string, kind: RemediationInputKind): RemediationInputValue | null {
+  if (kind === "list") {
+    const items = text
+      .split(/[\n,;]/)
+      .map((item) => item.trim())
+      .filter((item) => item !== "");
+    return items.length === 0 ? null : Array.from(new Set(items));
+  }
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  if (kind === "switch") return trimmed === "true";
+  if (kind === "number") {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : trimmed;
+  }
+  return trimmed;
+}
+
+export interface TenantDirectoryOption {
+  readonly id: string;
+  readonly label: string;
+  readonly sublabel: string | null;
+  readonly badge: string | null;
+}
+
+/** Loads Entra groups from the live tenant directory endpoint for group input pickers. */
+export async function fetchTenantGroupOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/groups?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading tenant groups")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      displayName?: string;
+      name?: string;
+      description?: string;
+      type?: string;
+      groupType?: string;
+      membershipCount?: number;
+      mail?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  return items
+    .filter((item): item is typeof item & { id: string } => typeof item?.id === "string" && item.id.trim() !== "")
+    .map((item) => {
+      const groupType = item.type ?? item.groupType ?? "";
+      const members =
+        typeof item.membershipCount === "number"
+          ? `${item.membershipCount} ${item.membershipCount === 1 ? "member" : "members"}`
+          : "";
+      const badge = [groupType, members].filter(Boolean).join(" · ") || null;
+      return {
+        id: item.id,
+        label: item.displayName || item.name || item.id,
+        sublabel: item.description || item.mail || null,
+        badge,
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Loads Entra users from the live tenant directory endpoint for user input pickers. */
+export async function fetchTenantUserOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/users?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading tenant users")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      displayName?: string | null;
+      userPrincipalName?: string;
+      status?: string;
+      userType?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  return items
+    .filter((item): item is typeof item & { id: string } => typeof item?.id === "string" && item.id.trim() !== "")
+    .map((item) => ({
+      id: item.id,
+      label: item.displayName || item.userPrincipalName || item.id,
+      sublabel: item.userPrincipalName || null,
+      badge: item.status || null,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export interface RemediationInputGroupCheck {
+  readonly actionId: string;
+  readonly check: string;
+  readonly mandatory: boolean;
+  readonly value: RemediationInputValue | null;
+  readonly source: "check" | "tenant" | null;
+  readonly parameterDescription?: string | null;
+  readonly checkInfo?: RemediationCheckContext | null;
+}
+
+export interface RemediationInputGroup {
+  readonly name: string;
+  readonly type: string;
+  readonly validValues: readonly string[];
+  /** Plain-English explanation of what this input parameter is for. */
+  readonly description: string | null;
+  /** Directory picker kind when the parameter expects Entra group or user object IDs. */
+  readonly picker: RemediationInputPicker | null;
+  /** The tenant-wide value, when one is stored. */
+  readonly tenantValue: RemediationInputValue | null;
+  /** True when at least one check cannot run without it, alone or as one of several alternatives. */
+  readonly required: boolean;
+  /** Other inputs that can be set instead of this one. */
+  readonly alternatives: readonly string[];
+  readonly checks: readonly RemediationInputGroupCheck[];
+  /** Checks that need this input and have no value. */
+  readonly missingCount: number;
+}
+
+/** Groups a plan's inputs by name, so one value can be entered once for every check that takes it. */
+export function groupPlanInputs(plan: RemediationPlanInputs): RemediationInputGroup[] {
+  interface Draft {
+    name: string;
+    type: string;
+    validValues: readonly string[];
+    description: string | null;
+    picker: RemediationInputPicker | null;
+    tenantValue: RemediationInputValue | null;
+    required: boolean;
+    alternatives: Set<string>;
+    missingCount: number;
+    checks: RemediationInputGroupCheck[];
+  }
+  const groups = new Map<string, Draft>();
+  // A response that is not the expected shape groups to nothing instead of throwing:
+  // a render error here would blank the whole remediation page.
+  for (const action of Array.isArray(plan?.actions) ? plan.actions : []) {
+    // Typed explicitly: Array.isArray on a readonly array narrows to any[], which the
+    // production build's type check rejects in the callbacks below.
+    const inputs: readonly RemediationResolvedInput[] = Array.isArray(action?.inputs) ? action.inputs : [];
+    const waitingOnOneOf: readonly string[] = Array.isArray(action?.missingOneOf) ? action.missingOneOf : [];
+    const alternativeNames = inputs.filter((input) => (input.sets ?? []).length > 0).map((input) => input.name);
+    for (const input of inputs) {
+      let group = groups.get(input.name);
+      if (!group) {
+        group = {
+          name: input.name,
+          type: input.type,
+          validValues: input.validValues,
+          description: input.description ?? null,
+          picker: input.picker ?? null,
+          tenantValue: null,
+          required: false,
+          alternatives: new Set<string>(),
+          missingCount: 0,
+          checks: [],
+        };
+        groups.set(input.name, group);
+      }
+      if (!group.description && input.description) group.description = input.description;
+      if (!group.picker && input.picker) group.picker = input.picker;
+      const isAlternative = (input.sets ?? []).length > 0;
+      if (input.source === "tenant" && group.tenantValue === null) group.tenantValue = input.value;
+      if (input.mandatory || isAlternative) group.required = true;
+      if (isAlternative) {
+        for (const other of alternativeNames) if (other !== input.name) group.alternatives.add(other);
+      }
+      if ((input.mandatory && input.value === null) || waitingOnOneOf.includes(input.name)) group.missingCount += 1;
+      group.checks.push({
+        actionId: action.actionId,
+        check: action.check,
+        mandatory: input.mandatory,
+        value: input.value,
+        source: input.source,
+        parameterDescription: input.description ?? null,
+        checkInfo: action.checkInfo ?? null,
+      });
+    }
+  }
+  return Array.from(groups.values())
+    .map((group) => ({ ...group, alternatives: Array.from(group.alternatives).sort() }))
+    .sort(
+      (a, b) =>
+        b.missingCount - a.missingCount || Number(b.required) - Number(a.required) || a.name.localeCompare(b.name),
+    );
+}
+
+// ─── Per-tenant allowlist (T-0987) ──────────────────────────────────────────
+// A fix is applied to a tenant only when its check is on that tenant's list. The
+// list is opt-in: a tenant starts with nothing allowed.
+
+export interface AllowedCheck {
+  readonly check: string;
+  readonly addedBy: string;
+  readonly addedAt: string;
+}
+
+export interface RemediationAllowlist {
+  readonly tenantId: string;
+  readonly checks: readonly AllowedCheck[];
+}
+
+export async function fetchRemediationAllowlist(tenantId: string, fetcher?: Fetcher): Promise<RemediationAllowlist> {
+  const response = await asFetcher(fetcher)(`/v1/tenants/${encodeURIComponent(tenantId)}/remediation-allowlist`);
+  return (await expectOk(response, "Loading the allowed fixes")) as RemediationAllowlist;
+}
+
+/** Replaces the tenant's list with exactly these checks. */
+export async function saveRemediationAllowlist(
+  tenantId: string,
+  checks: readonly string[],
+  fetcher?: Fetcher,
+): Promise<RemediationAllowlist> {
+  const response = await asFetcher(fetcher)(`/v1/tenants/${encodeURIComponent(tenantId)}/remediation-allowlist`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ checks }),
+  });
+  return (await expectOk(response, "Saving the allowed fixes")) as RemediationAllowlist;
+}
+
+/** Findings carry a sub-numbered check ("CA-MFA-ALL-001.1"); the list holds the registry check. */
+export function registryCheckOf(check: string): string {
+  return check.replace(/\.\d+$/, "");
+}
+
+export interface AllowlistCandidate {
+  /** Registry check, without the finding sub-number. */
+  readonly check: string;
+  readonly finding: string | null;
+  /** The fix has been validated against a real tenant. One that has not cannot be applied. */
+  readonly validated: boolean;
+  readonly checkInfo?: RemediationCheckContext | null;
+}
+
+/**
+ * The fixes in a plan that could be allowed: its automated actions, one per
+ * registry check. Manual actions have nothing to apply and are left out.
+ */
+export function allowlistCandidates(plan: RemediationPlanResponse | null | undefined): AllowlistCandidate[] {
+  const byCheck = new Map<string, AllowlistCandidate>();
+  const actions = Array.isArray(plan?.actions) ? plan.actions : [];
+  for (const action of actions) {
+    if (!action.command) continue;
+    const check = registryCheckOf(action.check);
+    const validated = action.result?.["validated"] === true;
+    const existing = byCheck.get(check);
+    if (existing) {
+      if (validated && !existing.validated) byCheck.set(check, { ...existing, validated });
+      continue;
+    }
+    byCheck.set(check, {
+      check,
+      finding: action.finding ?? action.checkInfo?.name ?? null,
+      validated,
+      checkInfo: action.checkInfo ?? null,
+    });
+  }
+  return Array.from(byCheck.values()).sort((a, b) => a.check.localeCompare(b.check));
 }

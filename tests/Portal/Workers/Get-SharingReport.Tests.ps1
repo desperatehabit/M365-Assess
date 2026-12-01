@@ -172,14 +172,13 @@ Describe 'Get-SharingReport worker (T-0521)' {
                             @{
                                 id = 'site-1'; displayName = 'Team Alpha'; webUrl = 'https://contoso.sharepoint.com/sites/alpha'
                                 createdDateTime = '2026-01-10T00:00:00Z'; lastModifiedDateTime = '2026-09-01T00:00:00Z'
-                                isPersonalSite = $false; sharingCapability = 'externalUserSharingOnly'; sensitivityLabel = 'General'
+                                isPersonalSite = $false
                             }
                         ) }
                 }
                 if ($Uri -like '*/sites/site-1/drive*') {
                     return @{ id = 'drive-1'; quota = @{ used = 5368709120; total = 10737418240 }; owner = @{ user = @{ displayName = 'Owner One'; email = 'owner1@example.invalid' } } }
                 }
-                if ($Uri -like '*/sites/site-1/team*') { return @{ id = 'team-1' } }
                 if ($Uri -like '*/drives/drive-1/root*') {
                     return @{ id = 'root'; name = 'root'; webUrl = 'https://contoso.sharepoint.com/sites/alpha'; folder = @{ childCount = 0 } }
                 }

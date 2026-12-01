@@ -112,6 +112,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           label: "CMMC SSP",
           description: "CMMC Level 2 questionnaire and System Security Plan.",
         },
+        {
+          href: "/cis-benchmark",
+          label: "CIS benchmark",
+          description: "CIS Microsoft 365 benchmark: results, recorded decisions and the report.",
+        },
       ],
     },
     {
@@ -843,14 +848,28 @@ function domId(value: string): string {
 
 function NavLink({ item, active }: { readonly item: NavItem; readonly active: string | null }): ReactElement {
   const descriptionId = `${domId(item.href)}-desc`;
+  const [dismissed, setDismissed] = useState(false);
+
   return (
-    <div className="nav-item-row">
+    <div
+      className={dismissed ? "nav-item-row tooltip-dismissed" : "nav-item-row"}
+      onMouseLeave={() => {
+        if (dismissed) setDismissed(false);
+      }}
+    >
       <Link
         href={item.href}
         className={item.href === active ? "nav-item active" : "nav-item"}
         aria-current={item.href === active ? "page" : undefined}
         aria-describedby={descriptionId}
         title={item.description}
+        onClick={(event) => {
+          setDismissed(true);
+          event.currentTarget.blur();
+        }}
+        onFocus={() => {
+          if (dismissed) setDismissed(false);
+        }}
       >
         {item.label}
       </Link>
@@ -986,14 +1005,21 @@ export function AppNav(): ReactElement {
             {filteredGroups.map((group) => (
               <div className="nav-section" key={group.label}>
                 <div className="nav-label">{group.label}</div>
-                {group.sections.map((section) => (
-                  <div className="nav-subsection" key={`${group.label}-${section.label || "all"}`}>
-                    {section.label && <div className="nav-sub-label">{section.label}</div>}
-                    {section.items.map((item) => (
-                      <NavLink key={item.href} item={item} active={active} />
-                    ))}
-                  </div>
-                ))}
+                <div className="nav-group-panel">
+                  {group.sections.map((section) => (
+                    <div
+                      className={section.label ? "nav-subsection has-heading" : "nav-subsection"}
+                      key={`${group.label}-${section.label || "all"}`}
+                    >
+                      {section.label && <div className="nav-sub-label">{section.label}</div>}
+                      <div className={section.label ? "nav-subsection-items" : "nav-group-items"}>
+                        {section.items.map((item) => (
+                          <NavLink key={item.href} item={item} active={active} />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </>
@@ -1017,11 +1043,16 @@ export function AppNav(): ReactElement {
                 </button>
                 <div className="nav-group-panel" id={panelId} hidden={!open}>
                   {(group.sections ?? [{ label: "", items: group.items }]).map((section) => (
-                    <div className="nav-subsection" key={`${group.label}-${section.label || "all"}`}>
+                    <div
+                      className={section.label ? "nav-subsection has-heading" : "nav-subsection"}
+                      key={`${group.label}-${section.label || "all"}`}
+                    >
                       {section.label && <div className="nav-sub-label">{section.label}</div>}
-                      {section.items.map((item) => (
-                        <NavLink key={item.href} item={item} active={active} />
-                      ))}
+                      <div className={section.label ? "nav-subsection-items" : "nav-group-items"}>
+                        {section.items.map((item) => (
+                          <NavLink key={item.href} item={item} active={active} />
+                        ))}
+                      </div>
                     </div>
                   ))}
                 </div>

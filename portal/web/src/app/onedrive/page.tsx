@@ -12,6 +12,7 @@ import { OneDriveTable, type OneDriveUserUsage } from "../../components/sharepoi
 import { RemoveLinksDialog } from "../../components/sharing/RemoveLinksDialog";
 import type { SharingLinkRef } from "../../components/sharing/RemovalPlanPreview";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -160,23 +161,14 @@ export default function OneDrivePage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="onedrive-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void loadUsage(tenantId)}
+            inputTestId="onedrive-tenant-input"
+            buttonTestId="onedrive-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void loadUsage(tenantId)}
-            data-testid="onedrive-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 

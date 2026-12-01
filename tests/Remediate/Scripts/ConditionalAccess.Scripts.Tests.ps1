@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeDiscovery {
     # Every Conditional Access template (scripts built on Set-RemediationCaPolicy)
     # is run against an in-memory CA policy store: it must create the policy in

@@ -10,8 +10,10 @@
     Requires the MicrosoftPowerBIMgmt PowerShell module.
     Uses Invoke-PowerBIRestMethod against the Fabric admin API tenant-settings
     endpoint (https://api.fabric.microsoft.com/v1/admin/tenantsettings). The caller
-    must be a Fabric administrator (or a service principal allowed to use Fabric
-    read-only admin APIs) and hold the Tenant.Read.All delegated scope.
+    must be a Fabric administrator, or an app registration in a security group
+    that the tenant's 'Service principals can access read-only admin APIs'
+    setting allows. That setting is a per-tenant step no consent can grant:
+    see docs/user/POWER-BI-SETUP.md.
 .PARAMETER OutputPath
     Optional path to export results as CSV. If not specified, results are returned to the pipeline.
 .EXAMPLE
@@ -100,7 +102,7 @@ catch {
 
     if ($statusCode -eq 401 -or $statusCode -eq 403) {
         # A 401/403 is about who is calling, not where. Name the role and scope.
-        $script:settingsError = "Access denied (HTTP $statusCode) calling $fabricTenantSettingsUri -- the calling identity needs the Fabric Administrator role and the Tenant.Read.All delegated scope. Service principals must also be allowed to use Fabric read-only admin APIs. This is a permission or role problem, not a missing endpoint."
+        $script:settingsError = "Access denied (HTTP $statusCode) calling $fabricTenantSettingsUri. An app registration can read Power BI tenant settings only after a Fabric administrator turns on 'Service principals can access read-only admin APIs' in the Fabric admin portal for a security group that contains the app. A signed-in user must be a Fabric administrator. This is a per-tenant setup step, not a missing endpoint: see docs/user/POWER-BI-SETUP.md."
     }
     elseif ($statusCode -eq 404) {
         # A 404 is about the endpoint, so do not send the operator to the role page.
@@ -124,7 +126,7 @@ catch {
         RecommendedValue = 'Verify settings in Fabric Admin Portal > Tenant settings'
         Status           = 'Warning'
         CheckId          = 'POWERBI-COLLECTOR-000'
-        Remediation      = 'Fabric Admin Portal > Tenant settings. Confirm the calling identity is a Fabric administrator with the Tenant.Read.All scope (and, for service principals, that Fabric read-only admin APIs are allowed).'
+        Remediation      = "Fabric admin portal > Tenant settings > Admin API settings > 'Service principals can access read-only admin APIs': enable it for a security group that contains the assessment app (M365-Assess-Reader). A signed-in user must be a Fabric administrator. Steps: docs/user/POWER-BI-SETUP.md."
     }
     Add-Setting @sentinelParams
 
@@ -137,190 +139,153 @@ catch {
     }
 }
 
-# Helper: look up a setting by settingName and return its enabled value
-function Get-TenantSetting {
+# Helper: look up a setting by settingName and return the setting object
+function Get-TenantSettingRecord {
     param([string]$SettingName)
     if (-not $allSettings) { return $null }
-    $match = @($allSettings | Where-Object { $_.settingName -eq $SettingName }) | Select-Object -First 1
-    if (-not $match) { return $null }
-    # Fabric uses 'enabled'; the legacy Power BI admin API used 'isEnabled'.
-    if ($match.PSObject.Properties['enabled'] -and $null -ne $match.enabled) { return [bool]$match.enabled }
-    if ($match.PSObject.Properties['isEnabled'] -and $null -ne $match.isEnabled) { return [bool]$match.isEnabled }
-    return $null
+    @($allSettings | Where-Object { $_.settingName -eq $SettingName }) | Select-Object -First 1
 }
 
-# ─── CIS 9.1.1: Guest user access restricted ────────────────────
-# When AllowGuestLookup is disabled, guest users cannot browse the tenant directory
-$guestLookup = Get-TenantSetting -SettingName 'AllowGuestLookup'
-$guestStatus = if ($guestLookup -eq $false) { 'Pass' } elseif ($null -eq $guestLookup) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Guest Access'
-    Setting          = 'Guest User Access Restricted'
-    CurrentValue     = if ($null -eq $guestLookup) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $guestLookup)" }
-    RecommendedValue = 'True'
-    Status           = $guestStatus
-    CheckId          = 'POWERBI-GUEST-001'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Export and sharing > Allow guest users to browse and access Power BI content > Disabled'
-}
-Add-Setting @settingParams
+# Helper: evaluate one tenant setting against the state CIS asks for.
+#   Restricted  disabled, or enabled only for specific security groups
+#   Disabled    disabled
+#   Enabled     enabled
+# -RequiredProperty adds conditions on the setting's properties that must hold
+# while a Restricted setting is enabled for security groups.
+function Get-TenantSettingEvaluation {
+    param(
+        [string]$SettingName,
+        [ValidateSet('Restricted', 'Disabled', 'Enabled')]
+        [string]$Rule,
+        [hashtable]$RequiredProperty = @{},
+        [string]$PropertyFailText = ''
+    )
 
-# ─── CIS 9.1.2: External user invitations restricted ────────────
-$guestInvite = Get-TenantSetting -SettingName 'ElevatedGuestsTenant'
-$inviteStatus = if ($guestInvite -eq $false) { 'Pass' } elseif ($null -eq $guestInvite) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Guest Access'
-    Setting          = 'External User Invitations Restricted'
-    CurrentValue     = if ($null -eq $guestInvite) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $guestInvite)" }
-    RecommendedValue = 'True'
-    Status           = $inviteStatus
-    CheckId          = 'POWERBI-GUEST-002'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Export and sharing > Invite external users to your organization > Disabled'
-}
-Add-Setting @settingParams
+    $record = Get-TenantSettingRecord -SettingName $SettingName
+    $enabled = $null
+    if ($record) {
+        # Fabric uses 'enabled'; the legacy Power BI admin API used 'isEnabled'.
+        if ($record.PSObject.Properties['enabled'] -and $null -ne $record.enabled) { $enabled = [bool]$record.enabled }
+        elseif ($record.PSObject.Properties['isEnabled'] -and $null -ne $record.isEnabled) { $enabled = [bool]$record.isEnabled }
+    }
+    if ($null -eq $enabled) {
+        $missing = if ($script:settingsError) { $script:settingsError }
+                   else { "Not found: the tenant did not return the setting '$SettingName' (verify in the Fabric admin portal)" }
+        return @{ Status = 'Review'; CurrentValue = $missing }
+    }
 
-# ─── CIS 9.1.3: Guest access to content restricted ──────────────
-$guestContent = Get-TenantSetting -SettingName 'AllowGuestUserToAccessSharedContent'
-$contentStatus = if ($guestContent -eq $false) { 'Pass' } elseif ($null -eq $guestContent) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Guest Access'
-    Setting          = 'Guest Access to Content Restricted'
-    CurrentValue     = if ($null -eq $guestContent) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $guestContent)" }
-    RecommendedValue = 'True'
-    Status           = $contentStatus
-    CheckId          = 'POWERBI-GUEST-003'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Export and sharing > Allow Azure Active Directory guest users to access Power BI > Disabled'
-}
-Add-Setting @settingParams
+    $groups = @()
+    if ($record.PSObject.Properties['enabledSecurityGroups']) { $groups = @($record.enabledSecurityGroups | Where-Object { $_ }) }
 
-# ─── CIS 9.1.4: Publish to web restricted ───────────────────────
-$publishToWeb = Get-TenantSetting -SettingName 'WebDashboardsPublishToWebDisabled'
-$publishStatus = if ($publishToWeb -eq $true) { 'Pass' } elseif ($null -eq $publishToWeb) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Sharing'
-    Setting          = 'Publish to Web Restricted'
-    CurrentValue     = if ($null -eq $publishToWeb) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$publishToWeb" }
-    RecommendedValue = 'True'
-    Status           = $publishStatus
-    CheckId          = 'POWERBI-SHARING-001'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Export and sharing > Publish to web > Disabled'
-}
-Add-Setting @settingParams
+    if (-not $enabled) {
+        $current = 'Disabled'
+    }
+    elseif ($groups.Count -gt 0) {
+        $names = @($groups | ForEach-Object { if ($_.PSObject.Properties['name'] -and $_.name) { [string]$_.name } else { [string]$_.graphId } })
+        $current = "Enabled for $($groups.Count) security group$(if ($groups.Count -ne 1) { 's' }): $($names -join ', ')"
+    }
+    elseif ($Rule -eq 'Restricted') {
+        $current = 'Enabled for the entire organization'
+    }
+    else {
+        $current = 'Enabled'
+    }
 
-# ─── CIS 9.1.5: R and Python visuals disabled ───────────────────
-$rPython = Get-TenantSetting -SettingName 'RScriptVisuals'
-$rPythonStatus = if ($rPython -eq $false) { 'Pass' } elseif ($null -eq $rPython) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Sharing'
-    Setting          = 'R and Python Visuals Disabled'
-    CurrentValue     = if ($null -eq $rPython) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $rPython)" }
-    RecommendedValue = 'True'
-    Status           = $rPythonStatus
-    CheckId          = 'POWERBI-SHARING-002'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > R and Python visuals > Interact with and share R and Python visuals > Disabled'
+    $status = switch ($Rule) {
+        'Enabled' { if ($enabled) { 'Pass' } else { 'Fail' } }
+        'Disabled' { if ($enabled) { 'Fail' } else { 'Pass' } }
+        default {
+            if (-not $enabled) { 'Pass' }
+            elseif ($groups.Count -eq 0) { 'Fail' }
+            else {
+                $propertiesHold = $true
+                foreach ($name in $RequiredProperty.Keys) {
+                    $property = $null
+                    if ($record.PSObject.Properties['properties']) {
+                        $property = @($record.properties | Where-Object { $_.name -eq $name }) | Select-Object -First 1
+                    }
+                    if ($null -eq $property -or [string]$property.value -ne [string]$RequiredProperty[$name]) { $propertiesHold = $false }
+                }
+                if ($propertiesHold) { 'Pass' }
+                else {
+                    if ($PropertyFailText) { $current = "$current; $PropertyFailText" }
+                    'Fail'
+                }
+            }
+        }
+    }
+    @{ Status = $status; CurrentValue = $current }
 }
-Add-Setting @settingParams
 
-# ─── CIS 9.1.6: Sensitivity labels enabled ──────────────────────
-$sensitivityLabels = Get-TenantSetting -SettingName 'UseSensitivityLabels'
-$labelsStatus = if ($sensitivityLabels -eq $true) { 'Pass' } elseif ($null -eq $sensitivityLabels) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Information Protection'
-    Setting          = 'Sensitivity Labels Enabled'
-    CurrentValue     = if ($null -eq $sensitivityLabels) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$sensitivityLabels" }
-    RecommendedValue = 'True'
-    Status           = $labelsStatus
-    CheckId          = 'POWERBI-INFOPROT-001'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Information protection > Allow users to apply sensitivity labels for content > Enabled'
-}
-Add-Setting @settingParams
+# ─── CIS 9.1.1 - 9.1.12 ──────────────────────────────────────────
+# One Fabric tenant setting per recommendation. Name is the settingName the
+# Fabric admin API returns; Title is what the Fabric admin portal shows. A
+# setting the tenant does not return reports Review, never a guess.
+$restricted = 'Disabled, or enabled only for specific security groups'
+$cisChecks = @(
+    @{ CheckId = 'POWERBI-GUEST-001'; Category = 'Power BI - Guest Access'; Setting = 'Guest User Access Restricted'
+        Name = 'AllowGuestUserToAccessSharedContent'; Rule = 'Restricted'
+        Group = 'Export and sharing settings'; Title = 'Guest users can access Microsoft Fabric' }
+    @{ CheckId = 'POWERBI-GUEST-002'; Category = 'Power BI - Guest Access'; Setting = 'External User Invitations Restricted'
+        Name = 'ExternalSharingV2'; Rule = 'Restricted'
+        Group = 'Export and sharing settings'; Title = 'Users can invite guest users to collaborate through item sharing and permissions' }
+    @{ CheckId = 'POWERBI-GUEST-003'; Category = 'Power BI - Guest Access'; Setting = 'Guest Access to Content Restricted'
+        Name = 'ElevatedGuestsTenant'; Rule = 'Restricted'
+        Group = 'Export and sharing settings'; Title = 'Guest users can browse and access Fabric content' }
+    @{ CheckId = 'POWERBI-SHARING-001'; Category = 'Power BI - Sharing'; Setting = 'Publish to Web Restricted'
+        Name = 'PublishToWeb'; Rule = 'Restricted'
+        Group = 'Export and sharing settings'; Title = 'Publish to web'
+        RequiredProperty = @{ CreateP2w = 'false' }; PropertyFailText = 'new embed codes can be created'
+        Recommended = 'Disabled, or enabled only for specific security groups with "Only allow existing codes"' }
+    @{ CheckId = 'POWERBI-SHARING-002'; Category = 'Power BI - Sharing'; Setting = 'R and Python Visuals Disabled'
+        Name = 'RScriptVisual'; Rule = 'Disabled'
+        Group = 'R and Python visuals settings'; Title = 'Interact with and share R and Python visuals' }
+    @{ CheckId = 'POWERBI-INFOPROT-001'; Category = 'Power BI - Information Protection'; Setting = 'Sensitivity Labels Enabled'
+        Name = 'EimInformationProtectionEdit'; Rule = 'Enabled'
+        Group = 'Information protection'; Title = 'Allow users to apply sensitivity labels for content' }
+    @{ CheckId = 'POWERBI-SHARING-003'; Category = 'Power BI - Sharing'; Setting = 'Shareable Links Restricted'
+        Name = 'ShareLinkToEntireOrg'; Rule = 'Restricted'
+        Group = 'Export and sharing settings'; Title = 'Allow shareable links to grant access to everyone in your organization' }
+    @{ CheckId = 'POWERBI-SHARING-004'; Category = 'Power BI - Sharing'; Setting = 'External Data Sharing Restricted'
+        Name = 'EnableDatasetInPlaceSharing'; Rule = 'Restricted'
+        Group = 'Export and sharing settings'; Title = 'Allow specific users to turn on external data sharing' }
+    @{ CheckId = 'POWERBI-AUTH-001'; Category = 'Power BI - Authentication'; Setting = 'Block ResourceKey Authentication'
+        Name = 'BlockResourceKeyAuthentication'; Rule = 'Enabled'
+        Group = 'Developer settings'; Title = 'Block ResourceKey Authentication' }
+    @{ CheckId = 'POWERBI-AUTH-002'; Category = 'Power BI - Authentication'; Setting = 'Service Principal API Access Restricted'
+        Name = 'ServicePrincipalAccessPermissionAPIs'; Rule = 'Restricted'
+        Group = 'Developer settings'; Title = 'Service principals can call Fabric public APIs' }
+    @{ CheckId = 'POWERBI-AUTH-003'; Category = 'Power BI - Authentication'; Setting = 'Service Principal Profiles Restricted'
+        Name = 'AllowServicePrincipalsCreateAndUseProfiles'; Rule = 'Restricted'
+        Group = 'Developer settings'; Title = 'Allow service principals to create and use profiles' }
+    @{ CheckId = 'POWERBI-SERVICEPRINCIPAL-001'; Category = 'Power BI - Authentication'
+        Setting = 'Service Principals Restricted from Creating Workspaces, Connections, and Pipelines'
+        Name = 'ServicePrincipalAccessGlobalAPIs'; Rule = 'Restricted'
+        Group = 'Developer settings'; Title = 'Service principals can create workspaces, connections, and deployment pipelines' }
+)
 
-# ─── CIS 9.1.7: Shareable links restricted ──────────────────────
-$shareLinks = Get-TenantSetting -SettingName 'ShareLinkToEntireOrg'
-$shareStatus = if ($shareLinks -eq $false) { 'Pass' } elseif ($null -eq $shareLinks) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Sharing'
-    Setting          = 'Shareable Links Restricted'
-    CurrentValue     = if ($null -eq $shareLinks) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $shareLinks)" }
-    RecommendedValue = 'True'
-    Status           = $shareStatus
-    CheckId          = 'POWERBI-SHARING-003'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Export and sharing > Allow shareable links to grant access to everyone in your organization > Disabled'
-}
-Add-Setting @settingParams
+foreach ($check in $cisChecks) {
+    $evaluationParams = @{ SettingName = $check.Name; Rule = $check.Rule }
+    if ($check.ContainsKey('RequiredProperty')) {
+        $evaluationParams['RequiredProperty'] = $check.RequiredProperty
+        $evaluationParams['PropertyFailText'] = $check.PropertyFailText
+    }
+    $evaluation = Get-TenantSettingEvaluation @evaluationParams
 
-# ─── CIS 9.1.8: External data sharing restricted ────────────────
-$extDataSharing = Get-TenantSetting -SettingName 'AllowExternalDataSharingReceiverWorksWithShare'
-$extStatus = if ($extDataSharing -eq $false) { 'Pass' } elseif ($null -eq $extDataSharing) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Sharing'
-    Setting          = 'External Data Sharing Restricted'
-    CurrentValue     = if ($null -eq $extDataSharing) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $extDataSharing)" }
-    RecommendedValue = 'True'
-    Status           = $extStatus
-    CheckId          = 'POWERBI-SHARING-004'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Export and sharing > Allow external data sharing > Disabled'
+    $recommended = if ($check.ContainsKey('Recommended')) { $check.Recommended }
+                   elseif ($check.Rule -eq 'Restricted') { $restricted }
+                   else { $check.Rule }
+    $settingParams = @{
+        Category         = $check.Category
+        Setting          = $check.Setting
+        CurrentValue     = $evaluation.CurrentValue
+        RecommendedValue = $recommended
+        Status           = $evaluation.Status
+        CheckId          = $check.CheckId
+        Remediation      = "Fabric admin portal > Tenant settings > $($check.Group) > $($check.Title) > $recommended"
+    }
+    Add-Setting @settingParams
 }
-Add-Setting @settingParams
-
-# ─── CIS 9.1.9: Block ResourceKey Authentication ────────────────
-$blockResKey = Get-TenantSetting -SettingName 'BlockResourceKeyAuthentication'
-$resKeyStatus = if ($blockResKey -eq $true) { 'Pass' } elseif ($null -eq $blockResKey) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Authentication'
-    Setting          = 'Block ResourceKey Authentication'
-    CurrentValue     = if ($null -eq $blockResKey) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$blockResKey" }
-    RecommendedValue = 'True'
-    Status           = $resKeyStatus
-    CheckId          = 'POWERBI-AUTH-001'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Developer settings > Block ResourceKey Authentication > Enabled'
-}
-Add-Setting @settingParams
-
-# ─── CIS 9.1.10: Service Principal API access restricted ────────
-$spAccess = Get-TenantSetting -SettingName 'ServicePrincipalAccess'
-$spStatus = if ($spAccess -eq $false) { 'Pass' } elseif ($null -eq $spAccess) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Authentication'
-    Setting          = 'Service Principal API Access Restricted'
-    CurrentValue     = if ($null -eq $spAccess) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $spAccess)" }
-    RecommendedValue = 'True'
-    Status           = $spStatus
-    CheckId          = 'POWERBI-AUTH-002'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Developer settings > Allow service principals to use Power BI APIs > Disabled or restricted to specific security groups'
-}
-Add-Setting @settingParams
-
-# ─── CIS 9.1.11: Service Principal profiles restricted ──────────
-$spProfiles = Get-TenantSetting -SettingName 'CreateServicePrincipalProfile'
-$spProfileStatus = if ($spProfiles -eq $false) { 'Pass' } elseif ($null -eq $spProfiles) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Authentication'
-    Setting          = 'Service Principal Profiles Restricted'
-    CurrentValue     = if ($null -eq $spProfiles) { if ($script:settingsError) { $script:settingsError } else { 'Not found' } } else { "$(-not $spProfiles)" }
-    RecommendedValue = 'True'
-    Status           = $spProfileStatus
-    CheckId          = 'POWERBI-AUTH-003'
-    Remediation      = 'Power BI Admin Portal > Tenant settings > Developer settings > Allow service principals to create and use profiles > Disabled'
-}
-Add-Setting @settingParams
-
-# ─── CIS 9.1.12: Service principals can't create workspaces/connections/pipelines ─
-# Fabric splits the old developer setting in two; this one governs creating
-# workspaces, connections, and deployment pipelines. The tenantSettings name is
-# ServicePrincipalAccessGlobalAPIs; a tenant on an older settings schema does not
-# return it, which reports Review rather than a guess.
-$spCreate = Get-TenantSetting -SettingName 'ServicePrincipalAccessGlobalAPIs'
-$spCreateStatus = if ($spCreate -eq $false) { 'Pass' } elseif ($null -eq $spCreate) { 'Review' } else { 'Fail' }
-$settingParams = @{
-    Category         = 'Power BI - Authentication'
-    Setting          = 'Service Principals Restricted from Creating Workspaces, Connections, and Pipelines'
-    CurrentValue     = if ($null -eq $spCreate) { if ($script:settingsError) { $script:settingsError } else { 'Not found (verify in the Fabric admin portal)' } } else { "$(-not $spCreate)" }
-    RecommendedValue = 'True'
-    Status           = $spCreateStatus
-    CheckId          = 'POWERBI-SERVICEPRINCIPAL-001'
-    Remediation      = 'Fabric admin portal > Tenant settings > Developer settings > Service principals can create workspaces, connections, and deployment pipelines > Disabled, or enabled only for specific security groups'
-}
-Add-Setting @settingParams
 
 # ─── Output ──────────────────────────────────────────────────────
 Export-SecurityConfigReport -Settings $settings -OutputPath $OutputPath -ServiceLabel 'Power BI'

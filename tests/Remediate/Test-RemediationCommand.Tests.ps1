@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeAll {
     $script:moduleRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../src/M365-Assess')).Path
     $script:remediateDir = Join-Path $script:moduleRoot 'Remediate'
@@ -137,12 +141,12 @@ Describe 'Test-RemediationCommand (T-0110)' {
     }
 
     Context 'unvalidated commands' {
-        It 'refuses an automated check with no typed binding without executing anything' {
+        It 'refuses an automated check with no binding without executing anything' {
             $invoked = @{ Value = $false }
             $get = { 'current' }.GetNewClosure()
             $apply = { $invoked.Value = $true; 'mutated' }.GetNewClosure()
-            $result = Test-RemediationCommand -CheckId 'COMPLIANCE-AUDIT-001.1' -TenantId 'tenant-a' `
-                -CallerContext (New-TestCaller) -AllowlistCheckIds @('COMPLIANCE-AUDIT-001') `
+            $result = Test-RemediationCommand -CheckId 'ENTRA-CA-003.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -AllowlistCheckIds @('ENTRA-CA-003') `
                 -GetState $get -ApplyChange $apply
             $result.CommandRuns | Should -BeFalse
             $result.Validated | Should -BeFalse
@@ -155,8 +159,8 @@ Describe 'Test-RemediationCommand (T-0110)' {
             $invoked = @{ Value = $false }
             $get = { 'current' }.GetNewClosure()
             $apply = { $invoked.Value = $true; 'mutated' }.GetNewClosure()
-            $result = Test-RemediationCommand -CheckId 'CA-REPORTONLY-001.1' -TenantId 'tenant-a' `
-                -CallerContext (New-TestCaller) -AllowlistCheckIds @('CA-REPORTONLY-001') `
+            $result = Test-RemediationCommand -CheckId 'ENTRA-BREAKGLASS-001.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -AllowlistCheckIds @('ENTRA-BREAKGLASS-001') `
                 -GetState $get -ApplyChange $apply
             $result.Validated | Should -BeFalse
             $result.SpecStatus | Should -Be 'not-started'

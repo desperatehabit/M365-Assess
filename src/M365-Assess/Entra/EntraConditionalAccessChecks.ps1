@@ -1,7 +1,7 @@
 # -------------------------------------------------------------------
 # Entra ID -- Conditional Access & Device Checks
 # Extracted from Get-EntraSecurityConfig.ps1 (#256)
-# Runs in shared scope: $settings, $checkIdCounter, Add-Setting, $context
+# Runs in shared scope: $settings, $checkIdCounter, Add-Setting, $context, $authPolicy
 # -------------------------------------------------------------------
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '')]
 param()
@@ -177,14 +177,29 @@ try {
         }
         Add-Setting @settingParams
 
-        # CIS 5.1.4.6 -- BitLocker recovery key restricted
-        # Beta API may expose this via deviceRegistrationPolicy or directorySettings
+        # CIS 5.1.4.6 -- BitLocker recovery key restricted. The authorization policy
+        # carries it as defaultUserRolePermissions.allowedToReadBitlockerKeysForOwnedDevice
+        # (T-0991): false means users cannot recover the keys of their own devices.
+        $bitlockerSelfRead = $null
+        if ($authPolicy -and $authPolicy['defaultUserRolePermissions']) {
+            $bitlockerSelfRead = $authPolicy['defaultUserRolePermissions']['allowedToReadBitlockerKeysForOwnedDevice']
+        }
+        $bitlockerStatus = 'Review'
+        $bitlockerValue = 'Review -- verify users cannot read own BitLocker keys'
+        if ($null -ne $bitlockerSelfRead) {
+            $bitlockerStatus = 'Pass'
+            $bitlockerValue = 'Users cannot recover the BitLocker keys of their own devices'
+            if ([bool]$bitlockerSelfRead) {
+                $bitlockerStatus = 'Fail'
+                $bitlockerValue = 'Users can recover the BitLocker keys of their own devices'
+            }
+        }
         $settingParams = @{
             Category         = 'Device Management'
             Setting          = 'BitLocker Recovery Key Restriction'
-            CurrentValue     = 'Review -- verify users cannot read own BitLocker keys'
+            CurrentValue     = $bitlockerValue
             RecommendedValue = 'Users restricted from recovering BitLocker keys'
-            Status           = 'Review'
+            Status           = $bitlockerStatus
             CheckId          = 'ENTRA-DEVICE-006'
             Remediation      = 'Entra admin center > Devices > Device settings > Restrict users from recovering the BitLocker key(s) for their owned devices > Yes.'
         }

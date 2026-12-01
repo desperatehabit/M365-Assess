@@ -454,6 +454,26 @@ describe("remediation plan jobs (T-0836)", () => {
       record: expect.objectContaining({ tenantId: "t-a", clientId: "app-1", thumbprint: "ABC" }),
     });
     expect(jobFile.payload).toMatchObject({ operation: "verify", planId: "plan-7" });
+    // Verify signs in as the reader; the operator app is named only for the SharePoint
+    // admin read, which Graph cannot answer (T-0988).
+    expect(jobFile.sharePointAdmin).toEqual({ ClientId: "operator-app-1", CertificateThumbprint: "OPERATOR" });
+  });
+
+  it("writes a verify job file without a SharePoint admin app when the tenant has no operator credential", async () => {
+    const { repo } = await setup();
+    const root = tempRoot();
+    const readerOnly: CredentialStoreRow = {
+      ...credentials,
+      getCredential: async (tenantId, purpose = "reader") =>
+        purpose === "operator" ? undefined : credentials.getCredential(tenantId, purpose),
+    };
+    const queue = createRemediationQueue({ jobs: { enqueue: async (e) => e.jobId }, repo, credentials: readerOnly, storageRoot: root });
+
+    await queue.enqueue(planEnvelope("verify"));
+
+    const jobFile = JSON.parse(readFileSync(path.join(root, "remediation/t-a/job-1", "job.json"), "utf8"));
+    expect(jobFile.credential.purpose).toBe("reader");
+    expect("sharePointAdmin" in jobFile).toBe(false);
   });
 
   it("refuses a verify whose tenant has no credential", async () => {
@@ -841,5 +861,67 @@ describe("remediation plan jobs (T-0836)", () => {
       status: "queued",
     });
     await expect(store.find("t-a", "missing")).resolves.toBeUndefined();
+  });
+});
+
+describe("apply and verify keep what the plan recorded (T-0983)", () => {
+  function tempRoot(): string {
+    const root = mkdtempSync(path.join(tmpdir(), "m365-remediation-"));
+    dirs.push(root);
+    return root;
+  }
+
+  it("adds the apply outcome, then the verify outcome, to the plan's own details", async () => {
+    const { db, version } = await setup();
+    const remediation = new SqliteRemediationRepository(db, version);
+    const planned = {
+      mode: "automated",
+      bindingKind: "script",
+      parameters: [{ name: "BreakGlassAccountId", type: "String[]", mandatory: true, validValues: [] }],
+    };
+    await remediation.createRemediationPlan({
+      id: "plan-7",
+      tenantId: "t-a",
+      runId: "run-1",
+      findingIds: ["f-1"],
+      mode: "automated",
+      createdBy: "user-1",
+      actions: [{ id: "act-1", planId: "plan-7", checkId: "CA-1", command: "CA-1.ps1", target: null, state: "planned", result: planned }],
+    } as never);
+    const root = tempRoot();
+    const signal = new AbortController().signal;
+
+    const apply = withRemediationApplyIngestion(
+      async (e) => {
+        const folder = path.join(root, e.payload.outputRef);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          path.join(folder, "remediation-apply.json"),
+          JSON.stringify({ Results: [{ actionId: "act-1", state: "applied", appliedAt: "2026-11-29T00:00:01.000Z", actor: "user-1", result: { steps: 1 } }] }),
+        );
+        return succeeded(e);
+      },
+      { remediation, storageRoot: root },
+    );
+    await apply(planEnvelope("apply"), signal);
+    expect((await remediation.getRemediationAction("act-1"))?.result).toEqual({ ...planned, steps: 1 });
+
+    const verify = withRemediationVerifyIngestion(
+      async (e) => {
+        const folder = path.join(root, e.payload.outputRef);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          path.join(folder, "remediation-verify.json"),
+          JSON.stringify({
+            ActionId: "act-1",
+            ActionUpdates: [{ actionId: "act-1", update: { state: "applied", result: { verifiedStatus: "Pass" } } }],
+          }),
+        );
+        return succeeded(e);
+      },
+      { remediation, storageRoot: root },
+    );
+    await verify(planEnvelope("verify", "job-2"), signal);
+    expect((await remediation.getRemediationAction("act-1"))?.result).toEqual({ ...planned, steps: 1, verifiedStatus: "Pass" });
   });
 });

@@ -53,6 +53,21 @@ export interface RunSectionDetail {
   readonly checks?: readonly { id: string; message: string; at?: string }[];
 }
 
+const FINISHED_SECTION_STATUSES = new Set(["succeeded", "partial", "failed", "skipped", "cancelled"]);
+
+/**
+ * Run-level progress for the Progress tab (T-0943): how many sections have finished, and
+ * which section is running now. Null when the run has no sections yet.
+ */
+export function summarizeSectionProgress(
+  sections: readonly Pick<RunSectionDetail, "section" | "status">[] | undefined,
+): { completed: number; total: number; current: string | null } | null {
+  if (!sections || sections.length === 0) return null;
+  const completed = sections.filter((s) => FINISHED_SECTION_STATUSES.has(s.status)).length;
+  const current = sections.find((s) => s.status === "running")?.section ?? null;
+  return { completed, total: sections.length, current };
+}
+
 export interface RunFindingDetail {
   readonly id: string;
   readonly runId: string;
@@ -248,13 +263,14 @@ export function calculateComplianceScore(summaryCounts?: RunSummaryCounts | null
 
 // ── T-0925: finding remediation state ────────────────────────────────────────
 
-export type FindingRemediationState = "open" | "remediated" | "verified" | "accepted-risk";
+export type FindingRemediationState = "open" | "remediated" | "verified" | "accepted-risk" | "not-applicable";
 
 export const REMEDIATION_STATE_LABELS: Record<FindingRemediationState, string> = {
   open: "Open",
   remediated: "Remediated",
   verified: "Verified",
   "accepted-risk": "Accepted risk",
+  "not-applicable": "No action",
 };
 
 /** The check registry id (checkId when the results route supplies it). */
@@ -306,7 +322,17 @@ export function deriveFindingRemediationState(
   history: readonly RemediationHistoryRow[] = [],
   marks: Readonly<Record<string, FindingRemediationState>> = {},
 ): FindingRemediationState {
-  if (finding.status.toLowerCase() === "pass") return "verified";
+  const status = finding.status.toLowerCase();
+  if (status === "pass") return "verified";
+  if (
+    status === "info" ||
+    status === "notapplicable" ||
+    status === "notlicensed" ||
+    status === "skipped" ||
+    status === "unknown"
+  ) {
+    return "not-applicable";
+  }
   const check = findingCheckId(finding);
   const mark = marks[check] ?? marks[check.replace(/\.\d+$/, "")];
   if (mark) return mark;
@@ -354,6 +380,13 @@ export function remediationStateBadgeStyle(state: FindingRemediationState): CSSP
         background: "var(--warn-soft)",
         color: "var(--warn-text)",
         border: "1px solid var(--warn)",
+      };
+    case "not-applicable":
+      return {
+        ...base,
+        background: "var(--surface)",
+        color: "var(--text-soft)",
+        border: "1px solid var(--border)",
       };
     case "open":
     default:
@@ -736,6 +769,7 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
       remediated: 0,
       verified: 0,
       "accepted-risk": 0,
+      "not-applicable": 0,
     };
     let total = 0;
     let done = 0;
@@ -823,6 +857,23 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
         ? `${label} marked as accepted risk.`
         : `${label} marked as remediated.`,
     );
+  };
+
+  const clearFindingMark = (finding: RunFindingDetail): void => {
+    const check = findingCheckId(finding);
+    const keys = check === check.replace(/\.\d+$/, "") ? [check] : [check, check.replace(/\.\d+$/, "")];
+    setMarks((previous) => {
+      const next = { ...previous };
+      for (const key of keys) delete next[key];
+      try {
+        window.sessionStorage.setItem(marksStorageKey, JSON.stringify(next));
+      } catch {
+        // Page-local mark only.
+      }
+      return next;
+    });
+    const label = finding.controlName || check;
+    setStatusMessage(`${label} reopened.`);
   };
 
   const openRemediateFor = async (finding: RunFindingDetail): Promise<void> => {
@@ -962,17 +1013,25 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
     : null;
   const drawerAction = drawerFinding ? panelActionFor(drawerFinding) : null;
   const drawerState = drawerFinding ? findingState(drawerFinding) : "open";
+  const drawerRemediable = drawerFinding ? isRemediableFinding(drawerFinding) : false;
+  const drawerCheck = drawerFinding ? findingCheckId(drawerFinding) : "";
+  const drawerHasManualMark = Boolean(
+    drawerCheck && (marks[drawerCheck] ?? marks[drawerCheck.replace(/\.\d+$/, "")]),
+  );
   const drawerIsManual =
     drawerFinding?.remediationMode === "manual" ||
     drawerAction?.mode === "manual" ||
     drawerAction?.classification === "manual";
 
-  // Framework rollups calculated from findings
+  // Framework rollups calculated from evaluated findings only (excludes Info, NotApplicable,
+  // NotLicensed, Skipped, Unknown, and Review — matching calculateComplianceScore).
   const frameworkRollup = useMemo(() => {
     const map = new Map<string, { total: number; pass: number }>();
     for (const f of findings) {
+      const status = f.status.toLowerCase();
+      if (status !== "pass" && status !== "fail" && status !== "warning") continue;
       const frameworks = f.frameworkRefs && f.frameworkRefs.length > 0 ? f.frameworkRefs : ["Default Baseline"];
-      const isPass = f.status.toLowerCase() === "pass";
+      const isPass = status === "pass";
       for (const fw of frameworks) {
         const curr = map.get(fw) || { total: 0, pass: 0 };
         curr.total += 1;
@@ -1465,6 +1524,19 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
             <h3 style={{ margin: "0 0 16px 0", fontSize: "16px", fontWeight: 600 }}>
               Section Progress ({run.sections?.length ?? 0} sections)
             </h3>
+            {(() => {
+              const summary = summarizeSectionProgress(run.sections);
+              if (!summary) return null;
+              return (
+                <div
+                  data-testid="progress-summary"
+                  style={{ margin: "-8px 0 16px 0", fontSize: "13px", color: "var(--text-soft)" }}
+                >
+                  {summary.completed} of {summary.total} sections complete
+                  {summary.current ? ` · Running: ${summary.current}` : ""}
+                </div>
+              );
+            })()}
 
             {!run.sections || run.sections.length === 0 ? (
               <div style={{ color: "var(--muted)", fontSize: "14px" }}>No section progress recorded yet.</div>
@@ -1797,19 +1869,25 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                                   ? "var(--success-soft)"
                                   : finding.status.toLowerCase() === "fail"
                                     ? "var(--danger-soft)"
-                                    : "var(--warn-soft)",
+                                    : finding.status.toLowerCase() === "warning" || finding.status.toLowerCase() === "review"
+                                      ? "var(--warn-soft)"
+                                      : "var(--surface)",
                               color:
                                 finding.status.toLowerCase() === "pass"
                                   ? "var(--success-text)"
                                   : finding.status.toLowerCase() === "fail"
                                     ? "var(--danger-text)"
-                                    : "var(--warn-text)",
+                                    : finding.status.toLowerCase() === "warning" || finding.status.toLowerCase() === "review"
+                                      ? "var(--warn-text)"
+                                      : "var(--text-soft)",
                               border:
                                 finding.status.toLowerCase() === "pass"
                                   ? "1px solid var(--success)"
                                   : finding.status.toLowerCase() === "fail"
                                     ? "1px solid var(--danger)"
-                                    : "1px solid var(--warn)",
+                                    : finding.status.toLowerCase() === "warning" || finding.status.toLowerCase() === "review"
+                                      ? "1px solid var(--warn)"
+                                      : "1px solid var(--border)",
                             }}
                           >
                             {finding.status}
@@ -2522,13 +2600,18 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                 check={findingCheckId(drawerFinding)}
                 action={drawerAction}
                 fetcher={fetcher}
+                inputsHref={
+                  planId
+                    ? `/remediation?tenantId=${encodeURIComponent(run.tenantId)}&planId=${encodeURIComponent(planId)}`
+                    : undefined
+                }
                 onCopyPlan={() => setStatusMessage("Remediation plan copied.")}
                 onCopySteps={() => setStatusMessage("Manual steps copied.")}
               />
             </div>
 
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-              {!drawerIsManual && drawerFinding.status.toLowerCase() !== "pass" && (
+              {drawerRemediable && !drawerIsManual && (
                 <button
                   type="button"
                   data-testid="drawer-remediate"
@@ -2540,7 +2623,7 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                   {planLoading ? "Planning…" : "Remediate"}
                 </button>
               )}
-              {!drawerIsManual && drawerAction?.state === "applied" && (
+              {drawerRemediable && !drawerIsManual && drawerAction?.state === "applied" && (
                 <button
                   type="button"
                   data-testid="drawer-verify"
@@ -2551,7 +2634,7 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                   {verifyingActionId === drawerAction.id ? "Verifying…" : "Verify"}
                 </button>
               )}
-              {drawerIsManual && drawerState !== "remediated" && drawerState !== "verified" && (
+              {drawerRemediable && drawerIsManual && drawerState !== "remediated" && drawerState !== "verified" && (
                 <button
                   type="button"
                   data-testid="drawer-mark-remediated"
@@ -2561,7 +2644,7 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                   Mark as remediated
                 </button>
               )}
-              {drawerFinding.status.toLowerCase() !== "pass" && drawerState !== "accepted-risk" && (
+              {drawerRemediable && drawerState !== "accepted-risk" && (
                 <button
                   type="button"
                   data-testid="drawer-accept-risk"
@@ -2571,7 +2654,18 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                   Accept risk
                 </button>
               )}
-              {!canApply && (
+              {drawerRemediable &&
+                (drawerState === "accepted-risk" || (drawerState === "remediated" && drawerHasManualMark)) && (
+                  <button
+                    type="button"
+                    data-testid="drawer-reopen"
+                    onClick={() => clearFindingMark(drawerFinding)}
+                    style={drawerButtonStyle}
+                  >
+                    {drawerState === "accepted-risk" ? "Undo accept risk" : "Reopen"}
+                  </button>
+                )}
+              {drawerRemediable && !canApply && (
                 <span style={{ fontSize: "12px", color: "var(--text-soft)" }}>
                   Applying remediation requires Remediation.Apply.
                 </span>

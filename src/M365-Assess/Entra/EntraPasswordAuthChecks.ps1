@@ -1,4 +1,4 @@
-# -------------------------------------------------------------------
+﻿# -------------------------------------------------------------------
 # Entra ID -- Password & Authentication Checks
 # Extracted from Get-EntraSecurityConfig.ps1 (#256)
 # Runs in shared scope: $settings, $checkIdCounter, Add-Setting,
@@ -307,17 +307,24 @@ Add-Setting @settingParams
 # ------------------------------------------------------------------
 # 8. Password Protection (Banned Passwords)
 # ------------------------------------------------------------------
+# True when the directory settings were read and no 'Password Rule Settings' object exists
+# (the tenant uses Entra defaults). Section 27 reuses it for ENTRA-PASSWORD-005.
+$pwSettingsNotConfigured = $false
+$pwDefaultsValue = 'Directory settings not configured (using Entra defaults)'
 try {
     Write-Verbose "Checking password protection..."
     $graphParams = @{
         Method      = 'GET'
-        Uri         = '/v1.0/settings'
+        # Tenant-wide directory settings. v1.0 serves them as groupSettings; there is no
+        # /v1.0/settings, which answers 400 "Resource not found for the segment".
+        Uri         = '/v1.0/groupSettings'
         ErrorAction = 'Stop'
     }
     $passwordProtection = Invoke-MgGraphRequest @graphParams
     $pwSettings = $passwordProtection['value'] | Where-Object {
         $_['displayName'] -eq 'Password Rule Settings'
     }
+    if (-not $pwSettings) { $pwSettingsNotConfigured = $true }
 
     if ($pwSettings) {
         $bannedListEntry = if ($pwSettings['values']) { $pwSettings['values'] | Where-Object { $_['name'] -eq 'BannedPasswordList' } } else { $null }
@@ -363,24 +370,33 @@ try {
     }
 }
 catch {
-    if ($_.ToString() -match '400 Bad Request|BadRequest|Resource not found for the segment') {
-        # Tenant has no configured directory settings — normal for tenants that have never
-        # customized Entra password protection. Add a single Info item so the check appears
-        # in the report rather than silently disappearing.
-        $settingParams = @{
-            Category         = 'Password Management'
-            Setting          = 'Custom Banned Password Protection'
-            CurrentValue     = 'Directory settings not configured (using Entra defaults)'
-            RecommendedValue = 'Configured'
-            Status           = 'Info'
-            CheckId          = 'ENTRA-PASSWORD-002'
-            Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection. Configure a custom banned password list and smart lockout threshold.'
-        }
-        Add-Setting @settingParams
+    # A failed read is not a tenant state. "No Password Rule Settings object" is an
+    # empty result above; an error here used to be read as that (T-0984), which is how
+    # a wrong endpoint reported every tenant as using the defaults.
+    Write-Warning "Could not check password protection: $_"
+    $settingParams = @{
+        Category         = 'Password Management'
+        Setting          = 'Custom Banned Password Protection'
+        CurrentValue     = "Could not read the tenant's directory settings: $($_.Exception.Message)"
+        RecommendedValue = 'Configured'
+        Status           = 'Review'
+        CheckId          = 'ENTRA-PASSWORD-002'
+        Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection. Confirm a custom banned password list is enforced and the smart lockout threshold is 10 or lower.'
     }
-    else {
-        Write-Warning "Could not check password protection: $_"
+    Add-Setting @settingParams
+}
+if ($pwSettingsNotConfigured) {
+    # Add a single Info item so the check appears in the report rather than silently disappearing.
+    $settingParams = @{
+        Category         = 'Password Management'
+        Setting          = 'Custom Banned Password Protection'
+        CurrentValue     = $pwDefaultsValue
+        RecommendedValue = 'Configured'
+        Status           = 'Info'
+        CheckId          = 'ENTRA-PASSWORD-002'
+        Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection. Configure a custom banned password list and smart lockout threshold.'
     }
+    Add-Setting @settingParams
 }
 
 # ------------------------------------------------------------------
@@ -515,12 +531,26 @@ try {
     Write-Verbose "Checking password protection on-premises setting..."
 
     # Check if tenant uses directory sync (hybrid) -- on-prem check is irrelevant for cloud-only
-    # Reuse $orgSettings from section 14 (LinkedIn check) which fetches /beta/organization/{tenantId}
+    # $orgSettings is filled by section 14 (EntraUserGroupChecks.ps1), which Get-EntraSecurityConfig
+    # dot-sources after this file, so it is normally still $null here. Read the organization
+    # directly in that case (the same call section 33 makes).
+    $syncOrg = $orgSettings
+    if (-not $syncOrg) {
+        try {
+            $orgResponse = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization' -ErrorAction Stop
+            $orgValues = @(if ($orgResponse -and $orgResponse['value']) { $orgResponse['value'] })
+            if ($orgValues.Count -gt 0) { $syncOrg = $orgValues[0] }
+        }
+        catch {
+            Write-Verbose "Could not read organization sync state for ENTRA-PASSWORD-005: $($_.Exception.Message)"
+        }
+    }
+
     $isCloudOnly = $true
-    if ($orgSettings -and $orgSettings['onPremisesSyncEnabled'] -eq $true) {
+    if ($syncOrg -and $syncOrg['onPremisesSyncEnabled'] -eq $true) {
         $isCloudOnly = $false
     }
-    elseif (-not $orgSettings) {
+    elseif (-not $syncOrg) {
         $isCloudOnly = $null  # Org data not available -- fall through to normal check
     }
 
@@ -530,7 +560,7 @@ try {
             Setting          = 'Password Protection On-Premises'
             CurrentValue     = 'Not applicable (cloud-only tenant)'
             RecommendedValue = 'True (if hybrid)'
-            Status           = 'Info'
+            Status           = 'NotApplicable'
             CheckId          = 'ENTRA-PASSWORD-005'
             Remediation      = 'Not applicable for cloud-only tenants. If you configure hybrid identity in the future, enable on-premises password protection.'
         }
@@ -551,11 +581,24 @@ try {
         }
         Add-Setting @settingParams
     }
+    elseif ($pwSettingsNotConfigured) {
+        # Same state and wording as ENTRA-PASSWORD-002 for a tenant with no directory settings.
+        $settingParams = @{
+            Category         = 'Password Management'
+            Setting          = 'Password Protection On-Premises'
+            CurrentValue     = $pwDefaultsValue
+            RecommendedValue = 'True'
+            Status           = 'Info'
+            CheckId          = 'ENTRA-PASSWORD-005'
+            Remediation      = 'Entra admin center > Protection > Authentication methods > Password protection > Enable password protection on Windows Server Active Directory > Yes.'
+        }
+        Add-Setting @settingParams
+    }
     else {
         $settingParams = @{
             Category         = 'Password Management'
             Setting          = 'Password Protection On-Premises'
-            CurrentValue     = 'Password Rule Settings not available'
+            CurrentValue     = 'Password Rule Settings could not be read'
             RecommendedValue = 'True'
             Status           = 'Review'
             CheckId          = 'ENTRA-PASSWORD-005'
@@ -605,7 +648,7 @@ try {
                 Setting          = 'Password Hash Sync'
                 CurrentValue     = 'Cloud-only tenant (no directory sync)'
                 RecommendedValue = 'Enabled (if hybrid)'
-                Status           = 'Info'
+                Status           = 'NotApplicable'
                 CheckId          = 'ENTRA-HYBRID-001'
                 Remediation      = 'Not applicable for cloud-only tenants. If you configure hybrid identity in the future, enable Password Hash Sync in Microsoft Entra Connect or Microsoft Entra Cloud Sync.'
             }

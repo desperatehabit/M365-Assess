@@ -54,8 +54,6 @@ Describe 'Get-PermissionsReport worker (T-0523)' {
                                 displayName = 'Team Alpha'
                                 webUrl = 'https://contoso.sharepoint.com/sites/alpha'
                                 isPersonalSite = $false
-                                sharingCapability = 'externalUserSharingOnly'
-                                sensitivityLabel = 'General'
                                 lastModifiedDateTime = '2026-09-01T00:00:00Z'
                             }
                             @{
@@ -63,8 +61,6 @@ Describe 'Get-PermissionsReport worker (T-0523)' {
                                 displayName = 'Comm Beta'
                                 webUrl = 'https://contoso.sharepoint.com/sites/beta'
                                 isPersonalSite = $false
-                                sharingCapability = 'disabled'
-                                sensitivityLabel = $null
                                 lastModifiedDateTime = '2026-08-01T00:00:00Z'
                             }
                             @{
@@ -72,8 +68,6 @@ Describe 'Get-PermissionsReport worker (T-0523)' {
                                 displayName = 'Personal Delta'
                                 webUrl = 'https://contoso.sharepoint.com/personal/delta'
                                 isPersonalSite = $true
-                                sharingCapability = 'disabled'
-                                sensitivityLabel = $null
                                 lastModifiedDateTime = '2026-07-01T00:00:00Z'
                             }
                         )
@@ -84,12 +78,6 @@ Describe 'Get-PermissionsReport worker (T-0523)' {
                         quota = @{ used = 5368709120; total = 10737418240 }
                         owner = @{ user = @{ displayName = 'Owner One'; email = 'owner1@example.invalid' } }
                     }
-                }
-                if ($Uri -like '/v1.0/sites/*/team*') {
-                    if ($Uri -match '/v1\.0/sites/([^/]+)/team' -and $Matches[1] -eq 'site-2') {
-                        throw '404 Not Found'
-                    }
-                    return @{ id = 'team-1' }
                 }
                 if ($Uri -like '/v1.0/sites/site-1/permissions*') {
                     return @{
@@ -268,8 +256,6 @@ Describe 'Get-PermissionsReport worker (T-0523)' {
                                 displayName = 'Team Alpha'
                                 webUrl = 'https://contoso.sharepoint.com/sites/alpha'
                                 isPersonalSite = $false
-                                sharingCapability = 'externalUserSharingOnly'
-                                sensitivityLabel = 'General'
                                 lastModifiedDateTime = '2026-09-01T00:00:00Z'
                             }
                         )
@@ -277,9 +263,6 @@ Describe 'Get-PermissionsReport worker (T-0523)' {
                 }
                 if ($Uri -like '/v1.0/sites/*/drive*') {
                     return @{ quota = @{ used = 1; total = 2 }; owner = @{ user = @{ displayName = 'Owner One' } } }
-                }
-                if ($Uri -like '/v1.0/sites/*/team*') {
-                    return @{ id = 'team-1' }
                 }
                 if ($Uri -like '/v1.0/sites/site-1/permissions*') {
                     return @{

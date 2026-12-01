@@ -72,9 +72,10 @@ const badgeStyle = (bgColor: string, textColor: string): CSSProperties => ({
 const diffBoxStyle: CSSProperties = {
   padding: "12px",
   borderRadius: "6px",
-  backgroundColor: "#f9fafb",
-  border: "1px solid #e5e7eb",
-  fontFamily: "monospace",
+  backgroundColor: "var(--surface)",
+  border: "1px solid var(--border)",
+  color: "var(--text)",
+  fontFamily: "var(--font-mono, monospace)",
   fontSize: "12px",
   whiteSpace: "pre-wrap",
 };
@@ -189,14 +190,14 @@ export function ChangeHistoryPanel({
 
       {/* Error state */}
       {error && (
-        <div style={{ padding: "10px", borderRadius: "6px", backgroundColor: "#fef2f2", color: "#991b1b", fontSize: "13px" }} data-testid="history-error">
+        <div style={{ padding: "10px", borderRadius: "6px", backgroundColor: "var(--danger-soft)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", fontSize: "13px" }} data-testid="history-error">
           {error}
         </div>
       )}
 
       {/* Empty state */}
       {!loading && filteredItems.length === 0 && !error && (
-        <div style={{ padding: "32px", textAlign: "center", border: "1px dashed var(--border, #d1d5db)", borderRadius: "8px", color: "var(--text-muted, #6b7280)", fontSize: "13px" }} data-testid="history-empty">
+        <div style={{ padding: "32px", textAlign: "center", border: "1px dashed var(--border)", borderRadius: "8px", color: "var(--muted)", fontSize: "13px" }} data-testid="history-empty">
           No change history records found.
         </div>
       )}
@@ -217,14 +218,14 @@ export function ChangeHistoryPanel({
                       <strong style={{ fontSize: "14px" }}>{item.policyName}</strong>
                       <span
                         style={badgeStyle(
-                          isPortal ? "#e0e7ff" : isDirAudit ? "#fef3c7" : "#dcfce7",
-                          isPortal ? "#3730a3" : isDirAudit ? "#92400e" : "#166534",
+                          isPortal ? "var(--accent-soft)" : isDirAudit ? "var(--warn-soft)" : "var(--success-soft)",
+                          isPortal ? "var(--accent-text)" : isDirAudit ? "var(--warn-text)" : "var(--success-text)",
                         )}
                         data-testid="source-badge"
                       >
                         {isPortal ? "Portal Audit" : isDirAudit ? "Directory Audit" : "Merged"}
                       </span>
-                      <span style={badgeStyle("#f3f4f6", "#374151")}>{item.action}</span>
+                      <span style={badgeStyle("var(--surface)", "var(--text-soft)")}>{item.action}</span>
                     </div>
                     <span style={{ fontSize: "12px", color: "var(--text-secondary, #4b5563)" }}>
                       By <strong>{item.initiatedBy}</strong> • {new Date(item.timestamp).toLocaleString()}

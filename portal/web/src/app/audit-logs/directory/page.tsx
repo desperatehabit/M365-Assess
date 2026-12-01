@@ -8,6 +8,7 @@
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { DirectoryAuditsTable } from "../../../components/audit/DirectoryAuditsTable";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -69,13 +70,11 @@ export default function DirectoryAuditsPage({ fetcher }: DirectoryAuditsPageProp
             Directory change activity from Graph, filtered by category and date.
           </p>
         </div>
-        <input
-          style={inputStyle}
-          aria-label="Tenant id"
-          data-testid="directory-audits-tenant-input"
-          placeholder="Tenant id…"
-          value={tenant}
-          onChange={(event) => setTenant(event.target.value)}
+        <TenantHeaderControl
+          currentTenant={currentTenant}
+          tenantId={tenant}
+          onChangeTenantId={setTenant}
+          inputTestId="directory-audits-tenant-input"
         />
       </div>
 

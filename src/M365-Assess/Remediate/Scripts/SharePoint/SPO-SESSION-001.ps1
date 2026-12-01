@@ -50,7 +50,18 @@ $step = @{
     Target    = 'Activity-based timeout policy'
     Desired   = "Idle sign-out after $Timeout"
     GetState  = {
-        @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/policies/activityBasedTimeoutPolicies' -OutputType HashTable)['value']) | Where-Object { $_ } | Select-Object -First 1
+        $read = { @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/policies/activityBasedTimeoutPolicies' -OutputType HashTable)['value']) | Where-Object { $_ } | Select-Object -First 1 }
+        $policy = & $read
+        # Graph can return an empty list for a few seconds after the policy is created. Creating a
+        # second organization default is refused, so look twice before treating it as absent.
+        if ($null -eq $policy) {
+            $wait = @(Get-RemediationVerifyWait | Select-Object -First 1)
+            if ($wait.Count -gt 0) {
+                Start-Sleep -Seconds $wait[0]
+                $policy = & $read
+            }
+        }
+        $policy
     }
     TestState = {
         param($State)

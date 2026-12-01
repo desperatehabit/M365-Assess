@@ -122,6 +122,11 @@ Describe 'Connect-WorkerTenant (T-0826)' {
             $teams = { param($p) $global:TeamsParams = $p; return $true }
             $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service Teams -TeamsConnect $teams -ConnectScript $script:connectScript
             @($session.Services) | Should -Be @('Teams')
+            # T-0976: whatever the Teams sign-in writes to the pipeline must not become part
+            # of the return value. The caller gets the session object and nothing else.
+            @($session).Count | Should -Be 1
+            $session | Should -BeOfType [pscustomobject]
+            $session.PSObject.Properties.Name | Should -Contain 'Errors'
             $global:TeamsParams.ApplicationId | Should -Be 'app-1'
             $global:TeamsParams.TenantId | Should -Be 'tenant-a'
             $global:TeamsParams.CertificateThumbprint | Should -Be 'ABC123'
@@ -138,6 +143,89 @@ Describe 'Connect-WorkerTenant (T-0826)' {
             }
             { Connect-WorkerTenant -JobFile (New-JobFile -Job $noCert) -Service Teams -CredentialStore { 'x' } -ConnectScript $script:connectScript } |
                 Should -Throw
+        }
+
+        It 'opens a SharePoint management session against the admin URL of the root site (T-0973)' {
+            $global:SpoParams = $null
+            $spo = { param($p) $global:SpoParams = $p }
+            $lookup = { param($thumbprint) "certificate-for-$thumbprint" }
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service SharePoint `
+                -SharePointConnect $spo -SharePointRootSiteUrl 'https://contoso.sharepoint.com/' `
+                -SharePointCertificateLookup $lookup -ConnectScript $script:connectScript
+            @($session.Services) | Should -Be @('Graph', 'SharePoint')
+            $global:SpoParams.Url | Should -Be 'https://contoso-admin.sharepoint.com'
+            $global:SpoParams.ClientId | Should -Be 'app-1'
+            $global:SpoParams.TenantId | Should -Be 'tenant-a'
+            # The certificate object is passed, not the thumbprint: Connect-SPOService
+            # does not find a current-user certificate by thumbprint.
+            $global:SpoParams.Certificate | Should -Be 'certificate-for-ABC123'
+            $global:SpoParams.ContainsKey('CertificateThumbprint') | Should -BeFalse
+            Remove-Variable -Name SpoParams -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'reports a certificate that is in neither store instead of connecting (T-0973)' {
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service SharePoint `
+                -SharePointConnect { } -SharePointRootSiteUrl 'https://contoso.sharepoint.com' `
+                -SharePointCertificateLookup { $null } -ConnectScript $script:connectScript -ContinueOnError
+            @($session.Services) | Should -Be @('Graph')
+            $session.Errors['SharePoint'] | Should -BeLike '*ABC123 was not found*worker.credential_invalid*'
+        }
+
+        It 'derives the admin URL for a sovereign-cloud root site (T-0973)' {
+            $global:SpoParams = $null
+            $spo = { param($p) $global:SpoParams = $p }
+            $null = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service SharePoint `
+                -SharePointConnect $spo -SharePointRootSiteUrl 'https://contoso.sharepoint.us' `
+                -SharePointCertificateLookup { 'cert' } -ConnectScript $script:connectScript
+            $global:SpoParams.Url | Should -Be 'https://contoso-admin.sharepoint.us'
+            Remove-Variable -Name SpoParams -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'connects Power BI through Connect-Service (T-0973)' {
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service PowerBI -ConnectScript $script:connectScript
+            @($session.Services) | Should -Be @('PowerBI')
+            $global:ConnectCalls[0].Service | Should -Be 'PowerBI'
+        }
+
+        It 'with -ContinueOnError records the failed service and still connects the others (T-0973)' {
+            $global:FailService = 'ExchangeOnline'
+            $global:FailDetail = 'no role'
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service Graph, ExchangeOnline, PowerBI `
+                -ConnectScript $script:connectScript -ContinueOnError
+            @($session.Services) | Should -Be @('Graph', 'PowerBI')
+            @($session.Errors.Keys) | Should -Be @('ExchangeOnline')
+            $session.Errors['ExchangeOnline'] | Should -BeLike '*worker.connect_failed*no role*'
+        }
+
+        It 'connects Teams before Exchange Online whatever order they are asked for (T-0983)' {
+            # MicrosoftTeams cannot be loaded once ExchangeOnlineManagement is in the process.
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service Graph, ExchangeOnline, Teams `
+                -ConnectScript $script:connectScript -TeamsConnect { param($params) }
+            @($session.Services) | Should -Be @('Graph', 'Teams', 'ExchangeOnline')
+        }
+
+        It 'reports the real connection error under strict mode for a certificate credential (T-0983)' {
+            # The job's credential has no client secret. Reading it with dot access threw
+            # under strict mode and replaced the service's own error.
+            $global:FailService = 'ExchangeOnline'
+            $global:FailDetail = 'no role'
+            # A job as the BFF writes it: the credential block and its record carry a purpose.
+            $job = @{
+                tenantId   = 'tenant-a'
+                credential = @{
+                    credentialRef = 'tenants/tenant-a/credential'
+                    purpose       = 'reader'
+                    record        = @{ tenantId = 'tenant-a'; authMethod = 'certificate'; clientId = 'app-1'; thumbprint = 'ABC123'; environment = 'commercial'; purpose = 'reader' }
+                }
+            }
+            $jobFile = New-JobFile -Job $job
+            Set-StrictMode -Version Latest
+            try {
+                $session = Connect-WorkerTenant -JobFile $jobFile -Service Graph, ExchangeOnline `
+                    -ConnectScript $script:connectScript -ContinueOnError
+            }
+            finally { Set-StrictMode -Off }
+            $session.Errors['ExchangeOnline'] | Should -BeLike '*worker.connect_failed*no role*'
         }
 
         It 'disconnects what it already opened when a later service fails' {
@@ -199,6 +287,57 @@ Describe 'Connect-WorkerTenant (T-0826)' {
             Should -Invoke Disconnect-MgGraph -Times 1
             Should -Invoke Disconnect-ExchangeOnline -Times 1
             Should -Invoke Disconnect-MicrosoftTeams -Times 1
+        }
+    }
+
+    Context 'warm worker-host pooled session reuse' {
+        BeforeEach {
+            $global:M365WorkerHostMode = $true
+            Reset-WorkerTenantPoolSession
+        }
+
+        AfterEach {
+            Reset-WorkerTenantPoolSession
+            $global:M365WorkerHostMode = $false
+        }
+
+        It 'reuses already-connected services across calls and skips disconnect until reset' {
+            Mock Disconnect-MgGraph { }
+            $jobFile = New-JobFile -Job $script:thumbprintJob
+
+            $s1 = Connect-WorkerTenant -JobFile $jobFile -Service Graph -ConnectScript $script:connectScript
+            $s1.Pooled | Should -BeTrue
+            Disconnect-WorkerTenant -Session $s1
+            Should -Invoke Disconnect-MgGraph -Times 0
+
+            # Second call for the same tenant & credential reuses Graph without calling Connect-Service again.
+            $s2 = Connect-WorkerTenant -JobFile $jobFile -Service Graph -ConnectScript $script:connectScript
+            @($s2.Services) | Should -Be @('Graph')
+            $global:ConnectCalls.Count | Should -Be 1
+
+            # Explicit reset disconnects Graph so the next call reconnects cleanly.
+            Reset-WorkerTenantPoolSession
+            Should -Invoke Disconnect-MgGraph -Times 1
+
+            $null = Connect-WorkerTenant -JobFile $jobFile -Service Graph -ConnectScript $script:connectScript
+            $global:ConnectCalls.Count | Should -Be 2
+        }
+
+        It 'caches a ContinueOnError service failure so subsequent calls do not retry failing EXO repeatedly' {
+            $global:FailService = 'ExchangeOnline'
+            $global:FailDetail = 'no EXO role'
+            $jobFile = New-JobFile -Job $script:thumbprintJob
+
+            $s1 = Connect-WorkerTenant -JobFile $jobFile -Service ExchangeOnline -ConnectScript $script:connectScript -ContinueOnError
+            @($s1.Services) | Should -Be @('Graph')
+            $s1.Errors['ExchangeOnline'] | Should -BeLike '*no EXO role*'
+            $global:ConnectCalls.Count | Should -Be 2
+
+            # Second call reuses Graph and skips the doomed EXO attempt using the cached failure.
+            $s2 = Connect-WorkerTenant -JobFile $jobFile -Service ExchangeOnline -ConnectScript $script:connectScript -ContinueOnError
+            @($s2.Services) | Should -Be @('Graph')
+            $s2.Errors['ExchangeOnline'] | Should -BeLike '*no EXO role*'
+            $global:ConnectCalls.Count | Should -Be 2
         }
     }
 

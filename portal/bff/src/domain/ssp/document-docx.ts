@@ -124,30 +124,46 @@ const NUMBERING = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
 </w:numbering>`;
 
-function coreProperties(view: SspDocumentView): string {
-  const title = `System Security Plan${view.profile?.systemName ? ` — ${view.profile.systemName}` : ""}`;
+function coreProperties(title: string, created: string): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <dc:title>${escapeXml(title)}</dc:title>
 <dc:creator>M365-Assess</dc:creator>
-<dcterms:created xsi:type="dcterms:W3CDTF">${escapeXml(view.generatedAt)}</dcterms:created>
+<dcterms:created xsi:type="dcterms:W3CDTF">${escapeXml(created)}</dcterms:created>
 </cp:coreProperties>`;
 }
 
-export function renderSspDocumentXml(view: SspDocumentView): string {
-  const body = buildSspBlocks(view).map(renderBlock).join("");
+/** word/document.xml for a list of blocks. */
+export function renderBlocksDocumentXml(blocks: readonly SspBlock[]): string {
+  const body = blocks.map(renderBlock).join("");
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document ${NS}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
 }
 
-export function renderSspDocx(view: SspDocumentView): Buffer {
+export function renderSspDocumentXml(view: SspDocumentView): string {
+  return renderBlocksDocumentXml(buildSspBlocks(view));
+}
+
+/**
+ * A Word document for any list of blocks. The SSP and the CIS report both use it,
+ * so they share one look and one renderer.
+ */
+export function renderBlocksDocx(
+  blocks: readonly SspBlock[],
+  properties: { readonly title: string; readonly created: string },
+): Buffer {
   return createZip([
     { name: "[Content_Types].xml", data: CONTENT_TYPES },
     { name: "_rels/.rels", data: ROOT_RELS },
-    { name: "word/document.xml", data: renderSspDocumentXml(view) },
+    { name: "word/document.xml", data: renderBlocksDocumentXml(blocks) },
     { name: "word/_rels/document.xml.rels", data: DOCUMENT_RELS },
     { name: "word/styles.xml", data: STYLES },
     { name: "word/numbering.xml", data: NUMBERING },
-    { name: "docProps/core.xml", data: coreProperties(view) },
+    { name: "docProps/core.xml", data: coreProperties(properties.title, properties.created) },
   ]);
+}
+
+export function renderSspDocx(view: SspDocumentView): Buffer {
+  const title = `System Security Plan${view.profile?.systemName ? ` — ${view.profile.systemName}` : ""}`;
+  return renderBlocksDocx(buildSspBlocks(view), { title, created: view.generatedAt });
 }

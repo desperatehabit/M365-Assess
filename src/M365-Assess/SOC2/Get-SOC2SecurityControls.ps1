@@ -40,6 +40,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# One-line Graph error text (status, Graph code and message) for warnings and results
+. (Join-Path -Path $PSScriptRoot -ChildPath '..\Common\Format-GraphError.ps1')
+
 # Verify Graph connection
 if (-not (Assert-GraphConnection)) { return }
 
@@ -124,10 +127,11 @@ try {
         -Remediation 'Create a Conditional Access policy requiring MFA for all users, or enable Security Defaults.'
 }
 catch {
-    Write-Warning "S-01: Failed to check MFA enforcement: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "S-01: Failed to check MFA enforcement: $graphError"
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC6.1' -ControlId 'S-01' `
         -ControlName 'MFA Enforced for All Users' `
-        -CurrentValue "Error: $_" -ExpectedValue 'MFA required for all users' `
+        -CurrentValue "Error: $graphError" -ExpectedValue 'MFA required for all users' `
         -Status 'Error' -Severity 'High'
 }
 
@@ -167,10 +171,11 @@ try {
         -Remediation 'Create a CA policy with sign-in risk condition (Medium and High) requiring MFA or blocking access.'
 }
 catch {
-    Write-Warning "S-02: Failed to check sign-in risk policies: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "S-02: Failed to check sign-in risk policies: $graphError"
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC6.1' -ControlId 'S-02' `
         -ControlName 'Sign-in Risk Policy Configured' `
-        -CurrentValue "Error: $_" -ExpectedValue 'Sign-in risk CA policy configured' `
+        -CurrentValue "Error: $graphError" -ExpectedValue 'Sign-in risk CA policy configured' `
         -Status 'Error' -Severity 'High'
 }
 
@@ -209,10 +214,11 @@ try {
         -Remediation 'Create a CA policy with user risk condition (High) requiring password change.'
 }
 catch {
-    Write-Warning "S-03: Failed to check user risk policies: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "S-03: Failed to check user risk policies: $graphError"
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC6.1' -ControlId 'S-03' `
         -ControlName 'User Risk Policy Configured' `
-        -CurrentValue "Error: $_" -ExpectedValue 'User risk CA policy configured' `
+        -CurrentValue "Error: $graphError" -ExpectedValue 'User risk CA policy configured' `
         -Status 'Error' -Severity 'High'
 }
 
@@ -263,10 +269,11 @@ try {
         -Remediation 'Register admin accounts for FIDO2 security keys or Windows Hello for Business.'
 }
 catch {
-    Write-Warning "S-04: Failed to check admin MFA methods: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "S-04: Failed to check admin MFA methods: $graphError"
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC6.2' -ControlId 'S-04' `
         -ControlName 'Admin Accounts Use Phishing-Resistant MFA' `
-        -CurrentValue "Error: $_" -ExpectedValue 'Phishing-resistant MFA for admins' `
+        -CurrentValue "Error: $graphError" -ExpectedValue 'Phishing-resistant MFA for admins' `
         -Status 'Error' -Severity 'High'
 }
 
@@ -299,10 +306,11 @@ try {
         -Remediation 'Reduce Global Admin assignments to 2-4 accounts. Use scoped admin roles for day-to-day tasks.'
 }
 catch {
-    Write-Warning "S-05: Failed to check admin role assignments: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "S-05: Failed to check admin role assignments: $graphError"
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC6.3' -ControlId 'S-05' `
         -ControlName 'Least Privilege Admin Roles' `
-        -CurrentValue "Error: $_" -ExpectedValue '2-4 Global Admins' `
+        -CurrentValue "Error: $graphError" -ExpectedValue '2-4 Global Admins' `
         -Status 'Error' -Severity 'High'
 }
 
@@ -352,10 +360,11 @@ try {
         -Remediation 'Enable audit logging: Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true'
 }
 catch {
-    Write-Warning "S-06: Failed to check audit log status: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_
+    Write-Warning "S-06: Failed to check audit log status: $graphError"
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC7.1' -ControlId 'S-06' `
         -ControlName 'Unified Audit Log Enabled' `
-        -CurrentValue "Error: $_" -ExpectedValue 'UAL enabled' `
+        -CurrentValue "Error: $graphError" -ExpectedValue 'UAL enabled' `
         -Status 'Error' -Severity 'Critical'
 }
 
@@ -384,13 +393,14 @@ try {
         -Remediation 'Review alert policies in Microsoft Defender portal > Policies & rules > Alert policy.'
 }
 catch {
-    Write-Warning "S-07: Failed to check Defender alerts: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_ -RequiredPermission 'SecurityAlert.Read.All'
+    Write-Warning "S-07: Failed to check Defender alerts: $graphError"
     $errorMsg = "$_"
     # Distinguish between permission issues and actual failures
     $status = if ($errorMsg -match 'Forbidden|403|Authorization') { 'Review' } else { 'Error' }
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC7.1' -ControlId 'S-07' `
         -ControlName 'Defender Alert Policies Active' `
-        -CurrentValue "Error: $errorMsg" -ExpectedValue 'Defender alerts active' `
+        -CurrentValue "Error: $graphError" -ExpectedValue 'Defender alerts active' `
         -Status $status -Severity 'High' `
         -Remediation 'Ensure SecurityEvents.Read.All or SecurityAlert.Read.All scope is granted.'
 }
@@ -426,10 +436,11 @@ try {
         -Remediation 'Regularly review and triage security alerts in Microsoft Defender portal.'
 }
 catch {
-    Write-Warning "S-08: Failed to check alert triage: $_"
+    $graphError = Format-GraphErrorMessage -ErrorRecord $_ -RequiredPermission 'SecurityAlert.Read.All'
+    Write-Warning "S-08: Failed to check alert triage: $graphError"
     Add-ControlResult -TrustPrinciple 'Security' -TSCReference 'CC7.2' -ControlId 'S-08' `
         -ControlName 'Alerts Are Triaged and Responded To' `
-        -CurrentValue "Error: $_" -ExpectedValue 'Alert triage evidence' `
+        -CurrentValue "Error: $graphError" -ExpectedValue 'Alert triage evidence' `
         -Status 'Error' -Severity 'Medium'
 }
 

@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeAll {
     $script:moduleRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../src/M365-Assess')).Path
     $script:resolver   = Join-Path $script:moduleRoot 'Remediate/Resolve-Remediation.ps1'
@@ -82,8 +86,8 @@ Describe 'Resolve-Remediation (T-0102)' {
             $result.Command | Should -Not -BeNullOrEmpty
         }
 
-        It 'classifies a portal-only check as manual' {
-            $result = Resolve-Remediation -CheckId 'CA-REPORTONLY-001.1'
+        It 'classifies a portal-only check with no binding as manual' {
+            $result = Resolve-Remediation -CheckId 'ENTRA-BREAKGLASS-001.1'
             $result.Mode        | Should -Be 'manual'
             $result.PortalPath  | Should -Not -BeNullOrEmpty
             $result.PortalSteps | Should -Not -BeNullOrEmpty

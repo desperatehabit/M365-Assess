@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 # injects both seams and runs where the module is absent still works).
 $script:RemediationDomainRoot = Join-Path $PSScriptRoot '../../../src/M365-Assess/Remediate'
 if (Test-Path -LiteralPath $script:RemediationDomainRoot -PathType Container) {
-    foreach ($domainFile in @('Resolve-Remediation.ps1', 'Test-RemediationGate.ps1')) {
+    foreach ($domainFile in @('Resolve-Remediation.ps1', 'Test-RemediationGate.ps1', 'Test-RemediationCommand.ps1')) {
         $domainPath = Join-Path -Path $script:RemediationDomainRoot -ChildPath $domainFile
         if (Test-Path -LiteralPath $domainPath -PathType Leaf) {
             . $domainPath
@@ -69,6 +69,7 @@ function New-RemediationPlan {
         Passed through to Test-RemediationGate for RBAC/scope evaluation.
     .PARAMETER AllowlistPath
     .PARAMETER AllowlistCheckIds
+        Explicit allowlist. Omit it to have the gate load the allowlist file.
     .PARAMETER TenantReadOnly
     .PARAMETER TenantServicePlans
     .PARAMETER ServiceAvailable
@@ -123,13 +124,13 @@ function New-RemediationPlan {
         [string]$AllowlistPath,
 
         [Parameter()]
-        [string[]]$AllowlistCheckIds = @(),
+        [string[]]$AllowlistCheckIds,
 
         [Parameter()]
         [bool]$TenantReadOnly = $false,
 
         [Parameter()]
-        [string[]]$TenantServicePlans = @(),
+        [string[]]$TenantServicePlans,
 
         [Parameter()]
         [bool]$ServiceAvailable = $true,
@@ -159,17 +160,24 @@ function New-RemediationPlan {
     if (-not $EvaluateGate) {
         $EvaluateGate = {
             param($CheckId, $LicenseMinimum)
-            Test-RemediationGate `
-                -CheckId $CheckId `
-                -TenantId $TenantId `
-                -CallerContext $CallerContext `
-                -LicenseMinimum $LicenseMinimum `
-                -TenantServicePlans $TenantServicePlans `
-                -ServiceAvailable $ServiceAvailable `
-                -TenantReadOnly $TenantReadOnly `
-                -RequiredPermission $RequiredPermission `
-                -AllowlistPath $AllowlistPath `
-                -AllowlistCheckIds $AllowlistCheckIds
+            $gateParams = @{
+                CheckId            = $CheckId
+                TenantId           = $TenantId
+                CallerContext      = $CallerContext
+                LicenseMinimum     = $LicenseMinimum
+                ServiceAvailable   = $ServiceAvailable
+                TenantReadOnly     = $TenantReadOnly
+                RequiredPermission = $RequiredPermission
+            }
+            # Only an explicit list overrides the allowlist file (T-0973): an
+            # omitted list passed through as empty would allow nothing.
+            if ($null -ne $AllowlistCheckIds) { $gateParams['AllowlistCheckIds'] = $AllowlistCheckIds }
+            if (-not [string]::IsNullOrWhiteSpace($AllowlistPath)) { $gateParams['AllowlistPath'] = $AllowlistPath }
+            # Planning has no tenant session, so the tenant's plans are usually unknown and
+            # the licence gate is left to apply. Passing an empty list here would mark every
+            # licence-gated check license-missing on every tenant (T-0976).
+            if ($null -ne $TenantServicePlans -and @($TenantServicePlans).Count -gt 0) { $gateParams['TenantServicePlans'] = $TenantServicePlans }
+            Test-RemediationGate @gateParams
         }
     }
 
@@ -227,6 +235,30 @@ function New-RemediationPlan {
             mode         = $mode
             gateDecision = $gateDecision
             gateReason   = $gateReason
+        }
+        # What the executor will run and which inputs it needs, so the portal can
+        # ask for them before apply. Absent on resolver seams that predate bindings.
+        # Whether the fix has been validated against a real tenant (EPIC-006 SPEC 4.5).
+        # Apply refuses one that has not, whatever the tenant's allowlist says; the plan
+        # says so up front so the portal can show which fixes can be allowed (T-0987).
+        if ($isAutomated -and (Get-Command -Name Test-RemediationApplyEligibility -ErrorAction SilentlyContinue)) {
+            $eligibility = Test-RemediationApplyEligibility -CheckId $checkId
+            $resultInfo['validated'] = [bool]$eligibility.Eligible
+        }
+        if ($null -ne $resolved.PSObject.Properties['BindingKind']) {
+            $resultInfo['bindingKind'] = [string]$resolved.BindingKind
+            $resultInfo['services'] = @($resolved.Services)
+            $resultInfo['parameters'] = @($resolved.ParameterInfo | ForEach-Object {
+                    [ordered]@{
+                        name        = [string]$_.Name
+                        type        = [string]$_.Type
+                        mandatory   = [bool]$_.Mandatory
+                        # Parameter sets this input is mandatory in: alternatives, of
+                        # which the action needs exactly one supplied.
+                        sets        = @(if ($null -ne $_.PSObject.Properties['ParameterSets']) { $_.ParameterSets })
+                        validValues = @($_.ValidValues)
+                    }
+                })
         }
 
         $actions.Add([ordered]@{

@@ -7,7 +7,8 @@
 // P2GateNotice shown when P2 is missing in PIM view.
 // Strictly uses report theme tokens with zero colour literals.
 
-import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import { lookupResolvedDirectoryObject, useResolvedDirectoryIds } from "../../lib/directoryApi";
 import {
   fetchPimAssignments,
   fetchRoleAssignments,
@@ -115,6 +116,16 @@ export function RolesAssignmentsTable({
   const [gate, setGate] = useState<PimLicenseGateResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const unresolvedIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const row of items) {
+      if (!row.principalDisplayName && row.principalId) ids.push(row.principalId);
+      if (row.roleDefinitionId) ids.push(row.roleDefinitionId);
+    }
+    return ids;
+  }, [items]);
+  const resolved = useResolvedDirectoryIds(tenantId, unresolvedIds);
 
   // Filters
   const [roleFilter, setRoleFilter] = useState("");
@@ -241,16 +252,30 @@ export function RolesAssignmentsTable({
             </tr>
           </thead>
           <tbody>
-            {items.map((row) => (
+            {items.map((row) => {
+              const resolvedPrincipal = !row.principalDisplayName
+                ? lookupResolvedDirectoryObject(resolved, row.principalId)
+                : undefined;
+              const resolvedRole = lookupResolvedDirectoryObject(resolved, row.roleDefinitionId);
+              const roleLabel = row.roleName || resolvedRole?.displayName || row.roleDefinitionId;
+              const principalLabel =
+                row.principalDisplayName ?? resolvedPrincipal?.displayName ?? row.principalId;
+              const principalSub =
+                row.principalEmail ?? resolvedPrincipal?.subtitle ?? null;
+              return (
               <tr key={row.id}>
                 <td style={tdStyle}>
-                  <div style={{ fontWeight: 600 }}>{row.roleName}</div>
-                  <div style={{ fontSize: "12px", color: "var(--muted)" }}>{row.roleDefinitionId}</div>
+                  <div style={{ fontWeight: 600 }} title={row.roleDefinitionId}>{roleLabel}</div>
+                  {row.roleDefinitionId && row.roleDefinitionId !== roleLabel && (
+                    <div style={{ fontSize: "11px", color: "var(--muted)", fontFamily: "var(--font-mono, monospace)" }}>
+                      {row.roleDefinitionId}
+                    </div>
+                  )}
                 </td>
                 <td style={tdStyle}>
-                  <div>{row.principalDisplayName ?? row.principalId}</div>
-                  {row.principalEmail && (
-                    <div style={{ fontSize: "12px", color: "var(--muted)" }}>{row.principalEmail}</div>
+                  <div title={row.principalId}>{principalLabel}</div>
+                  {principalSub && principalSub !== principalLabel && (
+                    <div style={{ fontSize: "12px", color: "var(--muted)" }}>{principalSub}</div>
                   )}
                 </td>
                 <td style={tdStyle}>
@@ -297,7 +322,8 @@ export function RolesAssignmentsTable({
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       )}

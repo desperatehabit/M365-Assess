@@ -8,6 +8,7 @@
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { ManualSearchForm } from "../../../components/audit/ManualSearchForm";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -69,13 +70,11 @@ export default function ManualSearchPage({ fetcher }: ManualSearchPageProps): Re
             Search audit logs by date range, user, activity, workload, or IP address.
           </p>
         </div>
-        <input
-          style={inputStyle}
-          aria-label="Tenant id"
-          data-testid="manual-search-tenant-input"
-          placeholder="Tenant id…"
-          value={tenant}
-          onChange={(event) => setTenant(event.target.value)}
+        <TenantHeaderControl
+          currentTenant={currentTenant}
+          tenantId={tenant}
+          onChangeTenantId={setTenant}
+          inputTestId="manual-search-tenant-input"
         />
       </div>
 

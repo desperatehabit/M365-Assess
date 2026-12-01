@@ -36,6 +36,7 @@ import {
 } from "../../lib/driftApi";
 import { runStandardTemplateNow } from "../../lib/standardsApi";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -295,20 +296,14 @@ export default function DriftPage({ fetcher, tenantId = "", templateId = "" }: D
           </p>
         </div>
         <div style={controlsStyle}>
-          <input
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="drift-tenant-input"
-            placeholder="Tenant id…"
-            value={tenant}
-            onChange={(event) => setTenant(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void load();
-            }}
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenant}
+            onChangeTenantId={setTenant}
+            onLoad={() => void load()}
+            inputTestId="drift-tenant-input"
+            buttonTestId="drift-load"
           />
-          <button type="button" style={primaryButtonStyle} data-testid="drift-load" onClick={() => void load()}>
-            Load
-          </button>
           <button type="button" style={buttonStyle} data-testid="drift-refresh" onClick={() => void handleRefresh()}>
             Refresh data
           </button>

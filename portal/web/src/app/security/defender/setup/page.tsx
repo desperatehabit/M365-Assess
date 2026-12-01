@@ -16,6 +16,7 @@ import {
   type DefenderSetupRequest,
 } from "../../../../components/defender/DefenderSetupWizard";
 import { useCurrentTenantId } from "../../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -92,14 +93,11 @@ export default function DefenderSetupPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="defender-setup-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            inputTestId="defender-setup-tenant-input"
           />
           <a href="/security/defender" style={{ ...buttonStyle, textDecoration: "none" }}>
             Status

@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 # Verify-Remediation.Tests.ps1
 # Pester tests for T-0839 — the verify-remediation.ps1 entrypoint.
 # Asserts: the entrypoint signs in from the job file's credential block
@@ -175,5 +179,38 @@ Describe 'verify-remediation entrypoint (T-0839)' {
         $result.status | Should -Be 'failed'
         $result.exitCode | Should -Be 1
         $result.error.code | Should -Be 'remediation.verify_failed'
+    }
+    It 'reports verify-unavailable as a failed job and leaves the action alone (T-0974)' {
+        New-VerifyJobFile
+
+        Mock Connect-WorkerTenant { $null }
+        Mock Disconnect-WorkerTenant { }
+        Mock Invoke-RemediationVerify {
+            [PSCustomObject]@{
+                ActionId = 'act-1'; CheckId = 'ENTRA-SECDEFAULT-001'; Strategy = 'section'
+                FindingStatus = $null; Passed = $false; ActionState = 'unchanged'
+                ReEvaluated = $false; Alerted = $false
+                Unavailable = $true; Reason = 'verify-unavailable: section re-collection failed: no session'
+            }
+        }
+
+        & $script:entrypoint -JobFile $script:jobFile -OutputFolder $script:outFolder | Out-Null
+
+        $verify = Get-Content -LiteralPath (Join-Path $script:outFolder 'remediation-verify.json') -Raw | ConvertFrom-Json
+        $verify.Unavailable | Should -BeTrue
+        $verify.ActionState | Should -Be 'unchanged'
+        @($verify.ActionUpdates).Count | Should -Be 0
+
+        $result = Get-Content -LiteralPath (Join-Path $script:outFolder 'result.json') -Raw | ConvertFrom-Json
+        $result.status | Should -Be 'failed'
+        $result.error.code | Should -Be 'remediation.verify_unavailable'
+        $result.error.message | Should -Match 'no session'
+    }
+
+    It 'runs the section through Invoke-WorkerAssessment, not the assessment script file (T-0974)' {
+        $text = Get-Content -LiteralPath $script:entrypoint -Raw
+        $text | Should -Match 'Invoke-WorkerAssessment -Context'
+        $text | Should -Match 'Get-VerifyCollectedFinding'
+        $text | Should -Not -Match '& \$script:verifyAssessmentScript'
     }
 }

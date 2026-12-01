@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 # Apply-Remediation.Tests.ps1
 # Pester tests for T-0838 — the apply-remediation.ps1 entrypoint.
 # Asserts: the entrypoint signs in from the job file's credential block
@@ -249,5 +253,87 @@ Describe 'apply-remediation entrypoint (T-0838)' {
 
         $result = Get-Content -LiteralPath (Join-Path $script:outFolder 'result.json') -Raw | ConvertFrom-Json
         $result.status | Should -Be 'succeeded'
+    }
+    It 'connects the services the approved actions need and passes inputs and connection failures on (T-0973)' {
+        New-PlanFile -ActionIds @('act-1')
+        $plan = Get-Content -LiteralPath $script:planFile -Raw | ConvertFrom-Json
+        $plan.Actions = @(
+            [PSCustomObject]@{ id = 'act-1'; checkId = 'EXO-ADDINS-001.1'; command = 'Scripts/ExchangeOnline/EXO-ADDINS-001.ps1' }
+            [PSCustomObject]@{ id = 'act-2'; checkId = 'CA-LEGACYAUTH-001.1'; command = 'Scripts/CAEvaluator/CA-LEGACYAUTH-001.ps1' }
+        )
+        $plan | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:planFile
+
+        New-ApplyJobFile -DryRun $true
+        $job = Get-Content -LiteralPath $script:jobFile -Raw | ConvertFrom-Json -AsHashtable
+        $job['payload']['parameters'] = @{ 'CA-LEGACYAUTH-001' = @{ BreakGlassAccountId = @('id-1') } }
+        $job['payload']['caller'] = @{ canApply = $true; tenantScope = @{ all = $false; tenantIds = @('t-a') } }
+        $job | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:jobFile
+
+        # Only EXO-ADDINS-001 is approved, so only its service is connected.
+        Mock Test-RemediationApplyEligibility { [PSCustomObject]@{ Eligible = ($CheckId -like 'EXO-ADDINS-001*'); SpecStatus = 'approved' } }
+        Mock Connect-WorkerTenant {
+            [PSCustomObject]@{ TenantId = 't-a'; Services = @('Graph'); Errors = @{ ExchangeOnline = 'Failed to connect ExchangeOnline: no role' } }
+        }
+        Mock Disconnect-WorkerTenant { }
+        Mock Get-RemediationTenantServicePlan { , @('EXCHANGE_S_ENTERPRISE', 'ATP_ENTERPRISE') }
+        Mock Invoke-RemediationApply {
+            @{ ServiceErrors = $ServiceErrors; ActionParameters = $ActionParameters; CallerContext = $CallerContext; TenantServicePlans = $TenantServicePlans } | ConvertTo-Json -Depth 6 |
+                Set-Content -LiteralPath (Join-Path $TestDrive 'apply-args.json')
+            [PSCustomObject]@{ Results = @(); Summary = @{ total = 0; applied = 0; skipped = 0; failed = 0; dryrun = 0 } }
+        }
+
+        & $script:entrypoint -JobFile $script:jobFile -OutputFolder $script:outFolder -PlanFile $script:planFile | Out-Null
+
+        Should -Invoke Connect-WorkerTenant -Times 1 -ParameterFilter {
+            ($Service -join ',') -eq 'Graph,ExchangeOnline' -and $ContinueOnError
+        }
+        $passed = Get-Content -LiteralPath (Join-Path $TestDrive 'apply-args.json') -Raw | ConvertFrom-Json
+        $passed.ServiceErrors.ExchangeOnline | Should -BeLike '*no role*'
+        $passed.ActionParameters.'CA-LEGACYAUTH-001'.BreakGlassAccountId | Should -Be @('id-1')
+        $passed.CallerContext.Permissions | Should -Be @('remediation.apply')
+        $passed.CallerContext.TenantScope.All | Should -BeFalse
+        $passed.CallerContext.TenantScope.TenantIds | Should -Be @('t-a')
+        # T-0976: the tenant's active service plans reach the licence gate.
+        $passed.TenantServicePlans | Should -Be @('EXCHANGE_S_ENTERPRISE', 'ATP_ENTERPRISE')
+    }
+
+    Context 'the tenant allowlist comes with the job (T-0987)' {
+        BeforeEach {
+            New-PlanFile -ActionIds @('act-1')
+            Mock Connect-WorkerTenant { [PSCustomObject]@{ TenantId = 't-a'; Services = @('Graph'); Errors = @{} } }
+            Mock Disconnect-WorkerTenant { }
+            Mock Get-RemediationTenantServicePlan { , @() }
+            Mock Invoke-RemediationApply {
+                @{ Bound = $PesterBoundParameters.ContainsKey('AllowlistCheckIds'); List = @($AllowlistCheckIds) } | ConvertTo-Json -Depth 4 |
+                    Set-Content -LiteralPath (Join-Path $TestDrive 'allowlist-args.json')
+                [PSCustomObject]@{ Results = @(); Summary = @{ total = 0; applied = 0; skipped = 0; failed = 0; dryrun = 0 } }
+            }
+
+            function Invoke-ApplyWithPayload {
+                param([hashtable]$Extra = @{})
+                New-ApplyJobFile -DryRun $true
+                $job = Get-Content -LiteralPath $script:jobFile -Raw | ConvertFrom-Json -AsHashtable
+                foreach ($key in $Extra.Keys) { $job['payload'][$key] = $Extra[$key] }
+                $job | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:jobFile
+                & $script:entrypoint -JobFile $script:jobFile -OutputFolder $script:outFolder -PlanFile $script:planFile | Out-Null
+                Get-Content -LiteralPath (Join-Path $TestDrive 'allowlist-args.json') -Raw | ConvertFrom-Json
+            }
+        }
+
+        It 'passes the list to the gate' {
+            $passed = Invoke-ApplyWithPayload -Extra @{ allowlist = @('EXO-ADDINS-001', 'CA-MFA-ALL-001') }
+            $passed.Bound | Should -BeTrue
+            @($passed.List) | Should -Be @('EXO-ADDINS-001', 'CA-MFA-ALL-001')
+        }
+
+        It 'passes an empty list as an empty list, so nothing is allowed' {
+            $passed = Invoke-ApplyWithPayload -Extra @{ allowlist = @() }
+            $passed.Bound | Should -BeTrue
+            @($passed.List).Count | Should -Be 0
+        }
+
+        It 'leaves the gate on the host file when the job carries no list' {
+            (Invoke-ApplyWithPayload).Bound | Should -BeFalse
+        }
     }
 }

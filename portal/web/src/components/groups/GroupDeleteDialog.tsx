@@ -53,16 +53,16 @@ const btnStyle: CSSProperties = {
 const dangerBtnStyle: CSSProperties = {
   ...btnStyle,
   border: "none",
-  background: "var(--danger, #dc2626)",
-  color: "#ffffff",
+  background: "var(--danger)",
+  color: "var(--on-accent)",
 };
 
 const errorStyle: CSSProperties = {
   padding: "10px 12px",
-  background: "#fef2f2",
-  border: "1px solid #fecaca",
+  background: "var(--danger-soft)",
+  border: "1px solid var(--danger-border)",
   borderRadius: "6px",
-  color: "#991b1b",
+  color: "var(--danger-text)",
   fontSize: "13px",
 };
 
@@ -117,10 +117,10 @@ export function GroupDeleteDialog({ tenantId, group, onClose, onDeleted }: Group
               role="status"
               style={{
                 padding: "12px",
-                background: "#f0fdf4",
-                border: "1px solid #bbf7d0",
+                background: "var(--success-soft)",
+                border: "1px solid var(--success)",
                 borderRadius: "6px",
-                color: "#166534",
+                color: "var(--success-text)",
                 fontSize: "13px",
                 fontWeight: 600,
               }}

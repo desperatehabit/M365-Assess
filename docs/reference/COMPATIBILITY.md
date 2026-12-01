@@ -41,6 +41,7 @@ The orchestrator detects the compatible version and pins its import for the asse
 |--------|-------------|-------|
 | ActiveDirectory | AD section | Windows RSAT feature -- unavailable on non-domain machines |
 | MicrosoftPowerBIMgmt | Power BI section | Required for CIS 9.x checks. `Install-Module MicrosoftPowerBIMgmt -Scope CurrentUser` |
+| MicrosoftTeams | Teams security checks under certificate (app-only) sign-in | Required for CIS 8.x checks when no user signs in; not used for delegated runs. Loaded in the same process as the Graph SDK. `Install-Module MicrosoftTeams -Scope CurrentUser` |
 | PSScriptAnalyzer | Development/CI only | Not needed at runtime |
 | Pester | Testing only | v5.0+ required |
 

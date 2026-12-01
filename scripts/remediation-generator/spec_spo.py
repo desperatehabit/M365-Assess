@@ -34,10 +34,10 @@ emit('SPO-SHARING-005',
                  set='Set-SPOTenant -ExternalUserExpirationRequired $true -ExternalUserExpireInDays $Days')])
 
 emit('SPO-SHARING-006',
-     desc='Requires people who use a verification code to re-authenticate after 30 days or fewer.',
+     desc='Requires people who use a verification code to re-authenticate after 15 days or fewer (CIS 7.2.10).',
      desired='EmailAttestationRequired = True, EmailAttestationReAuthDays <= -Days',
      services=[SPO],
-     params=[('Days = 30', "[Parameter()]\n[ValidateRange(1, 30)]\n[int]", 'Re-authentication interval in days (1-30). An existing shorter interval is kept.')],
+     params=[('Days = 15', "[Parameter()]\n[ValidateRange(1, 15)]\n[int]", 'Re-authentication interval in days (1-15). An existing shorter interval is kept.')],
      steps=[dict(target='SharePoint Online verification code re-authentication', desired='"Required every $Days days or fewer"', get='Get-SPOTenant',
                  test='$State.EmailAttestationRequired -eq $true -and [int]$State.EmailAttestationReAuthDays -ge 1 -and [int]$State.EmailAttestationReAuthDays -le $Days',
                  set='Set-SPOTenant -EmailAttestationRequired $true -EmailAttestationReAuthDays $Days')])
@@ -70,7 +70,14 @@ emit('SPO-SESSION-001',
      notes='Applies to Outlook on the web, SharePoint, OneDrive, and other Microsoft 365 web apps. An\nexisting policy is updated in place.',
      prelude="$definition = @{ ActivityBasedTimeoutPolicy = @{ Version = 1; ApplicationPolicies = @(@{ ApplicationId = 'default'; WebSessionIdleTimeout = $Timeout }) } } | ConvertTo-Json -Depth 5 -Compress\n$policyBody = @{\n    displayName           = 'Idle session timeout'\n    isOrganizationDefault = $true\n    definition            = @($definition)\n}",
      steps=[dict(target='Activity-based timeout policy', desired='"Idle sign-out after $Timeout"',
-                 get="@((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/policies/activityBasedTimeoutPolicies' -OutputType HashTable)['value']) | Where-Object { $_ } | Select-Object -First 1",
+                 get=("$read = { @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/policies/activityBasedTimeoutPolicies' -OutputType HashTable)['value']) | Where-Object { $_ } | Select-Object -First 1 }\n"
+                      "$policy = & $read\n"
+                      "# Graph can return an empty list for a few seconds after the policy is created. Creating a\n"
+                      "# second organization default is refused, so look twice before treating it as absent.\n"
+                      "if ($null -eq $policy) {\n"
+                      "    $wait = @(Get-RemediationVerifyWait | Select-Object -First 1)\n"
+                      "    if ($wait.Count -gt 0) {\n        Start-Sleep -Seconds $wait[0]\n        $policy = & $read\n    }\n}\n"
+                      "$policy"),
                  test="$null -ne $State -and (@($State['definition']) -join '') -match [regex]::Escape(\"\"\"WebSessionIdleTimeout\"\":\"\"$Timeout\"\"\")",
                  set="if ($null -eq $State) {\n    Invoke-MgGraphRequest -Method POST -Uri '/v1.0/policies/activityBasedTimeoutPolicies' -Body ($policyBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' | Out-Null\n}\nelse {\n    Invoke-MgGraphRequest -Method PATCH -Uri \"/v1.0/policies/activityBasedTimeoutPolicies/$($State['id'])\" -Body (@{ definition = @($definition) } | ConvertTo-Json -Depth 5) -ContentType 'application/json' | Out-Null\n}")])
 

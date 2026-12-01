@@ -87,6 +87,28 @@ Describe 'Invoke-GroupMembershipBulk worker (T-0268)' {
             $res.results[0].status | Should -Be 'added'
             $res.auditEvents[0].action | Should -Be 'group.owners.add'
         }
+
+        It 'resolves a UPN to its directory object ID before adding to the group' {
+            $script:capturedPostBody = $null
+            Mock Invoke-MgGraphRequest {
+                param($Method, $Uri, $Body)
+                if ($Method -eq 'GET' -and $Uri -like '*/members*') {
+                    return @{ value = @() }
+                }
+                if ($Method -eq 'GET' -and $Uri -like '/v1.0/users/*') {
+                    return @{ id = 'guid-alice-123' }
+                }
+                if ($Method -eq 'POST') {
+                    $script:capturedPostBody = $Body
+                    return @{}
+                }
+            }
+
+            $res = Invoke-GroupMembershipBulk -TenantId 'tenant-test' -GroupId 'grp-123' -Role 'members' -Operation 'add' -Users @('alice@example.invalid') -DryRun $false
+            $res.results[0].status | Should -Be 'added'
+            $script:capturedPostBody | Should -Match 'directoryObjects/guid-alice-123'
+            $res.auditEvents[0].principalId | Should -Be 'guid-alice-123'
+        }
     }
 }
 

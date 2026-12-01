@@ -5,7 +5,8 @@
 // Grant dialog enforces template's allowed roles.
 // Strictly uses report theme tokens with zero colour literals.
 
-import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import { resolveWellKnownDirectoryId, useResolvedDirectoryIds } from "../../lib/directoryApi";
 import {
   createJitGrant,
   extendJitGrant,
@@ -15,6 +16,7 @@ import {
   type JitAdminTemplate,
   type JitGrant,
 } from "../../lib/jitApi";
+import { ResolvedEntityText, RolePicker, UserPicker } from "../shared";
 
 export interface JitGrantsTableProps {
   readonly tenantId: string;
@@ -89,6 +91,12 @@ export function JitGrantsTable({ tenantId }: JitGrantsTableProps): ReactElement 
   const [templates, setTemplates] = useState<JitAdminTemplate[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const grantResolvableIds = useMemo(
+    () => grants.flatMap((g) => [g.userId, g.roleId]).filter(Boolean),
+    [grants],
+  );
+  const resolvedEntities = useResolvedDirectoryIds(tenantId, grantResolvableIds);
 
   // Grant dialog state
   const [showGrantModal, setShowGrantModal] = useState(false);
@@ -248,8 +256,12 @@ export function JitGrantsTable({ tenantId }: JitGrantsTableProps): ReactElement 
           <tbody>
             {grants.map((g) => (
               <tr key={g.id}>
-                <td style={tdStyle}>{g.userId}</td>
-                <td style={tdStyle}>{g.roleId}</td>
+                <td style={tdStyle}>
+                  <ResolvedEntityText id={g.userId} resolved={resolvedEntities} showSubtitle={true} />
+                </td>
+                <td style={tdStyle}>
+                  <ResolvedEntityText id={g.roleId} resolved={resolvedEntities} showSubtitle={false} />
+                </td>
                 <td style={tdStyle}>{g.assignmentType}</td>
                 <td style={tdStyle}>{new Date(g.startsAt).toLocaleString()}</td>
                 <td style={tdStyle}>{new Date(g.endsAt).toLocaleString()}</td>
@@ -338,21 +350,23 @@ export function JitGrantsTable({ tenantId }: JitGrantsTableProps): ReactElement 
                 </select>
               </label>
 
-              <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px" }}>
-                User ID / UPN
-                <input
-                  type="text"
-                  required
+              <div style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px" }}>
+                <span>User</span>
+                <UserPicker
+                  tenantId={tenantId}
+                  multi={false}
                   value={userId}
-                  onChange={(e) => setUserId(e.target.value)}
-                  placeholder="admin@example.com"
-                  style={inputStyle}
-                  data-testid="input-grant-user"
+                  onChange={setUserId}
+                  ariaLabel="User ID / UPN"
+                  inputTestId="input-grant-user"
+                  placeholder="Search tenant users or enter UPN…"
+                  syncInputOnChange={true}
+                  allowManualEntry={false}
                 />
-              </label>
+              </div>
 
-              <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px" }}>
-                Target Role
+              <div style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px" }}>
+                <span>Target Role</span>
                 {activeTemplate && activeTemplate.allowedRoles.length > 0 ? (
                   <select
                     value={roleId}
@@ -362,22 +376,23 @@ export function JitGrantsTable({ tenantId }: JitGrantsTableProps): ReactElement 
                   >
                     {activeTemplate.allowedRoles.map((r) => (
                       <option key={r} value={r}>
-                        {r}
+                        {resolveWellKnownDirectoryId(r)?.displayName ?? r}
                       </option>
                     ))}
                   </select>
                 ) : (
-                  <input
-                    type="text"
-                    required
+                  <RolePicker
+                    multi={false}
                     value={roleId}
-                    onChange={(e) => setRoleId(e.target.value)}
-                    placeholder="role-ga"
-                    style={inputStyle}
-                    data-testid="input-grant-role"
+                    onChange={setRoleId}
+                    ariaLabel="Target Role"
+                    inputTestId="input-grant-role"
+                    placeholder="Search Entra directory roles…"
+                    syncInputOnChange={true}
+                    allowManualEntry={false}
                   />
                 )}
-              </label>
+              </div>
 
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px" }}>
                 Duration (hours)
@@ -410,7 +425,13 @@ export function JitGrantsTable({ tenantId }: JitGrantsTableProps): ReactElement 
                 </button>
                 <button
                   type="submit"
-                  style={{ ...actionBtnStyle, background: "var(--primary, var(--surface))", fontWeight: 600 }}
+                  style={{
+                    ...actionBtnStyle,
+                    background: "var(--accent)",
+                    color: "var(--on-accent, var(--text))",
+                    borderColor: "var(--accent)",
+                    fontWeight: 600,
+                  }}
                   data-testid="btn-submit-grant"
                 >
                   Confirm Grant

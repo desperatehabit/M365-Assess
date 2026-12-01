@@ -259,6 +259,34 @@ describe("run queue (T-0821)", () => {
     if (process.platform !== "win32") expect(statSync(contextFile).mode & 0o777).toBe(0o600);
   });
 
+  it("names the operator app for the SharePoint admin read, and still signs in as the reader (T-0988)", async () => {
+    const { root, credentials, queue, store } = await queueSetup();
+    const base = {
+      tenantId: "t-a",
+      authMethod: "certificate-thumbprint",
+      environment: "commercial",
+      expiresOn: null,
+      lastValidated: null,
+      createdAt: "",
+      updatedAt: "",
+    };
+    await credentials.upsertCredential({ ...base, id: "cred-a", clientId: "app-1", secretRef: "thumbprint://ABC", thumbprint: "ABC" });
+    await credentials.upsertCredential({
+      ...base,
+      id: "cred-op",
+      clientId: "operator-app",
+      secretRef: "thumbprint://OPERATOR",
+      thumbprint: "OPERATOR",
+      purpose: "operator",
+    });
+    await store.createRun!(run("r-spo", "t-a"));
+    await queue.enqueue(envelope("t-a", "r-spo"));
+
+    const context = JSON.parse(readFileSync(path.join(root, "runs/t-a/r-spo/context.json"), "utf8"));
+    expect(context.Auth).toMatchObject({ ClientId: "app-1", CertificateThumbprint: "ABC" });
+    expect(context.SharePointAdmin).toEqual({ ClientId: "operator-app", CertificateThumbprint: "OPERATOR" });
+  });
+
   it("carries every run option into the context and records it in provenance", async () => {
     const { root, credentials, queue, store } = await queueSetup();
     await credentials.upsertCredential({
@@ -537,6 +565,45 @@ describe("findings ingestion (T-0833)", () => {
       status: "partial",
       finishedAt: "2026-09-27T00:06:00.000Z",
     });
+  });
+
+  it("keeps live section timing but takes the summary's status at ingestion (T-0943)", async () => {
+    const { repo, store, root, env, outputFolder } = await ingestSetup();
+    // Live progress events already wrote these rows while the run was going.
+    await store.recordRunSection!({
+      id: "live-identity", runId: "r-1", tenantId: "t-a", section: "Identity", collector: null,
+      status: "succeeded", startedAt: "2026-09-27T00:01:00.000Z", finishedAt: "2026-09-27T00:02:00.000Z",
+      createdAt: "2026-09-27T00:01:00.000Z", updatedAt: "2026-09-27T00:02:00.000Z",
+    });
+    await store.recordRunSection!({
+      id: "live-email", runId: "r-1", tenantId: "t-a", section: "Email", collector: null,
+      status: "succeeded", startedAt: "2026-09-27T00:02:00.000Z", finishedAt: "2026-09-27T00:03:00.000Z",
+      createdAt: "2026-09-27T00:02:00.000Z", updatedAt: "2026-09-27T00:03:00.000Z",
+    });
+    const folder = path.join(outputFolder, "Assessment_20260927");
+    mkdirSync(folder, { recursive: true });
+    copyFileSync(FIXTURE, path.join(folder, "_Assessment_fixture.json"));
+    writeFileSync(
+      path.join(folder, "_Assessment-Summary.csv"),
+      [
+        '"Section","Collector","FileName","Status","Items","Duration","Error"',
+        '"Identity","Entra","Get-TenantInfo.csv","Complete","12","00:10",""',
+        '"Email","Exchange Online","Get-EmailSecurityReport.csv","Complete","3","00:10",""',
+        '"Email","DNS","Get-DnsSecurityConfig.csv","Skipped","0","00:00","no domains"',
+        '"Collaboration","SharePoint","Get-SharePointSecurityConfig.csv","Complete","8","00:05",""',
+      ].join("\n"),
+    );
+    const refs = ["Assessment_20260927/_Assessment_fixture.json", "Assessment_20260927/_Assessment-Summary.csv"];
+    const worker = withFindingsIngestion(async (e) => result(e, "succeeded", refs), { repo, storageRoot: root });
+
+    await worker(env, new AbortController().signal);
+
+    const sections = await store.listRunSections("t-a", "r-1");
+    expect(sections.map((s) => [s.section, s.status, s.startedAt])).toEqual([
+      ["Identity", "succeeded", "2026-09-27T00:01:00.000Z"],
+      ["Email", "partial", "2026-09-27T00:02:00.000Z"],
+      ["Collaboration", "succeeded", null],
+    ]);
   });
 
   it("does not mark a run partial when the skips come from the operator's own options", async () => {

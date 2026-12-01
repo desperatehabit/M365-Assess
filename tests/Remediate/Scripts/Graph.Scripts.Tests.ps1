@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeDiscovery {
     # Scripts built on the single-resource Graph pattern (GET a resource,
     # compare $expected, PATCH $body) with no mandatory parameters can be

@@ -1,3 +1,7 @@
+# Remediation steps wait and re-read when a change has not shown yet. Tests use
+# zero-second waits so the retries still run without slowing the suite.
+$env:M365ASSESS_REMEDIATION_VERIFY_WAITS = '0,0'
+
 BeforeDiscovery {
     # Smoke test for every script, including templates with mandatory
     # parameters: run it under -WhatIf with every tenant command faked and

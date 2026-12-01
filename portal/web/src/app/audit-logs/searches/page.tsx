@@ -16,6 +16,7 @@ import {
   type AuditSearch,
 } from "../../../lib/auditApi";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -157,13 +158,12 @@ export default function SavedSearchesPage({ fetcher }: SavedSearchesPageProps): 
             Re-run a saved audit-log filter on demand or on a schedule.
           </p>
         </div>
-        <input
-          style={inputStyle}
-          aria-label="Tenant id"
-          data-testid="saved-searches-tenant-input"
-          placeholder="Tenant id…"
-          value={tenant}
-          onChange={(event) => setTenant(event.target.value)}
+        <TenantHeaderControl
+          currentTenant={currentTenant}
+          tenantId={tenant}
+          onChangeTenantId={setTenant}
+          onLoad={() => void load()}
+          inputTestId="saved-searches-tenant-input"
         />
       </div>
 

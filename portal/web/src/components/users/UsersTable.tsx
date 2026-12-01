@@ -12,6 +12,7 @@
 // uses report theme tokens with zero colour literals.
 
 import React, { useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import { formatLicenseSku } from "../../lib/skuNames";
 import type { TenantUser, UserLifecycleAction } from "../../lib/usersApi";
 
 export type UserRowAction =
@@ -533,7 +534,22 @@ export function UsersTable({
                   <td style={tdStyle}>
                     <span style={badgeStyle("muted")}>{user.userType}</span>
                   </td>
-                  <td style={tdStyle}>{user.licenses.length > 0 ? user.licenses.length : "—"}</td>
+                  <td style={tdStyle}>
+                    {user.licenses.length === 0 ? (
+                      "—"
+                    ) : user.licenses.length === 1 ? (
+                      <span style={badgeStyle("muted")} title={user.licenses[0]}>
+                        {formatLicenseSku(user.licenses[0]!)}
+                      </span>
+                    ) : (
+                      <span
+                        style={badgeStyle("muted")}
+                        title={user.licenses.map((s) => `${formatLicenseSku(s)} (${s})`).join("\n")}
+                      >
+                        {formatLicenseSku(user.licenses[0]!)} +{user.licenses.length - 1}
+                      </span>
+                    )}
+                  </td>
                   <td style={tdStyle}>
                     <span style={badgeStyle(mfaBadgeKind(user.mfaState))}>{user.mfaState}</span>
                   </td>
@@ -609,7 +625,20 @@ export function UsersTable({
               <div><dt style={{ color: "var(--text-soft)" }}>Type</dt><dd style={{ margin: 0 }}>{detailUser.userType}</dd></div>
               <div><dt style={{ color: "var(--text-soft)" }}>Status</dt><dd style={{ margin: 0 }}>{detailUser.status}</dd></div>
               <div><dt style={{ color: "var(--text-soft)" }}>Department</dt><dd style={{ margin: 0 }}>{detailUser.department ?? "—"}</dd></div>
-              <div><dt style={{ color: "var(--text-soft)" }}>Licenses</dt><dd style={{ margin: 0 }}>{detailUser.licenses.join(", ") || "—"}</dd></div>
+              <div>
+                <dt style={{ color: "var(--text-soft)" }}>Licenses</dt>
+                <dd style={{ margin: "4px 0 0", display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                  {detailUser.licenses.length > 0 ? (
+                    detailUser.licenses.map((sku) => (
+                      <span key={sku} style={badgeStyle("muted")} title={sku}>
+                        {formatLicenseSku(sku)}
+                      </span>
+                    ))
+                  ) : (
+                    "—"
+                  )}
+                </dd>
+              </div>
               <div><dt style={{ color: "var(--text-soft)" }}>MFA state</dt><dd style={{ margin: 0 }}>{detailUser.mfaState}</dd></div>
               <div><dt style={{ color: "var(--text-soft)" }}>Last sign-in</dt><dd style={{ margin: 0 }}>{formatLastSignIn(detailUser.lastSignInDateTime)}</dd></div>
               <div><dt style={{ color: "var(--text-soft)" }}>More info</dt><dd style={{ margin: 0 }}>Open the user detail page for Exchange, OneDrive, BEC, and Conditional Access tabs.</dd></div>

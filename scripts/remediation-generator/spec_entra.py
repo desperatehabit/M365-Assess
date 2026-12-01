@@ -185,7 +185,7 @@ for cid, d in (('ENTRA-MFA-001', 'so every member user becomes MFA capable'),
                 desc=f'Turns on the Microsoft Authenticator registration campaign for all users {d}.',
                 notes='Users can snooze the prompt once a day, up to three times, before registration is required.')
 
-graph_props('ENTRA-ORGSETTING-002', uri='/beta/admin/forms/settings', body={'isPhishingScanEnabled': True},
+graph_props('ENTRA-ORGSETTING-002', uri='/beta/admin/forms/settings', body={'isInOrgFormsPhishingScanEnabled': True},
             scopes=['OrgSettings-Forms.ReadWrite.All'], target='Microsoft Forms org settings',
             desc='Turns on internal phishing protection in Microsoft Forms.',
             notes='Same setting as FORMS-CONFIG-004. Uses a Graph beta endpoint.')
@@ -219,10 +219,10 @@ drp('ENTRA-DEVICE-003', 'Stops Global Administrators being added to the local Ad
     "$State['azureADJoin']['localAdmins']['enableGlobalAdmins'] -eq $false",
     "$body['azureADJoin']['localAdmins']['enableGlobalAdmins'] = $false",
     notes='Use Windows LAPS (ENTRA-DEVICE-005) or Intune for local admin access instead.')
-drp('ENTRA-DEVICE-004', 'Removes the "additional local administrators on all Entra joined devices" assignment.',
-    "\"$($State['azureADJoin']['localAdmins']['registeredUsers']['@odata.type'])\" -match 'noDeviceRegistrationMembership'",
-    "$body['azureADJoin']['localAdmins']['registeredUsers'] = @{ '@odata.type' = '#microsoft.graph.noDeviceRegistrationMembership' }",
-    notes='Users listed there lose local admin on every Entra-joined device. Grant scoped access\nwith Intune Endpoint privilege management or Account protection policies instead.')
+drp('ENTRA-DEVICE-004', 'Stops the user who joins a device to Microsoft Entra being made a local administrator on it.',
+    "\"$($State['azureADJoin']['localAdmins']['registeringUsers']['@odata.type'])\" -match 'noDeviceRegistrationMembership'",
+    "$body['azureADJoin']['localAdmins']['registeringUsers'] = @{ '@odata.type' = '#microsoft.graph.noDeviceRegistrationMembership' }",
+    notes='Applies to devices joined from now on; existing devices keep their local administrators.\nGrant scoped access with Intune Endpoint privilege management or Account protection policies instead.')
 drp('ENTRA-DEVICE-005', 'Turns on Microsoft Entra Local Administrator Password Solution (LAPS).',
     "$State['localAdminPassword']['isEnabled'] -eq $true",
     "$body['localAdminPassword'] = @{ isEnabled = $true }",
@@ -241,15 +241,15 @@ emit('ENTRA-PASSWORD-003',
                  set=f"Set-RemediationDirectorySetting -TemplateId '{PWT}' -Values @{{ LockoutThreshold = \"$Threshold\" }}")])
 for cid, desc in (('ENTRA-PASSWORD-002', 'Turns on the custom banned password list and adds your organization-specific terms.'),
                   ('ENTRA-PASSWORD-004', 'Adds organization-specific terms (brand, product, and location names) to the custom banned\npassword list and makes sure it is enforced.')):
-    emit(cid, desc=desc, desired='EnableBannedTermCheck = True; BannedTermList includes -BannedTerm',
+    emit(cid, desc=desc, desired='EnableBannedPasswordCheck = True; BannedPasswordList includes -BannedTerm',
          services=['Graph'], scopes=PW_SC,
          params=[('BannedTerm', "[Parameter(Mandatory)]\n[ValidateNotNullOrEmpty()]\n[string[]]", 'Terms to ban (up to 1000, 4-16 characters each). Existing terms are kept.')],
          example_args="-BannedTerm 'contoso', 'fabrikam'",
          notes='Requires Entra ID P1. Users are only blocked from these terms on their next password change.',
          steps=[dict(target='Password rule settings (custom banned passwords)', desired='Enforced with the given terms',
                      get=f"Get-RemediationDirectorySetting -TemplateId '{PWT}'",
-                     test="$have = @(\"$($State['BannedTermList'])\" -split \"`t\" | Where-Object { $_ })\n$null -ne $State -and \"$($State['EnableBannedTermCheck'])\" -eq 'True' -and @($BannedTerm | Where-Object { $have -notcontains $_ }).Count -eq 0",
-                     set=f"$have = @(\"$($State['BannedTermList'])\" -split \"`t\" | Where-Object {{ $_ }})\n$list = @($have + $BannedTerm | Sort-Object -Unique) -join \"`t\"\nSet-RemediationDirectorySetting -TemplateId '{PWT}' -Values @{{ EnableBannedTermCheck = 'True'; BannedTermList = $list }}")])
+                     test="# No Password Rule Settings object yet means nothing is banned.\n$have = @(if ($null -ne $State) { \"$($State['BannedPasswordList'])\" -split \"`t\" | Where-Object { $_ } })\n$null -ne $State -and \"$($State['EnableBannedPasswordCheck'])\" -eq 'True' -and @($BannedTerm | Where-Object { $have -notcontains $_ }).Count -eq 0",
+                     set=f"$have = @(if ($null -ne $State) {{ \"$($State['BannedPasswordList'])\" -split \"`t\" | Where-Object {{ $_ }} }})\n$list = @($have + $BannedTerm | Sort-Object -Unique) -join \"`t\"\nSet-RemediationDirectorySetting -TemplateId '{PWT}' -Values @{{ EnableBannedPasswordCheck = 'True'; BannedPasswordList = $list }}")])
 
 emit('ENTRA-PASSWORD-001',
      desc='Sets passwords to never expire on every managed (cloud-authenticated) verified domain.',
@@ -523,11 +523,11 @@ emit('ENTRA-SESSION-001',
      desc='Hides the "Stay signed in?" prompt on the Microsoft sign-in page (company branding).',
      desired='loginPageTextVisibilitySettings.hideKeepMeSignedIn = true',
      services=['Graph'], scopes=['OrganizationalBranding.ReadWrite.All', 'Organization.Read.All'],
-     notes='Applies to the default company branding. Create default branding first if the tenant has\nnone (Entra admin center > Company branding); the step reports Failed until it exists.',
+     notes='Applies to the default company branding. A tenant that has never set company branding has\nnothing to change: create it once in the Entra admin center (Company branding > Customize),\nthen run this again. The step says so instead of failing with a bare 404.',
      steps=[dict(target='Default company branding', desired='KMSI hidden',
-                 get="$orgId = @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization?$select=id' -OutputType HashTable)['value'])[0]['id']\n$branding = Invoke-MgGraphRequest -Method GET -Uri \"/v1.0/organization/$orgId/branding\" -Headers @{ 'Accept-Language' = '0' } -OutputType HashTable\n$branding['orgId'] = $orgId\n$branding",
-                 test="$State['loginPageTextVisibilitySettings']['hideKeepMeSignedIn'] -eq $true",
-                 set="Invoke-MgGraphRequest -Method PATCH -Uri \"/v1.0/organization/$($State['orgId'])/branding\" -Headers @{ 'Accept-Language' = '0' } -ContentType 'application/json' -Body (@{ loginPageTextVisibilitySettings = @{ hideKeepMeSignedIn = $true } } | ConvertTo-Json -Depth 5) | Out-Null")])
+                 get="$orgId = @((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization?$select=id' -OutputType HashTable)['value'])[0]['id']\n# A tenant that has never set company branding answers 404: there is nothing to read yet.\n$branding = @{}\ntry {\n    $branding = Invoke-MgGraphRequest -Method GET -Uri \"/v1.0/organization/$orgId/branding\" -Headers @{ 'Accept-Language' = '0' } -OutputType HashTable\n}\ncatch {\n    if ($_.Exception.Message -notmatch 'NotFound|Not Found|404') { throw }\n}\n$branding['orgId'] = $orgId\n$branding",
+                 test="$visibility = $State['loginPageTextVisibilitySettings']\n$null -ne $visibility -and $visibility['hideKeepMeSignedIn'] -eq $true",
+                 set="if (-not $State.ContainsKey('id')) {\n    throw 'This tenant has no company branding yet. Create it once in the Entra admin center (Company branding > Customize), then run this again.'\n}\nInvoke-MgGraphRequest -Method PATCH -Uri \"/v1.0/organization/$($State['orgId'])/branding\" -Headers @{ 'Accept-Language' = '0' } -ContentType 'application/json' -Body (@{ loginPageTextVisibilitySettings = @{ hideKeepMeSignedIn = $true } } | ConvertTo-Json -Depth 5) | Out-Null")])
 
 cmdlet_props('ENTRA-ORGSETTING-004', service='ExchangeOnline', get="Get-OwaMailboxPolicy -Identity 'OwaMailboxPolicy-Default'",
              setcmd="Set-OwaMailboxPolicy -Identity 'OwaMailboxPolicy-Default'", target='Default OWA mailbox policy (Bookings)',

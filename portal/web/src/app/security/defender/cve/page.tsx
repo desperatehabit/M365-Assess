@@ -19,6 +19,7 @@ import {
   type CveExceptionFormValues,
 } from "../../../../components/defender/CveExceptionDialog";
 import { useCurrentTenantId } from "../../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -234,23 +235,14 @@ export default function CveManagementPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="cve-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            onLoad={() => void fetchExceptions(tenantId)}
+            inputTestId="cve-tenant-input"
+            buttonTestId="cve-load-button"
           />
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => void fetchExceptions(tenantId)}
-            data-testid="cve-load-button"
-          >
-            Load
-          </button>
         </div>
       </div>
 
@@ -280,6 +272,7 @@ export default function CveManagementPage(): ReactElement {
 
       {dialog && (
         <CveExceptionDialog
+          tenantId={tenantId.trim() || undefined}
           initial={dialog.mode === "edit" ? dialog.exception : null}
           submitting={dialogBusy}
           serverError={dialogError}

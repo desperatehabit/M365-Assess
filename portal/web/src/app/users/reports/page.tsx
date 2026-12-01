@@ -8,6 +8,7 @@
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { listTenantUsers, type TenantUser, type TenantUsersReport } from "../../../lib/usersApi";
 import { useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { TenantHeaderControl } from "../../../components/shared";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -146,14 +147,11 @@ export default function UserReportsPage(): ReactElement {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Tenant id..."
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            style={inputStyle}
-            aria-label="Tenant id"
-            data-testid="reports-tenant-input"
+          <TenantHeaderControl
+            currentTenant={currentTenant}
+            tenantId={tenantId}
+            onChangeTenantId={setTenantId}
+            inputTestId="reports-tenant-input"
           />
           <input
             type="number"

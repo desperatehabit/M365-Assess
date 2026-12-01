@@ -2914,6 +2914,16 @@ paths:
       x-permission: Remediation.Apply
       security:
         - bearerAuth: []
+  /remediation/plans/{planId}/inputs:
+    get:
+      operationId: getRemediationPlansPlanIdInputs
+      summary: GET /remediation/plans/{planId}/inputs
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan.Read
+      security:
+        - bearerAuth: []
   /report-templates:
     get:
       operationId: getReportTemplates
@@ -4626,6 +4636,54 @@ paths:
         "403":
           description: Forbidden; tenants.onboard permission required.
       x-permission: Tenant.Administration.ReadWrite
+  /tenants/{id}/power-bi-access-check:
+    post:
+      operationId: postTenantsIdPowerBiAccessCheck
+      summary: POST /tenants/{id}/power-bi-access-check
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Tenant.Administration.Read
+      security:
+        - bearerAuth: []
+  /tenants/{id}/remediation-allowlist:
+    get:
+      operationId: getTenantsIdRemediationAllowlist
+      summary: GET /tenants/{id}/remediation-allowlist
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan.Read
+      security:
+        - bearerAuth: []
+    put:
+      operationId: putTenantsIdRemediationAllowlist
+      summary: PUT /tenants/{id}/remediation-allowlist
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Apply
+      security:
+        - bearerAuth: []
+  /tenants/{id}/remediation-inputs:
+    get:
+      operationId: getTenantsIdRemediationInputs
+      summary: GET /tenants/{id}/remediation-inputs
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan.Read
+      security:
+        - bearerAuth: []
+    put:
+      operationId: putTenantsIdRemediationInputs
+      summary: PUT /tenants/{id}/remediation-inputs
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan
+      security:
+        - bearerAuth: []
   /tenants/{id}/test-connection:
     post:
       operationId: postTenantsIdTestConnection
@@ -5523,6 +5581,55 @@ paths:
       x-permission: Tenant.ConditionalAccess.Read
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/cis:
+    get:
+      operationId: getTenantsTenantIdCis
+      summary: GET /tenants/{tenantId}/cis
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.Read
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/cis/baseline:
+    put:
+      operationId: putTenantsTenantIdCisBaseline
+      summary: PUT /tenants/{tenantId}/cis/baseline
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.ReadWrite
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/cis/recommendations/{recommendationId}:
+    put:
+      operationId: putTenantsTenantIdCisRecommendationsRecommendationId
+      summary: PUT /tenants/{tenantId}/cis/recommendations/{recommendationId}
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.ReadWrite
+      security:
+        - bearerAuth: []
+    delete:
+      operationId: deleteTenantsTenantIdCisRecommendationsRecommendationId
+      summary: DELETE /tenants/{tenantId}/cis/recommendations/{recommendationId}
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.ReadWrite
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/cis/report:
+    get:
+      operationId: getTenantsTenantIdCisReport
+      summary: GET /tenants/{tenantId}/cis/report
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.Read
+      security:
+        - bearerAuth: []
   /tenants/{tenantId}/connectors:
     get:
       operationId: listConnectors
@@ -6234,6 +6341,48 @@ paths:
       x-permission: Endpoint.DeviceKeys.Reveal
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/directory/resolve:
+    post:
+      operationId: resolveDirectoryObjects
+      summary: Resolve Entra directory object IDs, role template IDs, application IDs, and named locations to human-readable names
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - ids
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: string
+                  maxItems: 500
+                types:
+                  type: array
+                  items:
+                    type: string
+                includeNamedLocations:
+                  type: boolean
+      responses:
+        "200":
+          description: Resolved directory objects for the requested IDs.
+        "400":
+          description: Invalid request payload or too many IDs.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Caller lacks Identity.Directory.Read or tenant is outside scope.
+      x-permission: Identity.Directory.Read
   /tenants/{tenantId}/domains:
     get:
       operationId: listTenantDomains

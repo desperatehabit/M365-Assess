@@ -182,6 +182,12 @@ describe("POST /v1/remediation/plans/{planId}/apply (T-0108)", () => {
     expect(payload["continueOnFailure"]).toBe(true);
     expect(payload["reason"]).toBe("ticket-1");
     expect(payload["idempotencyKey"]).toBe("key-1");
+    // T-0973: the worker re-checks RBAC and tenant scope per action, so the
+    // authorized caller's apply right and scope travel with the job.
+    const sentCaller = payload["caller"] as { canApply: boolean; tenantScope: { all: boolean; tenantIds: string[] } };
+    expect(sentCaller.canApply).toBe(true);
+    expect(typeof sentCaller.tenantScope.all).toBe("boolean");
+    expect(Array.isArray(sentCaller.tenantScope.tenantIds)).toBe(true);
     // Apply writes tenant state, so it declares the operator credential (T-0917).
     expect(payload["purpose"]).toBe("operator");
     expect(payload["credentialRef"]).toBe(`tenants/${TENANT_1}/operator-credential`);

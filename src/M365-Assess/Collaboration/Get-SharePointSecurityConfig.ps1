@@ -28,7 +28,17 @@
 param(
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$OutputPath
+    [string]$OutputPath,
+
+    # The SharePoint admin site's tenant administration properties, when the caller
+    # could read them (Get-SharePointTenantAdminSetting). Graph does not return eight
+    # of the settings CIS asks about; with this they are evaluated instead of Review.
+    [Parameter()]
+    [hashtable]$TenantAdminSettings,
+
+    # Why -TenantAdminSettings is absent, when the caller tried and could not read them.
+    [Parameter()]
+    [string]$TenantAdminSettingsError
 )
 
 # Stop on errors: API failures should halt this collector rather than produce partial results.
@@ -104,6 +114,75 @@ if (-not $spoSettings) {
         Write-Output "Exported empty SPO security config to $OutputPath"
     }
     return
+}
+
+# ------------------------------------------------------------------
+# Settings Graph does not return (T-0988)
+# ------------------------------------------------------------------
+# The tenant administration object names and encodes these differently from Graph.
+# They are laid over the Graph settings under the names and values the checks below
+# already read, so each check has one rule whichever source answered.
+$adminOverlay = @{}
+$adminBetaOverlay = @{}
+$sharingGroupRestriction = $null
+if ($TenantAdminSettings -and $TenantAdminSettings.Count -gt 0) {
+    $linkTypes = @{ '1' = 'specificPeople'; 'direct' = 'specificPeople'; '2' = 'organization'; 'internal' = 'organization'; '3' = 'anyone'; 'anonymousaccess' = 'anyone'; '0' = 'none'; 'none' = 'none' }
+    $linkPermissions = @{ '1' = 'view'; 'view' = 'view'; '2' = 'edit'; 'edit' = 'edit'; '0' = 'none'; 'none' = 'none' }
+    $sharingLevels = @{
+        '0' = 'disabled'; 'disabled' = 'disabled'
+        '1' = 'externalUserSharingOnly'; 'externalusersharingonly' = 'externalUserSharingOnly'
+        '2' = 'externalUserAndGuestSharing'; 'externaluserandguestsharing' = 'externalUserAndGuestSharing'
+        '3' = 'existingExternalUserSharingOnly'; 'existingexternalusersharingonly' = 'existingExternalUserSharingOnly'
+    }
+    $adminValue = {
+        param([string]$Name)
+        if ($TenantAdminSettings.ContainsKey($Name)) { $TenantAdminSettings[$Name] } else { $null }
+    }
+
+    $linkType = & $adminValue 'DefaultSharingLinkType'
+    if ($null -ne $linkType -and $linkTypes.ContainsKey("$linkType".ToLowerInvariant())) { $adminOverlay['defaultSharingLinkType'] = $linkTypes["$linkType".ToLowerInvariant()] }
+    $linkPermission = & $adminValue 'DefaultLinkPermission'
+    if ($null -ne $linkPermission -and $linkPermissions.ContainsKey("$linkPermission".ToLowerInvariant())) { $adminOverlay['defaultLinkPermission'] = $linkPermissions["$linkPermission".ToLowerInvariant()] }
+    foreach ($pair in @(
+            @('ExternalUserExpirationRequired', 'externalUserExpirationRequired'),
+            @('ExternalUserExpireInDays', 'externalUserExpireInDays'),
+            @('EmailAttestationRequired', 'emailAttestationRequired'),
+            @('EmailAttestationReAuthDays', 'emailAttestationReAuthDays'))) {
+        $value = & $adminValue $pair[0]
+        if ($null -ne $value) { $adminOverlay[$pair[1]] = $value }
+    }
+
+    $b2b = & $adminValue 'EnableAzureADB2BIntegration'
+    if ($null -ne $b2b) { $adminBetaOverlay['isB2BIntegrationEnabled'] = [bool]$b2b }
+    $infected = & $adminValue 'DisallowInfectedFileDownload'
+    if ($null -ne $infected) { $adminBetaOverlay['disallowInfectedFileDownload'] = [bool]$infected }
+    # The REST object carries OneDrive's level as ODBSharingCapability.
+    $oneDrive = & $adminValue 'OneDriveSharingCapability'
+    if ($null -eq $oneDrive) { $oneDrive = & $adminValue 'ODBSharingCapability' }
+    if ($null -ne $oneDrive -and $sharingLevels.ContainsKey("$oneDrive".ToLowerInvariant())) { $adminBetaOverlay['oneDriveSharingCapability'] = $sharingLevels["$oneDrive".ToLowerInvariant()] }
+
+    # Sharing limited to members of chosen security groups (CIS 7.2.8).
+    # The admin object states the list three ways (group ids, principal identities and
+    # one delimited string); an unset list is an empty array, null and '' respectively.
+    # Whichever names the most groups is the list.
+    foreach ($listName in @(
+            'GuestSharingGroupAllowListInTenantByGroupId',
+            'GuestSharingGroupAllowListInTenantByPrincipalIdentity',
+            'GuestSharingGroupAllowListInTenant')) {
+        if (-not $TenantAdminSettings.ContainsKey($listName)) { continue }
+        $listValue = $TenantAdminSettings[$listName]
+        $listItems = @($listValue)
+        if ($listValue -is [string]) { $listItems = @($listValue -split '[;,]') }
+        $listItems = @($listItems | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        if ($null -eq $sharingGroupRestriction -or $listItems.Count -gt $sharingGroupRestriction.Count) {
+            $sharingGroupRestriction = $listItems
+        }
+    }
+
+    foreach ($key in $adminOverlay.Keys) { $spoSettings[$key] = $adminOverlay[$key] }
+}
+elseif ($TenantAdminSettingsError) {
+    Write-Warning "SharePoint tenant administration settings were not read, so the checks Graph cannot answer stay Review: $TenantAdminSettingsError"
 }
 
 # ------------------------------------------------------------------
@@ -521,10 +600,10 @@ try {
             Category         = 'External Sharing'
             Setting          = 'Reauthentication with Verification Code'
             CurrentValue     = 'Not returned by API'
-            RecommendedValue = 'Enabled (30 days or less)'
+            RecommendedValue = 'Enabled (15 days or less)'
             Status           = 'Review'
             CheckId          = 'SPO-SHARING-006'
-            Remediation      = 'Run: Set-SPOTenant -EmailAttestationRequired $true -EmailAttestationReAuthDays 30. SharePoint admin center > Policies > Sharing > Verification code reauthentication.'
+            Remediation      = 'Run: Set-SPOTenant -EmailAttestationRequired $true -EmailAttestationReAuthDays 15. SharePoint admin center > Policies > Sharing > Verification code reauthentication.'
         }
         Add-Setting @settingParams
     }
@@ -533,16 +612,16 @@ try {
             Category         = 'External Sharing'
             Setting          = 'Reauthentication with Verification Code'
             CurrentValue     = 'Enabled, but reauthentication days not returned by API'
-            RecommendedValue = 'Enabled (30 days or less)'
+            RecommendedValue = 'Enabled (15 days or less)'
             Status           = 'Review'
             CheckId          = 'SPO-SHARING-006'
-            Remediation      = 'Verify the verification code reauthentication period in SharePoint admin center > Policies > Sharing (30 days or less).'
+            Remediation      = 'Verify the verification code reauthentication period in SharePoint admin center > Policies > Sharing (15 days or less).'
         }
         Add-Setting @settingParams
     }
     else {
         $attestDisplay = if ($emailAttestation) { "Enabled ($emailAttestDays days)" } else { 'Disabled' }
-        $attestStatus = if ($emailAttestation -and $emailAttestDays -le 30) { 'Pass' }
+        $attestStatus = if ($emailAttestation -and $emailAttestDays -le 15) { 'Pass' }
                         elseif ($emailAttestation) { 'Warning' }
                         else { 'Fail' }
 
@@ -550,10 +629,10 @@ try {
             Category         = 'External Sharing'
             Setting          = 'Reauthentication with Verification Code'
             CurrentValue     = $attestDisplay
-            RecommendedValue = 'Enabled (30 days or less)'
+            RecommendedValue = 'Enabled (15 days or less)'
             Status           = $attestStatus
             CheckId          = 'SPO-SHARING-006'
-            Remediation      = 'Run: Set-SPOTenant -EmailAttestationRequired $true -EmailAttestationReAuthDays 30. SharePoint admin center > Policies > Sharing > Verification code reauthentication.'
+            Remediation      = 'Run: Set-SPOTenant -EmailAttestationRequired $true -EmailAttestationReAuthDays 15. SharePoint admin center > Policies > Sharing > Verification code reauthentication.'
         }
         Add-Setting @settingParams
     }
@@ -650,6 +729,10 @@ try {
     }
     catch {
         Write-Verbose "Beta SharePoint settings endpoint not available: $_"
+    }
+    if ($adminBetaOverlay.Count -gt 0) {
+        if (-not $betaSpoSettings) { $betaSpoSettings = @{} }
+        foreach ($key in $adminBetaOverlay.Keys) { $betaSpoSettings[$key] = $adminBetaOverlay[$key] }
     }
 
     if ($betaSpoSettings) {
@@ -799,13 +882,17 @@ catch {
 # ------------------------------------------------------------------
 try {
     Write-Verbose "Checking external sharing security group restriction..."
-    # Security group sharing restriction is not exposed via Graph API — report Review
+    # Graph does not expose this; the tenant administration object does. Without it the
+    # check stays Review.
+    $groupRestrictionKnown = $null -ne $sharingGroupRestriction
     $settingParams = @{
         Category         = 'Sharing'
         Setting          = 'External Sharing Restricted by Security Group'
-        CurrentValue     = 'Could not verify — Graph API does not expose this setting'
+        CurrentValue     = if (-not $groupRestrictionKnown) { 'Could not verify — Graph API does not expose this setting' }
+                           elseif ($sharingGroupRestriction.Count -gt 0) { "Restricted to $($sharingGroupRestriction.Count) security group$(if ($sharingGroupRestriction.Count -ne 1) { 's' })" }
+                           else { 'Not restricted: anyone who may share can share externally' }
         RecommendedValue = 'Enabled (specific security groups only)'
-        Status           = 'Review'
+        Status           = if (-not $groupRestrictionKnown) { 'Review' } elseif ($sharingGroupRestriction.Count -gt 0) { 'Pass' } else { 'Fail' }
         CheckId          = 'SPO-SHARING-008'
         Remediation      = 'Verify in SharePoint Admin Center or use Get-SPOTenant. SharePoint admin center > Policies > Sharing > More external sharing settings > "Allow only users in specific security groups to share externally".'
     }

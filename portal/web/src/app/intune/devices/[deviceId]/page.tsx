@@ -84,10 +84,10 @@ export default function DeviceDetailPage() {
           role="alert"
           style={{
             padding: "12px 16px",
-            background: "#fef2f2",
-            border: "1px solid #fca5a5",
+            background: "var(--danger-soft)",
+            border: "1px solid var(--danger-border)",
             borderRadius: "8px",
-            color: "#b91c1c",
+            color: "var(--danger-text)",
           }}
         >
           {error || "Device not found."}

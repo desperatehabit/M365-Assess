@@ -4,7 +4,8 @@
 // Flow: settings editor → plan preview (settings diff + assignment changes) → apply.
 // Structured controls for types with a schema (SettingsEditor), validated raw JSON for the
 // rest (JsonSettingsEditor). Both submit through the T-0302 plan-preview route.
-import React, { useEffect, useRef, useState, type CSSProperties } from "react";
+import React, { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lookupResolvedDirectoryObject, useResolvedDirectoryIds } from "../../lib/directoryApi";
 import {
   getIntunePolicy,
   INTUNE_POLICY_TYPES,
@@ -14,6 +15,7 @@ import {
   type IntunePolicyKind,
   type IntunePolicySaveInput,
 } from "../../lib/intuneApi";
+import { GroupPicker } from "../shared";
 import { SettingsEditor, settingsSchemaFor, validateStructuredSettings } from "./SettingsEditor";
 import { JsonSettingsEditor, validatePolicyJson } from "./JsonSettingsEditor";
 
@@ -46,49 +48,50 @@ const KIND_LABELS: Record<IntunePolicyKind, string> = {
 
 const sectionStyle: CSSProperties = {
   padding: "16px",
-  background: "var(--bg, #ffffff)",
-  border: "1px solid var(--border, #e5e7eb)",
+  background: "var(--bg-elev)",
+  color: "var(--text)",
+  border: "1px solid var(--border)",
   borderRadius: "8px",
   display: "flex",
   flexDirection: "column",
   gap: "12px",
 };
 
-const sectionTitleStyle: CSSProperties = { margin: 0, fontSize: "14px", fontWeight: 700 };
+const sectionTitleStyle: CSSProperties = { margin: 0, fontSize: "14px", fontWeight: 700, color: "var(--text)" };
 
 const inputStyle: CSSProperties = {
   padding: "6px 10px",
-  border: "1px solid var(--border, #e5e7eb)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
   fontSize: "13px",
-  background: "var(--bg, #ffffff)",
-  color: "var(--text, #111827)",
+  background: "var(--input-bg, var(--surface))",
+  color: "var(--text)",
 };
 
 const buttonStyle: CSSProperties = {
   padding: "6px 12px",
   fontSize: "13px",
-  border: "1px solid var(--border, #e5e7eb)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
-  background: "var(--bg, #ffffff)",
+  background: "var(--surface)",
   cursor: "pointer",
-  color: "var(--text, #111827)",
+  color: "var(--text)",
 };
 
 const primaryButtonStyle: CSSProperties = {
   ...buttonStyle,
-  background: "var(--accent, #2563eb)",
-  border: "none",
-  color: "#ffffff",
+  background: "var(--accent)",
+  border: "1px solid var(--accent)",
+  color: "var(--on-accent, #ffffff)",
   fontWeight: 600,
 };
 
 const alertStyle: CSSProperties = {
   padding: "12px 16px",
-  background: "#fef2f2",
-  border: "1px solid #fca5a5",
+  background: "var(--danger-soft, var(--surface))",
+  border: "1px solid color-mix(in oklab, var(--danger) 40%, var(--border))",
   borderRadius: "8px",
-  color: "#b91c1c",
+  color: "var(--danger-text, var(--text))",
 };
 
 function assignmentLabel(a: IntunePolicyAssignment): string {
@@ -117,6 +120,11 @@ export function IntunePolicyEditor({
   const [assignments, setAssignments] = useState<readonly IntunePolicyAssignment[]>([]);
   const [newTargetType, setNewTargetType] = useState("groupAssignmentTarget");
   const [newGroup, setNewGroup] = useState("");
+  const assignmentGroupIds = useMemo(
+    () => assignments.filter((a) => a.targetType === "groupAssignmentTarget").map((a) => a.target),
+    [assignments],
+  );
+  const resolvedGroups = useResolvedDirectoryIds(tenantId, assignmentGroupIds, { types: ["group"] });
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -416,24 +424,31 @@ export function IntunePolicyEditor({
       <section ref={assignmentsRef} style={sectionStyle} aria-label="Assignments">
         <h3 style={sectionTitleStyle}>Assignments</h3>
         {assignments.length === 0 ? (
-          <p style={{ margin: 0, fontSize: "13px", color: "var(--text-muted, #6b7280)" }}>Not assigned.</p>
+          <p style={{ margin: 0, fontSize: "13px", color: "var(--muted)" }}>Not assigned.</p>
         ) : (
           <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "6px" }}>
-            {assignments.map((a) => (
-              <li key={`${a.targetType}:${a.id}`} style={{ display: "flex", gap: "8px", alignItems: "center", fontSize: "13px" }}>
-                <span>{assignmentLabel(a)}</span>
-                <button
-                  style={buttonStyle}
-                  aria-label={`Remove ${assignmentLabel(a)}`}
-                  onClick={() => setAssignments(assignments.filter((x) => x !== a))}
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
+            {assignments.map((a) => {
+              const display =
+                a.targetType === "groupAssignmentTarget"
+                  ? (lookupResolvedDirectoryObject(resolvedGroups, a.target)?.displayName ?? assignmentLabel(a))
+                  : assignmentLabel(a);
+              return (
+                <li key={`${a.targetType}:${a.id}`} style={{ display: "flex", gap: "8px", alignItems: "center", fontSize: "13px" }}>
+                  <span title={a.target}>{display}</span>
+                  <button
+                    type="button"
+                    style={buttonStyle}
+                    aria-label={`Remove ${display}`}
+                    onClick={() => setAssignments(assignments.filter((x) => x !== a))}
+                  >
+                    Remove
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-start" }}>
           <select
             style={inputStyle}
             value={newTargetType}
@@ -447,16 +462,21 @@ export function IntunePolicyEditor({
             ))}
           </select>
           {newTargetType === "groupAssignmentTarget" && (
-            <input
-              ref={groupInputRef}
-              style={inputStyle}
-              placeholder="Group name or ID"
-              value={newGroup}
-              onChange={(e) => setNewGroup(e.target.value)}
-              aria-label="Group to assign"
-            />
+            <div style={{ minWidth: "280px", flex: "1 1 280px" }}>
+              <GroupPicker
+                tenantId={tenantId}
+                multi={false}
+                value={newGroup}
+                onChange={setNewGroup}
+                inputRef={groupInputRef}
+                ariaLabel="Group to assign"
+                placeholder="Search Entra group or enter ID…"
+                syncInputOnChange={true}
+                allowManualEntry={false}
+              />
+            </div>
           )}
-          <button style={buttonStyle} onClick={addAssignment}>
+          <button type="button" style={buttonStyle} onClick={addAssignment}>
             Add assignment
           </button>
         </div>

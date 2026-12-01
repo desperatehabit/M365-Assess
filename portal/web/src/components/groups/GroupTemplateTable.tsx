@@ -183,7 +183,7 @@ export function GroupTemplateTable({
                     <div style={{ display: "flex", gap: "6px" }}>
                       <button
                         type="button"
-                        style={{ ...actionBtnStyle, background: "rgba(37, 99, 235, 0.1)", color: "#2563eb", fontWeight: 600 }}
+                        style={{ ...actionBtnStyle, background: "var(--accent-soft)", color: "var(--accent-text)", fontWeight: 600 }}
                         onClick={() => handleOpenDeploy(tpl)}
                         data-testid={`action-deploy-${tpl.id}`}
                       >

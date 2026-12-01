@@ -4,16 +4,16 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0963 fixed 2026-11-28; T-0971 and T-0972 added 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29; T-0990 and T-0991 added and fixed 2026-11-29; T-0992 added and fixed 2026-11-30; T-0993 added 2026-11-30; T-0994 added and fixed 2026-11-30). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**134 open · 463 closed**
+**163 open · 470 closed**
 
 | Status | Count |
 |---|---|
 | epic | 40 |
-| fixed-unverified | 77 |
-| open | 8 |
+| fixed-unverified | 99 |
+| open | 15 |
 | not-dispatchable | 1 |
 | closed | 8 |
 
@@ -58,12 +58,28 @@ the same commit. The ticket file is the source of truth._
 | [T-0928](ISSUES/T-0928.md) | high | fixed-unverified | 2 | Remediation jobs overwrite the assessment run's status and timestamps |
 | [T-0929](ISSUES/T-0929.md) | high | fixed-unverified | 4 | A run with failed sections reports `succeeded`, and the portal never shows its issues |
 | [T-0940](ISSUES/T-0940.md) | high | fixed-unverified | 23 | Remaining portal write routes still use the reader credential |
-| [T-0943](ISSUES/T-0943.md) | high | open | 8 | Run progress never receives live section events, so the bar is static and shows no step counts |
 | [T-0944](ISSUES/T-0944.md) | high | fixed-unverified | 5 | A partial or failed run is rendered as 100% and "Completed" |
 | [T-0945](ISSUES/T-0945.md) | high | fixed-unverified | 3 | Run detail and report builder show only the first 100 findings |
-| [T-0950](ISSUES/T-0950.md) | high | fixed-unverified | 9 | A single-item Graph result unrolls to a hashtable, so counts and indexing are wrong |
-| [T-0951](ISSUES/T-0951.md) | high | fixed-unverified | 1 | ENTRA-DEVICE-004 always passes because it reads a property Graph does not return |
 | [T-0955](ISSUES/T-0955.md) | high | fixed-unverified | 1 | App credential checks read only service principals and miss app registration secrets and certificates |
+| [T-0961](ISSUES/T-0961.md) | high | fixed-unverified | 2 | A failed worker shows the operator only the error location, not the reason |
+| [T-0962](ISSUES/T-0962.md) | high | fixed-unverified | 3 | The BFF build leaves out its JSON data files, so the baseline catalog and Secure Score return 500 |
+| [T-0963](ISSUES/T-0963.md) | high | fixed-unverified | 1 | The SharePoint site list selects sharingCapability, which Graph rejects, so four pages fail |
+| [T-0964](ISSUES/T-0964.md) | high | open | 3 | Purview workers fail to connect: the initial domain is not resolved, so five pages fail |
+| [T-0965](ISSUES/T-0965.md) | high | open | 2 | Safe Links and transport rules always fail: the adapters omit schemaVersion the workers require |
+| [T-0971](ISSUES/T-0971.md) | high | open | 2 | External users and the permissions report read app grants, not site access, and are denied |
+| [T-0973](ISSUES/T-0973.md) | high | fixed-unverified | 13 | The portal's gated apply cannot change a tenant, and only six checks have a binding |
+| [T-0974](ISSUES/T-0974.md) | high | fixed-unverified | 2 | Verify never re-collects the finding, then marks an applied action failed |
+| [T-0975](ISSUES/T-0975.md) | high | fixed-unverified | 2 | The operator app lacks write permissions the CIS remediation scripts need |
+| [T-0976](ISSUES/T-0976.md) | high | open | 8 | Validate the CIS remediation scripts on the test tenant |
+| [T-0979](ISSUES/T-0979.md) | high | fixed-unverified | 4 | Half the Power BI checks read settings that do not exist, and three read the wrong one |
+| [T-0982](ISSUES/T-0982.md) | high | fixed-unverified | 9 | Teams checks are all Skipped when the portal signs in with a certificate |
+| [T-0983](ISSUES/T-0983.md) | high | fixed-unverified | 22 | A fix that needs a value from the tenant cannot be applied from the portal |
+| [T-0984](ISSUES/T-0984.md) | high | fixed-unverified | 6 | Password protection checks read a Graph path that does not exist |
+| [T-0986](ISSUES/T-0986.md) | high | fixed-unverified | 1 | User consent fails on a tenant that has it turned off |
+| [T-0987](ISSUES/T-0987.md) | high | fixed-unverified | 15 | One file on the portal host decides which fixes run on every tenant |
+| [T-0988](ISSUES/T-0988.md) | high | fixed-unverified | 15 | Eight SharePoint CIS controls cannot be assessed under certificate sign-in |
+| [T-0989](ISSUES/T-0989.md) | high | fixed-unverified | 2 | A run without the Tenant section writes no findings export |
+| [T-0990](ISSUES/T-0990.md) | high | fixed-unverified | 20 | There is nowhere to record a manual check or an accepted risk, and no CIS report |
 | [EPIC-010](ISSUES/epics/EPIC-010.md) | medium | epic | 0 | Baselines & Rollouts |
 | [EPIC-014](ISSUES/epics/EPIC-014.md) | medium | epic | 0 | Groups |
 | [EPIC-017](ISSUES/epics/EPIC-017.md) | medium | closed | 0 | Intune Apps & Autopilot |
@@ -136,10 +152,24 @@ the same commit. The ticket file is the source of truth._
 | [T-0941](ISSUES/T-0941.md) | medium | open | 6 | Prove the runbook W rows with the operator app |
 | [T-0942](ISSUES/T-0942.md) | medium | fixed-unverified | 20 | Manage portal write access for an already-onboarded tenant |
 | [T-0946](ISSUES/T-0946.md) | medium | fixed-unverified | 3 | Run artifacts list is empty because the assessment writes into a subfolder |
-| [T-0947](ISSUES/T-0947.md) | medium | open | 2 | An onboarded tenant is named after the app registration |
 | [T-0952](ISSUES/T-0952.md) | medium | fixed-unverified | 1 | DEFENDER-ZAP-001 reports NotLicensed because it reads Teams ZAP from the wrong policy |
 | [T-0953](ISSUES/T-0953.md) | medium | fixed-unverified | 1 | COMPLIANCE-COMMS-001 can never run: it calls a cmdlet that does not exist |
 | [T-0957](ISSUES/parked/T-0957.md) | medium | not-dispatchable | 3 | Ingest NinjaOne endpoint data into reports and the CMMC SSP |
+| [T-0966](ISSUES/T-0966.md) | medium | open | 1 | Group usage fails: the query expands owners and members in one request |
+| [T-0967](ISSUES/T-0967.md) | medium | open | 1 | Authentication methods policy fails: the read uses a collection path Graph does not have |
+| [T-0968](ISSUES/T-0968.md) | medium | open | 1 | Deleted mailboxes fail: Get-EXOMailbox is asked for WhenDeleted |
+| [T-0969](ISSUES/T-0969.md) | medium | open | 1 | Contacts fail: Get-MailContact and Get-MailUser are called with -Properties |
+| [T-0970](ISSUES/T-0970.md) | medium | open | 1 | Directory audits fail: the converter throws on a null entry |
+| [T-0972](ISSUES/T-0972.md) | medium | open | 2 | Site edit and create read and patch sharingCapability and lockState, which Graph's site does not have |
+| [T-0977](ISSUES/T-0977.md) | medium | fixed-unverified | 11 | Power BI needs a manual step in every tenant, and nothing tells the operator |
+| [T-0978](ISSUES/T-0978.md) | medium | fixed-unverified | 11 | Check Power BI access from the tenant's Access tab |
+| [T-0980](ISSUES/T-0980.md) | medium | fixed-unverified | 1 | Priority account protection is gated on Defender for Office 365 Plan 1 |
+| [T-0981](ISSUES/T-0981.md) | medium | fixed-unverified | 1 | CIS 8.2.4 is still assessed as the retired Skype setting |
+| [T-0985](ISSUES/T-0985.md) | medium | fixed-unverified | 4 | The Fabric Administrator role is listed under an id that does not exist |
+| [T-0991](ISSUES/T-0991.md) | medium | fixed-unverified | 2 | Four CIS controls always report Review although Graph can answer them |
+| [T-0992](ISSUES/T-0992.md) | medium | fixed-unverified | 10 | Remediation inputs show generic labels without control context or Entra group/user pickers |
+| [T-0993](ISSUES/T-0993.md) | medium | open | 3 | Integrate standalone HTML Assessment Report views natively into the portal |
+| [T-0994](ISSUES/T-0994.md) | medium | fixed-unverified | 4 | Teams Access skips under certificate auth, cloud-only hybrid checks show Open, and Accept Risk cannot be undone |
 | [EPIC-023](ISSUES/epics/EPIC-023.md) | low | epic | 0 | Contacts & Resources |
 | [EPIC-035](ISSUES/epics/EPIC-035.md) | low | epic | 0 | Backup & Restore |
 | [EPIC-041](ISSUES/epics/EPIC-041.md) | low | closed | 0 | Integrations, Copilot & Shadow AI |
@@ -151,10 +181,9 @@ the same commit. The ticket file is the source of truth._
 | [T-0934](ISSUES/T-0934.md) | low | fixed-unverified | 1 | SPO-ACCESS-001 reports zero CA policies as "CA policies unavailable" |
 | [T-0938](ISSUES/T-0938.md) | low | fixed-unverified | 1 | XLSX pass rates use three different formulas |
 | [T-0939](ISSUES/T-0939.md) | low | fixed-unverified | 6 | Small check-logic and label problems in Entra and CA findings |
-| [T-0948](ISSUES/T-0948.md) | low | open | 2 | SOC2 Graph failures report the request URL but not the HTTP status or reason |
-| [T-0949](ISSUES/T-0949.md) | low | open | 2 | A missing ActiveDirectory module logs one identical issue per collector |
-| [T-0954](ISSUES/T-0954.md) | low | open | 1 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
-| [T-0956](ISSUES/T-0956.md) | low | open | 4 | Status and wording fixes from the live result validation |
+| [T-0949](ISSUES/T-0949.md) | low | fixed-unverified | 2 | A missing ActiveDirectory module logs one identical issue per collector |
+| [T-0959](ISSUES/T-0959.md) | low | open | 1 | QueueTracker is never mounted, so finished runs do not stay visible in a queue |
+| [T-0960](ISSUES/T-0960.md) | low | open | 2 | An aborted Graph request fails the Teams inventory with no retry |
 
 ## Closed
 
@@ -622,4 +651,11 @@ the same commit. The ticket file is the source of truth._
 | [T-0907](ISSUES_CLOSED/T-0907.md) | 2026-11-22 | Fix pre-existing PowerShell lint findings in Invoke-DomainAction and Linux-only tests |
 | [T-0908](ISSUES_CLOSED/T-0908.md) | 2026-11-22 | Resolve macos-latest CI smoke job runner-quota cancellations |
 | [T-0913](ISSUES_CLOSED/T-0913.md) | 2026-11-22 | CI does not build or test the portal |
+| [T-0943](ISSUES_CLOSED/T-0943.md) | 2026-11-28 | Run progress never receives live section events, so the bar is static and shows no step counts |
+| [T-0947](ISSUES_CLOSED/T-0947.md) | 2026-11-28 | An onboarded tenant is named after the app registration |
+| [T-0948](ISSUES_CLOSED/T-0948.md) | 2026-11-28 | SOC2 Graph failures report the request URL but not the HTTP status or reason |
+| [T-0950](ISSUES_CLOSED/T-0950.md) | 2026-11-28 | A single-item Graph result unrolls to a hashtable, so counts and indexing are wrong |
+| [T-0951](ISSUES_CLOSED/T-0951.md) | 2026-11-28 | ENTRA-DEVICE-004 always passes because it reads a property Graph does not return |
+| [T-0954](ISSUES_CLOSED/T-0954.md) | 2026-11-28 | COMPLIANCE-DLP-001 counts simulation-mode DLP policies as enabled |
+| [T-0956](ISSUES_CLOSED/T-0956.md) | 2026-11-28 | Status and wording fixes from the live result validation |
 | [T-0958](ISSUES_CLOSED/T-0958.md) | 2026-11-24 | The exchange write group assigns Security Operator instead of a Purview role |

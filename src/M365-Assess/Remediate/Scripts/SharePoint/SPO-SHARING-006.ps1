@@ -2,7 +2,7 @@
 .SYNOPSIS
     Remediates SPO-SHARING-006: Ensure reauthentication with verification code is restricted
 .DESCRIPTION
-    Requires people who use a verification code to re-authenticate after 30 days or fewer.
+    Requires people who use a verification code to re-authenticate after 15 days or fewer (CIS 7.2.10).
 
     Desired state: EmailAttestationRequired = True, EmailAttestationReAuthDays <= -Days
     Requires: SharePoint Online (Connect-SPOService).
@@ -12,7 +12,7 @@
     and not registered in Remediate/Get-RemediationCommand.ps1. Run with
     -WhatIf first, then re-run the assessment to confirm the check passes.
 .PARAMETER Days
-    Re-authentication interval in days (1-30). An existing shorter interval is kept.
+    Re-authentication interval in days (1-15). An existing shorter interval is kept.
 .EXAMPLE
     PS> ./Remediate/Scripts/SharePoint/SPO-SHARING-006.ps1 -WhatIf
     Shows what would change without changing anything.
@@ -26,8 +26,8 @@
 [OutputType([PSCustomObject])]
 param(
     [Parameter()]
-    [ValidateRange(1, 30)]
-    [int]$Days = 30
+    [ValidateRange(1, 15)]
+    [int]$Days = 15
 )
 
 $ErrorActionPreference = 'Stop'

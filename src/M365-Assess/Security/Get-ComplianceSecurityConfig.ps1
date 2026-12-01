@@ -87,18 +87,39 @@ try {
     Write-Verbose "Checking DLP policies..."
     $dlpAvailable = Get-Command -Name Get-DlpCompliancePolicy -ErrorAction SilentlyContinue
     if ($dlpAvailable) {
-        $dlpPolicies = Get-DlpCompliancePolicy -ErrorAction Stop
-        $enabledPolicies = @($dlpPolicies | Where-Object { $_.Enabled -eq $true })
+        $dlpPolicies = @(Get-DlpCompliancePolicy -ErrorAction Stop)
+        # A policy enforces only when it is enabled and its Mode is 'Enable'. Simulation modes
+        # (TestWithNotifications, TestWithoutNotifications) are enabled but block nothing.
+        # Objects without a Mode property fall back to Enabled alone.
+        $enforcedPolicies = @($dlpPolicies | Where-Object {
+            $_.Enabled -eq $true -and (-not $_.Mode -or [string]$_.Mode -eq 'Enable')
+        })
+        $simulationPolicies = @($dlpPolicies | Where-Object {
+            $_.Enabled -eq $true -and [string]$_.Mode -like 'Test*'
+        })
+        $dlpCountSummary = "$($enforcedPolicies.Count) enforced, $($simulationPolicies.Count) in simulation (of $($dlpPolicies.Count) total)"
 
-        if ($enabledPolicies.Count -gt 0) {
+        if ($enforcedPolicies.Count -gt 0) {
             $settingParams = @{
                 Category         = 'Data Loss Prevention'
                 Setting          = 'DLP Policies'
-                CurrentValue     = "$($enabledPolicies.Count) enabled (of $(@($dlpPolicies).Count) total)"
-                RecommendedValue = 'At least 1 enabled'
+                CurrentValue     = $dlpCountSummary
+                RecommendedValue = 'At least 1 enforced'
                 Status           = 'Pass'
                 CheckId          = 'COMPLIANCE-DLP-001'
                 Remediation      = 'No action needed.'
+            }
+            Add-Setting @settingParams
+        }
+        elseif ($simulationPolicies.Count -gt 0) {
+            $settingParams = @{
+                Category         = 'Data Loss Prevention'
+                Setting          = 'DLP Policies'
+                CurrentValue     = $dlpCountSummary
+                RecommendedValue = 'At least 1 enforced'
+                Status           = 'Warning'
+                CheckId          = 'COMPLIANCE-DLP-001'
+                Remediation      = 'Microsoft Purview > Data loss prevention > Policies > Review the simulation results, then turn the policy on (Mode: Enable) so it enforces.'
             }
             Add-Setting @settingParams
         }
@@ -106,8 +127,8 @@ try {
             $settingParams = @{
                 Category         = 'Data Loss Prevention'
                 Setting          = 'DLP Policies'
-                CurrentValue     = $(if (@($dlpPolicies).Count -eq 0) { 'None configured' } else { "$(@($dlpPolicies).Count) policies (none enabled)" })
-                RecommendedValue = 'At least 1 enabled'
+                CurrentValue     = $(if ($dlpPolicies.Count -eq 0) { 'None configured' } else { "$($dlpPolicies.Count) policies (none enforced)" })
+                RecommendedValue = 'At least 1 enforced'
                 Status           = 'Fail'
                 CheckId          = 'COMPLIANCE-DLP-001'
                 Remediation      = 'Microsoft Purview > Data loss prevention > Policies > Create a DLP policy covering sensitive information types relevant to your organization.'
@@ -116,19 +137,31 @@ try {
         }
 
         # CIS 3.2.2 -- DLP covers Teams
-        $teamsPolicies = @($enabledPolicies | Where-Object {
-            $_.TeamsLocation -or ($_.Workload -and $_.Workload -match 'Teams')
-        })
+        $coversTeams = { $_.TeamsLocation -or ($_.Workload -and $_.Workload -match 'Teams') }
+        $teamsPolicies = @($enforcedPolicies | Where-Object $coversTeams)
+        $teamsSimulation = @($simulationPolicies | Where-Object $coversTeams)
 
         if ($teamsPolicies.Count -gt 0) {
             $settingParams = @{
                 Category         = 'Data Loss Prevention'
                 Setting          = 'DLP Covers Teams'
-                CurrentValue     = "$($teamsPolicies.Count) policies include Teams"
-                RecommendedValue = 'At least 1 policy covers Teams'
+                CurrentValue     = "$($teamsPolicies.Count) enforced policies include Teams"
+                RecommendedValue = 'At least 1 enforced policy covers Teams'
                 Status           = 'Pass'
                 CheckId          = 'COMPLIANCE-DLP-002'
                 Remediation      = 'No action needed.'
+            }
+            Add-Setting @settingParams
+        }
+        elseif ($teamsSimulation.Count -gt 0) {
+            $settingParams = @{
+                Category         = 'Data Loss Prevention'
+                Setting          = 'DLP Covers Teams'
+                CurrentValue     = "No enforced policy covers Teams ($($teamsSimulation.Count) in simulation)"
+                RecommendedValue = 'At least 1 enforced policy covers Teams'
+                Status           = 'Warning'
+                CheckId          = 'COMPLIANCE-DLP-002'
+                Remediation      = 'Microsoft Purview > Data loss prevention > Policies > Turn the Teams policy on (Mode: Enable) once its simulation results are reviewed.'
             }
             Add-Setting @settingParams
         }
@@ -137,7 +170,7 @@ try {
                 Category         = 'Data Loss Prevention'
                 Setting          = 'DLP Covers Teams'
                 CurrentValue     = 'No DLP policies cover Teams'
-                RecommendedValue = 'At least 1 policy covers Teams'
+                RecommendedValue = 'At least 1 enforced policy covers Teams'
                 Status           = 'Fail'
                 CheckId          = 'COMPLIANCE-DLP-002'
                 Remediation      = 'Microsoft Purview > Data loss prevention > Policies > Edit an existing policy or create new > Include Teams chat and channel messages location.'
@@ -145,9 +178,9 @@ try {
             Add-Setting @settingParams
         }
 
-        # DLP workload coverage -- Exchange and SharePoint/OneDrive
-        $exoPolicies  = @($enabledPolicies | Where-Object { $_.ExchangeLocation -or ($_.Workload -and $_.Workload -match 'Exchange') })
-        $spodPolicies = @($enabledPolicies | Where-Object { $_.SharePointLocation -or $_.OneDriveLocation -or ($_.Workload -and $_.Workload -match 'SharePoint') })
+        # DLP workload coverage -- Exchange and SharePoint/OneDrive (enforced policies only)
+        $exoPolicies  = @($enforcedPolicies | Where-Object { $_.ExchangeLocation -or ($_.Workload -and $_.Workload -match 'Exchange') })
+        $spodPolicies = @($enforcedPolicies | Where-Object { $_.SharePointLocation -or $_.OneDriveLocation -or ($_.Workload -and $_.Workload -match 'SharePoint') })
         $coverageStatus = if ($exoPolicies.Count -gt 0 -and $spodPolicies.Count -gt 0) { 'Pass' }
                           elseif ($exoPolicies.Count -gt 0 -or $spodPolicies.Count -gt 0) { 'Warning' }
                           else { 'Fail' }
@@ -155,7 +188,7 @@ try {
             Category         = 'Data Loss Prevention'
             Setting          = 'DLP Workload Coverage'
             CurrentValue     = "Exchange: $($exoPolicies.Count -gt 0), SharePoint/OneDrive: $($spodPolicies.Count -gt 0)"
-            RecommendedValue = 'Policies cover Exchange and SharePoint/OneDrive'
+            RecommendedValue = 'Enforced policies cover Exchange and SharePoint/OneDrive'
             Status           = $coverageStatus
             CheckId          = 'COMPLIANCE-DLP-003'
             Remediation      = 'Microsoft Purview > Data loss prevention > Policies > Edit existing policies to include Exchange email and SharePoint/OneDrive locations for comprehensive data protection.'
@@ -167,7 +200,7 @@ try {
             Category         = 'Data Loss Prevention'
             Setting          = 'DLP Policies'
             CurrentValue     = 'Cmdlet not available'
-            RecommendedValue = 'At least 1 enabled'
+            RecommendedValue = 'At least 1 enforced'
             Status           = 'Review'
             CheckId          = 'COMPLIANCE-DLP-001'
             Remediation      = 'Connect to Security & Compliance PowerShell to check DLP policies.'

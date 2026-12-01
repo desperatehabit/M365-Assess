@@ -88,26 +88,26 @@ const inputStyle: CSSProperties = {
 const calloutWarningStyle: CSSProperties = {
   padding: "12px 14px",
   borderRadius: "6px",
-  backgroundColor: "#fef3c7",
-  border: "1px solid #fcd34d",
-  color: "#92400e",
+  backgroundColor: "var(--warn-soft)",
+  border: "1px solid var(--warn)",
+  color: "var(--warn-text)",
   fontSize: "13px",
   fontWeight: 500,
 };
 
 const footerStyle: CSSProperties = {
   padding: "16px 24px",
-  borderTop: "1px solid var(--border, #e5e7eb)",
+  borderTop: "1px solid var(--border)",
   display: "flex",
   justifyContent: "flex-end",
   gap: "10px",
-  backgroundColor: "var(--bg-elev, #f9fafb)",
+  backgroundColor: "var(--bg-elev)",
 };
 
 const primaryButtonStyle: CSSProperties = {
   padding: "9px 18px",
-  background: "var(--primary, #2563eb)",
-  color: "#ffffff",
+  background: "var(--accent)",
+  color: "var(--on-accent)",
   border: "none",
   borderRadius: "6px",
   fontWeight: 600,
@@ -117,9 +117,9 @@ const primaryButtonStyle: CSSProperties = {
 
 const secondaryButtonStyle: CSSProperties = {
   padding: "9px 16px",
-  background: "var(--bg, #ffffff)",
-  color: "var(--text, #111827)",
-  border: "1px solid var(--border, #d1d5db)",
+  background: "var(--surface)",
+  color: "var(--text)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
   fontWeight: 600,
   fontSize: "14px",
@@ -128,10 +128,11 @@ const secondaryButtonStyle: CSSProperties = {
 
 const diffBoxStyle: CSSProperties = {
   padding: "12px",
-  backgroundColor: "#0f172a",
-  color: "#f8fafc",
+  backgroundColor: "var(--bg)",
+  color: "var(--text)",
+  border: "1px solid var(--border)",
   borderRadius: "6px",
-  fontFamily: "monospace",
+  fontFamily: "var(--font-mono, monospace)",
   fontSize: "12px",
   maxHeight: "180px",
   overflowY: "auto",
@@ -266,7 +267,7 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
             </span>
           </div>
           <button
-            style={{ background: "none", border: "none", fontSize: "20px", cursor: "pointer", color: "#6b7280" }}
+            style={{ background: "none", border: "none", fontSize: "20px", cursor: "pointer", color: "var(--muted)" }}
             onClick={onClose}
             aria-label="Close deploy drawer"
           >
@@ -277,13 +278,13 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
         {/* Content */}
         <div style={contentStyle}>
           {error ? (
-            <div style={{ padding: "12px", backgroundColor: "#fee2e2", color: "#dc2626", borderRadius: "6px", fontSize: "13px" }}>
+            <div style={{ padding: "12px", backgroundColor: "var(--danger-soft)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", borderRadius: "6px", fontSize: "13px" }}>
               {error}
             </div>
           ) : null}
 
           {deployResult?.success ? (
-            <div style={{ padding: "16px", backgroundColor: "#dcfce7", color: "#166534", borderRadius: "8px" }} data-testid="ca-deploy-success">
+            <div style={{ padding: "16px", backgroundColor: "var(--success-soft)", color: "var(--success-text)", borderRadius: "8px" }} data-testid="ca-deploy-success">
               <strong style={{ fontSize: "15px" }}>Deployment Succeeded!</strong>
               <div style={{ fontSize: "13px", marginTop: "4px" }}>
                 Policy <strong>{policyName || template.name}</strong> was created in state{" "}
@@ -453,7 +454,7 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
           {/* Plan Preview */}
           {plan ? (
             <div style={sectionStyle} data-testid="ca-deploy-plan-box">
-              <span style={{ ...labelStyle, color: "#10b981" }}>
+              <span style={{ ...labelStyle, color: "var(--success-text)" }}>
                 Plan Preview: {plan.action.toUpperCase()}
               </span>
               <div style={diffBoxStyle}>
@@ -462,12 +463,12 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
                     key={idx}
                     style={{
                       color: line.startsWith("+")
-                        ? "#4ade80"
+                        ? "var(--success-text)"
                         : line.startsWith("!")
-                        ? "#f59e0b"
+                        ? "var(--warn-text)"
                         : line.startsWith("~")
-                        ? "#60a5fa"
-                        : "#f8fafc",
+                        ? "var(--accent-text)"
+                        : "var(--text)",
                     }}
                   >
                     {line}

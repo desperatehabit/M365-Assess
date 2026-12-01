@@ -617,9 +617,27 @@ function Get-Groups {
 
     $allRawGroups = [System.Collections.Generic.List[object]]::new()
     $uri = "/v1.0/groups?`$select=id,displayName,description,groupTypes,mailEnabled,securityEnabled,mail,membershipRule,hideFromAddressLists&`$top=999"
+    $fallbackUri = "/v1.0/groups?`$select=id,displayName,description,groupTypes,mailEnabled,securityEnabled,mail,membershipRule&`$top=999"
+    $usedFallback = $false
 
     do {
-        $response = Invoke-MgGraphRequest -Method GET -Uri $uri
+        try {
+            $response = Invoke-MgGraphRequest -Method GET -Uri $uri
+        }
+        catch {
+            $msg = $_.Exception.Message
+            if (-not $usedFallback -and $allRawGroups.Count -eq 0 -and ($msg -match '403|Forbidden|ErrorAccessDenied')) {
+                # hideFromAddressLists is an Exchange-backed property that Graph rejects with
+                # 403 ErrorAccessDenied under app-only Group.Read.All. Retry with directory fields
+                # only; EXO enrichment below still populates hiddenFromAddressListsEnabled when available.
+                $usedFallback = $true
+                $uri = $fallbackUri
+                $response = Invoke-MgGraphRequest -Method GET -Uri $uri
+            }
+            else {
+                throw
+            }
+        }
         if ($null -ne $response -and $null -ne $response.value) {
             foreach ($entry in @($response.value)) {
                 if ($null -ne $entry) {

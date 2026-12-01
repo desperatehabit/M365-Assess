@@ -10,6 +10,10 @@
 #   - dryRun (default true) never writes: no RemediationAction update and no
 #     AuditEvent.
 #   - A failure stops the batch by default; -ContinueOnFailure keeps going.
+#   - The allowlist comes from the admin-managed file unless the caller passes
+#     an explicit list. An omitted list is not an empty list (T-0973).
+#   - A real apply passes -Confirm:$false to the executor: the operator already
+#     confirmed in the portal, and the worker host is non-interactive (T-0973).
 #   - Every applied/failed action records command, before, after, actor,
 #     timestamp, result, and an AuditEvent (via the injected seams).
 #
@@ -38,6 +42,86 @@ if (Test-Path -LiteralPath $script:RemediationDomainRoot -PathType Container) {
     }
 }
 
+function Get-RemediationActionInput {
+    <#
+    .SYNOPSIS
+        Finds the per-tenant inputs supplied for one plan action.
+    .DESCRIPTION
+        Inputs arrive on the apply job keyed by action id, finding check id
+        (CA-LEGACYAUTH-001.1), or registry check id (CA-LEGACYAUTH-001); the
+        most specific key wins. A plan action may also carry its own
+        `parameters`. Returns an empty table when nothing was supplied.
+    .PARAMETER Action
+        The plan action (id, checkId, optional parameters).
+    .PARAMETER ActionParameters
+        The job's inputs table.
+    .EXAMPLE
+        Get-RemediationActionInput -Action $action -ActionParameters $job.payload.parameters
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Action,
+
+        [Parameter()]
+        [System.Collections.IDictionary]$ActionParameters = @{}
+    )
+
+    $actionId = [string]$Action.id
+    $checkId = [string]$Action.checkId
+    $registryKey = $checkId -replace '\.\d+$', ''
+
+    $source = $null
+    foreach ($key in @($actionId, $checkId, $registryKey)) {
+        if ($key -and $ActionParameters.Contains($key)) { $source = $ActionParameters[$key]; break }
+    }
+    if ($null -eq $source -and $null -ne $Action.PSObject.Properties['parameters']) {
+        $source = $Action.parameters
+    }
+
+    $inputs = @{}
+    if ($source -is [System.Collections.IDictionary]) {
+        foreach ($name in $source.Keys) { $inputs[[string]$name] = $source[$name] }
+    }
+    elseif ($null -ne $source) {
+        foreach ($property in $source.PSObject.Properties) { $inputs[$property.Name] = $property.Value }
+    }
+    return $inputs
+}
+
+function Get-RemediationUnavailableService {
+    <#
+    .SYNOPSIS
+        Names the first service a check needs that the worker could not connect.
+    .PARAMETER CheckId
+        The finding check id.
+    .PARAMETER ServiceErrors
+        Service name to connection error, from the worker entrypoint.
+    .OUTPUTS
+        [string] "<service>: <error>", or $null when every needed service is connected.
+    .EXAMPLE
+        Get-RemediationUnavailableService -CheckId 'EXO-ADDINS-001.1' -ServiceErrors @{ ExchangeOnline = 'no certificate' }
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$CheckId,
+
+        [Parameter()]
+        [System.Collections.IDictionary]$ServiceErrors = @{}
+    )
+
+    if ($ServiceErrors.Count -eq 0) { return $null }
+    if ($null -eq (Get-Command -Name Get-RemediationCommand -ErrorAction SilentlyContinue)) { return $null }
+    $binding = Get-RemediationCommand -CheckId $CheckId
+    foreach ($service in @($binding.Services)) {
+        if ($ServiceErrors.Contains($service)) { return "$($service): $($ServiceErrors[$service])" }
+    }
+    return $null
+}
+
 function Invoke-RemediationApply {
     <#
     .SYNOPSIS
@@ -59,12 +143,22 @@ function Invoke-RemediationApply {
     .PARAMETER CorrelationId
     .PARAMETER CallerContext
     .PARAMETER AllowlistCheckIds
+        Explicit allowlist. Omit it to have the gate load the admin-managed
+        allowlist file (AllowlistPath, or the module default).
     .PARAMETER AllowlistPath
     .PARAMETER TenantReadOnly
     .PARAMETER TenantServicePlans
     .PARAMETER ServiceAvailable
     .PARAMETER RequiredPermission
         Gate pass-through parameters.
+    .PARAMETER ActionParameters
+        Per-tenant inputs for script bindings, keyed by action id, finding
+        check id, or registry check id. Each value is a table of parameter
+        name to value for that action's script.
+    .PARAMETER ServiceErrors
+        Services the worker could not connect, keyed by service name with the
+        connection error as the value. An action whose binding needs one of
+        them fails with that error instead of running.
     .PARAMETER ExecuteAction
         Seam: scriptblock (action) -> executor result. Defaults to Invoke-RemediationAction.
     .PARAMETER TestEligibility
@@ -108,7 +202,7 @@ function Invoke-RemediationApply {
         [object]$CallerContext,
 
         [Parameter()]
-        [string[]]$AllowlistCheckIds = @(),
+        [string[]]$AllowlistCheckIds,
 
         [Parameter()]
         [string]$AllowlistPath,
@@ -124,6 +218,12 @@ function Invoke-RemediationApply {
 
         [Parameter()]
         [string]$RequiredPermission = 'remediation.apply',
+
+        [Parameter()]
+        [System.Collections.IDictionary]$ActionParameters = @{},
+
+        [Parameter()]
+        [System.Collections.IDictionary]$ServiceErrors = @{},
 
         [Parameter()]
         [scriptblock]$ExecuteAction,
@@ -153,15 +253,22 @@ function Invoke-RemediationApply {
                 CheckId             = [string]$action.checkId
                 TenantId            = $TenantId
                 CallerContext       = $CallerContext
-                AllowlistCheckIds   = $AllowlistCheckIds
                 TenantReadOnly      = $TenantReadOnly
                 TenantServicePlans  = $TenantServicePlans
                 ServiceAvailable    = $ServiceAvailable
                 RequiredPermission  = $RequiredPermission
                 DryRun              = $DryRun
             }
+            # Only an explicit list overrides the allowlist file. Passing an
+            # empty list here would allow nothing, whatever the file says.
+            if ($null -ne $AllowlistCheckIds) { $execParams['AllowlistCheckIds'] = $AllowlistCheckIds }
             if (-not [string]::IsNullOrWhiteSpace($AllowlistPath)) { $execParams['AllowlistPath'] = $AllowlistPath }
             if (-not [string]::IsNullOrWhiteSpace($Actor)) { $execParams['Actor'] = $Actor }
+            # The executor prompts (ConfirmImpact High) unless told otherwise, and a
+            # prompt throws in the non-interactive worker host.
+            if (-not $DryRun) { $execParams['Confirm'] = $false }
+            $inputs = Get-RemediationActionInput -Action $action -ActionParameters $ActionParameters
+            if ($inputs.Count -gt 0) { $execParams['ActionParameters'] = $inputs }
             return Invoke-RemediationAction @execParams
         }
     }
@@ -230,6 +337,8 @@ function Invoke-RemediationApply {
 
         # Gate 2..n live in the executor (RBAC/scope/license/service/read-only/allowlist).
         try {
+            $unavailable = Get-RemediationUnavailableService -CheckId $checkId -ServiceErrors $ServiceErrors
+            if ($unavailable) { throw "service-unavailable: $unavailable" }
             $execResult = & $ExecuteAction $action
         }
         catch {
@@ -258,8 +367,11 @@ function Invoke-RemediationApply {
 
         $before = if ($null -ne $execResult -and $null -ne $execResult.PSObject.Properties['Before']) { $execResult.Before } else { $null }
         $after = if ($null -ne $execResult -and $null -ne $execResult.PSObject.Properties['After']) { $execResult.After } else { $null }
-        $intended = if ($null -ne $execResult -and $null -ne $execResult.PSObject.Properties['IntendedChange']) { $execResult.IntendedChange } else { $null }
+        # Assigned, not returned from an if-expression: that would unroll a one-item list.
+        $intended = $null
+        if ($null -ne $execResult -and $null -ne $execResult.PSObject.Properties['IntendedChange']) { $intended = $execResult.IntendedChange }
         $reason = if ($null -ne $execResult -and $null -ne $execResult.PSObject.Properties['Reason']) { [string]$execResult.Reason } else { $null }
+        $steps = @(if ($null -ne $execResult -and $null -ne $execResult.PSObject.Properties['Steps']) { $execResult.Steps })
 
         switch ($state) {
             'applied' {
@@ -283,6 +395,7 @@ function Invoke-RemediationApply {
                     actionId = $actionId; checkId = $checkId; state = 'applied'; command = $command
                     before = $before; after = $after; intendedChange = $intended
                     appliedAt = $appliedAt; actor = $Actor; result = $after; error = $null; dryRun = $false
+                    steps = $steps
                 }) | Out-Null
             }
             'dryrun' {
@@ -292,6 +405,7 @@ function Invoke-RemediationApply {
                     actionId = $actionId; checkId = $checkId; state = 'dryrun'; command = $command
                     before = $before; after = $null; intendedChange = $intended
                     appliedAt = $null; actor = $Actor; result = $null; error = $null; dryRun = $true
+                    steps = $steps
                 }) | Out-Null
             }
             'failed' {
@@ -307,8 +421,9 @@ function Invoke-RemediationApply {
                 })
                 $results.Add([ordered]@{
                     actionId = $actionId; checkId = $checkId; state = 'failed'; command = $command
-                    before = $before; after = $null; intendedChange = $intended
+                    before = $before; after = $after; intendedChange = $intended
                     appliedAt = $failedAt; actor = $Actor; result = $null; error = $message; dryRun = $false
+                    steps = $steps
                 }) | Out-Null
                 if (-not $ContinueOnFailure) { $stopped = $true }
             }
@@ -321,6 +436,7 @@ function Invoke-RemediationApply {
                     actionId = $actionId; checkId = $checkId; state = 'skipped'; command = $command
                     before = $before; after = $null; intendedChange = $intended
                     appliedAt = $null; actor = $Actor; result = $null; error = $skipReason; dryRun = $DryRun
+                    steps = $steps
                 }) | Out-Null
                 # An RBAC/scope rejection is a hard stop for the batch.
                 if ($state -eq 'rejected' -and -not $ContinueOnFailure) { $stopped = $true }

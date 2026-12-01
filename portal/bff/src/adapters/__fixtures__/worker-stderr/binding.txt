@@ -1,0 +1,6 @@
+[31;1mGet-ChildItem: [0mC:\Projects\M365-Assess\portal\workers\M365Portal.Workers\Get-Contacts.ps1:1
+[36;1mLine |[0m
+[36;1m[36;1m   1 | [0m Get-ChildItem [36;1m-Properties[0m x
+[36;1m     | [31;1m               ~~~~~~~~~~~[0m
+[36;1m[31;1m[31;1m[36;1m     | [31;1mA parameter cannot be found that matches parameter name 'Properties'.[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[0m

@@ -8,6 +8,7 @@ import {
   NewRunDialog,
   ALL_SECTIONS,
   CLI_DEFAULT_SECTIONS,
+  PORTAL_AVAILABLE_SECTIONS,
   type NewRunFormData,
   type RunTemplateOption,
 } from "./NewRunDialog";
@@ -117,15 +118,53 @@ describe("NewRunDialog and TenantMultiSelect", () => {
         .querySelector("input")!;
       expect(adCheckbox.checked).toBe(false);
 
-      // Toggle all sections
+      // Toggle all sections: every section the portal can run, but not ActiveDirectory (T-0949)
+      const soc2Checkbox = screen.getByTestId("section-checkbox-SOC2").querySelector("input")!;
       const toggleAllBtn = screen.getByTestId("toggle-all-sections-btn");
+      expect(toggleAllBtn.textContent).toBe(`Select All (${PORTAL_AVAILABLE_SECTIONS.length})`);
       fireEvent.click(toggleAllBtn);
 
-      expect(adCheckbox.checked).toBe(true);
+      expect(soc2Checkbox.checked).toBe(true);
+      expect(adCheckbox.checked).toBe(false);
 
       // Toggle all again resets to defaults
       fireEvent.click(toggleAllBtn);
+      expect(soc2Checkbox.checked).toBe(false);
+    });
+
+    it("labels ActiveDirectory as unavailable in the portal and does not let it be ticked (T-0949)", () => {
+      render(<NewRunDialog initialTenantId="tenant-1" tenants={SAMPLE_TENANTS} />);
+      fireEvent.click(screen.getByTestId("next-step-button"));
+
+      expect(screen.getByTestId("section-unavailable-ActiveDirectory").textContent).toMatch(
+        /Not available in the portal: needs the RSAT ActiveDirectory module/,
+      );
+      const adCheckbox = screen.getByTestId("section-checkbox-ActiveDirectory").querySelector("input")!;
+      expect(adCheckbox.disabled).toBe(true);
+      expect(PORTAL_AVAILABLE_SECTIONS).not.toContain("ActiveDirectory");
+      expect(PORTAL_AVAILABLE_SECTIONS.length).toBe(ALL_SECTIONS.length - 1);
+    });
+
+    it("lets the operator clear ActiveDirectory when a template ticked it (T-0949)", () => {
+      const adTemplate: RunTemplateOption = {
+        id: "saved-ad",
+        name: "Old AD template",
+        description: "Saved before ActiveDirectory was marked unavailable.",
+        sections: ["Tenant", "ActiveDirectory"],
+        options: {},
+        framework: null,
+        builtIn: false,
+      };
+      render(<NewRunDialog initialTenantId="tenant-1" tenants={SAMPLE_TENANTS} templates={[adTemplate]} />);
+      fireEvent.click(screen.getByTestId("template-option-saved-ad"));
+      fireEvent.click(screen.getByTestId("next-step-button"));
+
+      const adCheckbox = screen.getByTestId("section-checkbox-ActiveDirectory").querySelector("input")!;
+      expect(adCheckbox.checked).toBe(true);
+      expect(adCheckbox.disabled).toBe(false);
+      fireEvent.click(adCheckbox);
       expect(adCheckbox.checked).toBe(false);
+      expect(adCheckbox.disabled).toBe(true);
     });
 
     it("renders Step 3 (Options) and toggles options", () => {
