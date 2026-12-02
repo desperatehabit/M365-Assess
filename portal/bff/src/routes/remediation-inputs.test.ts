@@ -354,7 +354,7 @@ describe("GET /v1/remediation/plans/{planId}/inputs", () => {
     });
 
     const notify = response.body.actions.find((a) => a.actionId === "a-notify");
-    expect(notify?.inputs[0]?.picker).toBeNull();
+    expect(notify?.inputs[0]?.picker).toBe("mailbox-upn");
   });
 });
 

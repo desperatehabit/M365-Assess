@@ -17,7 +17,15 @@ export const DEFAULT_REMEDIATION_SCRIPTS_DIR = fileURLToPath(
   new URL("../../../../../src/M365-Assess/Remediate/Scripts", import.meta.url),
 );
 
-export type RemediationInputPicker = "group" | "user";
+export type RemediationInputPicker =
+  | "group"
+  | "user"
+  | "user-upn"
+  | "shared-mailbox-upn"
+  | "mailbox-upn"
+  | "group-mail"
+  | "site-url"
+  | "domain";
 
 export interface RemediationCheckContext {
   readonly checkId: string;
@@ -36,6 +44,8 @@ export interface RemediationCheckContext {
 export interface RemediationCatalogEntry {
   readonly checkInfo: RemediationCheckContext;
   readonly parameterDescriptions: Readonly<Record<string, string>>;
+  /** Executable PowerShell body of the remediation script (without comment-based help boilerplate). */
+  readonly scriptPreview: string | null;
 }
 
 export interface RemediationContextCatalog {
@@ -49,6 +59,7 @@ const GROUP_OBJECT_ID_PARAMETERS = new Set([
   "AllowedGroupId",
   "ApproverGroupId",
   "ExcludeGroupId",
+  "IncludeGroupId",
   "ScopeGroupId",
   "SourceGroupId",
   "GroupId",
@@ -57,6 +68,7 @@ const GROUP_OBJECT_ID_PARAMETERS = new Set([
 const USER_OBJECT_ID_PARAMETERS = new Set([
   "BreakGlassAccountId",
   "OwnerId",
+  "KeepOwnerId",
   "ReviewerId",
   "FallbackReviewerId",
   "UserId",
@@ -65,16 +77,73 @@ const USER_OBJECT_ID_PARAMETERS = new Set([
   "ExcludeUserId",
 ]);
 
-/** Returns which directory object picker an input parameter can use, if any. */
+const USER_UPN_PARAMETERS = new Set([
+  "BreakGlassUpn",
+  "Reviewer",
+  "PriorityUser",
+]);
+
+const SHARED_MAILBOX_UPN_PARAMETERS = new Set([
+  "ExcludeMailbox",
+]);
+
+const MAILBOX_UPN_PARAMETERS = new Set([
+  "AllowMailbox",
+  "AdminAddress",
+  "NotifyAddress",
+  "RedirectAddress",
+  "AdminNotificationAddress",
+]);
+
+const GROUP_MAIL_PARAMETERS = new Set([
+  "MonitoredGroup",
+  "PriorityGroup",
+]);
+
+const SITE_URL_PARAMETERS = new Set([
+  "ExcludeSiteUrl",
+  "SiteUrl",
+  "CuiSiteUrl",
+]);
+
+const TENANT_DOMAIN_PARAMETERS = new Set([
+  "DomainName",
+  "RecipientDomain",
+]);
+
+/** Returns which tenant object picker an input parameter can use, if any. */
 export function pickerKindForParameter(name: string): RemediationInputPicker | null {
   if (GROUP_OBJECT_ID_PARAMETERS.has(name)) return "group";
   if (USER_OBJECT_ID_PARAMETERS.has(name)) return "user";
+  if (USER_UPN_PARAMETERS.has(name)) return "user-upn";
+  if (SHARED_MAILBOX_UPN_PARAMETERS.has(name)) return "shared-mailbox-upn";
+  if (MAILBOX_UPN_PARAMETERS.has(name)) return "mailbox-upn";
+  if (GROUP_MAIL_PARAMETERS.has(name)) return "group-mail";
+  if (SITE_URL_PARAMETERS.has(name)) return "site-url";
+  if (TENANT_DOMAIN_PARAMETERS.has(name)) return "domain";
   return null;
 }
 
 interface ParsedScriptHelp {
   readonly summary: string | null;
   readonly parameters: Record<string, string>;
+  readonly scriptPreview: string | null;
+}
+
+/**
+ * Strips the comment-based help header and standard wrapper boilerplate so
+ * operators see the actual PowerShell commands that execute on the tenant.
+ */
+export function extractScriptPreview(source: string): string | null {
+  let body = source.replace(/^\uFEFF/, "").replace(/^\s*<#[\s\S]*?#>\s*/, "");
+  body = body
+    .replace(/^\s*\[CmdletBinding\([^\)]*\)\]\s*\r?\n/i, "")
+    .replace(/^\s*\[OutputType\([^\)]*\)\]\s*\r?\n/i, "")
+    .replace(/^\s*param\s*\(\s*\)\s*\r?\n/i, "")
+    .replace(/^\s*\$ErrorActionPreference\s*=\s*'Stop'\s*\r?\n/im, "")
+    .replace(/^\s*\.\s*\(Join-Path[^\r\n]*RemediationScriptHelper\.ps1[^\r\n]*\)\s*\r?\n/im, "")
+    .trim();
+  return body === "" ? null : body;
 }
 
 /**
@@ -82,8 +151,9 @@ interface ParsedScriptHelp {
  * descriptions (.PARAMETER) from a script's comment-based help block.
  */
 export function parseScriptCommentHelp(source: string): ParsedScriptHelp {
+  const scriptPreview = extractScriptPreview(source);
   const blockMatch = /<#([\s\S]*?)#>/.exec(source);
-  if (!blockMatch) return { summary: null, parameters: {} };
+  if (!blockMatch) return { summary: null, parameters: {}, scriptPreview };
   const block = blockMatch[1] ?? "";
 
   let summary: string | null = null;
@@ -140,7 +210,7 @@ export function parseScriptCommentHelp(source: string): ParsedScriptHelp {
     }
   }
 
-  return { summary, parameters };
+  return { summary, parameters, scriptPreview };
 }
 
 function cleanDisruptionNote(raw: unknown): string | null {
@@ -216,6 +286,7 @@ export function buildRemediationContextCatalog(
     byCheck.set(checkId, {
       checkInfo,
       parameterDescriptions: help?.parameters ?? {},
+      scriptPreview: help?.scriptPreview ?? null,
     });
   }
 

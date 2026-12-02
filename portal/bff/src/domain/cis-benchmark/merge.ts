@@ -15,7 +15,9 @@ import {
   CIS_BENCHMARK_LABEL,
   CIS_OUTCOMES,
   CIS_STATUSES,
+  cisCollectorToRunSection,
   type CisAutomatedOutcome,
+  type CisCheckContext,
   type CisDecisionRecord,
   type CisFinding,
   type CisRecommendation,
@@ -32,6 +34,11 @@ export interface CisFindingInput {
   readonly status: string;
   readonly controlName: string | null;
   readonly currentValue: string | null;
+  readonly recommendedValue?: string | null;
+  readonly collector?: string | null;
+  readonly severity?: string | null;
+  readonly category?: string | null;
+  readonly remediationMode?: string | null;
 }
 
 /** One finished run with its findings. */
@@ -55,6 +62,8 @@ export interface BuildCisWorksheetInput {
   readonly baseline: CisRunFindings | null;
   readonly baselineIsDefault: boolean;
   readonly decisions: readonly CisDecisionRecord[];
+  /** Optional check-level context (rationale, impact, disruption, what the fix changes). */
+  readonly checkContext?: (checkId: string) => CisCheckContext | undefined;
   readonly now?: () => string;
 }
 
@@ -113,6 +122,11 @@ function groupByCheck(run: CisRunFindings): Map<string, CisFinding[]> {
       status: finding.status,
       setting: finding.controlName,
       currentValue: finding.currentValue,
+      ...(finding.recommendedValue !== undefined ? { recommendedValue: finding.recommendedValue } : {}),
+      ...(finding.collector !== undefined ? { collector: finding.collector } : {}),
+      ...(finding.severity !== undefined ? { severity: finding.severity } : {}),
+      ...(finding.category !== undefined ? { category: finding.category } : {}),
+      ...(finding.remediationMode !== undefined ? { remediationMode: finding.remediationMode } : {}),
       runId: run.run.id,
     });
     byCheck.set(key, list);
@@ -232,13 +246,31 @@ export function buildCisWorksheet(input: BuildCisWorksheetInput): CisWorksheetVi
     const findings = recommendation.checkIds.flatMap((checkId) => current.get(checkId) ?? []);
     const outcome = cisOutcome(findings);
     const decision = decisions.get(recommendation.id) ?? null;
-    const before = baseline
-      ? cisOutcome(recommendation.checkIds.flatMap((checkId) => baseline.get(checkId) ?? []))
-      : null;
+    const beforeFindings = baseline
+      ? recommendation.checkIds.flatMap((checkId) => baseline.get(checkId) ?? [])
+      : [];
+    const before = baseline ? cisOutcome(beforeFindings) : null;
+    const checkContexts: CisCheckContext[] = [];
+    const sectionSet = new Set<string>();
+    for (const checkId of recommendation.checkIds) {
+      const ctx = input.checkContext?.(checkId);
+      if (ctx) {
+        checkContexts.push(ctx);
+        const mapped = cisCollectorToRunSection(ctx.collector, checkId);
+        if (mapped) sectionSet.add(mapped);
+      } else {
+        const findingCollector = findings.find((f) => baseCheckId(f.checkId) === checkId)?.collector ?? null;
+        const mapped = cisCollectorToRunSection(findingCollector, checkId);
+        if (mapped) sectionSet.add(mapped);
+      }
+    }
     return {
       recommendation,
       before,
+      ...(baseline ? { beforeFindings } : {}),
       current: { outcome, findings },
+      ...(checkContexts.length > 0 ? { checkContexts } : {}),
+      ...(sectionSet.size > 0 ? { assessmentSections: [...sectionSet].sort() } : {}),
       decision,
       ...resolveCisStatus(outcome, decision),
     };

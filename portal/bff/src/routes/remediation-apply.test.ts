@@ -344,11 +344,12 @@ describe("GET /v1/remediation/history (T-0108)", () => {
 
 // The plan routes from T-0105 remain reachable alongside the new ones.
 describe("route set (T-0105 + T-0108)", () => {
-  it("exposes all six operations", () => {
+  it("exposes all seven operations", () => {
     const routes = createRemediationRoutes(baseOptions(new MemoryPlanStore(), new FakeQueue()));
     const keys = routes.map((r) => `${r.method} ${r.path}`).sort();
     expect(keys).toEqual(
       [
+        `GET ${REMEDIATION_PLANS_PATH}`,
         `GET ${REMEDIATION_PLAN_DETAIL_PATH}`,
         `GET ${REMEDIATION_HISTORY_PATH}`,
         `GET ${REMEDIATION_INSTRUCTION_PATH}`,

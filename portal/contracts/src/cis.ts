@@ -116,8 +116,74 @@ export interface CisFinding {
   readonly status: string;
   readonly setting: string | null;
   readonly currentValue: string | null;
+  readonly recommendedValue?: string | null;
+  readonly collector?: string | null;
+  readonly severity?: string | null;
+  readonly category?: string | null;
+  readonly remediationMode?: string | null;
   /** The run this result was read from. */
   readonly runId: string;
+}
+
+/** Control and remediation context for one mapped check (rationale, impact, what the fix changes). */
+export interface CisCheckContext {
+  readonly checkId: string;
+  readonly name: string;
+  readonly collector: string | null;
+  readonly severity: string | null;
+  readonly rationale: string | null;
+  readonly impact: string | null;
+  readonly disruptionRisk: boolean;
+  readonly disruptionNote: string | null;
+  readonly remediationSummary: string | null;
+}
+
+const COLLECTOR_TO_RUN_SECTION: Readonly<Record<string, string>> = Object.freeze({
+  Entra: "Identity",
+  CAEvaluator: "Identity",
+  ExchangeOnline: "Email",
+  DNS: "Email",
+  Defender: "Security",
+  Compliance: "Security",
+  StrykerReadiness: "Security",
+  CriticalExposure: "Security",
+  Intune: "Intune",
+  SharePoint: "Collaboration",
+  Teams: "Collaboration",
+  Forms: "Collaboration",
+  PowerBI: "PowerBI",
+});
+
+const PREFIX_TO_RUN_SECTION: Readonly<Record<string, string>> = Object.freeze({
+  ENTRA: "Identity",
+  CA: "Identity",
+  EXO: "Email",
+  DNS: "Email",
+  DEFENDER: "Security",
+  COMPLIANCE: "Security",
+  PURVIEW: "Security",
+  STRYKER: "Security",
+  INTUNE: "Intune",
+  SPO: "Collaboration",
+  OD: "Collaboration",
+  TEAMS: "Collaboration",
+  FORMS: "Collaboration",
+  POWERBI: "PowerBI",
+  PBI: "PowerBI",
+});
+
+/** Maps a check's collector (or check-id prefix) to the M365-Assess run section that re-collects it. */
+export function cisCollectorToRunSection(collector?: string | null, checkId?: string | null): string | null {
+  if (collector && COLLECTOR_TO_RUN_SECTION[collector]) {
+    return COLLECTOR_TO_RUN_SECTION[collector]!;
+  }
+  if (checkId) {
+    const prefix = checkId.split(/[-_.]/)[0]?.toUpperCase() ?? "";
+    if (PREFIX_TO_RUN_SECTION[prefix]) {
+      return PREFIX_TO_RUN_SECTION[prefix]!;
+    }
+  }
+  return null;
 }
 
 export interface CisEvidence {
@@ -175,8 +241,14 @@ export interface CisRecommendationView {
   readonly recommendation: CisRecommendation;
   /** The assessment's result at the baseline run; null when there is no baseline. */
   readonly before: CisAutomatedOutcome | null;
+  /** Findings from the baseline run for this recommendation, for before -> current diffs. */
+  readonly beforeFindings?: readonly CisFinding[];
   /** The latest result the tenant's runs hold for each mapped check. */
   readonly current: CisEvidence;
+  /** Control rationale, impact, disruption risk, and remediation summary per mapped check. */
+  readonly checkContexts?: readonly CisCheckContext[];
+  /** Assessment run sections that re-collect this recommendation's checks. */
+  readonly assessmentSections?: readonly string[];
   readonly decision: CisDecisionRecord | null;
   readonly status: CisStatus;
   readonly statusSource: CisStatusSource;

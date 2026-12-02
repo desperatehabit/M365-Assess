@@ -389,4 +389,551 @@ describe("CisWorksheet", () => {
     expect(card.querySelector("textarea")).not.toBeNull();
     expect((card.querySelector("select") as HTMLSelectElement).value).toBe("not-applicable");
   });
+
+  it("displays check roll-up, recommended value, baseline diff, and check context inline", async () => {
+    const enriched = worksheet({
+      recommendations: [
+        item("7.2.10", "Ensure reauthentication with verification code is restricted", {
+          recommendation: {
+            id: "7.2.10",
+            title: "Ensure reauthentication with verification code is restricted",
+            section: "7",
+            level: 1,
+            licence: "E3",
+            profiles: ["E3-L1"],
+            checkIds: ["SPO-SHARING-006"],
+          },
+          before: "fail",
+          beforeFindings: [
+            {
+              checkId: "SPO-SHARING-006.1",
+              status: "Fail",
+              setting: "Reauthentication",
+              currentValue: "30 days",
+              recommendedValue: "<= 15 days",
+              runId: "run-1",
+            },
+          ],
+          current: {
+            outcome: "fail",
+            findings: [
+              {
+                checkId: "SPO-SHARING-006.1",
+                status: "Warning",
+                setting: "Reauthentication",
+                currentValue: "20 days",
+                recommendedValue: "<= 15 days",
+                collector: "SharePoint",
+                runId: "run-2",
+              },
+            ],
+          },
+          checkContexts: [
+            {
+              checkId: "SPO-SHARING-006",
+              name: "Reauthentication verification code",
+              collector: "SharePoint",
+              severity: "Medium",
+              rationale: "Limits guest access window.",
+              impact: "Guests re-verify every 15 days.",
+              disruptionRisk: true,
+              disruptionNote: "External guests will receive verification codes more often.",
+              remediationSummary: "Sets EmailAttestationReAuthenticationDays to 15.",
+            },
+          ],
+          assessmentSections: ["Collaboration"],
+          status: "fail",
+          statusSource: "automated",
+        }),
+      ],
+    });
+    const { fetcher } = fakeFetcher(() => enriched);
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} />);
+    fireEvent.click(await screen.findByText(/reauthentication with verification code/));
+
+    const card = screen.getByTestId("recommendation-7.2.10");
+    expect(screen.getByTestId("rollup-7.2.10").textContent).toContain("1 fail");
+    expect(card.textContent).toContain("20 days");
+    expect(card.textContent).toContain("Baseline: 30 days");
+    expect(card.textContent).toContain("<= 15 days");
+    expect(card.textContent).toContain("was Fail");
+    expect(card.textContent).toContain("Sets EmailAttestationReAuthenticationDays to 15.");
+    expect(card.textContent).toContain("External guests will receive verification codes more often.");
+  });
+
+  it("supports Walkthrough mode with Next/Previous, Search, and Level filters", async () => {
+    const { fetcher } = fakeFetcher();
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} />);
+    await screen.findByText("Recommendations (5)");
+
+    // Search narrows by CIS ID or check id.
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Sway" } });
+    expect(screen.getByText("Recommendations (1)")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "" } });
+    expect(screen.getByText("Recommendations (5)")).toBeTruthy();
+
+    // Switch to Walkthrough mode: opens first open recommendation (1.3.8) expanded automatically.
+    fireEvent.click(screen.getByTestId("mode-walkthrough"));
+    expect(screen.getByTestId("cis-walkthrough-view")).toBeTruthy();
+    expect(screen.getByTestId("walkthrough-counter").textContent).toContain("2 of 5");
+    expect(screen.getByTestId("recommendation-1.3.8").textContent).toContain("SPO-SWAY-001.1");
+
+    fireEvent.click(screen.getByTestId("walkthrough-prev"));
+    expect(screen.getByTestId("walkthrough-counter").textContent).toContain("1 of 5");
+    expect(screen.getByTestId("recommendation-1.1.1")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("walkthrough-next-open"));
+    expect(screen.getByTestId("recommendation-1.3.8")).toBeTruthy();
+  });
+
+  it("loads remediation plan inline, toggles allowlist, saves tenant input, triggers apply/verify/re-assess, and shows manual steps", async () => {
+    const calls: Call[] = [];
+    let allowlistChecks: Array<{ check: string; addedBy: string; addedAt: string }> = [
+      { check: "EXO-MAILTIPS-001", addedBy: "admin", addedAt: "2026-12-01T00:00:00.000Z" },
+    ];
+    let breakGlassValue: string[] | null = null;
+
+    const enriched = worksheet({
+      recommendations: [
+        item("5.2.2.1", "Ensure MFA is enabled for all admins", {
+          recommendation: {
+            id: "5.2.2.1",
+            title: "Ensure MFA is enabled for all admins",
+            section: "5",
+            level: 1,
+            licence: "E3",
+            profiles: ["E3-L1"],
+            checkIds: ["CA-MFA-ADMIN-001"],
+          },
+          current: {
+            outcome: "fail",
+            findings: [
+              {
+                checkId: "CA-MFA-ADMIN-001.1",
+                status: "Fail",
+                setting: "Admin MFA CA policy",
+                currentValue: "Not configured",
+                recommendedValue: "Enabled for admin roles",
+                collector: "CAEvaluator",
+                runId: "run-2",
+              },
+            ],
+          },
+          assessmentSections: ["Identity"],
+          status: "fail",
+          statusSource: "automated",
+        }),
+        item("1.3.8", "Ensure Sways cannot be shared externally", {
+          recommendation: {
+            id: "1.3.8",
+            title: "Ensure Sways cannot be shared externally",
+            section: "1",
+            level: 2,
+            licence: "E3",
+            profiles: ["E3-L2"],
+            checkIds: ["SPO-SWAY-001"],
+          },
+          current: {
+            outcome: "review",
+            findings: [
+              {
+                checkId: "SPO-SWAY-001.1",
+                status: "Review",
+                setting: "Sway sharing",
+                currentValue: "No API",
+                runId: "run-2",
+              },
+            ],
+          },
+          status: "needs-answer",
+          statusSource: "none",
+        }),
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      calls.push({ url: target, init });
+
+      if (target === `/v1/tenants/${TENANT}/cis`) return jsonResponse(enriched);
+      if (target.startsWith("/v1/remediation/plans?")) {
+        return jsonResponse({
+          items: [
+            {
+              id: "plan-1",
+              tenantId: TENANT,
+              runId: "run-2",
+              findingIds: ["CA-MFA-ADMIN-001.1", "SPO-SWAY-001.1"],
+              mode: "mixed",
+              createdAt: "2026-12-02T10:00:00.000Z",
+              createdBy: "admin",
+            },
+          ],
+        });
+      }
+      if (target === "/v1/remediation/plans/plan-1") {
+        return jsonResponse({
+          plan: {
+            id: "plan-1",
+            tenantId: TENANT,
+            runId: "run-2",
+            findingIds: ["CA-MFA-ADMIN-001.1", "SPO-SWAY-001.1"],
+            mode: "mixed",
+            createdAt: "2026-12-02T10:00:00.000Z",
+            createdBy: "admin",
+          },
+          actions: [
+            {
+              id: "act-1",
+              check: "CA-MFA-ADMIN-001.1",
+              command: "Invoke-RemediationScript -CheckId CA-MFA-ADMIN-001",
+              target: null,
+              mode: "auto",
+              classification: "automated",
+              state: "applied",
+              before: { policyCount: 0 },
+              after: { policyCount: 1 },
+              result: {
+                validated: true,
+                dryRunPreview: {
+                  ranAt: "2026-12-02T12:30:00.000Z",
+                  state: "dryrun",
+                  before: { policyCount: 0 },
+                  intendedChange: { displayName: "CIS - Require MFA for Admins", state: "enabledForReportingButNotEnforced" },
+                  steps: [
+                    {
+                      Target: "Conditional Access",
+                      Status: "WhatIf",
+                      Message: "Would create report-only CA policy requiring MFA for all admin roles.",
+                      Before: { policyCount: 0 },
+                      Desired: { state: "enabledForReportingButNotEnforced" },
+                    },
+                  ],
+                  error: null,
+                },
+              },
+              checkInfo: {
+                checkId: "CA-MFA-ADMIN-001",
+                name: "Admin MFA CA Policy",
+                collector: "CAEvaluator",
+                severity: "High",
+                cisControlId: "5.2.2.1",
+                cisProfiles: ["E3-L1"],
+                rationale: "Protects admin accounts with MFA.",
+                impact: "Admins must satisfy MFA.",
+                disruptionRisk: true,
+                disruptionNote: "Exclude break-glass accounts.",
+                remediationSummary: "Creates report-only Conditional Access policy requiring MFA for admins.",
+              },
+            },
+            {
+              id: "act-2",
+              check: "SPO-SWAY-001.1",
+              command: "",
+              target: "M365 Admin Center > Org settings > Sway",
+              mode: "manual",
+              classification: "manual",
+              state: "skipped",
+              result: { mode: "manual" },
+            },
+          ],
+        });
+      }
+      if (target === "/v1/remediation/plans/plan-1/inputs") {
+        return jsonResponse({
+          planId: "plan-1",
+          tenantId: TENANT,
+          missingCount: breakGlassValue ? 0 : 1,
+          actions: [
+            {
+              actionId: "act-1",
+              check: "CA-MFA-ADMIN-001.1",
+              inputs: [
+                {
+                  name: "BreakGlassAccountId",
+                  type: "String[]",
+                  mandatory: true,
+                  sets: [],
+                  validValues: [],
+                  value: breakGlassValue,
+                  source: breakGlassValue ? "tenant" : null,
+                  description: "Emergency access account object IDs excluded from CA policies.",
+                  picker: null,
+                },
+              ],
+              missing: breakGlassValue ? [] : ["BreakGlassAccountId"],
+              missingOneOf: [],
+            },
+          ],
+        });
+      }
+      if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
+        if (init?.method === "PUT") {
+          const parsed = JSON.parse(String(init.body)) as { checks: string[] };
+          allowlistChecks = parsed.checks.map((check) => ({ check, addedBy: "admin", addedAt: "2026-12-02T10:05:00.000Z" }));
+        }
+        return jsonResponse({ tenantId: TENANT, checks: allowlistChecks });
+      }
+      if (target === `/v1/tenants/${TENANT}/remediation-inputs` && init?.method === "PUT") {
+        const parsed = JSON.parse(String(init.body)) as { value: string[] | null };
+        breakGlassValue = parsed.value;
+        return jsonResponse({ tenantId: TENANT, check: "*", name: "BreakGlassAccountId", value: breakGlassValue });
+      }
+      if (target === "/v1/remediation/actions/act-1/verify" && init?.method === "POST") {
+        return jsonResponse({ actionId: "act-1", jobId: "job-verify-1", tenantId: TENANT, status: "queued" }, 202);
+      }
+      if (target === "/v1/runs" && init?.method === "POST") {
+        return jsonResponse({ run: { id: "run-reassess-1", status: "succeeded" }, children: [] }, 201);
+      }
+      if (target === "/v1/runs/run-reassess-1") {
+        return jsonResponse({ id: "run-reassess-1", status: "succeeded", finishedAt: "2026-12-02T10:10:00.000Z" });
+      }
+      if (target === "/v1/remediation/instructions/SPO-SWAY-001") {
+        return jsonResponse({
+          check: "SPO-SWAY-001",
+          found: true,
+          portalPath: "M365 Admin Center > Settings > Org settings > Sway",
+          steps: ["Open Settings > Org settings > Sway.", "Uncheck 'Let people share Sways externally'."],
+          notes: null,
+        });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(
+      <CisWorksheet
+        tenantId={TENANT}
+        fetcher={fetcher}
+        canPlan
+        canApply
+        canCreateRun
+        enableRemediation
+      />,
+    );
+
+    await screen.findByTestId("cis-plan-bar");
+    expect(screen.getByTestId("cis-plan-bar").textContent).toContain("1 validated auto-fix");
+
+    // Expand 5.2.2.1: Apply is disabled until allowlist + required input are set.
+    fireEvent.click(screen.getByText(/Ensure MFA is enabled for all admins/));
+    const applyBtn = (await screen.findByTestId("cis-apply-CA-MFA-ADMIN-001")) as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(true);
+    expect(screen.getByTestId("cis-dryrun-preview-CA-MFA-ADMIN-001").textContent).toContain("Would create report-only CA policy requiring MFA for all admin roles.");
+    expect(screen.getByTestId("cis-dryrun-preview-CA-MFA-ADMIN-001").textContent).toContain("Would change");
+    expect(screen.getByTestId("cis-transition-CA-MFA-ADMIN-001").textContent).toContain("policyCount: 0");
+    expect(screen.getByTestId("cis-transition-CA-MFA-ADMIN-001").textContent).toContain("policyCount: 1");
+
+    // Toggle allowlist inline: preserves EXO-MAILTIPS-001 and adds CA-MFA-ADMIN-001.
+    const allowCheckbox = screen.getByTestId("cis-allow-toggle-CA-MFA-ADMIN-001").querySelector("input")!;
+    fireEvent.click(allowCheckbox);
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.endsWith("/remediation-allowlist") && c.init?.method === "PUT")).toBe(true),
+    );
+    const allowPut = calls.find((c) => c.url.endsWith("/remediation-allowlist") && c.init?.method === "PUT")!;
+    expect(JSON.parse(String(allowPut.init?.body))).toEqual({ checks: ["CA-MFA-ADMIN-001", "EXO-MAILTIPS-001"] });
+
+    // Enter BreakGlassAccountId and save tenant-wide.
+    const inputBox = screen.getByLabelText("BreakGlassAccountId for CA-MFA-ADMIN-001");
+    fireEvent.change(inputBox, { target: { value: "bg-user-1" } });
+    fireEvent.click(screen.getByTestId("cis-input-save-CA-MFA-ADMIN-001-BreakGlassAccountId"));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.endsWith("/remediation-inputs") && c.init?.method === "PUT")).toBe(true),
+    );
+    await waitFor(() => expect((screen.getByTestId("cis-apply-CA-MFA-ADMIN-001") as HTMLButtonElement).disabled).toBe(false));
+
+    // Clicking Apply fix opens ApplyActionDialog with dryRun unchecked.
+    fireEvent.click(screen.getByTestId("cis-apply-CA-MFA-ADMIN-001"));
+    expect(screen.getByTestId("apply-action-dialog")).toBeTruthy();
+    expect((screen.getByTestId("apply-dry-run") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByTestId("apply-dialog-close"));
+
+    // Verify check posts to /v1/remediation/actions/act-1/verify.
+    fireEvent.click(screen.getByTestId("cis-verify-CA-MFA-ADMIN-001"));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/v1/remediation/actions/act-1/verify" && c.init?.method === "POST")).toBe(true),
+    );
+
+    // Re-assess Identity posts to /v1/runs with sections: ["Identity"].
+    fireEvent.click(screen.getByTestId("cis-reassess-5.2.2.1"));
+    await waitFor(() => expect(calls.some((c) => c.url === "/v1/runs" && c.init?.method === "POST")).toBe(true));
+    const runPost = calls.find((c) => c.url === "/v1/runs" && c.init?.method === "POST")!;
+    expect(JSON.parse(String(runPost.init?.body))).toEqual({ tenantId: TENANT, sections: ["Identity"] });
+
+    // Expand manual recommendation 1.3.8: renders ManualSteps inline.
+    fireEvent.click(screen.getByText(/Ensure Sways cannot be shared externally/));
+    expect(await screen.findByText(/Uncheck 'Let people share Sways externally'/)).toBeTruthy();
+  });
+
+  it("opens a side drawer for long/truncated current values and renders shared mailbox checkboxes for ExcludeMailbox", async () => {
+    const savedWrites: Array<{ check: string; name: string; value: unknown }> = [];
+    const ws = worksheet({
+      recommendations: [
+        item("1.2.2", "Ensure sign-in to shared mailboxes is blocked", {
+          recommendation: {
+            id: "1.2.2",
+            title: "Ensure sign-in to shared mailboxes is blocked",
+            section: "1",
+            level: 1,
+            licence: "E3",
+            profiles: ["E3-L1"],
+            checkIds: ["EXO-SHAREDMBX-001"],
+          },
+          current: {
+            outcome: "fail",
+            findings: [
+              {
+                checkId: "EXO-SHAREDMBX-001.1",
+                status: "Fail",
+                setting: "Shared Mailbox Sign-In Blocked",
+                currentValue:
+                  "15/20 enabled: info@contoso.example, sales@contoso.example, billing@contoso.example, hr@contoso.example, support@contoso.example (+10 more)",
+                recommendedValue: "All shared mailbox accounts disabled",
+                collector: "ExchangeOnline",
+                runId: "run-2",
+              },
+            ],
+          },
+          status: "fail",
+          statusSource: "automated",
+        }),
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target === `/v1/tenants/${TENANT}/cis`) return jsonResponse(ws);
+      if (target.startsWith("/v1/remediation/plans?")) {
+        return jsonResponse({
+          items: [
+            {
+              id: "plan-mbx",
+              tenantId: TENANT,
+              runId: "run-2",
+              findingIds: ["EXO-SHAREDMBX-001.1"],
+              mode: "mixed",
+              createdAt: "2026-12-02T10:00:00.000Z",
+              createdBy: "admin",
+            },
+          ],
+        });
+      }
+      if (target === "/v1/remediation/plans/plan-mbx") {
+        return jsonResponse({
+          plan: {
+            id: "plan-mbx",
+            tenantId: TENANT,
+            runId: "run-2",
+            findingIds: ["EXO-SHAREDMBX-001.1"],
+            mode: "mixed",
+            createdAt: "2026-12-02T10:00:00.000Z",
+            createdBy: "admin",
+          },
+          actions: [
+            {
+              id: "act-mbx",
+              check: "EXO-SHAREDMBX-001.1",
+              command: "Scripts/ExchangeOnline/EXO-SHAREDMBX-001.ps1",
+              scriptPreview: "Get-Mailbox -RecipientTypeDetails SharedMailbox\nInvoke-MgGraphRequest -Method PATCH",
+              target: null,
+              mode: "auto",
+              classification: "automated",
+              state: "planned",
+              result: { validated: true },
+            },
+          ],
+        });
+      }
+      if (target === "/v1/remediation/plans/plan-mbx/inputs") {
+        return jsonResponse({
+          planId: "plan-mbx",
+          tenantId: TENANT,
+          missingCount: 0,
+          actions: [
+            {
+              actionId: "act-mbx",
+              check: "EXO-SHAREDMBX-001.1",
+              inputs: [
+                {
+                  name: "ExcludeMailbox",
+                  type: "String[]",
+                  mandatory: false,
+                  sets: [],
+                  validValues: [],
+                  value: null,
+                  source: null,
+                  description: "User principal names of shared mailboxes to leave enabled.",
+                  picker: "shared-mailbox-upn",
+                },
+              ],
+              missing: [],
+              missingOneOf: [],
+            },
+          ],
+        });
+      }
+      if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
+        return jsonResponse({ tenantId: TENANT, checks: [] });
+      }
+      if (target.startsWith(`/v1/tenants/${TENANT}/mailboxes`)) {
+        expect(target).toContain("type=shared");
+        return jsonResponse({
+          items: [
+            { id: "m1", displayName: "General Info", primarySmtpAddress: "info@contoso.example", type: "shared" },
+            { id: "m2", displayName: "Scanner Relay", primarySmtpAddress: "scanner@contoso.example", type: "shared" },
+            { id: "m3", displayName: "Sales Team", primarySmtpAddress: "sales@contoso.example", type: "shared" },
+          ],
+        });
+      }
+      if (target === `/v1/tenants/${TENANT}/remediation-inputs` && init?.method === "PUT") {
+        const write = JSON.parse(String(init.body)) as { check: string; name: string; value: unknown };
+        savedWrites.push(write);
+        return jsonResponse({ tenantId: TENANT, ...write });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} canPlan canApply enableRemediation />);
+
+    fireEvent.click(await screen.findByText(/Ensure sign-in to shared mailboxes is blocked/));
+
+    // Open the side drawer from the truncated Current value cell.
+    fireEvent.click(screen.getByTestId("finding-detail-open-EXO-SHAREDMBX-001.1"));
+    const drawer = screen.getByTestId("cis-finding-drawer");
+    expect(drawer.textContent).toContain("15/20 enabled");
+    expect(drawer.textContent).toContain("info@contoso.example");
+    expect(screen.getByTestId("cis-finding-drawer-truncated").textContent).toContain("+10 more");
+
+    // Load live shared mailboxes right inside the drawer.
+    fireEvent.click(screen.getByTestId("cis-finding-drawer-load-live"));
+    await waitFor(() =>
+      expect(screen.getByTestId("cis-finding-drawer-live").textContent).toContain("scanner@contoso.example"),
+    );
+
+    // Close the drawer via Escape.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("cis-finding-drawer")).toBeNull();
+
+    // Expand optional parameters -> ExcludeMailbox renders as searchable checkboxes (already cached!).
+    fireEvent.click(screen.getByTestId("cis-optional-toggle-EXO-SHAREDMBX-001"));
+    const listbox = await screen.findByRole("listbox", { name: /shared mailboxes/i });
+    expect(listbox.textContent).toContain("Scanner Relay");
+    expect(listbox.textContent).toContain("scanner@contoso.example");
+
+    // Filter and check Scanner Relay, then save.
+    fireEvent.change(screen.getByLabelText(/Search shared mailboxes/i), { target: { value: "Scanner" } });
+    const checkbox = listbox.querySelector("input[type='checkbox']") as HTMLInputElement;
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByTestId("cis-input-save-EXO-SHAREDMBX-001-ExcludeMailbox"));
+
+    await waitFor(() =>
+      expect(savedWrites).toEqual([
+        { check: "*", name: "ExcludeMailbox", value: ["scanner@contoso.example"] },
+      ]),
+    );
+
+    // Command preview shows both the script path and the PowerShell body.
+    const preview = screen.getByTestId("cis-command-preview-EXO-SHAREDMBX-001");
+    expect(preview.textContent).toContain("Scripts/ExchangeOnline/EXO-SHAREDMBX-001.ps1");
+    expect(preview.textContent).toContain("Get-Mailbox -RecipientTypeDetails SharedMailbox");
+  });
 });

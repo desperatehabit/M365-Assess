@@ -475,11 +475,71 @@ describe("GET /v1/remediation/plans/{planId} (T-0105)", () => {
   });
 
   it("publishes both operations with remediation permissions", () => {
+    expect(REMEDIATION_OPENAPI["/v1/remediation/plans"].get.permission).toBe(
+      REMEDIATION_PERMISSIONS.read,
+    );
     expect(REMEDIATION_OPENAPI["/v1/remediation/plans"].post.permission).toBe(
       REMEDIATION_PERMISSIONS.plan,
     );
     expect(REMEDIATION_OPENAPI["/v1/remediation/plans/{planId}"].get.permission).toBe(
       REMEDIATION_PERMISSIONS.read,
     );
+  });
+
+  it("lists a tenant's remediation plans via GET /v1/remediation/plans", async () => {
+    const store = new MemoryPlanStore();
+    seedPlan(store, "plan-1", TENANT_1);
+    const route = routeFor(
+      {
+        store: {
+          ...store,
+          getRemediationPlan: (id) => store.getRemediationPlan(id),
+          listRemediationActions: (id) => store.listRemediationActions(id),
+          listRemediationPlansForTenant: async (tenantId, limit = 20) =>
+            [...store.plans.values()].filter((p) => p.tenantId === tenantId).slice(0, limit),
+        },
+        queue: new FakeQueue(),
+        resolveCaller: () => adminCaller(),
+        authorize: allowAll,
+      },
+      "GET",
+      REMEDIATION_PLANS_PATH,
+    );
+    const res = await route.handler({
+      correlationId: "corr-list",
+      method: "GET",
+      path: REMEDIATION_PLANS_PATH,
+      query: new URLSearchParams({ tenantId: TENANT_1, limit: "1" }),
+      headers: {},
+      params: {},
+    });
+    expect(res.status).toBe(200);
+    expect((res.body as { items: Array<{ id: string }> }).items.map((p) => p.id)).toEqual(["plan-1"]);
+  });
+
+  it("forwards useLatestMerged=true on POST /v1/remediation/plans", async () => {
+    const queue = new FakeQueue();
+    const route = routeFor(
+      {
+        store: new MemoryPlanStore(),
+        queue,
+        latestRunId: async () => "run-latest",
+        resolveCaller: () => adminCaller(),
+        authorize: allowAll,
+      },
+      "POST",
+      REMEDIATION_PLANS_PATH,
+    );
+    const res = await route.handler({
+      correlationId: "corr-merged",
+      method: "POST",
+      path: REMEDIATION_PLANS_PATH,
+      query: new URLSearchParams(),
+      headers: {},
+      params: {},
+      body: { tenantId: TENANT_1, useLatestMerged: true },
+    });
+    expect(res.status).toBe(202);
+    expect((queue.enqueued[0]?.payload as unknown as Record<string, unknown>)["useLatestMerged"]).toBe(true);
   });
 });

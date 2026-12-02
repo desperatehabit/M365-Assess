@@ -62,6 +62,7 @@ dt { font-weight: 600; }
 dd { margin: 0; }
 table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-size: 13px; }
 th, td { border: 1px solid #d0d7de; padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+td { white-space: pre-line; }
 th { background: #eef2f6; }
 @media (max-width: 640px) { main { padding: 24px 16px; } dl { grid-template-columns: 1fr; } }
 @media print { body { background: #fff; } main { padding: 0; max-width: none; } .page-break { page-break-after: always; } }

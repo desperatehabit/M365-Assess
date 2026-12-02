@@ -322,6 +322,11 @@ describe("the report", () => {
     // Passing controls automatically carry their observed evidence into the section table.
     expect(html).toContain("Setting A-001.1: 0 synced admins");
     expect(html).toContain("Setting SPO-006.1: Enabled (15 days)");
+    // Dedicated Control evidence appendix documents observed values, baseline changes, and manual proof.
+    expect(html).toContain("Control evidence");
+    expect(html).toContain("A-001.1 (Setting A-001.1) [Pass]: 0 synced admins [baseline: 2 synced admins]");
+    expect(html).toContain("Proof: Screenshot 12");
+    expect(html).toContain("Automated (2026-11-29)");
   });
 
   it("lists what is still open with what the assessment found", () => {

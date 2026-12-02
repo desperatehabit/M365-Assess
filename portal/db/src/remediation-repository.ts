@@ -132,6 +132,7 @@ export interface RemediationRepository {
 
   createRemediationPlan(input: RemediationPlanInput): Promise<RemediationPlan>;
   getRemediationPlan(planId: string): Promise<RemediationPlan | undefined>;
+  listRemediationPlansForTenant(tenantId: string, limit?: number): Promise<RemediationPlan[]>;
   listRemediationActions(planId: string): Promise<RemediationAction[]>;
   getRemediationAction(actionId: string): Promise<RemediationAction | undefined>;
   listRemediationActionsForTenant(tenantId: string): Promise<RemediationAction[]>;
@@ -256,6 +257,15 @@ export class SqliteRemediationRepository implements RemediationRepository {
       .prepare("SELECT * FROM remediation_plans WHERE id = ?")
       .get(planId) as Row | undefined;
     return row ? this.mapPlan(row) : undefined;
+  }
+
+  async listRemediationPlansForTenant(tenantId: string, limit = 20): Promise<RemediationPlan[]> {
+    const capped = Math.max(1, Math.min(Math.trunc(limit), 100));
+    return (
+      this.db
+        .prepare("SELECT * FROM remediation_plans WHERE tenantId = ? ORDER BY createdAt DESC, rowid DESC LIMIT ?")
+        .all(tenantId, capped) as Row[]
+    ).map((row) => this.mapPlan(row));
   }
 
   async listRemediationActions(planId: string): Promise<RemediationAction[]> {

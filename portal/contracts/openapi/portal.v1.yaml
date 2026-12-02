@@ -2885,6 +2885,15 @@ paths:
       security:
         - bearerAuth: []
   /remediation/plans:
+    get:
+      operationId: getRemediationPlans
+      summary: GET /remediation/plans
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Remediation.Plan.Read
+      security:
+        - bearerAuth: []
     post:
       operationId: postRemediationPlans
       summary: POST /remediation/plans

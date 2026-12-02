@@ -242,4 +242,19 @@ describe("remediation repository", () => {
 
     repo.close();
   });
+
+  it("lists remediation plans for a tenant newest first", async () => {
+    const filename = tempDbPath();
+    await seedTenant(filename);
+    const repo = await openSqliteRemediationRepository({ filename });
+    await repo.createRemediationPlan(planInput({ id: "plan-old", createdAt: "2026-12-01T10:00:00.000Z", actions: [] }));
+    await repo.createRemediationPlan(planInput({ id: "plan-new", createdAt: "2026-12-02T10:00:00.000Z", actions: [] }));
+
+    const all = await repo.listRemediationPlansForTenant(TENANT_ID);
+    expect(all.map((p) => p.id)).toEqual(["plan-new", "plan-old"]);
+    const latest = await repo.listRemediationPlansForTenant(TENANT_ID, 1);
+    expect(latest.map((p) => p.id)).toEqual(["plan-new"]);
+
+    repo.close();
+  });
 });

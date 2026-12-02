@@ -80,6 +80,62 @@ function openDetail(view: CisRecommendationView): string {
     .join("; ");
 }
 
+/** Formats the evidence source column for the Control evidence section. */
+function evidenceSourceLabel(view: CisRecommendationView, runs: readonly CisRunRef[]): string {
+  const hasAuto = view.current.findings.length > 0;
+  const hasManual = view.decision !== null;
+  const latestFindingRunId = view.current.findings[0]?.runId ?? null;
+  const autoDate = latestFindingRunId ? day(runDate(runs, latestFindingRunId)) : null;
+  const autoPart = hasAuto ? `Automated${autoDate && autoDate !== "unknown date" ? ` (${autoDate})` : ""}` : null;
+  const manualPart = hasManual ? `Manual (${view.decision!.updatedBy}, ${day(view.decision!.updatedAt)})` : null;
+  if (autoPart && manualPart) return `${autoPart}; ${manualPart}`;
+  return autoPart ?? manualPart ?? "No evidence";
+}
+
+/** Detailed observed evidence (automated check findings + manual proof) for the Control evidence section. */
+function detailedEvidence(view: CisRecommendationView): string {
+  const parts: string[] = [];
+  const beforeByCheck = new Map<string, string>();
+  for (const bf of view.beforeFindings ?? []) {
+    if (bf.currentValue) {
+      beforeByCheck.set(bf.checkId, bf.currentValue);
+    }
+  }
+  for (const finding of view.current.findings) {
+    const label = finding.setting ? `${finding.checkId} (${finding.setting})` : finding.checkId;
+    const observed = finding.currentValue ?? finding.status;
+    const baselineVal = beforeByCheck.get(finding.checkId);
+    const delta = baselineVal && baselineVal !== finding.currentValue ? ` [baseline: ${baselineVal}]` : "";
+    parts.push(`${label} [${finding.status}]: ${observed}${delta}`);
+  }
+  if (view.decision) {
+    const decisionBits: string[] = [];
+    if (view.decision.justification.trim() !== "") {
+      decisionBits.push(view.decision.justification.trim());
+    }
+    if (view.decision.evidence.length > 0) {
+      decisionBits.push(`Proof: ${view.decision.evidence.join(", ")}`);
+    }
+    if (decisionBits.length > 0) {
+      parts.push(`${CIS_DECISION_LABELS[view.decision.decision]}: ${decisionBits.join(" — ")}`);
+    }
+  }
+  return parts.length > 0 ? parts.join("\n") : "No automated reading or manual evidence recorded.";
+}
+
+/** Expected / recommended target values across mapped checks for the Control evidence section. */
+function recommendedTargets(view: CisRecommendationView): string {
+  const values = view.current.findings
+    .map((finding) => {
+      if (!finding.recommendedValue || finding.recommendedValue.trim() === "") return null;
+      return view.current.findings.length > 1
+        ? `${finding.checkId}: ${finding.recommendedValue}`
+        : finding.recommendedValue;
+    })
+    .filter((value): value is string => value !== null);
+  return values.length > 0 ? Array.from(new Set(values)).join("\n") : "—";
+}
+
 export function cisReportTitle(view: CisWorksheetView): string {
   return `CIS Microsoft 365 Benchmark Report — ${view.tenantName ?? view.tenantId}`;
 }
@@ -279,6 +335,27 @@ export function buildCisReportBlocks(view: CisWorksheetView): ReportBlock[] {
       kind: "table",
       header: ["ID", "Recommendation", "Written for"],
       rows: notLicensed.map((item) => [item.recommendation.id, item.recommendation.title, item.recommendation.profiles.join(", ")]),
+    });
+  }
+
+  blocks.push({ kind: "pageBreak" });
+  blocks.push({ kind: "heading", level: 1, text: "Control evidence" });
+  blocks.push({
+    kind: "paragraph",
+    text: "Current observed evidence and expected target values for every recommendation, supporting whether each control is valid, failing, accepted, or verified by hand.",
+  });
+  for (const section of sections) {
+    const items = view.recommendations.filter((item) => item.recommendation.section === section);
+    blocks.push({ kind: "heading", level: 2, text: `${section}. ${CIS_SECTIONS[section] ?? "Other"}` });
+    blocks.push({
+      kind: "table",
+      header: ["Control", "Status & source", "Current evidence", "Recommended target"],
+      rows: items.map((item) => [
+        `${item.recommendation.id}\n${item.recommendation.title}`,
+        `${CIS_STATUS_LABELS[item.status]}\n${evidenceSourceLabel(item, view.runs)}`,
+        detailedEvidence(item),
+        recommendedTargets(item),
+      ]),
     });
   }
 

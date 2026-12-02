@@ -537,6 +537,14 @@ export function RemediationPlanTable({
               <pre style={codeBlockStyle}>{selectedAction.target || "—"}</pre>
             </div>
           </div>
+          {selectedAction.scriptPreview && (
+            <div>
+              <div style={kpiLabelStyle}>PowerShell executed</div>
+              <pre style={{ ...codeBlockStyle, maxHeight: "280px", overflowY: "auto" }}>
+                {selectedAction.scriptPreview}
+              </pre>
+            </div>
+          )}
           <div style={drawerGridStyle}>
             <div>
               <div style={kpiLabelStyle}>Before</div>

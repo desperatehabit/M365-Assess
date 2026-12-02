@@ -129,7 +129,11 @@ export function createRemediationAllowlistRoutes(options: RemediationAllowlistRo
 
   async function handleGet(ctx: RequestContext): Promise<RouteResponse> {
     const { tenantId } = await prepare(ctx, REMEDIATION_ALLOWLIST_PERMISSIONS.read);
-    return { status: 200, body: { tenantId, checks: await options.allowlist.listAllowed(tenantId) } };
+    return {
+      status: 200,
+      body: { tenantId, checks: await options.allowlist.listAllowed(tenantId) },
+      headers: { "Cache-Control": "no-store" },
+    };
   }
 
   async function handlePut(ctx: RequestContext): Promise<RouteResponse> {

@@ -112,6 +112,7 @@ export interface ManualInstructionRecord {
 
 export interface RemediationPlanStore {
   getRemediationPlan(planId: string): Promise<RemediationPlanRecord | undefined>;
+  listRemediationPlansForTenant?(tenantId: string, limit?: number): Promise<readonly RemediationPlanRecord[]>;
   listRemediationActions(planId: string): Promise<readonly RemediationActionRecord[]>;
   /** Single action lookup for verify (optional seam). */
   getRemediationAction?(actionId: string): Promise<RemediationActionRecord | undefined>;
@@ -196,6 +197,7 @@ function mapAction(
           severity: entry.checkInfo.severity,
           collector: entry.checkInfo.collector,
           checkInfo: entry.checkInfo,
+          ...(entry.scriptPreview ? { scriptPreview: entry.scriptPreview } : {}),
         }
       : {}),
   };
@@ -400,6 +402,7 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
     const planId = idGenerator();
     const jobId = idGenerator();
     const requestId = idGenerator();
+    const useLatestMerged = body["useLatestMerged"] === true;
 
     // The plan worker's gate marks an action planned only for a caller who may apply
     // it (Test-RemediationGate), so the caller's apply right and scope travel with it.
@@ -411,6 +414,7 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
     await options.queue.enqueue(
       buildRemediationEnvelope(ctx, "plan", tenantId, runId, jobId, requestId, now(), {
         planId,
+        ...(useLatestMerged ? { useLatestMerged: true } : {}),
         ...(planAllowlist === undefined ? {} : { allowlist: planAllowlist }),
         createdBy: callerActor(caller) ?? "system",
         caller: {
@@ -423,6 +427,47 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
     return {
       status: 202,
       body: { planId, jobId, tenantId, runId, status: "queued" },
+    };
+  }
+
+  // GET /v1/remediation/plans?tenantId=<id>&limit=<n> — tenant's recent plans, newest first.
+  async function handleListPlans(ctx: RemediationRequest): Promise<RouteResponse> {
+    const caller = options.resolveCaller(ctx);
+    if (!caller) {
+      throw new AppError(REMEDIATION_UNAUTHENTICATED, "authentication required", 401);
+    }
+    await ensureAuthorized(options, caller, REMEDIATION_PERMISSIONS.read);
+
+    const tenantId = ctx.query.get("tenantId");
+    if (!tenantId) {
+      throw new AppError(
+        REMEDIATION_HISTORY_TENANT_REQUIRED,
+        "Query parameter 'tenantId' is required to list remediation plans",
+        400,
+      );
+    }
+    requireTenantInScope(caller, tenantId);
+
+    const rawLimit = ctx.query.get("limit");
+    let limit = 20;
+    if (rawLimit !== null && rawLimit !== "") {
+      const parsed = Number.parseInt(rawLimit, 10);
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        throw new AppError(ErrorCodes.validationFailed, "Query parameter 'limit' must be a positive integer", 400, [
+          { field: "limit", reason: "invalid" },
+        ]);
+      }
+      limit = Math.min(parsed, 100);
+    }
+
+    const plans = options.store.listRemediationPlansForTenant
+      ? await options.store.listRemediationPlansForTenant(tenantId, limit)
+      : [];
+
+    return {
+      status: 200,
+      body: { items: plans.map(mapPlan) },
+      headers: { "Cache-Control": "no-store" },
     };
   }
 
@@ -449,6 +494,7 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
         plan: mapPlan(plan),
         actions: actions.map((action) => mapAction(action, options.catalog)),
       },
+      headers: { "Cache-Control": "no-store" },
     };
   }
 
@@ -675,6 +721,7 @@ export function createRemediationRoutes(options: RemediationRouteOptions): Remed
   }
 
   return [
+    { method: "GET", path: REMEDIATION_PLANS_PATH, handler: handleListPlans },
     { method: "POST", path: REMEDIATION_PLANS_PATH, handler: handlePostPlan },
     { method: "GET", path: REMEDIATION_PLAN_DETAIL_PATH, handler: handleGetPlan },
     { method: "POST", path: REMEDIATION_APPLY_PATH, handler: handlePostApply },
@@ -697,6 +744,36 @@ function callerActor(caller: Caller): string | null {
 
 export const REMEDIATION_OPENAPI = {
   "/v1/remediation/plans": {
+    get: {
+      tags: ["Remediation"],
+      operationId: "listRemediationPlans",
+      summary: "List a tenant's remediation plans, newest first.",
+      permission: REMEDIATION_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        { name: "tenantId", in: "query", required: true, schema: { type: "string" } },
+        { name: "limit", in: "query", required: false, schema: { type: "integer" } },
+      ],
+      responses: {
+        "200": {
+          description: "Remediation plan headers for the tenant.",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["items"],
+                properties: {
+                  items: { type: "array", items: { type: "object" } },
+                },
+              },
+            },
+          },
+        },
+        "400": { description: "Missing tenantId or invalid limit.", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+        "401": { description: "Unauthenticated.", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+        "403": { description: "Forbidden or tenant out of scope.", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+      },
+    },
     post: {
       tags: ["Remediation"],
       operationId: "createRemediationPlan",
