@@ -12,6 +12,7 @@
 
 import React, { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { useTenantName } from "../../lib/tenantNames";
 import { TenantHeaderControl } from "../shared";
 import {
   getOffboardingProgress,
@@ -147,6 +148,8 @@ export function OffboardingWizard({
     }
   }, [initialTenantId, currentTenant]);
   const [templates, setTemplates] = useState<readonly UserTemplate[]>([]);
+  const tenantName = useTenantName(tenantId);
+
   const [users, setUsers] = useState<readonly TenantUser[]>([]);
   const [selectedUsers, setSelectedUsers] = useState<Set<string>>(new Set(initialUserIds));
   const [options, setOptions] = useState({ disableSignIn: true, removeLicenses: true, convertMailbox: false, removeGroups: false });
@@ -369,7 +372,10 @@ export function OffboardingWizard({
         <div style={summaryGridStyle}>
           <div>
             <strong>Tenant</strong>
-            <div style={{ fontSize: "14px" }}>{tenantId || "—"}</div>
+            {/* The name is what an operator recognises; the id stays available on hover. */}
+            <div style={{ fontSize: "14px" }} title={tenantId || undefined} data-testid="confirm-tenant">
+              {tenantName ?? (tenantId || "—")}
+            </div>
           </div>
           <div>
             <strong>Users ({selectedList.length})</strong>

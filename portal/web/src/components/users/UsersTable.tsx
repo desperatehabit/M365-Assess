@@ -527,7 +527,7 @@ export function UsersTable({
                       data-testid={`select-user-${user.id}`}
                     />
                   </td>
-                  <td style={tdStyle}>{user.displayName ?? "—"}</td>
+                  <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>{user.displayName ?? "—"}</td>
                   <td style={tdStyle}>
                     <span style={monoStyle}>{user.userPrincipalName}</span>
                   </td>
@@ -559,7 +559,9 @@ export function UsersTable({
                   </td>
                   <td style={tdStyle}>{user.department ?? "—"}</td>
                   <td style={{ ...tdStyle, textAlign: "right" }}>
-                    <div style={{ display: "inline-flex", gap: "6px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                    {/* A minimum width keeps the eleven actions to three lines; without it the column
+                        shrinks to one button wide and every row grows to the height of the stack. */}
+                    <div style={{ display: "inline-flex", gap: "6px", justifyContent: "flex-end", flexWrap: "wrap", minWidth: "420px" }}>
                       {rowActions(user).map((action) =>
                         action.enabled ? (
                           <button

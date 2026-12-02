@@ -82,6 +82,69 @@ describe("Audit providers (T-0862)", () => {
     expect(calls[0]!.job["credential"]).toMatchObject({ record: { tenantId: "t-a" } });
   });
 
+  it("gives the portal camelCase rows for the worker's PowerShell-cased columns", async () => {
+    // What search-audit.ps1 actually prints: PascalCase property names.
+    const { providers } = harness((_entrypoint, job) =>
+      payloadOf(job)["action"] === "directory"
+        ? {
+            tenantId: "t-a",
+            category: "",
+            totalCount: 1,
+            entries: [
+              {
+                Timestamp: "2026-11-30T17:42:13Z",
+                Activity: "Add member to group",
+                InitiatedBy: "Operator App",
+                Target: "user@example.invalid",
+                Result: "success",
+              },
+            ],
+          }
+        : {
+            searchId: "search-2",
+            tenantId: "t-a",
+            workloads: ["Directory"],
+            totalCount: 1,
+            results: [
+              {
+                Timestamp: "2026-11-30T17:42:13Z",
+                User: "admin@example.invalid",
+                Activity: "Add group",
+                Workload: "Directory",
+                Object: "Test-Group",
+                Result: "success",
+              },
+            ],
+          },
+    );
+
+    const directory = await providers.search.listDirectory("t-a", {});
+    expect(directory.entries).toEqual([
+      {
+        timestamp: "2026-11-30T17:42:13Z",
+        activity: "Add member to group",
+        initiatedBy: "Operator App",
+        target: "user@example.invalid",
+        result: "success",
+      },
+    ]);
+
+    const search = await providers.search.search("t-a", {
+      startDate: "2026-11-01T00:00:00Z",
+      endDate: "2026-11-30T23:59:59Z",
+    });
+    expect(search.results).toEqual([
+      {
+        timestamp: "2026-11-30T17:42:13Z",
+        user: "admin@example.invalid",
+        activity: "Add group",
+        workload: "Directory",
+        object: "Test-Group",
+        result: "success",
+      },
+    ]);
+  });
+
   it("reads directory audits through the envelope worker", async () => {
     const { calls, providers } = harness(() => ({
       tenantId: "t-a",

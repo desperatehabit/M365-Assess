@@ -91,7 +91,7 @@ export default function JitAdminsPage(): ReactElement {
               borderRadius: "6px",
               border: "1px solid var(--border)",
               background: "var(--primary, var(--surface))",
-              color: "var(--text)",
+              color: "var(--primary-contrast, var(--text))",
               fontWeight: 600,
               fontSize: "14px",
               cursor: "pointer",

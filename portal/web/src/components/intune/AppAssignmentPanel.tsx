@@ -114,7 +114,7 @@ const CHANGE_LABELS: Record<AssignmentChange["change"], string> = { add: "Add", 
 const cardStyle: CSSProperties = { background: "var(--bg-elev)", border: "1px solid var(--border)", borderRadius: "var(--radius, 10px)", padding: "16px", display: "flex", flexDirection: "column", gap: "10px" };
 const inputStyle: CSSProperties = { padding: "6px 10px", border: "1px solid var(--border)", borderRadius: "6px", fontSize: "13px", background: "var(--input-bg, var(--bg))", color: "var(--text)" };
 const buttonStyle: CSSProperties = { ...inputStyle, cursor: "pointer" };
-const primaryStyle: CSSProperties = { ...buttonStyle, background: "var(--accent)", color: "var(--accent-text)", border: "1px solid var(--accent-border)" };
+const primaryStyle: CSSProperties = { ...buttonStyle, background: "var(--accent)", color: "var(--on-accent)", border: "1px solid var(--accent-border)" };
 const cellStyle: CSSProperties = { padding: "7px 10px", borderBottom: "1px solid var(--border)", textAlign: "left", fontSize: "13px" };
 
 function changeTone(change: AssignmentChange["change"]): CSSProperties {

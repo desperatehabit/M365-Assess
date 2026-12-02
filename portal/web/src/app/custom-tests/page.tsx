@@ -107,7 +107,7 @@ const primaryButtonStyle: CSSProperties = {
   padding: "8px 16px",
   fontSize: "13px",
   background: "var(--accent)",
-  color: "var(--accent-text)",
+  color: "var(--on-accent)",
   borderColor: "var(--accent-border, var(--accent))",
 };
 

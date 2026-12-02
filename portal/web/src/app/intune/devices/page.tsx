@@ -3,7 +3,7 @@
 // Devices list page — EPIC-018 SPEC.md §3.1; T-0348.
 // Nav: Intune → Device Management → Devices.
 import React, { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   applyDestructiveDeviceAction,
   applyDeviceAction,
@@ -16,6 +16,8 @@ import {
   DeviceActionDialogs,
   type DeviceActionDialogType,
 } from "../../../components/devices/DeviceActionDialogs";
+import { RequireTenant } from "../../../components/shell/RequireTenant";
+import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
 
 const DIALOG_ACTIONS: ReadonlySet<DeviceRowAction> = new Set([
   "sync",
@@ -24,8 +26,10 @@ const DIALOG_ACTIONS: ReadonlySet<DeviceRowAction> = new Set([
   "fresh-start",
 ]);
 
-export default function DevicesPage() {
+function DevicesView({ tenantId }: { readonly tenantId: string }): React.ReactElement {
   const router = useRouter();
+  const detailHref = (deviceId: string): string =>
+    `/intune/devices/${encodeURIComponent(deviceId)}?tenantId=${encodeURIComponent(tenantId)}`;
   const [devices, setDevices] = useState<DeviceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +49,7 @@ export default function DevicesPage() {
       const all: DeviceItem[] = [];
       let cursor: string | null = null;
       do {
-        const page = await fetchDevices("current", {
+        const page = await fetchDevices(tenantId, {
           platform: platform || undefined,
           compliance: compliance || undefined,
           ownership: ownership || undefined,
@@ -64,7 +68,7 @@ export default function DevicesPage() {
     } finally {
       setLoading(false);
     }
-  }, [platform, compliance, ownership, lastCheckIn, encrypted, search]);
+  }, [tenantId, platform, compliance, ownership, lastCheckIn, encrypted, search]);
 
   useEffect(() => {
     void load();
@@ -72,7 +76,7 @@ export default function DevicesPage() {
 
   function handleAction(action: DeviceRowAction, device: DeviceItem) {
     if (action === "view" || action === "bitlocker-key") {
-      router.push(`/intune/devices/${encodeURIComponent(device.id)}`);
+      router.push(detailHref(device.id));
       return;
     }
     if (DIALOG_ACTIONS.has(action)) {
@@ -81,7 +85,7 @@ export default function DevicesPage() {
   }
 
   function handleView(device: DeviceItem) {
-    router.push(`/intune/devices/${encodeURIComponent(device.id)}`);
+    router.push(detailHref(device.id));
   }
 
   async function handleConfirm(
@@ -92,13 +96,13 @@ export default function DevicesPage() {
     if (!dialog) return;
     const device = dialog.device;
     if (action === "wipe" || action === "fresh-start") {
-      await applyDestructiveDeviceAction("current", device.id, action, {
+      await applyDestructiveDeviceAction(tenantId, device.id, action, {
         deviceName: device.deviceName,
         reason,
         typedConfirmation,
       });
     } else {
-      await applyDeviceAction("current", device.id, action, reason);
+      await applyDeviceAction(tenantId, device.id, action, reason);
     }
     setDialog(null);
     setStatusMessage(`${action} applied to ${device.deviceName}.`);
@@ -146,5 +150,15 @@ export default function DevicesPage() {
         />
       )}
     </main>
+  );
+}
+
+export default function DevicesPage(): React.ReactElement {
+  const searchParams = useSearchParams();
+  const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
+  return (
+    <RequireTenant tenantId={tenantId}>
+      <DevicesView tenantId={tenantId} />
+    </RequireTenant>
   );
 }

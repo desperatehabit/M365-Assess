@@ -18,6 +18,8 @@ export type GroupRowAction =
 
 export interface GroupsTableProps {
   readonly groups?: readonly GroupItem[];
+  /** Tenant the groups belong to; lets the detail drawer read owners and members. */
+  readonly tenantId?: string;
   readonly loading?: boolean;
   readonly error?: string | null;
   readonly onAddGroup?: () => void;
@@ -155,6 +157,7 @@ export function getTypeBadgeStyle(type: GroupType): CSSProperties {
 
 export function GroupsTable({
   groups = [],
+  tenantId,
   loading = false,
   error = null,
   onAddGroup,
@@ -309,11 +312,14 @@ export function GroupsTable({
           </thead>
           <tbody>
             {filteredGroups.length === 0 ? (
-              <tr>
-                <td colSpan={8} style={{ ...tdStyle, textAlign: "center", color: "var(--text-muted)" }}>
-                  No groups match criteria
-                </td>
-              </tr>
+              // While the first load is running there is nothing to say about matches yet.
+              loading && groups.length === 0 ? null : (
+                <tr>
+                  <td colSpan={8} style={{ ...tdStyle, textAlign: "center", color: "var(--text-muted)" }}>
+                    No groups match criteria
+                  </td>
+                </tr>
+              )
             ) : (
               filteredGroups.map((group) => (
                 <tr key={group.id} data-testid={`group-row-${group.id}`}>
@@ -350,7 +356,7 @@ export function GroupsTable({
                     )}
                   </td>
                   <td style={tdStyle}>
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", minWidth: "300px" }}>
                       <button
                         type="button"
                         style={actionBtnStyle}
@@ -426,6 +432,7 @@ export function GroupsTable({
 
       <GroupDetailDrawer
         group={selectedGroup}
+        tenantId={tenantId}
         open={drawerOpen}
         onClose={() => {
           setDrawerOpen(false);

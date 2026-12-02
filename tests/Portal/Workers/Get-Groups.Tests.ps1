@@ -38,6 +38,11 @@ Describe 'Get-Groups worker (T-0261, T-0900)' {
             $source | Should -Not -Match '-Method POST'
             $source | Should -Not -Match '-Method DELETE'
             $source | Should -Not -Match '-Method PATCH'
+            # The one POST is the $batch envelope for the member and owner counts; the
+            # 'batches only GET count requests' test pins what it may carry.
+            ([regex]::Matches($source, "Method\s*=\s*'POST'")).Count | Should -Be 1
+            $source | Should -Not -Match "method\s*=\s*'(DELETE|PATCH|PUT)'"
+            $source | Should -Not -MatchExactly "method\s*=\s*'POST'"
         }
 
         It 'does not select invalid requireSenderAuthenticationEnabled property from Graph v1.0 /groups' {
@@ -281,6 +286,78 @@ Describe 'Get-Groups worker (T-0261, T-0900)' {
             $result.items[0].id | Should -Be 'grp-sec-1'
             $result.items[0].type | Should -Be 'security'
             ($script:groupFallbackUris | Where-Object { $_ -like '/v1.0/groups?*' }).Count | Should -Be 2
+        }
+    }
+
+    Context 'member and owner counts' {
+        BeforeEach {
+            $script:countedGroup = '11111111-1111-1111-1111-111111111111'
+            $script:uncountedGroup = '22222222-2222-2222-2222-222222222222'
+            $script:batchBodies = [System.Collections.Generic.List[object]]::new()
+
+            Mock Invoke-MgGraphRequest {
+                return @{
+                    value = @(
+                        @{ id = $script:countedGroup; displayName = 'Counted'; groupTypes = @(); securityEnabled = $true }
+                        @{ id = $script:uncountedGroup; displayName = 'Uncounted'; groupTypes = @(); securityEnabled = $true }
+                    )
+                }
+            } -ParameterFilter { $Method -eq 'GET' }
+
+            Mock Invoke-MgGraphRequest {
+                param($Method, $Uri, $Body)
+                $script:batchBodies.Add(($Body | ConvertFrom-Json))
+                return @{
+                    responses = @(
+                        @{ id = "members|$($script:countedGroup)"; status = 200; body = 12 }
+                        @{ id = "owners|$($script:countedGroup)"; status = 200; body = 3 }
+                        @{ id = "members|$($script:uncountedGroup)"; status = 403; body = @{ error = @{ code = 'Authorization_RequestDenied' } } }
+                    )
+                }
+            } -ParameterFilter { $Uri -eq '/v1.0/$batch' }
+        }
+
+        It 'fills the counts the groups list does not carry' {
+            $result = Get-Groups -TenantId 'tenant-a'
+
+            $counted = $result.items | Where-Object { $_.id -eq $script:countedGroup }
+            $counted.membershipCount | Should -Be 12
+            $counted.ownerCount | Should -Be 3
+        }
+
+        It 'leaves a count at zero when Graph refuses it' {
+            $result = Get-Groups -TenantId 'tenant-a'
+
+            $uncounted = $result.items | Where-Object { $_.id -eq $script:uncountedGroup }
+            $uncounted.membershipCount | Should -Be 0
+            $uncounted.ownerCount | Should -Be 0
+        }
+
+        It 'filters by membership size using the counts read' {
+            $result = Get-Groups -TenantId 'tenant-a' -MembershipSize 'medium'
+
+            $result.totalCount | Should -Be 1
+            $result.items[0].id | Should -Be $script:countedGroup
+        }
+
+        It 'batches only GET count requests' {
+            $null = Get-Groups -TenantId 'tenant-a'
+
+            $script:batchBodies.Count | Should -Be 1
+            $requests = @($script:batchBodies[0].requests)
+            $requests.Count | Should -Be 4
+            @($requests | Where-Object { $_.method -ne 'GET' }).Count | Should -Be 0
+            @($requests | Where-Object { $_.url -notmatch '^/groups/[0-9a-f-]{36}/(members|owners)/\$count$' }).Count | Should -Be 0
+            $requests[0].headers.ConsistencyLevel | Should -Be 'eventual'
+        }
+
+        It 'still lists the groups when the batch call fails' {
+            Mock Invoke-MgGraphRequest { throw 'Service unavailable' } -ParameterFilter { $Uri -eq '/v1.0/$batch' }
+
+            $result = Get-Groups -TenantId 'tenant-a'
+
+            $result.totalCount | Should -Be 2
+            $result.items[0].membershipCount | Should -Be 0
         }
     }
 }

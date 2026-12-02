@@ -54,7 +54,7 @@ export const ui = {
   panel: { background: "var(--bg-elev)", border: "1px solid var(--border)", borderRadius: "var(--radius, 10px)", padding: "14px 16px", display: "flex", flexDirection: "column", gap: "10px" } as CSSProperties,
   input: { padding: "6px 10px", border: "1px solid var(--border)", borderRadius: "6px", fontSize: "13px", background: "var(--input-bg, var(--bg))", color: "var(--text)" } as CSSProperties,
   button: { padding: "5px 12px", border: "1px solid var(--border)", borderRadius: "6px", fontSize: "13px", background: "var(--bg)", color: "var(--text)", cursor: "pointer" } as CSSProperties,
-  primary: { padding: "5px 12px", border: "1px solid var(--accent-border)", borderRadius: "6px", fontSize: "13px", background: "var(--accent)", color: "var(--accent-text)", cursor: "pointer" } as CSSProperties,
+  primary: { padding: "5px 12px", border: "1px solid var(--accent-border)", borderRadius: "6px", fontSize: "13px", background: "var(--accent)", color: "var(--on-accent)", cursor: "pointer" } as CSSProperties,
   th: { textAlign: "left", padding: "8px 12px", background: "var(--bg-elev)", fontSize: "12px", textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted)", borderBottom: "1px solid var(--border)" } as CSSProperties,
   td: { padding: "8px 12px", borderBottom: "1px solid var(--border)", fontSize: "13px", verticalAlign: "top" } as CSSProperties,
   table: { width: "100%", borderCollapse: "collapse", background: "var(--bg)", border: "1px solid var(--border)" } as CSSProperties,

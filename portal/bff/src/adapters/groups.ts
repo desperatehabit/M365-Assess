@@ -15,6 +15,7 @@ import type {
 } from "../routes/groups-gal.js";
 import type { GroupsPage, GroupsProvider } from "../routes/groups-list.js";
 import type { BulkMembershipPlan, BulkMembershipResult, GroupMembersProvider } from "../routes/groups-members.js";
+import type { GroupMembership, GroupMembershipProvider } from "../routes/groups-membership.js";
 import type { GroupUsageProvider, GroupUsageReport } from "../routes/groups-usage.js";
 import type {
   DeployTemplateResult,
@@ -31,6 +32,7 @@ export interface GroupProviders {
   readonly crud: GroupCrudProvider;
   readonly gal: GroupGalDeliveryProvider;
   readonly members: GroupMembersProvider;
+  readonly membership: GroupMembershipProvider;
   readonly templateDeploy: GroupTemplateDeployProvider;
 }
 
@@ -89,6 +91,13 @@ export function createGroupProviders(
 ): GroupProviders {
   const call = createTenantWorker(run, credentials);
   const listCache = new DirectoryCache<GroupsPage>(cacheOptions);
+  const membershipCache = new DirectoryCache<GroupMembership>(cacheOptions);
+
+  // A write changes what the list and an open drawer should show.
+  const invalidateTenant = (tenantId: string): void => {
+    listCache.invalidateTenant(tenantId);
+    membershipCache.invalidateTenant(tenantId);
+  };
 
   const deployJob = (template: GroupTemplate, variables: Record<string, string> | undefined, dryRun: boolean) => ({
     template,
@@ -116,7 +125,7 @@ export function createGroupProviders(
         },
         { purpose: "operator" },
       );
-      listCache.invalidateTenant(tenantId);
+      invalidateTenant(tenantId);
       return {
         targetId: String(output.auditEvent["targetId"] ?? output.deployment.id),
         tenantId,
@@ -223,7 +232,7 @@ export function createGroupProviders(
           },
           preview ? undefined : { purpose: "operator" },
         );
-        if (!preview) listCache.invalidateTenant(tenantId);
+        if (!preview) invalidateTenant(tenantId);
         return result;
       },
       editGroup: async (tenantId, groupId, input, preview) => {
@@ -240,7 +249,7 @@ export function createGroupProviders(
           },
           preview ? undefined : { purpose: "operator" },
         );
-        if (!preview) listCache.invalidateTenant(tenantId);
+        if (!preview) invalidateTenant(tenantId);
         return result;
       },
       deleteGroup: async (tenantId, groupId, confirmName, preview) => {
@@ -255,7 +264,7 @@ export function createGroupProviders(
           },
           preview ? undefined : { purpose: "operator" },
         );
-        if (!preview) listCache.invalidateTenant(tenantId);
+        if (!preview) invalidateTenant(tenantId);
         return result;
       },
       convertGroup: async (tenantId, groupId, input, preview) => {
@@ -273,7 +282,7 @@ export function createGroupProviders(
           },
           preview ? undefined : { purpose: "operator" },
         );
-        if (!preview) listCache.invalidateTenant(tenantId);
+        if (!preview) invalidateTenant(tenantId);
         return result;
       },
     },
@@ -291,7 +300,7 @@ export function createGroupProviders(
           },
           preview ? undefined : { purpose: "operator" },
         );
-        if (!preview) listCache.invalidateTenant(tenantId);
+        if (!preview) invalidateTenant(tenantId);
         return result;
       },
       setDelivery: async (tenantId, groupId, input, preview) => {
@@ -307,7 +316,7 @@ export function createGroupProviders(
           },
           preview ? undefined : { purpose: "operator" },
         );
-        if (!preview) listCache.invalidateTenant(tenantId);
+        if (!preview) invalidateTenant(tenantId);
         return result;
       },
     },
@@ -326,9 +335,18 @@ export function createGroupProviders(
           },
           preview ? undefined : { purpose: "operator" },
         );
-        if (!preview) listCache.invalidateTenant(tenantId);
+        if (!preview) invalidateTenant(tenantId);
         return result;
       },
+    },
+
+    membership: {
+      getMembership: (tenantId, groupId, limit) =>
+        membershipCache.getOrLoad(tenantId, `${groupId.toLowerCase()}|${limit}`, async () => {
+          const result = await call<GroupMembership>("get-group-membership.ps1", tenantId, { groupId, top: limit });
+          raiseWorkerError(result);
+          return result;
+        }),
     },
 
     templateDeploy: {

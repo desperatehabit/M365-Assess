@@ -371,6 +371,7 @@ function GroupsView({ tenantId }: { readonly tenantId: string }): React.ReactEle
 
       <GroupsTable
         groups={groups}
+        tenantId={tenantId}
         loading={loading}
         error={error}
         onAddGroup={() => router.push(`/identity/groups/new?tenantId=${encodeURIComponent(tenantId)}`)}

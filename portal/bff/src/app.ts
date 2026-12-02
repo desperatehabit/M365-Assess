@@ -468,6 +468,7 @@ import { createGroupGalDeliveryRoutes } from "./routes/groups-gal.js";
 import { createDirectoryResolveRoutes } from "./routes/directory-resolve.js";
 import { createGroupsListRoute } from "./routes/groups-list.js";
 import { createGroupMembersRoutes } from "./routes/groups-members.js";
+import { createGroupMembershipRoute } from "./routes/groups-membership.js";
 import { createGroupUsageRoutes } from "./routes/groups-usage.js";
 import { createHealthRoutes } from "./routes/health.js";
 import {
@@ -1792,6 +1793,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     // routes so the id pattern cannot capture it.
     ...createGroupUsageRoutes({ provider: groups.usage, ...caller }),
     createGroupsListRoute({ provider: groups.list, ...caller }),
+    createGroupMembershipRoute({ provider: groups.membership, ...caller }),
     ...createGroupCrudRoutes({ provider: groups.crud, ...caller }).map(audited),
     ...createGroupGalDeliveryRoutes({ provider: groups.gal, ...caller }).map(audited),
     ...createGroupMembersRoutes({ provider: groups.members, ...caller }).map(audited),

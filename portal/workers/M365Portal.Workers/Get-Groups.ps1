@@ -356,6 +356,73 @@ function Get-ExoGroupSettingsMap {
     return $map
 }
 
+function Get-GroupCountMap {
+    <#
+    .SYNOPSIS
+        Reads the member and owner counts of many groups in Graph batches.
+    .DESCRIPTION
+        The groups list response carries no member or owner counts, so each group is asked for
+        its members/$count and owners/$count. Requests go through $batch, ten groups (twenty
+        requests) at a time. A count that cannot be read is left out of the map.
+    .PARAMETER GroupIds
+        Object ids of the groups to count.
+    .EXAMPLE
+        Get-GroupCountMap -GroupIds @($groupId)
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter()]
+        [string[]]$GroupIds = @()
+    )
+
+    $map = [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $ids = @($GroupIds | Where-Object { $_ -match '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$' })
+    $groupsPerBatch = 10
+
+    for ($start = 0; $start -lt $ids.Count; $start += $groupsPerBatch) {
+        $end = [System.Math]::Min($start + $groupsPerBatch, $ids.Count) - 1
+        $requests = [System.Collections.Generic.List[object]]::new()
+        foreach ($id in $ids[$start..$end]) {
+            foreach ($relationship in @('members', 'owners')) {
+                $requests.Add(@{
+                        id      = "$relationship|$id"
+                        method  = 'GET'
+                        url     = "/groups/$id/$relationship/`$count"
+                        headers = @{ ConsistencyLevel = 'eventual' }
+                    })
+            }
+        }
+
+        try {
+            $batchParams = @{
+                Method      = 'POST'
+                Uri         = '/v1.0/$batch'
+                Body        = (@{ requests = @($requests) } | ConvertTo-Json -Depth 6)
+                ContentType = 'application/json'
+            }
+            $response = Invoke-MgGraphRequest @batchParams
+        }
+        catch {
+            Write-Verbose "Group member and owner counts unavailable for a batch: $($_.Exception.Message)"
+            continue
+        }
+
+        if ($null -eq $response -or $null -eq $response.responses) { continue }
+        foreach ($item in @($response.responses)) {
+            if ($null -eq $item -or [int]$item.status -ne 200) { continue }
+            $relationship, $id = ([string]$item.id) -split '\|', 2
+            if (-not $id) { continue }
+            $count = 0
+            if (-not [int]::TryParse([string]$item.body, [ref]$count)) { continue }
+            if (-not $map.ContainsKey($id)) { $map[$id] = @{} }
+            $map[$id][$relationship] = $count
+        }
+    }
+
+    return $map
+}
+
 function ConvertTo-GroupRow {
     <#
     .SYNOPSIS
@@ -364,6 +431,8 @@ function ConvertTo-GroupRow {
         Raw Microsoft Graph group object.
     .PARAMETER ExoEntry
         Optional Exchange Online UnifiedGroup or DistributionGroup object.
+    .PARAMETER Counts
+        Optional member and owner counts for the group, as read by Get-GroupCountMap.
     .EXAMPLE
         ConvertTo-GroupRow -Entry $entry -ExoEntry $exo
     #>
@@ -374,7 +443,10 @@ function ConvertTo-GroupRow {
         [object]$Entry,
 
         [Parameter()]
-        [object]$ExoEntry = $null
+        [object]$ExoEntry = $null,
+
+        [Parameter()]
+        [hashtable]$Counts = $null
     )
 
     $groupType = Get-DiscriminatedGroupType -GroupEntry $Entry
@@ -382,7 +454,10 @@ function ConvertTo-GroupRow {
     $isDynamic = ($groupType -eq 'dynamic') -or ($groupTypes -contains 'DynamicMembership') -or (-not [string]::IsNullOrWhiteSpace([string]$Entry.membershipRule))
 
     $membershipCount = 0
-    if ($null -ne $Entry.'members@odata.count') {
+    if ($null -ne $Counts -and $Counts.ContainsKey('members')) {
+        $membershipCount = [int]$Counts['members']
+    }
+    elseif ($null -ne $Entry.'members@odata.count') {
         $membershipCount = [int]$Entry.'members@odata.count'
     }
     elseif ($null -ne $Entry.membershipCount) {
@@ -393,7 +468,10 @@ function ConvertTo-GroupRow {
     }
 
     $ownerCount = 0
-    if ($null -ne $Entry.'owners@odata.count') {
+    if ($null -ne $Counts -and $Counts.ContainsKey('owners')) {
+        $ownerCount = [int]$Counts['owners']
+    }
+    elseif ($null -ne $Entry.'owners@odata.count') {
         $ownerCount = [int]$Entry.'owners@odata.count'
     }
     elseif ($null -ne $Entry.ownerCount) {
@@ -649,6 +727,7 @@ function Get-Groups {
     } while ($uri)
 
     $exoMap = Get-ExoGroupSettingsMap -RawGroups @($allRawGroups)
+    $countMap = Get-GroupCountMap -GroupIds @($allRawGroups | ForEach-Object { [string]$_.id })
 
     $rows = [System.Collections.Generic.List[object]]::new()
     foreach ($entry in $allRawGroups) {
@@ -665,7 +744,8 @@ function Get-Groups {
             }
         }
 
-        $row = ConvertTo-GroupRow -Entry $entry -ExoEntry $exoEntry
+        $counts = if ($entry.id -and $countMap.ContainsKey([string]$entry.id)) { $countMap[[string]$entry.id] } else { $null }
+        $row = ConvertTo-GroupRow -Entry $entry -ExoEntry $exoEntry -Counts $counts
         if (Test-GroupFilter -Row $row -Type $Type -Hidden $Hidden -Dynamic $Dynamic -MembershipSize $MembershipSize -Search $Search) {
             $rows.Add($row)
         }

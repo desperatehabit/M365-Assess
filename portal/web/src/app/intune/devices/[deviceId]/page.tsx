@@ -3,7 +3,9 @@
 // Device detail page — EPIC-018 SPEC.md §3.2; T-0349.
 // Nav: Intune → Device Management → Devices → [deviceId].
 import React, { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { RequireTenant } from "../../../../components/shell/RequireTenant";
+import { resolveTenantId, useCurrentTenantId } from "../../../../lib/useCurrentTenant";
 import {
   fetchBitLockerKeys,
   fetchDeviceActions,
@@ -18,7 +20,7 @@ import { DeviceOverviewTabs } from "../../../../components/devices/DeviceOvervie
 import { DeviceActionHistory } from "../../../../components/devices/DeviceActionHistory";
 import { KeyReveal } from "../../../../components/devices/KeyReveal";
 
-export default function DeviceDetailPage() {
+function DeviceDetailView({ tenantId }: { readonly tenantId: string }): React.ReactElement {
   const params = useParams();
   const deviceId = typeof params.deviceId === "string" ? params.deviceId : "";
 
@@ -35,8 +37,8 @@ export default function DeviceDetailPage() {
     setError(null);
     try {
       const [deviceDetail, deviceActions] = await Promise.all([
-        fetchDeviceDetail("current", deviceId),
-        fetchDeviceActions("current", deviceId),
+        fetchDeviceDetail(tenantId, deviceId),
+        fetchDeviceActions(tenantId, deviceId),
       ]);
       setDetail(deviceDetail);
       setActions(deviceActions);
@@ -45,7 +47,7 @@ export default function DeviceDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [deviceId]);
+  }, [tenantId, deviceId]);
 
   useEffect(() => {
     void load();
@@ -54,7 +56,7 @@ export default function DeviceDetailPage() {
   async function revealBitLocker(): Promise<void> {
     setKeysError(null);
     try {
-      setBitlocker(await fetchBitLockerKeys("current", deviceId));
+      setBitlocker(await fetchBitLockerKeys(tenantId, deviceId));
     } catch (err: unknown) {
       setKeysError(err instanceof Error ? err.message : "Failed to reveal BitLocker keys.");
     }
@@ -63,7 +65,7 @@ export default function DeviceDetailPage() {
   async function revealLaps(): Promise<void> {
     setKeysError(null);
     try {
-      setLaps(await fetchLapsCredentials("current", deviceId));
+      setLaps(await fetchLapsCredentials(tenantId, deviceId));
     } catch (err: unknown) {
       setKeysError(err instanceof Error ? err.message : "Failed to reveal LAPS credentials.");
     }
@@ -136,5 +138,15 @@ export default function DeviceDetailPage() {
         )}
       </section>
     </main>
+  );
+}
+
+export default function DeviceDetailPage(): React.ReactElement {
+  const searchParams = useSearchParams();
+  const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
+  return (
+    <RequireTenant tenantId={tenantId}>
+      <DeviceDetailView tenantId={tenantId} />
+    </RequireTenant>
   );
 }

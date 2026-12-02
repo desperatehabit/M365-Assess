@@ -24,11 +24,29 @@ export function validateDynamicRule(rule: string): { valid: boolean; error?: str
   return { valid: true };
 }
 
+export type GroupPrincipalType = "user" | "group" | "device" | "servicePrincipal" | "contact" | "unknown";
+
 export interface GroupPrincipal {
   readonly id: string;
   readonly displayName: string;
-  readonly userPrincipalName?: string;
-  readonly mail?: string;
+  readonly userPrincipalName?: string | null;
+  readonly mail?: string | null;
+  /** What the member is; absent on rows that came with the list payload. */
+  readonly type?: GroupPrincipalType;
+}
+
+/** The owners and members of one group, read when its detail drawer opens. */
+export interface GroupMembership {
+  readonly tenantId: string;
+  readonly groupId: string;
+  readonly owners: readonly GroupPrincipal[];
+  /** Total owners; null when rows were left out and the total could not be read. */
+  readonly ownerCount: number | null;
+  readonly ownersTruncated: boolean;
+  readonly members: readonly GroupPrincipal[];
+  /** Total members; null when rows were left out and the total could not be read. */
+  readonly membershipCount: number | null;
+  readonly membersTruncated: boolean;
 }
 
 export interface GroupItem {
@@ -168,6 +186,17 @@ export async function getGroup(tenantId: string, groupId: string): Promise<Group
     cursor = result.nextCursor;
   }
   throw new Error(`Group ${groupId} was not found in this tenant`);
+}
+
+/** Owners and members of one group, read live. The groups list carries counts only. */
+export async function getGroupMembership(tenantId: string, groupId: string): Promise<GroupMembership> {
+  const url = `/v1/tenants/${encodeURIComponent(tenantId)}/groups/${encodeURIComponent(groupId)}/membership`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => ({}));
+    throw new Error(errorBody.message ?? `Failed to load group membership: HTTP ${response.status}`);
+  }
+  return response.json();
 }
 
 export async function createGroup(tenantId: string, payload: CreateGroupPayload): Promise<GroupCrudResult | GroupPlan> {

@@ -361,7 +361,7 @@ export function DirectoryAuditsTable({ tenantId, fetcher }: DirectoryAuditsTable
             <tbody>
               {entries.map((entry, index) => (
                 <tr key={`${entry.timestamp}-${index}`} data-testid={`directory-audit-row-${index}`}>
-                  <td style={{ ...tdStyle, ...monoStyle }} data-testid={`directory-audit-timestamp-${index}`}>
+                  <td style={{ ...tdStyle, ...monoStyle, whiteSpace: "nowrap" }} data-testid={`directory-audit-timestamp-${index}`}>
                     {entry.timestamp}
                   </td>
                   <td style={tdStyle} data-testid={`directory-audit-activity-${index}`}>
