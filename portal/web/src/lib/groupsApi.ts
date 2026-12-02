@@ -244,6 +244,11 @@ export interface GroupTemplate {
   readonly naming: GroupTemplateNaming;
   readonly owners?: readonly string[];
   readonly members?: readonly string[];
+  /**
+   * Group settings the deploy reads: `dynamicRule` (the membership rule of a dynamic
+   * template) and `deliveryManagement` (a distribution group accepts mail only from
+   * senders inside the organization; on unless set to false).
+   */
   readonly settings?: Record<string, unknown>;
   readonly licensing?: readonly string[];
   readonly createdAt?: string;
@@ -257,6 +262,10 @@ export interface DeployTargetPlan {
   readonly valid: boolean;
   readonly conflict?: boolean;
   readonly conflictError?: string | null;
+  /** Why the plan is not valid: the name conflict, or a dynamic template without a usable rule. */
+  readonly error?: string | null;
+  /** Owners and members this tenant will not accept. They do not block the deploy. */
+  readonly warnings?: readonly string[];
 }
 
 export interface DeployPlanResponse {

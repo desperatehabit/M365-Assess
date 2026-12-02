@@ -34,6 +34,7 @@ $connectWorkerScript = Join-Path -Path $workersRoot -ChildPath 'M365Portal.Worke
 if (Test-Path -LiteralPath $connectWorkerScript -PathType Leaf) {
     . $connectWorkerScript
 }
+. (Join-Path -Path $workersRoot -ChildPath 'M365Portal.Workers/Get-WorkerErrorText.ps1')
 
 # Pre-load Microsoft.Graph.Authentication once at host startup so Graph workers
 # skip module load on every request. Ignore when absent (e.g. unit test hosts).
@@ -107,7 +108,7 @@ try {
         }
         catch {
             $exitCode = 1
-            $msg = $_.Exception.Message
+            $msg = Get-WorkerErrorText -ErrorRecord $_
             if ($_.ScriptStackTrace) {
                 $msg = "$msg`n$($_.ScriptStackTrace)"
             }

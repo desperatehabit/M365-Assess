@@ -6,11 +6,18 @@ BeforeAll {
     function global:Invoke-MgGraphRequest {
         param($Method, $Uri, $Body)
     }
+    # CmdletBinding: the worker calls the Exchange cmdlets with -ErrorAction Stop.
     function global:Set-UnifiedGroup {
+        [CmdletBinding()]
         param($Identity, $HiddenFromAddressListsEnabled, $RequireSenderAuthenticationEnabled, $GrantSendOnBehalfTo, $Confirm)
     }
     function global:Set-DistributionGroup {
+        [CmdletBinding()]
         param($Identity, $HiddenFromAddressListsEnabled, $RequireSenderAuthenticationEnabled, $GrantSendOnBehalfTo, $Confirm)
+    }
+    function global:New-DistributionGroup {
+        [CmdletBinding()]
+        param($Name, $DisplayName, $Alias, $Type, $Description, $RequireSenderAuthenticationEnabled, $Confirm)
     }
 
     . $script:worker
@@ -20,6 +27,7 @@ AfterAll {
     Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
     Remove-Item -Path 'Function:\Set-UnifiedGroup' -ErrorAction SilentlyContinue
     Remove-Item -Path 'Function:\Set-DistributionGroup' -ErrorAction SilentlyContinue
+    Remove-Item -Path 'Function:\New-DistributionGroup' -ErrorAction SilentlyContinue
 }
 
 Describe 'Set-Group worker (T-0262, T-0900)' {
@@ -141,6 +149,15 @@ Describe 'Set-Group worker (T-0262, T-0900)' {
             }
             Mock Set-UnifiedGroup {}
             Mock Set-DistributionGroup {}
+            Mock New-DistributionGroup {
+                [pscustomobject]@{
+                    ExternalDirectoryObjectId = 'grp-exo-1'
+                    DisplayName               = $DisplayName
+                    Alias                     = $Alias
+                    PrimarySmtpAddress        = "$Alias@example.invalid"
+                }
+            }
+            Mock Start-Sleep {}
         }
 
         It 'create with DryRun returns a plan preview without calling POST' {
@@ -180,14 +197,89 @@ Describe 'Set-Group worker (T-0262, T-0900)' {
             }
         }
 
-        It 'create distribution group with GAL and delivery options applies via Set-DistributionGroup' {
-            $res = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Distro Team' -GroupType 'distribution' -HiddenFromAddressListsEnabled $true -RequireSenderAuthenticationEnabled $true -DryRun $false
+        It 'creates a distribution group through Exchange Online, not Graph' {
+            $res = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Distro Team' -GroupType 'distribution' -Description 'All of distro' -HiddenFromAddressListsEnabled $true -RequireSenderAuthenticationEnabled $true -DryRun $false
             $res.success | Should -BeTrue
-            Should -Invoke Set-DistributionGroup -Times 1 -ParameterFilter {
-                $Identity -eq 'grp-new-1' -and
-                $HiddenFromAddressListsEnabled -eq $true -and
+            $res.result.id | Should -Be 'grp-exo-1'
+            $res.result.mailEnabled | Should -BeTrue
+            $res.result.securityEnabled | Should -BeFalse
+            $res.auditEvent.targetId | Should -Be 'grp-exo-1'
+            # Graph answers 400 to a mail-enabled group that is not Unified.
+            Should -Invoke Invoke-MgGraphRequest -Times 0 -ParameterFilter { $Method -eq 'POST' }
+            Should -Invoke New-DistributionGroup -Times 1 -ParameterFilter {
+                $Name -eq 'Distro Team' -and
+                $Alias -eq 'DistroTeam' -and
+                $Type -eq 'Distribution' -and
+                $Description -eq 'All of distro' -and
                 $RequireSenderAuthenticationEnabled -eq $true
             }
+            Should -Invoke Set-DistributionGroup -Times 1 -ParameterFilter {
+                $Identity -eq 'grp-exo-1' -and $HiddenFromAddressListsEnabled -eq $true
+            }
+        }
+
+        It 'creates a mail-enabled security group through Exchange Online as type Security' {
+            $res = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Mail Sec' -GroupType 'mailEnabledSecurity' -DryRun $false
+            $res.success | Should -BeTrue
+            $res.result.securityEnabled | Should -BeTrue
+            Should -Invoke Invoke-MgGraphRequest -Times 0 -ParameterFilter { $Method -eq 'POST' }
+            Should -Invoke New-DistributionGroup -Times 1 -ParameterFilter {
+                $Type -eq 'Security' -and $RequireSenderAuthenticationEnabled -eq $false
+            }
+            # Nothing to set afterwards: no GAL, delivery or send-on-behalf option was chosen.
+            Should -Invoke Set-DistributionGroup -Times 0
+        }
+
+        It 'waits for a new Microsoft 365 group to reach Exchange Online before setting GAL options' {
+            $script:setAttempts = 0
+            Mock Set-UnifiedGroup {
+                $script:setAttempts++
+                if ($script:setAttempts -lt 3) {
+                    throw "The operation couldn't be performed because object 'grp-new-1' couldn't be found on 'DC01.PROD.OUTLOOK.COM'."
+                }
+            }
+            $res = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Mail Team' -GroupType 'm365' -HiddenFromAddressListsEnabled $true -DryRun $false
+            $res.success | Should -BeTrue
+            $script:setAttempts | Should -Be 3
+            Should -Invoke Start-Sleep -Times 2
+        }
+
+        It 'says the group exists when its GAL options still cannot be set' {
+            Mock Set-UnifiedGroup {
+                throw "The operation couldn't be performed because object 'grp-new-1' couldn't be found on 'DC01.PROD.OUTLOOK.COM'."
+            }
+            {
+                Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Mail Team' -GroupType 'm365' -HiddenFromAddressListsEnabled $true -DryRun $false
+            } | Should -Throw '*PartialFailure*created (id grp-new-1)*do not create the group again*'
+            Should -Invoke Set-UnifiedGroup -Times 12
+        }
+
+        It 'does not retry an Exchange Online error that is not a missing object' {
+            Mock Set-UnifiedGroup { throw 'Access denied.' }
+            {
+                Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Mail Team' -GroupType 'm365' -HiddenFromAddressListsEnabled $true -DryRun $false
+            } | Should -Throw '*PartialFailure*Access denied*'
+            Should -Invoke Set-UnifiedGroup -Times 1
+            Should -Invoke Start-Sleep -Times 0
+        }
+
+        It 'leaves description out of the Graph body when it is blank' {
+            # Graph answers 400 to "description": "" (it must be 1 to 1024 characters).
+            $null = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'No Desc' -GroupType 'security' -Description '' -HasDescription $true -DryRun $false
+            $null = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'With Desc' -GroupType 'security' -Description 'Why it exists' -DryRun $false
+            $posts = @($script:capturedBodies | Where-Object -FilterScript { $_.Method -eq 'POST' })
+            ($posts[0].Body.PSObject.Properties.Name -contains 'description') | Should -BeFalse
+            $posts[1].Body.description | Should -Be 'Why it exists'
+        }
+
+        It 'sends Graph a mail-enabled body only for a Microsoft 365 group' {
+            $null = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Plain Sec' -GroupType 'security' -DryRun $false
+            $null = Invoke-SetGroup -TenantId 'tenant-test' -Action 'create' -DisplayName 'Team Site' -GroupType 'm365' -DryRun $false
+            $posts = @($script:capturedBodies | Where-Object -FilterScript { $_.Method -eq 'POST' })
+            $posts[0].Body.mailEnabled | Should -BeFalse
+            $posts[0].Body.securityEnabled | Should -BeTrue
+            $posts[1].Body.mailEnabled | Should -BeTrue
+            $posts[1].Body.groupTypes | Should -Be @('Unified')
         }
 
         It 'edit with DryRun returns diff against existing group' {

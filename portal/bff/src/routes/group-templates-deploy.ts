@@ -32,6 +32,10 @@ export interface TargetDeployPlan {
   readonly valid: boolean;
   readonly conflict?: boolean;
   readonly conflictError?: string | null;
+  /** Why the plan is not valid: the name conflict, or a dynamic template without a usable rule. */
+  readonly error?: string | null;
+  /** Owners and members this tenant will not accept. They do not block the deploy. */
+  readonly warnings?: readonly string[];
 }
 
 export interface DeployTemplateResult {

@@ -3,7 +3,7 @@
 // GroupTemplateForm — Create / edit form with template-driven naming policy and conflict handling
 // (EPIC-014 SPEC.md §3.2, §11.2; T-0267).
 import React, { useState, type CSSProperties } from "react";
-import type { GroupTemplate, GroupType } from "../../lib/groupsApi";
+import { validateDynamicRule, type GroupTemplate, type GroupType } from "../../lib/groupsApi";
 
 export interface GroupTemplateFormProps {
   readonly initialTemplate?: GroupTemplate | null;
@@ -86,6 +86,14 @@ export function GroupTemplateForm({
   const [name, setName] = useState(initialTemplate?.name ?? "");
   const [groupType, setGroupType] = useState<GroupType>(initialTemplate?.groupType ?? "security");
 
+  // Type-specific settings: the rule of a dynamic group, the sender restriction of a
+  // distribution group. Both live in the template's settings.
+  const initialSettings = initialTemplate?.settings ?? {};
+  const [dynamicRule, setDynamicRule] = useState(
+    typeof initialSettings.dynamicRule === "string" ? initialSettings.dynamicRule : "",
+  );
+  const [internalSendersOnly, setInternalSendersOnly] = useState(initialSettings.deliveryManagement !== false);
+
   // Naming Policy
   const [prefix, setPrefix] = useState(initialTemplate?.naming?.prefix ?? "");
   const [suffix, setSuffix] = useState(initialTemplate?.naming?.suffix ?? "");
@@ -108,14 +116,34 @@ export function GroupTemplateForm({
       setError("Template name is required");
       return;
     }
+    const isDynamic = groupType === "dynamic";
+    if (isDynamic) {
+      const ruleCheck = validateDynamicRule(dynamicRule);
+      if (!ruleCheck.valid) {
+        setError(ruleCheck.error ?? "Invalid dynamic membership rule");
+        return;
+      }
+    }
 
     try {
       setSaving(true);
       setError(null);
 
       const owners = ownersStr.split(",").map((s) => s.trim()).filter(Boolean);
-      const members = membersStr.split(",").map((s) => s.trim()).filter(Boolean);
+      // A dynamic group takes its members from its rule; Graph refuses to add any.
+      const members = isDynamic ? [] : membersStr.split(",").map((s) => s.trim()).filter(Boolean);
       const licensing = licensingStr.split(",").map((s) => s.trim()).filter(Boolean);
+
+      // Settings this form does not edit are kept as they were.
+      const settings: Record<string, unknown> = { ...initialSettings };
+      if (isDynamic) {
+        settings.dynamicRule = dynamicRule.trim();
+      } else {
+        delete settings.dynamicRule;
+      }
+      if (groupType === "distribution") {
+        settings.deliveryManagement = internalSendersOnly;
+      }
 
       const payload: Partial<GroupTemplate> = {
         name: name.trim(),
@@ -128,6 +156,7 @@ export function GroupTemplateForm({
         },
         owners,
         members,
+        settings,
         licensing,
       };
 
@@ -180,6 +209,41 @@ export function GroupTemplateForm({
           <option value="dynamic">Dynamic</option>
         </select>
       </div>
+
+      {groupType === "dynamic" && (
+        <div style={fieldStyle}>
+          <label style={labelStyle} htmlFor="template-dynamic-rule-input">Membership Rule *</label>
+          <input
+            id="template-dynamic-rule-input"
+            type="text"
+            value={dynamicRule}
+            onChange={(e) => setDynamicRule(e.target.value)}
+            placeholder='(user.department -eq "Sales")'
+            style={inputStyle}
+            data-testid="input-template-dynamic-rule"
+          />
+          <div style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+            The rule decides who is in the group, so the template has no initial members. Dynamic groups
+            need Microsoft Entra ID P1 in the target tenant.
+          </div>
+        </div>
+      )}
+
+      {groupType === "distribution" && (
+        <label
+          style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "14px" }}
+          htmlFor="template-internal-senders-input"
+        >
+          <input
+            id="template-internal-senders-input"
+            type="checkbox"
+            checked={internalSendersOnly}
+            onChange={(e) => setInternalSendersOnly(e.target.checked)}
+            data-testid="input-template-internal-senders"
+          />
+          Only accept mail from senders inside the organization
+        </label>
+      )}
 
       {/* Naming Policy Section */}
       <div style={sectionStyle} data-testid="naming-policy-section">
@@ -254,18 +318,25 @@ export function GroupTemplateForm({
         />
       </div>
 
-      <div style={fieldStyle}>
-        <label style={labelStyle} htmlFor="template-members-input">Initial Members (comma-separated UPNs or IDs)</label>
-        <input
-          id="template-members-input"
-          type="text"
-          value={membersStr}
-          onChange={(e) => setMembersStr(e.target.value)}
-          placeholder="member1@contoso.com, member2@contoso.com"
-          style={inputStyle}
-          data-testid="input-template-members"
-        />
-      </div>
+      {groupType !== "dynamic" && (
+        <div style={fieldStyle}>
+          <label style={labelStyle} htmlFor="template-members-input">Initial Members (comma-separated UPNs or IDs)</label>
+          <input
+            id="template-members-input"
+            type="text"
+            value={membersStr}
+            onChange={(e) => setMembersStr(e.target.value)}
+            placeholder="member1@contoso.com, member2@contoso.com"
+            style={inputStyle}
+            data-testid="input-template-members"
+          />
+          {groupType === "distribution" && (
+            <div style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
+              Exchange Online adds only owners and members that have a mailbox or mail address.
+            </div>
+          )}
+        </div>
+      )}
 
       <div style={fieldStyle}>
         <label style={labelStyle} htmlFor="template-licensing-input">Licensing SKUs (comma-separated)</label>

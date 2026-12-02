@@ -339,7 +339,14 @@ export function createGroupProviders(
             plans.push(await call<TargetDeployPlan>("deploy-group-template.ps1", tenantId, deployJob(template, variables, true)));
           } catch (error) {
             if (!(error instanceof AppError)) throw error;
-            plans.push({ tenantId, targetName: template.name, diff: [], valid: false, conflictError: error.message });
+            plans.push({
+              tenantId,
+              targetName: template.name,
+              diff: [],
+              valid: false,
+              conflictError: error.message,
+              error: error.message,
+            });
           }
         }
         return plans;

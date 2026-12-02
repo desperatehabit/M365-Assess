@@ -288,10 +288,38 @@ export function DeployWizard({
                   <div style={{ fontSize: "13px", marginTop: "4px" }}>
                     Group to create: <strong>{p.targetName}</strong>
                   </div>
-                  {p.conflictError && (
-                    <div style={{ color: "var(--danger, #dc2626)", fontSize: "13px", marginTop: "4px" }}>
-                      ⚠️ {p.conflictError}
+                  {p.diff.length > 0 && (
+                    <ul
+                      style={{ margin: "6px 0 0 0", paddingLeft: "18px", fontSize: "13px" }}
+                      data-testid={`plan-diff-${p.tenantId}`}
+                    >
+                      {p.diff.map((line, idx) => (
+                        <li key={idx}>{line}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {(p.error ?? p.conflictError) && (
+                    <div
+                      style={{ color: "var(--danger, #dc2626)", fontSize: "13px", marginTop: "4px" }}
+                      data-testid={`plan-error-${p.tenantId}`}
+                    >
+                      ⚠️ {p.error ?? p.conflictError}
                     </div>
+                  )}
+                  {(p.warnings ?? []).length > 0 && (
+                    <ul
+                      style={{
+                        margin: "6px 0 0 0",
+                        paddingLeft: "18px",
+                        fontSize: "13px",
+                        color: "var(--warning, #d97706)",
+                      }}
+                      data-testid={`plan-warnings-${p.tenantId}`}
+                    >
+                      {(p.warnings ?? []).map((warning, idx) => (
+                        <li key={idx}>{warning}</li>
+                      ))}
+                    </ul>
                   )}
                 </div>
               ))}
@@ -358,7 +386,7 @@ export function DeployWizard({
                   <ul style={{ margin: "6px 0 0 0", paddingLeft: "18px", fontSize: "13px" }}>
                     {d.results.map((r: any, idx: number) => (
                       <li key={idx}>
-                        {r.step}: {r.status} {r.error ? `(${r.error})` : ""}
+                        {r.step}: {r.status} {r.error ? `(${r.error})` : r.reason ? `(${r.reason})` : ""}
                       </li>
                     ))}
                   </ul>
