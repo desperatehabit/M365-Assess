@@ -275,7 +275,7 @@ const buttonStyle: CSSProperties = {
   fontSize: "13px",
 };
 
-const primaryStyle: CSSProperties = { ...buttonStyle, background: "var(--accent)", color: "var(--accent-text)", border: "1px solid var(--accent-border)" };
+const primaryStyle: CSSProperties = { ...buttonStyle, background: "var(--accent)", color: "var(--on-accent)", border: "1px solid var(--accent-border)" };
 
 const mutedStyle: CSSProperties = { fontSize: "12px", color: "var(--muted)" };
 

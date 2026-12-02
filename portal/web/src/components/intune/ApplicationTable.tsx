@@ -579,7 +579,7 @@ export function AppEditDrawer({ tenantId, appId, baseUrl = "", onSaved, onClose 
           </button>
           <button
             type="button"
-            style={{ ...actionBtnStyle, background: "var(--accent)", color: "var(--accent-text)", border: "none" }}
+            style={{ ...actionBtnStyle, background: "var(--accent)", color: "var(--on-accent)", border: "none" }}
             disabled={busy || !plan || plan.changedFields.length === 0}
             onClick={() => void run(false)}
           >
@@ -712,7 +712,7 @@ export function ApplicationsPage({ tenantId, navigate, permissions, baseUrl = ""
           {canWrite && (
             <button
               type="button"
-              style={{ ...actionBtnStyle, background: "var(--accent)", color: "var(--accent-text)", border: "none" }}
+              style={{ ...actionBtnStyle, background: "var(--accent)", color: "var(--on-accent)", border: "none" }}
               onClick={() => navigate(`/intune/applications/upload?${tenantQuery}`)}
             >
               + Add app

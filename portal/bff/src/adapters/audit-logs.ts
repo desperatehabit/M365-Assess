@@ -148,24 +148,58 @@ function mapMutation(value: unknown, tenantId: string): WebhookMutationResult {
   };
 }
 
+/**
+ * A text field of a worker row. The audit workers name their columns as PowerShell does
+ * (`Timestamp`, `InitiatedBy`); the portal's contract is camelCase. Either spelling is read.
+ */
+function rowText(row: Row, name: string): string {
+  const pascal = name.charAt(0).toUpperCase() + name.slice(1);
+  return asString(row[name] ?? row[pascal]);
+}
+
+function mapSearchResult(value: unknown): AuditSearchRun["results"][number] {
+  const row = asRecord(value);
+  return {
+    timestamp: rowText(row, "timestamp"),
+    user: rowText(row, "user"),
+    activity: rowText(row, "activity"),
+    workload: rowText(row, "workload"),
+    object: rowText(row, "object"),
+    result: rowText(row, "result"),
+  };
+}
+
+function mapDirectoryEntry(value: unknown): AuditDirectoryRun["entries"][number] {
+  const row = asRecord(value);
+  return {
+    timestamp: rowText(row, "timestamp"),
+    activity: rowText(row, "activity"),
+    initiatedBy: rowText(row, "initiatedBy"),
+    target: rowText(row, "target"),
+    result: rowText(row, "result"),
+  };
+}
+
 function mapSearchRun(value: unknown, tenantId: string): AuditSearchRun {
   const row = asRecord(value);
+  const results = asArray(row["results"]).map(mapSearchResult);
   return {
     searchId: asString(row["searchId"], randomUUID()),
     tenantId: asString(row["tenantId"], tenantId),
     workloads: asArray(row["workloads"]).map((entry) => String(entry)),
-    totalCount: asNumber(row["totalCount"], asArray(row["results"]).length),
-    results: asArray(row["results"]) as AuditSearchRun["results"],
+    totalCount: asNumber(row["totalCount"], results.length),
+    results,
   };
 }
 
 function mapDirectoryRun(value: unknown, tenantId: string): AuditDirectoryRun {
   const row = asRecord(value);
+  const entries = asArray(row["entries"]).map(mapDirectoryEntry);
   return {
     tenantId: asString(row["tenantId"], tenantId),
     category: asString(row["category"]),
-    totalCount: asNumber(row["totalCount"], asArray(row["entries"]).length),
-    entries: asArray(row["entries"]) as AuditDirectoryRun["entries"],
+    totalCount: asNumber(row["totalCount"], entries.length),
+    entries,
   };
 }
 

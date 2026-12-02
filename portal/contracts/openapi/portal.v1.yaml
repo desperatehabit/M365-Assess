@@ -7087,6 +7087,42 @@ paths:
       x-permission: Identity.Group.ReadWrite
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/groups/{groupId}/membership:
+    get:
+      operationId: getTenantsTenantIdGroupsGroupIdMembership
+      summary: List the owners and members of one group
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 999
+            default: 200
+      responses:
+        "200":
+          description: Owners and members of the group, with totals and whether rows were left out.
+        "400":
+          description: The group id is not an object id, or the limit is out of range.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Caller lacks Identity.Group.Read or tenant is outside scope.
+      x-permission: Identity.Group.Read
   /tenants/{tenantId}/groups/{groupId}/owners/bulk:
     post:
       operationId: postTenantsTenantIdGroupsGroupIdOwnersBulk

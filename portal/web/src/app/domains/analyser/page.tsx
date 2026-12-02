@@ -10,6 +10,7 @@
 import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { useSearchParams } from "next/navigation";
 import { DnsPanel } from "../../../components/domains/DnsPanel";
+import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
 import {
   DnsRecommendations,
   type DnsRecommendation,
@@ -143,7 +144,8 @@ const emptyStyle: CSSProperties = {
 export default function DomainAnalyserPage(): ReactElement {
   const searchParams = useSearchParams();
   const domain = (searchParams.get("domain") ?? "").trim();
-  const tenantId = (searchParams.get("tenantId") ?? "current").trim();
+  // The tenant comes from the link that opened the analyser, else the shell selection.
+  const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
 
   const [history, setHistory] = useState<readonly DnsHistoryCheck[]>([]);
   const [recommendations, setRecommendations] = useState<readonly DnsRecommendation[]>([]);
@@ -152,7 +154,8 @@ export default function DomainAnalyserPage(): ReactElement {
   const [running, setRunning] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
-    if (!domain) {
+    // Without a tenant (it arrives from the shell just after the first render) there is nothing to ask for.
+    if (!domain || !tenantId) {
       setLoading(false);
       return;
     }
@@ -177,7 +180,7 @@ export default function DomainAnalyserPage(): ReactElement {
   }, [load]);
 
   const handleRun = async (): Promise<void> => {
-    if (!domain) return;
+    if (!domain || !tenantId) return;
     setRunning(true);
     setError(null);
     try {

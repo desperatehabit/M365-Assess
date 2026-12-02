@@ -146,6 +146,11 @@ describe("T-0896 SharePoint templates + site edit and T-0900 group convert route
         })
       ).status,
     ).toBe(409);
+    expect(
+      (await invoke(app, "GET", "/v1/tenants/tenant-probe/groups/11111111-2222-4333-8444-555555555555/membership")).status,
+    ).toBe(409);
+    // A group id that is not an object id never reaches a worker.
+    expect((await invoke(app, "GET", "/v1/tenants/tenant-probe/groups/g-1/membership")).status).toBe(400);
 
     // SharePoint templates CRUD works against SQLite directly.
     const createTpl = await invoke(app, "POST", "/v1/sharepoint/templates", {
@@ -211,6 +216,13 @@ describe("T-0896 SharePoint templates + site edit and T-0900 group convert route
       },
     );
     expect(convertRes.status, JSON.stringify(convertRes.body)).toBe(200);
+
+    const membershipRes = await invoke(
+      app,
+      "GET",
+      "/v1/tenants/tenant-probe/groups/11111111-2222-4333-8444-555555555555/membership",
+    );
+    expect(membershipRes.status, JSON.stringify(membershipRes.body)).toBe(200);
 
     const delTpl = await invoke(app, "DELETE", `/v1/sharepoint/templates/${tplId}`);
     expect(delTpl.status).toBe(204);

@@ -193,4 +193,40 @@ describe("group providers (T-0819)", () => {
     await providers.list.listGroups("t-a", { cursor: null, limit: 1000 });
     expect(calls.filter((c) => c.entrypoint === "get-groups.ps1")).toHaveLength(2);
   });
+
+  it("reads a group's owners and members once, then again after a write", async () => {
+    const membership = {
+      tenantId: "t-a",
+      groupId: "g-1",
+      owners: [],
+      ownerCount: 0,
+      ownersTruncated: false,
+      members: [{ id: "u-1", displayName: "User One", userPrincipalName: "u1@example.com", mail: null, type: "user" }],
+      membershipCount: 1,
+      membersTruncated: false,
+    };
+    const { providers, calls } = harness((entrypoint) =>
+      entrypoint === "get-group-membership.ps1" ? membership : { success: true },
+    );
+
+    expect(await providers.membership.getMembership("t-a", "G-1", 200)).toEqual(membership);
+    expect(calls[0]).toMatchObject({
+      entrypoint: "get-group-membership.ps1",
+      job: { tenantId: "t-a", groupId: "G-1", top: 200, credential: { purpose: "reader" } },
+    });
+
+    // Reopening the drawer is served from memory; the id's letter case does not matter.
+    await providers.membership.getMembership("t-a", "g-1", 200);
+    expect(calls).toHaveLength(1);
+
+    // A membership change makes the cached rows stale.
+    await providers.members.invokeBulkMembership("t-a", "g-1", "members", { operation: "add", users: ["u-2"] }, false);
+    await providers.membership.getMembership("t-a", "g-1", 200);
+    expect(calls.filter((c) => c.entrypoint === "get-group-membership.ps1")).toHaveLength(2);
+  });
+
+  it("reports a missing credential for a membership read as 409", async () => {
+    const { providers } = harness();
+    await expect(providers.membership.getMembership("t-none", "g-1", 200)).rejects.toMatchObject({ status: 409 });
+  });
 });

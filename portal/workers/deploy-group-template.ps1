@@ -35,9 +35,19 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath 'M365Portal.Workers/Connect-WorkerTenant.ps1')
 
 # Sign in to the job's tenant (T-0826). Direct-parameter runs manage their own session.
+# A live deploy of a distribution or mail-enabled security group runs in Exchange Online
+# (Microsoft Graph cannot create those types); the plan preview needs Graph only.
 $tenantSession = $null
 if ($JobFile) {
-    $tenantSession = Connect-WorkerTenant -JobFile $JobFile -Service Graph
+    $service = 'Graph'
+    if (Test-Path -LiteralPath $JobFile -PathType Leaf) {
+        $rawJob = Get-Content -LiteralPath $JobFile -Raw | ConvertFrom-Json
+        $isLive = -not ($rawJob.dryRun -eq $true)
+        if ($isLive -and $rawJob.template -and ([string]$rawJob.template.groupType -in @('distribution', 'mailEnabledSecurity'))) {
+            $service = 'ExchangeOnline'
+        }
+    }
+    $tenantSession = Connect-WorkerTenant -JobFile $JobFile -Service $service
 }
 try {
     if ($PSCmdlet.ParameterSetName -eq 'ByJobFile') {

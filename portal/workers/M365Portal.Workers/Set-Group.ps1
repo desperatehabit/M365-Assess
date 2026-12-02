@@ -110,6 +110,10 @@ function Set-CreatedGroupGalDelivery {
         Whether to require internal sender authentication.
     .PARAMETER GrantSendOnBehalfTo
         Principals granted Send on Behalf permissions.
+    .PARAMETER MaxAttempts
+        How many times to try while Exchange Online has not yet received the new group.
+    .PARAMETER DelaySeconds
+        Seconds to wait between attempts.
     .EXAMPLE
         Set-CreatedGroupGalDelivery -GroupId 'grp-1' -GroupType 'm365' -HiddenFromAddressListsEnabled $true
     #>
@@ -128,7 +132,15 @@ function Set-CreatedGroupGalDelivery {
         [bool]$RequireSenderAuthenticationEnabled = $false,
 
         [Parameter()]
-        [string[]]$GrantSendOnBehalfTo = @()
+        [string[]]$GrantSendOnBehalfTo = @(),
+
+        [Parameter()]
+        [ValidateRange(1, 60)]
+        [int]$MaxAttempts = 12,
+
+        [Parameter()]
+        [ValidateRange(0, 60)]
+        [int]$DelaySeconds = 10
     )
 
     $hasGrants = $null -ne $GrantSendOnBehalfTo -and $GrantSendOnBehalfTo.Count -gt 0
@@ -154,28 +166,160 @@ function Set-CreatedGroupGalDelivery {
         $exoParams['GrantSendOnBehalfTo'] = @($GrantSendOnBehalfTo)
     }
 
-    if ($GroupType -eq 'm365') {
-        if (Get-Command -Name 'Set-UnifiedGroup' -ErrorAction SilentlyContinue) {
-            Set-UnifiedGroup @exoParams
-            return
-        }
-        if (Get-Command -Name 'Set-DistributionGroup' -ErrorAction SilentlyContinue) {
-            Set-DistributionGroup @exoParams
-            return
-        }
+    $preferred = if ($GroupType -eq 'm365') {
+        @('Set-UnifiedGroup', 'Set-DistributionGroup')
     }
     else {
-        if (Get-Command -Name 'Set-DistributionGroup' -ErrorAction SilentlyContinue) {
-            Set-DistributionGroup @exoParams
-            return
-        }
-        if (Get-Command -Name 'Set-UnifiedGroup' -ErrorAction SilentlyContinue) {
-            Set-UnifiedGroup @exoParams
-            return
-        }
+        @('Set-DistributionGroup', 'Set-UnifiedGroup')
+    }
+    $command = $preferred |
+        Where-Object -FilterScript { Get-Command -Name $_ -ErrorAction SilentlyContinue } |
+        Select-Object -First 1
+    if (-not $command) {
+        Write-Verbose "Exchange Online cmdlets unavailable; skipped GAL/delivery settings for created group '$GroupId'."
+        return
     }
 
-    Write-Verbose "Exchange Online cmdlets unavailable; skipped GAL/delivery settings for created group '$GroupId'."
+    try {
+        Invoke-ExchangeGroupCommand -Command $command -Parameters $exoParams -MaxAttempts $MaxAttempts -DelaySeconds $DelaySeconds
+    }
+    catch {
+        # The group exists by now. Say so, or the operator retries the create and makes a second one.
+        throw "PartialFailure: the group was created (id $GroupId) but its GAL and delivery settings were not applied: $($_.Exception.Message) Set them from the group's row actions; do not create the group again."
+    }
+}
+
+function Invoke-ExchangeGroupCommand {
+    <#
+    .SYNOPSIS
+        Runs an Exchange Online group cmdlet, waiting for a newly created group to appear.
+    .DESCRIPTION
+        A group created through Microsoft Graph reaches Exchange Online some seconds later.
+        Until then Exchange answers that the object could not be found. That answer is
+        retried; any other error is thrown at once.
+    .PARAMETER Command
+        Name of the Exchange Online cmdlet to run.
+    .PARAMETER Parameters
+        Parameters to splat to the cmdlet.
+    .PARAMETER MaxAttempts
+        How many times to try before giving up.
+    .PARAMETER DelaySeconds
+        Seconds to wait between attempts.
+    .EXAMPLE
+        Invoke-ExchangeGroupCommand -Command 'Set-UnifiedGroup' -Parameters @{ Identity = 'grp-1'; HiddenFromAddressListsEnabled = $true }
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Command,
+
+        [Parameter(Mandatory)]
+        [hashtable]$Parameters,
+
+        [Parameter()]
+        [ValidateRange(1, 60)]
+        [int]$MaxAttempts = 12,
+
+        [Parameter()]
+        [ValidateRange(0, 60)]
+        [int]$DelaySeconds = 10
+    )
+
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            return (& $Command @Parameters -ErrorAction Stop)
+        }
+        catch {
+            $detail = if ($_.ErrorDetails) { [string]$_.ErrorDetails.Message } else { '' }
+            $notThereYet = "$($_.Exception.Message) $detail" -match "couldn't be found|could not be found|ManagementObjectNotFound"
+            if (-not $notThereYet -or $attempt -eq $MaxAttempts) {
+                throw
+            }
+            Write-Verbose "$Command attempt $attempt of ${MaxAttempts}: the group is not in Exchange Online yet."
+            Start-Sleep -Seconds $DelaySeconds
+        }
+    }
+}
+
+function New-ExchangeMailGroup {
+    <#
+    .SYNOPSIS
+        Creates a distribution or mail-enabled security group through Exchange Online.
+    .DESCRIPTION
+        Microsoft Graph creates only Microsoft 365 and security groups; it answers 400 to a
+        mail-enabled group that is not Unified. These two types are created with
+        New-DistributionGroup instead. Returns the fields of the Graph group the portal reads.
+    .PARAMETER DisplayName
+        Display name of the group.
+    .PARAMETER GroupType
+        EPIC-014 group type: distribution or mailEnabledSecurity.
+    .PARAMETER MailNickname
+        Mail alias of the group.
+    .PARAMETER Description
+        Optional description.
+    .PARAMETER RequireSenderAuthenticationEnabled
+        Whether only authenticated (internal) senders may send to the group.
+    .EXAMPLE
+        New-ExchangeMailGroup -DisplayName 'Finance Team' -GroupType 'distribution' -MailNickname 'financeteam'
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'The plan preview (DryRun) is the confirmation step; the worker runs unattended.')]
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$DisplayName,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('distribution', 'mailEnabledSecurity')]
+        [string]$GroupType,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$MailNickname,
+
+        [Parameter()]
+        [string]$Description = '',
+
+        [Parameter()]
+        [bool]$RequireSenderAuthenticationEnabled = $false
+    )
+
+    if (-not (Get-Command -Name 'New-DistributionGroup' -ErrorAction SilentlyContinue)) {
+        throw "ExchangeUnavailable: a $GroupType group is created through Exchange Online, which is not connected for this tenant. Microsoft Graph cannot create this group type."
+    }
+
+    $isSecurity = $GroupType -eq 'mailEnabledSecurity'
+    $newParams = @{
+        Name                               = $DisplayName
+        DisplayName                        = $DisplayName
+        Alias                              = $MailNickname
+        Type                               = if ($isSecurity) { 'Security' } else { 'Distribution' }
+        RequireSenderAuthenticationEnabled = $RequireSenderAuthenticationEnabled
+        Confirm                            = $false
+        ErrorAction                        = 'Stop'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Description)) {
+        $newParams['Description'] = $Description
+    }
+    $created = New-DistributionGroup @newParams
+
+    $objectId = [string]$created.ExternalDirectoryObjectId
+    if ([string]::IsNullOrWhiteSpace($objectId)) {
+        throw "Exchange Online created '$DisplayName' but returned no directory object id."
+    }
+    return @{
+        id              = $objectId
+        displayName     = [string]$created.DisplayName
+        description     = $Description
+        mail            = [string]$created.PrimarySmtpAddress
+        mailNickname    = [string]$created.Alias
+        mailEnabled     = $true
+        securityEnabled = $isSecurity
+        groupTypes      = @()
+    }
 }
 
 function New-GroupConvertPatchBody {
@@ -580,23 +724,41 @@ function Invoke-SetGroup {
     }
 
     if ($Action -eq 'create') {
-        $body = @{
-            displayName     = $DisplayName
-            mailNickname    = $plan.after.mailNickname
-            description     = $Description
-            mailEnabled     = ($GroupType -in @('m365', 'distribution', 'mailEnabledSecurity'))
-            securityEnabled = ($GroupType -ne 'distribution')
+        $viaExchange = $GroupType -in @('distribution', 'mailEnabledSecurity')
+        if ($viaExchange) {
+            # Graph answers 400 to these two types; Exchange Online creates them.
+            $mailGroupParams = @{
+                DisplayName                        = $DisplayName
+                GroupType                          = $GroupType
+                MailNickname                       = [string]$plan.after.mailNickname
+                Description                        = $Description
+                RequireSenderAuthenticationEnabled = $RequireSenderAuthenticationEnabled
+            }
+            $appliedResult = New-ExchangeMailGroup @mailGroupParams
         }
-        if ($GroupType -eq 'm365') {
-            $body.groupTypes = @('Unified')
-        }
-        elseif ($GroupType -eq 'dynamic') {
-            $body.groupTypes = @('DynamicMembership')
-            $body.membershipRule = $DynamicRule
-            $body.membershipRuleProcessingState = 'On'
-        }
+        else {
+            $body = @{
+                displayName     = $DisplayName
+                mailNickname    = $plan.after.mailNickname
+                mailEnabled     = ($GroupType -eq 'm365')
+                securityEnabled = $true
+            }
+            # Graph answers 400 to an empty description ("between 1 and 1024 characters"),
+            # and the create form sends one when the field is left blank.
+            if (-not [string]::IsNullOrWhiteSpace($Description)) {
+                $body.description = $Description
+            }
+            if ($GroupType -eq 'm365') {
+                $body.groupTypes = @('Unified')
+            }
+            elseif ($GroupType -eq 'dynamic') {
+                $body.groupTypes = @('DynamicMembership')
+                $body.membershipRule = $DynamicRule
+                $body.membershipRuleProcessingState = 'On'
+            }
 
-        $appliedResult = Invoke-MgGraphRequest -Method POST -Uri '/v1.0/groups' -Body ($body | ConvertTo-Json -Depth 5)
+            $appliedResult = Invoke-MgGraphRequest -Method POST -Uri '/v1.0/groups' -Body ($body | ConvertTo-Json -Depth 5)
+        }
         $createdId = [string]$appliedResult.id
         $auditEvent.targetId = $createdId
 
@@ -605,7 +767,8 @@ function Invoke-SetGroup {
                 GroupId                            = $createdId
                 GroupType                          = $GroupType
                 HiddenFromAddressListsEnabled      = $HiddenFromAddressListsEnabled
-                RequireSenderAuthenticationEnabled = $RequireSenderAuthenticationEnabled
+                # New-DistributionGroup has already set sender authentication either way.
+                RequireSenderAuthenticationEnabled = ($RequireSenderAuthenticationEnabled -and -not $viaExchange)
                 GrantSendOnBehalfTo                = $GrantSendOnBehalfTo
             }
             Set-CreatedGroupGalDelivery @galParams

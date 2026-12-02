@@ -8,7 +8,10 @@
 // Strictly uses report theme tokens with zero colour literals.
 
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { useSearchParams } from "next/navigation";
 import { DomainsTable } from "../../components/domains/DomainsTable";
+import { RequireTenant } from "../../components/shell/RequireTenant";
+import { resolveTenantId, useCurrentTenantId } from "../../lib/useCurrentTenant";
 import { AddDomainWizard } from "../../components/domains/AddDomainWizard";
 import {
   addDomain,
@@ -76,7 +79,7 @@ const warningBannerStyle: CSSProperties = {
   fontSize: "14px",
 };
 
-export default function DomainsPage(): ReactElement {
+function DomainsView({ tenantId }: { readonly tenantId: string }): ReactElement {
   const [domains, setDomains] = useState<readonly DomainItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,7 +90,7 @@ export default function DomainsPage(): ReactElement {
     setLoading(true);
     setError(null);
     try {
-      const data = await listDomains("current");
+      const data = await listDomains(tenantId);
       setDomains(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -96,9 +99,11 @@ export default function DomainsPage(): ReactElement {
     }
   };
 
+  // Reload when another tenant is chosen in the shell.
   useEffect(() => {
     void fetchDomains();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantId]);
 
   const handleAddComplete = async (): Promise<void> => {
     setShowWizard(false);
@@ -110,7 +115,7 @@ export default function DomainsPage(): ReactElement {
       `Verify is a write routed through the remediation engine (EPIC-006).`,
     );
     try {
-      await verifyDomain("current", domain.domain);
+      await verifyDomain(tenantId, domain.domain);
       await fetchDomains();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -122,7 +127,7 @@ export default function DomainsPage(): ReactElement {
       `Set as default is a write routed through the remediation engine (EPIC-006).`,
     );
     try {
-      await setDefaultDomain("current", domain.domain);
+      await setDefaultDomain(tenantId, domain.domain);
       await fetchDomains();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -134,7 +139,7 @@ export default function DomainsPage(): ReactElement {
       `Remove is a write routed through the remediation engine (EPIC-006).`,
     );
     try {
-      await removeDomain("current", domain.domain);
+      await removeDomain(tenantId, domain.domain);
       await fetchDomains();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -143,7 +148,7 @@ export default function DomainsPage(): ReactElement {
 
   const handleCheckDns = async (domain: DomainItem): Promise<void> => {
     try {
-      await checkDomainDns("current", domain.domain);
+      await checkDomainDns(tenantId, domain.domain);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -194,13 +199,23 @@ export default function DomainsPage(): ReactElement {
           onComplete={() => void handleAddComplete()}
           onCancel={() => setShowWizard(false)}
           onAddDomain={async (domain) => {
-            return addDomain("current", domain);
+            return addDomain(tenantId, domain);
           }}
           onVerifyDomain={async (domain) => {
-            await verifyDomain("current", domain);
+            await verifyDomain(tenantId, domain);
           }}
         />
       )}
     </div>
+  );
+}
+
+export default function DomainsPage(): ReactElement {
+  const searchParams = useSearchParams();
+  const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
+  return (
+    <RequireTenant tenantId={tenantId}>
+      <DomainsView tenantId={tenantId} />
+    </RequireTenant>
   );
 }

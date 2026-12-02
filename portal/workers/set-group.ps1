@@ -97,11 +97,15 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath 'M365Portal.Workers/Connect-WorkerTenant.ps1')
 
 # Sign in to the job's tenant (T-0826). Direct-parameter runs manage their own session.
-# When a live create requests GAL or delivery settings, attempt ExchangeOnline as well and
-# fall back to Graph-only if ExchangeOnline auth or module is unavailable.
+# A live create of a distribution or mail-enabled security group runs in Exchange Online
+# (Microsoft Graph cannot create those types), so that sign-in must succeed.
+# When a live create of another type requests GAL or delivery settings, attempt
+# ExchangeOnline as well and fall back to Graph-only if ExchangeOnline auth or module is
+# unavailable.
 $tenantSession = $null
 if ($JobFile) {
     $needsExo = $false
+    $requiresExo = $false
     if (Test-Path -LiteralPath $JobFile -PathType Leaf) {
         try {
             $rawJob = Get-Content -LiteralPath $JobFile -Raw | ConvertFrom-Json
@@ -110,13 +114,17 @@ if ($JobFile) {
                 ($rawJob.requireSenderAuthenticationEnabled -eq $true) -or
                 ($rawJob.grantSendOnBehalfTo -and @($rawJob.grantSendOnBehalfTo).Count -gt 0)
             $needsExo = $isLiveCreate -and $hasGalOrDelivery
+            $requiresExo = $isLiveCreate -and ([string]$rawJob.groupType -in @('distribution', 'mailEnabledSecurity'))
         }
         catch {
             $needsExo = $false
         }
     }
 
-    if ($needsExo) {
+    if ($requiresExo) {
+        $tenantSession = Connect-WorkerTenant -JobFile $JobFile -Service ExchangeOnline
+    }
+    elseif ($needsExo) {
         try {
             $tenantSession = Connect-WorkerTenant -JobFile $JobFile -Service ExchangeOnline
         }

@@ -1,43 +1,74 @@
 # Handoff — M365-Assess portal
 
-_Last updated: 2026-11-30 (Portal End-User Friendliness Overhaul complete)._
+_Last updated: 2026-12-01 (live smoke test of the friendliness overhaul; fixes on `feat/group-drawer-membership`)._
 
-## Current Branch & Uncommitted Work
+## Current Branch & Open Work
 
-- Branch: `feat/remediation-inputs-context-picker`
-  - Commit `5af4aa98`: Warm PowerShell worker pool + session reuse, in-memory `DirectoryCache`, bulk membership user picker, sidebar nav hierarchy, and CA policies polish.
-  - **Working tree (uncommitted, ready to review & commit):** Completed the full **Portal End-User Friendliness Audit & Overhaul** plus sticky sidebar tooltip fix:
-    1. **Workstream 1 — Shared Directory ID-to-Name Resolution & Friendly License SKUs:**
-       - Worker: `portal/workers/M365Portal.Workers/Resolve-DirectoryObjects.ps1` (`Resolve-DirectoryObject`) + `portal/workers/resolve-directory-objects.ps1` + Pester tests (`tests/Portal/Workers/Resolve-DirectoryObjects.Tests.ps1`, 3/3 passing, 0 PSScriptAnalyzer warnings). Uses Graph `POST /v1.0/directoryObjects/getByIds` with servicePrincipal `appId` and CA named-location fallbacks.
-       - BFF: `POST /v1/tenants/:tenantId/directory/resolve` (`portal/bff/src/routes/directory-resolve.ts`, `portal/bff/src/adapters/directory-resolve.ts`), RBAC `Identity.Directory.Read`, `DirectoryCache` integration, well-known Entra role template / first-party app / CA token resolution, and regenerated `portal/contracts/openapi/portal.v1.yaml`.
-       - Web: `portal/web/src/lib/directoryApi.ts` (`useResolvedDirectoryIds`, `resolveDirectoryIds`, `fetchDirectoryUsers`, `fetchDirectoryGroups`, `fetchDirectoryDevices`, 60s client TTL cache + coalescing) and `portal/web/src/components/shared/ResolvedEntity.tsx` (`ResolvedEntityBadge`, `ResolvedEntityText`, `ResolvedEntityList`).
-       - Friendly Microsoft 365 license SKU resolution: generated `portal/web/src/lib/skuNames.ts` (610 SKU GUIDs, 609 part numbers from `src/M365-Assess/assets/sku-friendly-names.csv`) wired into `UsersTable.tsx`, `LicenseAssignDialog.tsx`, and `PricingTable.tsx`.
-       - Wired ID resolution into Conditional Access (`CaPolicyDetailDrawer.tsx`, `CaPolicyTable.tsx`, `CaConditionBuilder.tsx`), Intune (`AppAssignmentPanel.tsx`, `AutopilotProfiles.tsx`, `IntunePolicyDetailDrawer.tsx`), Roles/JIT (`JitGrantsTable.tsx`, `RolesAssignmentsTable.tsx`), Group Bulk breadcrumb (`identity/groups/[id]/bulk/page.tsx`), and Directory Audits (`DirectoryAuditsTable.tsx`).
-    2. **Workstream 2 — Reusable Directory Pickers & Redundant `Tenant id...` Cleanup:**
-       - Shared pickers under `portal/web/src/components/shared/`: `DirectoryEntityPicker.tsx`, `DirectoryPickers.tsx` (`UserPicker`, `GroupPicker`, `RolePicker`, `DevicePicker`), and `TenantHeaderControl.tsx`.
-       - Rolled out pickers across Conditional Access (`CaConditionBuilder.tsx`, `CaPolicyEditor.tsx`), Intune (`AppAssignmentPanel.tsx`, `AutopilotProfiles.tsx`, `IntunePolicyEditor.tsx`), MFA Registration Campaign (`RegistrationCampaignPanel.tsx`), Groups GAL/Delivery (`GalDeliveryDialog.tsx`), Roles/JIT/PIM (`JitGrantsTable.tsx`, `ScheduleRequestDialog.tsx`), Incident/Alert Triage (`AlertTriageDialog.tsx`, `BulkTriageDialog.tsx`, `TriagePanel.tsx`), Mailbox Restore (`email-tools/RestoreWizard.tsx`), SharePoint Site Permissions (`SiteDetailViews.tsx`), Audit Manual Search (`ManualSearchForm.tsx`), and Defender CVE Exceptions (`CveExceptionDialog.tsx`).
-       - Replaced redundant raw `placeholder="Tenant id..."` inputs with `<TenantHeaderControl />` across 23 active pages + `OffboardingWizard.tsx` (hides raw input when shell `TenantBar` selects a tenant, falls back cleanly when in All-tenants mode).
-    3. **Sidebar Nav Sticky Tooltip Fix:**
-       - Fixed `portal/web/src/app/portal.css` and `portal/web/src/components/shell/AppNav.tsx` so clicking a sidebar nav item dismisses the tooltip and blurs focus (re-arming on `onMouseLeave` / keyboard `focus-visible`), with regression test in `AppNav.test.tsx`.
-    4. **Workstream 3 — Dark-Mode & Theme Token Sweep:**
-       - Added semantic CSS token aliases (`--text-muted`, `--text-secondary`, `--primary`, `--primary-contrast`, `--warning*`, `--error*`, `--overlay*`, `--bg-muted`, `--diff-*`, etc.), `[data-mode="dark"|"light"] { color-scheme: ... }`, and `button, input, select, textarea { color: inherit; font-family: inherit; }` to `portal/web/src/app/portal.css`.
-       - Replaced all remaining bare hardcoded light-mode hex colors across 23 components/pages (CA `CoverageView`, `CaDeployDrawer`, `ReportOnlyPanel`, `ChangeHistoryPanel`, `NamedLocationEditor`, `CaPolicyEditor`, `CaTemplateTable`, CA pages; Groups `GroupUsageReport`, `GroupDeleteDialog`, `GroupsTable`, `GroupTemplateTable`, `identity/groups/page.tsx`; Intune & Devices `DeviceActionHistory`, `DeviceActionDialogs`, `DeviceTable`, `IntuneDeployDrawer`, `IntunePolicyTable`, `IntuneTemplateTable`, `AssignmentFilterTable`, `PolicyCompareView`, `devices/[deviceId]/page.tsx`).
-  - **Verification (2026-11-30):**
-    - `cd portal && npm run typecheck`: clean across all 4 workspaces (`contracts`, `db`, `bff`, `web`).
-    - `npm run build --workspace @m365-assess/bff`: clean.
-    - BFF core + new route tests (`guard`, `directory-resolve`, `permissions`, `openapi`, `app`): **5 files / 96 tests passed**.
-    - Web full suite (`npm test --workspace @m365-assess/web`): **173 files / 1,689 tests passed**.
-    - Pester (`tests/Portal/Workers/Resolve-DirectoryObjects.Tests.ps1`): **3/3 passed**.
+- The Portal End-User Friendliness Overhaul is merged to `main` (PR #69).
+- Branch `feat/group-drawer-membership`, **working tree (uncommitted, ready to review & commit)**:
+  what the 2026-12-01 live smoke test found and
+  fixed, plus the group drawer follow-up. Nothing in it changes the assessment module or its
+  version.
+  1. **Group owners and members on demand.** New read-only worker
+     `portal/workers/get-group-membership.ps1` (`Get-GroupMembership`), BFF route
+     `GET /v1/tenants/:tenantId/groups/:groupId/membership` (`routes/groups-membership.ts`,
+     `Identity.Group.Read`, cached with the groups list and invalidated by group writes), and
+     `GroupDetailDrawer.tsx` reads it when a group is opened.
+  2. **Groups list counts were always 0.** `Get-Groups` never asked Graph for member or owner
+     counts. It now reads `members/$count` and `owners/$count` through `$batch` (ten groups a
+     request). The membership-size filter depended on these counts.
+  3. **Directory audits and audit search never worked on a live tenant.** Three separate
+     defects: a mandatory parameter rejected `$null` for app-initiated events (502); the
+     `-Category` filter was overwritten by a same-named local variable and never applied; and
+     the BFF passed the worker's PascalCase rows to a UI that reads camelCase. Paging now stops
+     at `-Top` (22s to 3s on the test tenant) and timestamps are UTC ISO 8601.
+  4. **Pages that sent the literal tenant id `current`.** Intune devices, device detail,
+     Domains and the DNS analyser now use the tenant chosen in the shell (`RequireTenant`).
+  5. **Unreadable primary buttons.** Ten styles drew `--accent-text` on an `--accent` fill;
+     they now use `--on-accent`. The JIT "Request Activation" button uses `--primary-contrast`.
+  6. **Smaller items.** Offboarding confirmation shows the tenant name (`lib/tenantNames.ts`);
+     Users and Groups rows no longer stretch to the height of a one-button-wide actions column;
+     the Groups table no longer says "No groups match criteria" while it is still loading.
+- **Verification (2026-12-01):**
+  - `npm run typecheck` at `portal/`: clean.
+  - Web: **175 files / 1,702 tests passed**. BFF: **403 files / 4,760 tests passed**.
+  - Pester: `Get-Groups` 16/16, `Get-GroupMembership` 6/6, `Get-AuditDirectory` 7/7,
+    `Search-AuditLog` 4/4.
+  - Live, test tenant, reader certificate: the three workers were run directly, and the branch
+    BFF was driven through headless Chrome in dark and light mode on 33 pages. No console
+    errors and no failed `/v1` calls on the pages re-checked after the fixes.
+
+---
+
+## Open Finding: one warm worker host per tenant blocks the whole tenant
+
+Found during the smoke test; **not fixed**, because it is a design decision for the warm pool
+(`portal/bff/src/jobs/worker-pool.ts`).
+
+- The pool keeps one PowerShell host per `(tenant, credential purpose)` and runs its jobs
+  first-in, first-out. Every read for a tenant waits behind whatever is running.
+- A request is not cancelled when the browser leaves the page, so abandoned slow reads
+  (report-only signals, group usage, MFA report, licence report) stay in the queue.
+- Observed: after about 60 page loads in ten minutes, a users read that normally takes 2s
+  timed out at 100s, and the host was killed by the 5-minute job timeout and respawned
+  repeatedly. One operator opening a slow report and then moving on sees the same thing on a
+  smaller scale.
+- Options: allow two or three hosts per tenant and pick the least busy; pass an abort signal
+  from the HTTP request down to the pool so abandoned jobs are dropped; give slow report
+  workers their own lane.
 
 ---
 
 ## Next Session Goals
 
-1. Commit the Portal End-User Friendliness Overhaul on `feat/remediation-inputs-context-picker` (or split into logical commits) and visually smoke-test against a live tenant (`npm run dev` in `portal/web` + BFF) in both dark and light themes.
-2. Optional follow-ups from the audit:
-   - On-demand member/owner loading inside `GroupDetailDrawer.tsx` when opening a group whose members weren't pre-populated in the list payload.
-   - Clean up the two parked EPIC-041 pages (`copilot/settings/page.tsx`, `copilot/shadow-ai/page.tsx`) if/when EPIC-041 is unparked.
-3. Resume Phase 2 live verification (`T-0941` / `T-0917` below).
+1. Review, commit and merge `feat/group-drawer-membership`, then restart `node scripts/dev.mjs` so the
+   BFF picks it up.
+2. Decide how to remove the single-host bottleneck above.
+3. A human look at the portal in both themes is still worth doing: the automated pass checks
+   contrast, errors and failed calls, not layout taste.
+4. Clean up the two parked EPIC-041 pages (`copilot/settings/page.tsx`,
+   `copilot/shadow-ai/page.tsx`) if/when EPIC-041 is unparked.
+5. Resume Phase 2 live verification (`T-0941` / `T-0917` below).
 
 ---
 

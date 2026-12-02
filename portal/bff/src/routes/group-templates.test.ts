@@ -233,4 +233,42 @@ describe("Group templates CRUD routes and persistence (T-0265)", () => {
       }),
     ).rejects.toMatchObject({ status: 400 });
   });
+
+  it("refuses a dynamic template that has no usable membership rule", async () => {
+    const repo = new InMemoryGroupTemplateRepository();
+    const routes = createGroupTemplatesRoutes({
+      repository: repo,
+      resolveCaller: () => ({ permissions: [GROUP_TEMPLATES_PERMISSION] }),
+    });
+    const postRoute = routes.find((r) => r.method === "POST" && r.path === GROUP_TEMPLATES_PATH)!;
+    const patchRoute = routes.find((r) => r.method === "PATCH" && r.path.includes(":id"))!;
+    const post = (body: unknown) =>
+      postRoute.handler({ method: "POST", path: GROUP_TEMPLATES_PATH, params: {}, query: new URLSearchParams(), headers: {}, body });
+    const patch = (id: string, body: unknown) =>
+      patchRoute.handler({ method: "PATCH", path: `/v1/group-templates/${id}`, params: { id }, query: new URLSearchParams(), headers: {}, body });
+    const rule = '(user.department -eq "Sales")';
+
+    await expect(post({ name: "Sales", groupType: "dynamic" })).rejects.toMatchObject({
+      status: 400,
+      details: [{ field: "settings.dynamicRule", reason: "invalid" }],
+    });
+    await expect(post({ name: "Sales", groupType: "dynamic", settings: { dynamicRule: "user.department" } })).rejects.toMatchObject({
+      status: 400,
+    });
+
+    const created = await post({ name: "Sales", groupType: "dynamic", settings: { dynamicRule: rule } });
+    expect(created.status).toBe(201);
+    const dynamicId = (created.body as any).id as string;
+    expect((created.body as any).settings.dynamicRule).toBe(rule);
+
+    // Dropping the rule from a dynamic template is refused; renaming it is not.
+    await expect(patch(dynamicId, { settings: {} })).rejects.toMatchObject({ status: 400 });
+    expect((await patch(dynamicId, { name: "Sales team" })).status).toBe(200);
+
+    // Changing a security template to dynamic needs the rule in the same save.
+    const security = await post({ name: "Staff", groupType: "security" });
+    const securityId = (security.body as any).id as string;
+    await expect(patch(securityId, { groupType: "dynamic" })).rejects.toMatchObject({ status: 400 });
+    expect((await patch(securityId, { groupType: "dynamic", settings: { dynamicRule: rule } })).status).toBe(200);
+  });
 });

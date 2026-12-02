@@ -24,11 +24,29 @@ export function validateDynamicRule(rule: string): { valid: boolean; error?: str
   return { valid: true };
 }
 
+export type GroupPrincipalType = "user" | "group" | "device" | "servicePrincipal" | "contact" | "unknown";
+
 export interface GroupPrincipal {
   readonly id: string;
   readonly displayName: string;
-  readonly userPrincipalName?: string;
-  readonly mail?: string;
+  readonly userPrincipalName?: string | null;
+  readonly mail?: string | null;
+  /** What the member is; absent on rows that came with the list payload. */
+  readonly type?: GroupPrincipalType;
+}
+
+/** The owners and members of one group, read when its detail drawer opens. */
+export interface GroupMembership {
+  readonly tenantId: string;
+  readonly groupId: string;
+  readonly owners: readonly GroupPrincipal[];
+  /** Total owners; null when rows were left out and the total could not be read. */
+  readonly ownerCount: number | null;
+  readonly ownersTruncated: boolean;
+  readonly members: readonly GroupPrincipal[];
+  /** Total members; null when rows were left out and the total could not be read. */
+  readonly membershipCount: number | null;
+  readonly membersTruncated: boolean;
 }
 
 export interface GroupItem {
@@ -170,6 +188,17 @@ export async function getGroup(tenantId: string, groupId: string): Promise<Group
   throw new Error(`Group ${groupId} was not found in this tenant`);
 }
 
+/** Owners and members of one group, read live. The groups list carries counts only. */
+export async function getGroupMembership(tenantId: string, groupId: string): Promise<GroupMembership> {
+  const url = `/v1/tenants/${encodeURIComponent(tenantId)}/groups/${encodeURIComponent(groupId)}/membership`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => ({}));
+    throw new Error(errorBody.message ?? `Failed to load group membership: HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function createGroup(tenantId: string, payload: CreateGroupPayload): Promise<GroupCrudResult | GroupPlan> {
   const url = `/v1/tenants/${encodeURIComponent(tenantId)}/groups`;
   const response = await fetch(url, {
@@ -244,6 +273,11 @@ export interface GroupTemplate {
   readonly naming: GroupTemplateNaming;
   readonly owners?: readonly string[];
   readonly members?: readonly string[];
+  /**
+   * Group settings the deploy reads: `dynamicRule` (the membership rule of a dynamic
+   * template) and `deliveryManagement` (a distribution group accepts mail only from
+   * senders inside the organization; on unless set to false).
+   */
   readonly settings?: Record<string, unknown>;
   readonly licensing?: readonly string[];
   readonly createdAt?: string;
@@ -257,6 +291,10 @@ export interface DeployTargetPlan {
   readonly valid: boolean;
   readonly conflict?: boolean;
   readonly conflictError?: string | null;
+  /** Why the plan is not valid: the name conflict, or a dynamic template without a usable rule. */
+  readonly error?: string | null;
+  /** Owners and members this tenant will not accept. They do not block the deploy. */
+  readonly warnings?: readonly string[];
 }
 
 export interface DeployPlanResponse {

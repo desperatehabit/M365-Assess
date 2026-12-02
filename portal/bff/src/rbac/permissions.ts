@@ -267,6 +267,7 @@ import { GROUP_DELIVERY_PATH, GROUP_GAL_PATH } from "../routes/groups-gal.js";
 import { DIRECTORY_RESOLVE_OPENAPI } from "../routes/directory-resolve.js";
 import { GROUPS_READ_PERMISSION } from "../routes/groups-list.js";
 import { GROUP_MEMBERS_BULK_PATH, GROUP_OWNERS_BULK_PATH } from "../routes/groups-members.js";
+import { GROUP_MEMBERSHIP_OPENAPI } from "../routes/groups-membership.js";
 import { GROUP_USAGE_PATH } from "../routes/groups-usage.js";
 import { BEC_OPENAPI } from "../routes/bec.js";
 import { OFFBOARDING_OPENAPI } from "../routes/offboarding.js";
@@ -982,6 +983,7 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   // The template deploy route enforces the group write permission.
   { method: "GET", path: GROUP_USAGE_PATH, permission: GROUPS_READ_PERMISSION },
   { method: "GET", path: GROUPS_BASE_PATH, permission: GROUPS_READ_PERMISSION },
+  ...registryEntriesFromOpenApi(GROUP_MEMBERSHIP_OPENAPI),
   { method: "POST", path: GROUPS_BASE_PATH, permission: GROUPS_WRITE_PERMISSION },
   { method: "PATCH", path: GROUPS_ITEM_PATH, permission: GROUPS_WRITE_PERMISSION },
   { method: "DELETE", path: GROUPS_ITEM_PATH, permission: GROUPS_WRITE_PERMISSION },

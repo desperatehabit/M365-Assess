@@ -180,7 +180,10 @@ function Get-AuditSearchPropertyValue {
     [CmdletBinding()]
     [OutputType([object])]
     param(
+        # An absent parent (an app-initiated event has no initiatedBy.user) is a normal input,
+        # and a mandatory parameter rejects $null unless told otherwise.
         [Parameter(Mandatory)]
+        [AllowNull()]
         [object]$Item,
 
         [Parameter(Mandatory)]
@@ -274,7 +277,11 @@ function ConvertFrom-GraphDirectoryAudit {
 
     $timestamp = ''
     $activityDate = Get-AuditSearchPropertyValue -Item $Entry -Name 'activityDateTime'
-    if (-not [string]::IsNullOrWhiteSpace([string]$activityDate)) {
+    if ($activityDate -is [datetime]) {
+        # The Graph SDK hands dates over already parsed; a plain string cast drops the time zone.
+        $timestamp = $activityDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace([string]$activityDate)) {
         $timestamp = [string]$activityDate
     }
 
@@ -347,7 +354,11 @@ function ConvertFrom-GraphSignIn {
 
     $timestamp = ''
     $created = Get-AuditSearchPropertyValue -Item $Entry -Name 'createdDateTime'
-    if (-not [string]::IsNullOrWhiteSpace([string]$created)) {
+    if ($created -is [datetime]) {
+        # The Graph SDK hands dates over already parsed; a plain string cast drops the time zone.
+        $timestamp = $created.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace([string]$created)) {
         $timestamp = [string]$created
     }
 

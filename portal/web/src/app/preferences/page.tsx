@@ -200,7 +200,7 @@ const buttonStyle: CSSProperties = {
   background: "var(--accent)",
   border: "1px solid var(--accent-border, var(--accent))",
   borderRadius: "6px",
-  color: "var(--accent-text)",
+  color: "var(--on-accent)",
   cursor: "pointer",
   fontSize: "13px",
   fontWeight: 600,

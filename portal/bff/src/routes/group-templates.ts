@@ -9,6 +9,7 @@ import type {
   GroupTemplateUpdateInput,
 } from "../repository/group-templates.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
+import { validateDynamicRule } from "./groups-crud.js";
 
 export const GROUP_TEMPLATES_PATH = "/v1/group-templates";
 export const GROUP_TEMPLATE_ITEM_PATH = "/v1/group-templates/:id";
@@ -58,6 +59,22 @@ function requireIdParam(ctx: RequestContext): string {
     ]);
   }
   return value.trim();
+}
+
+// A dynamic template carries its membership rule in settings.dynamicRule. Without one the
+// deploy has nothing to create a dynamic group from, so the template is refused when saved.
+function requireDynamicRule(groupType: string, settings: unknown): void {
+  if (groupType.toLowerCase() !== "dynamic") return;
+  const rule =
+    typeof settings === "object" && settings !== null
+      ? (settings as Record<string, unknown>)["dynamicRule"]
+      : undefined;
+  const check = validateDynamicRule(typeof rule === "string" ? rule : "");
+  if (!check.valid) {
+    throw new AppError(ErrorCodes.validationFailed, check.error ?? "Invalid dynamic rule", 400, [
+      { field: "settings.dynamicRule", reason: "invalid" },
+    ]);
+  }
 }
 
 async function authorizePermission(
@@ -116,6 +133,7 @@ export function createGroupTemplatesRoutes(options: GroupTemplatesRoutesOptions)
           licensing: body.licensing as any,
         };
 
+        requireDynamicRule(input.groupType, input.settings);
         const created = await options.repository.create(input);
         return {
           status: 201,
@@ -166,6 +184,18 @@ export function createGroupTemplatesRoutes(options: GroupTemplatesRoutesOptions)
           settings: body.settings as any,
           licensing: body.licensing as any,
         };
+
+        // Checked against the template as it will be saved, and only when the type or the
+        // settings change, so an older dynamic template can still be renamed.
+        if (updateInput.groupType !== undefined || updateInput.settings !== undefined) {
+          const existing = await options.repository.get(id);
+          if (existing) {
+            requireDynamicRule(
+              updateInput.groupType ?? existing.groupType,
+              updateInput.settings ?? existing.settings,
+            );
+          }
+        }
 
         const updated = await options.repository.update(id, updateInput);
         if (!updated) {

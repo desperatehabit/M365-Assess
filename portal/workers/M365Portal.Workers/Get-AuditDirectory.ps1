@@ -114,7 +114,10 @@ function Get-AuditDirectoryPropertyValue {
     [CmdletBinding()]
     [OutputType([object])]
     param(
+        # A mandatory parameter rejects $null unless told otherwise, and a parent that is
+        # absent (an app-initiated event has no initiatedBy.user) is a normal input here.
         [Parameter(Mandatory)]
+        [AllowNull()]
         [object]$Item,
 
         [Parameter(Mandatory)]
@@ -207,7 +210,12 @@ function ConvertFrom-AuditDirectoryEntry {
 
     $timestamp = ''
     $activityDate = Get-AuditDirectoryPropertyValue -Item $Entry -Name 'activityDateTime'
-    if (-not [string]::IsNullOrWhiteSpace([string]$activityDate)) {
+    if ($activityDate -is [datetime]) {
+        # The Graph SDK hands dates over already parsed; casting one to a string drops the
+        # time zone and uses a month-first format the portal would read as local time.
+        $timestamp = $activityDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace([string]$activityDate)) {
         $timestamp = [string]$activityDate
     }
 
@@ -266,14 +274,16 @@ function Get-AuditDirectory {
 
     Test-AuditDirectoryDates -StartDate $StartDate -EndDate $EndDate
 
-    $category = ''
+    # PowerShell variable names ignore case, so this must not be called $category: assigning
+    # to it would overwrite the -Category parameter before it is read.
+    $canonicalCategory = ''
     if ($Category.Trim().Length -gt 0) {
-        $category = ConvertTo-AuditDirectoryCategory -Category $Category
+        $canonicalCategory = ConvertTo-AuditDirectoryCategory -Category $Category
     }
 
     $filters = [System.Collections.Generic.List[string]]::new()
-    if ($category.Length -gt 0) {
-        $filters.Add("category eq '$category'")
+    if ($canonicalCategory.Length -gt 0) {
+        $filters.Add("category eq '$canonicalCategory'")
     }
     if ($StartDate.Trim().Length -gt 0) {
         $start = ([datetime]$StartDate).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -284,7 +294,8 @@ function Get-AuditDirectory {
         $filters.Add("activityDateTime le $end")
     }
 
-    $uri = '/v1.0/auditLogs/directoryAudits?$top=' + $Top
+    # Newest first, so the first -Top entries are the ones wanted and paging can stop there.
+    $uri = '/v1.0/auditLogs/directoryAudits?$top=' + $Top + '&$orderby=' + [uri]::EscapeDataString('activityDateTime desc')
     if ($filters.Count -gt 0) {
         $uri += '&$filter=' + [uri]::EscapeDataString(($filters -join ' and '))
     }
@@ -304,6 +315,9 @@ function Get-AuditDirectory {
                     $entries.Add($entry)
                 }
             }
+        }
+        if ($entries.Count -ge $Top) {
+            break
         }
         $next = Get-AuditDirectoryPropertyValue -Item $response -Name '@odata.nextLink'
         if ([string]::IsNullOrWhiteSpace([string]$next)) {
@@ -328,7 +342,7 @@ function Get-AuditDirectory {
 
     return [pscustomobject]@{
         tenantId   = $TenantId
-        category   = $category
+        category   = $canonicalCategory
         totalCount = @($sorted).Count
         entries    = @($sorted)
     }

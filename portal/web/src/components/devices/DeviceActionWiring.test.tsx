@@ -10,6 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   useParams: () => ({ deviceId: "dev-1" }),
+  useSearchParams: () => new URLSearchParams("tenantId=tenant-1"),
 }));
 
 vi.mock("../../lib/deviceApi", async (importOriginal) => {
@@ -51,7 +52,7 @@ const DEVICE = {
 };
 
 const DETAIL = {
-  tenantId: "current",
+  tenantId: "tenant-1",
   deviceId: "dev-1",
   overview: {
     deviceName: "WS-1001",
@@ -77,13 +78,13 @@ const DETAIL = {
 describe("Devices list row actions (T-0886)", () => {
   it("opens the sync dialog and POSTs the action", async () => {
     vi.mocked(deviceApi.fetchDevices).mockResolvedValue({
-      tenantId: "current",
+      tenantId: "tenant-1",
       totalCount: 1,
       items: [DEVICE],
       nextCursor: null,
     });
     vi.mocked(deviceApi.applyDeviceAction).mockResolvedValue({
-      tenantId: "current",
+      tenantId: "tenant-1",
       deviceId: "dev-1",
       action: "sync",
       reason: "",
@@ -100,19 +101,19 @@ describe("Devices list row actions (T-0886)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
     await waitFor(() =>
-      expect(deviceApi.applyDeviceAction).toHaveBeenCalledWith("current", "dev-1", "sync", ""),
+      expect(deviceApi.applyDeviceAction).toHaveBeenCalledWith("tenant-1", "dev-1", "sync", ""),
     );
   });
 
   it("routes wipe through the destructive endpoint with typed confirmation", async () => {
     vi.mocked(deviceApi.fetchDevices).mockResolvedValue({
-      tenantId: "current",
+      tenantId: "tenant-1",
       totalCount: 1,
       items: [DEVICE],
       nextCursor: null,
     });
     vi.mocked(deviceApi.applyDestructiveDeviceAction).mockResolvedValue({
-      tenantId: "current",
+      tenantId: "tenant-1",
       deviceId: "dev-1",
       action: "wipe",
       reason: "Lost",
@@ -131,7 +132,7 @@ describe("Devices list row actions (T-0886)", () => {
 
     await waitFor(() =>
       expect(deviceApi.applyDestructiveDeviceAction).toHaveBeenCalledWith(
-        "current",
+        "tenant-1",
         "dev-1",
         "wipe",
         { deviceName: "WS-1001", reason: "Lost", typedConfirmation: "WS-1001" },
@@ -145,7 +146,7 @@ describe("Device detail key reveal (T-0886)", () => {
     vi.mocked(deviceApi.fetchDeviceDetail).mockResolvedValue(DETAIL);
     vi.mocked(deviceApi.fetchDeviceActions).mockResolvedValue([]);
     vi.mocked(deviceApi.fetchBitLockerKeys).mockResolvedValue({
-      tenantId: "current",
+      tenantId: "tenant-1",
       deviceId: "dev-1",
       keys: [{ keyId: "k1", key: "SECRET-KEY-1", keyType: "recoveryPassword", createdAt: null }],
       retrievedAt: "2026-10-01T00:00:00.000Z",
@@ -154,7 +155,7 @@ describe("Device detail key reveal (T-0886)", () => {
     render(<DeviceDetailPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Reveal BitLocker keys" }));
-    await waitFor(() => expect(deviceApi.fetchBitLockerKeys).toHaveBeenCalledWith("current", "dev-1"));
+    await waitFor(() => expect(deviceApi.fetchBitLockerKeys).toHaveBeenCalledWith("tenant-1", "dev-1"));
 
     expect(screen.queryByText("SECRET-KEY-1")).toBeNull();
     fireEvent.click(await screen.findByText("Reveal"));
