@@ -68,6 +68,7 @@ function unavailable(code: string, message: string): AppError {
 export function createRemediationStore(repo: RemediationRepository): RemediationPlanStore {
   return {
     getRemediationPlan: (planId) => repo.getRemediationPlan(planId),
+    listRemediationPlansForTenant: (tenantId, limit) => repo.listRemediationPlansForTenant(tenantId, limit),
     listRemediationActions: async (planId) => (await repo.listRemediationActions(planId)).map(toRemediationActionView),
     async getRemediationAction(actionId) {
       const action = await repo.getRemediationAction(actionId);
@@ -98,9 +99,53 @@ function operationOf(envelope: JobEnvelope): unknown {
 
 export interface RemediationQueueOptions {
   readonly jobs: Pick<JobQueue, "enqueue">;
-  readonly repo: Pick<SqliteRepository, "listFindings" | "listJobs">;
+  readonly repo: Pick<SqliteRepository, "listFindings" | "listJobs"> &
+    Partial<Pick<SqliteRepository, "listRuns" | "listRunsByParentId">>;
   readonly credentials: CredentialStoreRow;
   readonly storageRoot: string;
+}
+
+const MAX_MERGED_PLAN_RUNS = 20;
+
+async function listMergedLatestFindings(
+  repo: RemediationQueueOptions["repo"],
+  tenantId: string,
+  fallbackRunId: string,
+): Promise<Awaited<ReturnType<SqliteRepository["listFindings"]>>> {
+  if (!repo.listRuns) {
+    return repo.listFindings(tenantId, fallbackRunId);
+  }
+  const finished = (await repo.listRuns(tenantId))
+    .filter((run) => run.status === "succeeded" || run.status === "partial")
+    .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
+  const leafRuns: typeof finished = [];
+  for (const run of finished) {
+    if (repo.listRunsByParentId && (await repo.listRunsByParentId(run.id)).length > 0) continue;
+    leafRuns.push(run);
+    if (leafRuns.length >= MAX_MERGED_PLAN_RUNS) break;
+  }
+  if (leafRuns.length === 0) {
+    return repo.listFindings(tenantId, fallbackRunId);
+  }
+  // Keep each base check's findings from the newest run that has them, matching the CIS worksheet.
+  const seenChecks = new Set<string>();
+  const merged: Awaited<ReturnType<SqliteRepository["listFindings"]>> = [];
+  for (const run of leafRuns) {
+    const runFindings = await repo.listFindings(tenantId, run.id);
+    const byBase = new Map<string, typeof runFindings>();
+    for (const finding of runFindings) {
+      const base = finding.checkId.replace(/\.\d+$/, "");
+      const list = byBase.get(base) ?? [];
+      list.push(finding);
+      byBase.set(base, list);
+    }
+    for (const [base, list] of byBase) {
+      if (seenChecks.has(base)) continue;
+      seenChecks.add(base);
+      merged.push(...list);
+    }
+  }
+  return merged;
 }
 
 /**
@@ -124,7 +169,10 @@ export function createRemediationQueue(options: RemediationQueueOptions): Remedi
       const folder = path.resolve(storageRoot, envelope.payload.outputRef);
       await mkdir(folder, { recursive: true, mode: 0o700 });
       if (operation === "plan") {
-        const findings = await repo.listFindings(envelope.tenantId, envelope.runId);
+        const useLatestMerged = (envelope.payload as unknown as Record<string, unknown>)["useLatestMerged"] === true;
+        const findings = useLatestMerged
+          ? await listMergedLatestFindings(repo, envelope.tenantId, envelope.runId)
+          : await repo.listFindings(envelope.tenantId, envelope.runId);
         await writeFile(path.join(folder, FINDINGS_FILE), JSON.stringify(findings), { mode: 0o600 });
         await writeFile(path.resolve(storageRoot, envelope.payload.contextRef), JSON.stringify(envelope), { mode: 0o600 });
         return jobs.enqueue(envelope);
@@ -349,27 +397,55 @@ export interface RemediationApplyIngestionOptions {
 }
 
 /**
- * Stores a succeeded apply job's per-action results before the queue reports the job
+ * Stores an apply job's per-action results before the queue reports the job
  * finished, so the plan and history routes serve them. Dry runs change no action
- * state: their results carry `dryRun: true` and are skipped. Output that is missing
- * or malformed fails the job, mirroring the plan ingestion.
+ * state (state, appliedAt, appliedBy remain untouched) but record their preview
+ * under `result.dryRunPreview` so the UI can show what would change. Output that
+ * is missing or malformed on a succeeded job fails the job, mirroring plan ingestion.
  */
 export function withRemediationApplyIngestion(runWorker: RunWorkerFn, options: RemediationApplyIngestionOptions): RunWorkerFn {
   const { remediation, storageRoot } = options;
   return async (envelope, signal) => {
     const result = await runWorker(envelope, signal);
-    if (envelope.jobType !== "remediation" || operationOf(envelope) !== "apply" || result.status !== "succeeded") {
+    if (envelope.jobType !== "remediation" || operationOf(envelope) !== "apply") {
+      return result;
+    }
+    if (result.status !== "succeeded" && result.status !== "failed") {
       return result;
     }
     try {
       const file = path.resolve(storageRoot, envelope.payload.outputRef, APPLY_FILE);
-      const output = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+      let raw: string;
+      try {
+        raw = await readFile(file, "utf8");
+      } catch (readError) {
+        // When the worker itself failed before writing remediation-apply.json, preserve its error.
+        if (result.status === "failed") return result;
+        throw readError;
+      }
+      const output = JSON.parse(raw) as Record<string, unknown>;
       const results = Array.isArray(output["Results"]) ? (output["Results"] as unknown[]) : [];
+      const ranAt = result.finishedAt ?? new Date().toISOString();
       for (const item of results) {
         const record = (item ?? {}) as Record<string, unknown>;
-        if (record["dryRun"] === true) continue;
         const actionId = record["actionId"];
         if (typeof actionId !== "string" || actionId === "") continue;
+        if (record["dryRun"] === true) {
+          await remediation.updateRemediationAction(actionId, {
+            result: {
+              dryRunPreview: {
+                ranAt,
+                state: typeof record["state"] === "string" ? record["state"] : "dryrun",
+                before: record["before"] ?? null,
+                intendedChange: record["intendedChange"] ?? null,
+                steps: Array.isArray(record["steps"]) ? record["steps"] : [],
+                error: typeof record["error"] === "string" && record["error"] !== "" ? record["error"] : null,
+              },
+            },
+            mergeResult: true,
+          });
+          continue;
+        }
         const state = record["state"];
         if (state !== "applied" && state !== "failed" && state !== "skipped") continue;
         const update: RemediationActionUpdate = { state };

@@ -41,13 +41,29 @@ describe("remediation context catalog (T-0992)", () => {
     expect(parsed.parameters["Mode"]).toBe("Audit or Enforce.");
   });
 
-  it("classifies group and user object ID parameters for pickers", () => {
+  it("classifies group, user, mailbox, site, and domain parameters for pickers", () => {
     expect(pickerKindForParameter("AssignToGroupId")).toBe("group");
     expect(pickerKindForParameter("SecurityGroupId")).toBe("group");
     expect(pickerKindForParameter("AllowedGroupId")).toBe("group");
+    expect(pickerKindForParameter("IncludeGroupId")).toBe("group");
     expect(pickerKindForParameter("BreakGlassAccountId")).toBe("user");
     expect(pickerKindForParameter("OwnerId")).toBe("user");
+    expect(pickerKindForParameter("KeepOwnerId")).toBe("user");
+    expect(pickerKindForParameter("BreakGlassUpn")).toBe("user-upn");
+    expect(pickerKindForParameter("Reviewer")).toBe("user-upn");
+    expect(pickerKindForParameter("PriorityUser")).toBe("user-upn");
+    expect(pickerKindForParameter("ExcludeMailbox")).toBe("shared-mailbox-upn");
+    expect(pickerKindForParameter("AllowMailbox")).toBe("mailbox-upn");
+    expect(pickerKindForParameter("AdminAddress")).toBe("mailbox-upn");
+    expect(pickerKindForParameter("NotifyAddress")).toBe("mailbox-upn");
+    expect(pickerKindForParameter("MonitoredGroup")).toBe("group-mail");
+    expect(pickerKindForParameter("ExcludeSiteUrl")).toBe("site-url");
+    expect(pickerKindForParameter("SiteUrl")).toBe("site-url");
+    expect(pickerKindForParameter("DomainName")).toBe("domain");
+    expect(pickerKindForParameter("RecipientDomain")).toBe("domain");
+    // External partner domains and free-text enum params stay without a tenant picker
     expect(pickerKindForParameter("AllowedDomain")).toBeNull();
+    expect(pickerKindForParameter("BlockedDomain")).toBeNull();
     expect(pickerKindForParameter("Action")).toBeNull();
   });
 
@@ -65,6 +81,12 @@ describe("remediation context catalog (T-0992)", () => {
     expect(ca?.checkInfo.impact).toBeTruthy();
     expect(ca?.checkInfo.disruptionRisk).toBe(true);
     expect(ca?.checkInfo.disruptionNote).not.toContain("Sprint 4");
+
+    const bookings = catalog.get("ENTRA-ORGSETTING-004.1");
+    expect(bookings?.scriptPreview).toContain("Set-OwaMailboxPolicy -Identity 'OwaMailboxPolicy-Default'");
+    expect(bookings?.scriptPreview).toContain("BookingsMailboxCreationEnabled = $false");
+    expect(bookings?.scriptPreview).not.toContain(".SYNOPSIS");
+    expect(bookings?.scriptPreview).not.toContain("RemediationScriptHelper.ps1");
   });
 
   it("handles sub-numbered check keys when looking up entries", () => {

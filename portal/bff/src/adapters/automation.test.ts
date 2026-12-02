@@ -681,7 +681,7 @@ describe("remediation plan jobs (T-0836)", () => {
     });
   });
 
-  it("dry runs change no action state", async () => {
+  it("dry runs change no action state but save the dry-run preview on result", async () => {
     const { db, version } = await setup();
     const remediation = new SqliteRemediationRepository(db, version);
     await remediation.createRemediationPlan({
@@ -704,7 +704,19 @@ describe("remediation plan jobs (T-0836)", () => {
             PlanId: "plan-7",
             TenantId: "t-a",
             Results: [
-              { actionId: "act-1", state: "dryrun", before: { enabled: false }, after: null, appliedAt: null, actor: "user-1", result: null, error: null, dryRun: true },
+              {
+                actionId: "act-1",
+                state: "dryrun",
+                before: { enabled: false },
+                after: null,
+                intendedChange: { enabled: true },
+                steps: [{ Target: "OrgPolicy", Status: "WhatIf", Message: "Would enable policy", Before: { enabled: false }, Desired: { enabled: true } }],
+                appliedAt: null,
+                actor: "user-1",
+                result: null,
+                error: null,
+                dryRun: true,
+              },
             ],
             Summary: { total: 1, applied: 0, skipped: 0, failed: 0, dryrun: 1 },
           }),
@@ -715,7 +727,17 @@ describe("remediation plan jobs (T-0836)", () => {
     );
 
     expect(await worker(planEnvelope("apply"), new AbortController().signal)).toMatchObject({ status: "succeeded" });
-    expect(await remediation.getRemediationAction("act-1")).toMatchObject({ state: "planned", appliedAt: null, appliedBy: null });
+    const updated = await remediation.getRemediationAction("act-1");
+    expect(updated).toMatchObject({ state: "planned", appliedAt: null, appliedBy: null });
+    expect(updated?.result).toMatchObject({
+      dryRunPreview: {
+        state: "dryrun",
+        before: { enabled: false },
+        intendedChange: { enabled: true },
+        steps: [{ Target: "OrgPolicy", Status: "WhatIf", Message: "Would enable policy" }],
+        error: null,
+      },
+    });
   });
 
   it("fails an apply job whose output is missing", async () => {

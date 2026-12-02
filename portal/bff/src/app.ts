@@ -1529,6 +1529,21 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       store: createCisStore(cisRepo),
       runs: createCisRunSource(repo),
       catalog: () => loadCisCatalog(),
+      checkContext: (checkId) => {
+        const info = loadRemediationContextCatalog().get(checkId)?.checkInfo;
+        if (!info) return undefined;
+        return {
+          checkId: info.checkId,
+          name: info.name,
+          collector: info.collector,
+          severity: info.severity,
+          rationale: info.rationale,
+          impact: info.impact,
+          disruptionRisk: info.disruptionRisk,
+          disruptionNote: info.disruptionNote,
+          remediationSummary: info.remediationSummary,
+        };
+      },
       tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
       ...caller,
     }),

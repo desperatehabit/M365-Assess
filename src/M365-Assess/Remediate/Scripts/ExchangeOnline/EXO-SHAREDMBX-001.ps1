@@ -43,7 +43,10 @@ $step = @{
     Desired   = 'Sign-in blocked'
     GetState  = {
         @(Get-Mailbox -RecipientTypeDetails SharedMailbox -ResultSize Unlimited |
-            Where-Object { @($ExcludeMailbox) -notcontains $_.UserPrincipalName } |
+            Where-Object {
+                @($ExcludeMailbox) -notcontains $_.UserPrincipalName -and
+                @($ExcludeMailbox) -notcontains ([string]$_.PrimarySmtpAddress)
+            } |
             ForEach-Object {
                 $user = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/users/$($_.ExternalDirectoryObjectId)?`$select=id,userPrincipalName,accountEnabled" -OutputType HashTable
                 if ($user['accountEnabled'] -eq $true) { [PSCustomObject]@{ Id = $user['id']; UserPrincipalName = $user['userPrincipalName'] } }

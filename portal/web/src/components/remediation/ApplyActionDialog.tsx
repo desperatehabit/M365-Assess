@@ -17,6 +17,8 @@ export interface ApplyActionDialogProps {
   readonly planId: string;
   readonly tenantId: string;
   readonly actions: readonly RemediationActionItem[];
+  /** Starting state of the dry-run checkbox (defaults to true for safety). */
+  readonly initialDryRun?: boolean;
   readonly onClose?: () => void;
   readonly onApplied?: (result: { planId: string; jobId: string; dryRun: boolean; status: string }) => void;
   readonly fetcher?: typeof fetch;
@@ -114,6 +116,7 @@ export function ApplyActionDialog({
   planId,
   tenantId,
   actions,
+  initialDryRun = true,
   onClose,
   onApplied,
   fetcher,
@@ -121,7 +124,7 @@ export function ApplyActionDialog({
 }: ApplyActionDialogProps): ReactElement {
   const [step, setStep] = useState<"confirm" | "batch" | "done">("confirm");
   const [reason, setReason] = useState("");
-  const [dryRun, setDryRun] = useState(true);
+  const [dryRun, setDryRun] = useState(initialDryRun);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<
@@ -226,6 +229,11 @@ export function ApplyActionDialog({
                 </span>
               </div>
             ))}
+            {dryRun && (
+              <p style={{ margin: "8px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
+                Dry run is running against the tenant. Close this dialog to watch the preview of planned changes appear automatically.
+              </p>
+            )}
             <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "12px" }}>
               <button type="button" style={primaryButtonStyle} onClick={onClose} data-testid="apply-done-close">
                 Done

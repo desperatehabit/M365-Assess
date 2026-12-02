@@ -139,6 +139,46 @@ describe("CIS worksheet routes (T-0990)", () => {
     expect(value.findingReads).toEqual(["run-3", "run-2", "run-1"]);
   });
 
+  it("includes baseline findings, recommendedValue, checkContexts, and assessmentSections when available", async () => {
+    const store = new MemoryStore();
+    const routes = createCisRoutes({
+      store,
+      runs: {
+        listRuns: async () => RUNS,
+        listFindings: async (_tenantId, runId) =>
+          runId === "run-3"
+            ? [{ checkId: "SPO-006.1", status: "Pass", controlName: "Verification code", currentValue: "15 days", recommendedValue: "<= 15 days", collector: "SharePoint", severity: "Medium" }]
+            : runId === "run-1"
+              ? [{ checkId: "SPO-006.1", status: "Warning", controlName: "Verification code", currentValue: "30 days", recommendedValue: "<= 15 days", collector: "SharePoint", severity: "Medium" }]
+              : [],
+      },
+      catalog: () => CATALOG,
+      checkContext: (checkId) =>
+        checkId === "SPO-006"
+          ? {
+              checkId: "SPO-006",
+              name: "Verification code expiration",
+              collector: "SharePoint",
+              severity: "Medium",
+              rationale: "Shorten guest code lifetime.",
+              impact: "Guests re-verify more often.",
+              disruptionRisk: false,
+              disruptionNote: null,
+              remediationSummary: "Sets EmailAttestationReAuthenticationDays to 15.",
+            }
+          : undefined,
+      resolveCaller: () => ({ roles: ["admin"], tenantScope: ALL_TENANTS, userId: "consultant-1" }),
+      authorize: () => {},
+      now: () => NOW,
+    });
+    const body = (await invoke(routes, "GET", CIS_PATH, { params: A })).body as CisWorksheetView;
+    const rec = body.recommendations.find((item) => item.recommendation.id === "7.2.10")!;
+    expect(rec.current.findings[0]?.recommendedValue).toBe("<= 15 days");
+    expect(rec.beforeFindings?.[0]?.currentValue).toBe("30 days");
+    expect(rec.checkContexts?.[0]?.remediationSummary).toBe("Sets EmailAttestationReAuthenticationDays to 15.");
+    expect(rec.assessmentSections).toEqual(["Collaboration"]);
+  });
+
   it("stops reading runs once every check has a result", async () => {
     const value = harness(undefined, [
       { id: "run-full", finishedAt: "2026-11-30T10:00:00.000Z", sections: [] },

@@ -12,7 +12,15 @@ export type RemediationActionState =
 
 export type RemediationMode = "auto" | "manual";
 
-export type RemediationInputPicker = "group" | "user";
+export type RemediationInputPicker =
+  | "group"
+  | "user"
+  | "user-upn"
+  | "shared-mailbox-upn"
+  | "mailbox-upn"
+  | "group-mail"
+  | "site-url"
+  | "domain";
 
 export interface RemediationCheckContext {
   readonly checkId: string;
@@ -43,6 +51,8 @@ export interface RemediationActionItem {
   readonly collector?: string | null;
   readonly license?: string | null;
   readonly checkInfo?: RemediationCheckContext | null;
+  /** Executable PowerShell body of the remediation script (without comment-based help). */
+  readonly scriptPreview?: string | null;
   readonly before?: Record<string, unknown> | null;
   readonly after?: Record<string, unknown> | null;
   readonly error?: string | null;
@@ -126,8 +136,33 @@ export async function waitForRemediationPlan(
   throw new Error(`Remediation plan ${planId} is still being generated; reload the page to check again`);
 }
 
+export async function fetchRemediationPlans(
+  tenantId: string,
+  options: { limit?: number } = {},
+  fetcher?: Fetcher,
+): Promise<readonly RemediationPlanHeader[]> {
+  const query = new URLSearchParams({ tenantId });
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  const response = await asFetcher(fetcher)(`/v1/remediation/plans?${query.toString()}`);
+  const body = (await expectOk(response, "Loading remediation plans")) as {
+    items?: readonly RemediationPlanHeader[];
+  };
+  return Array.isArray(body?.items) ? body.items : [];
+}
+
+/** Loads the tenant's newest remediation plan and its actions, or null when none exists yet. */
+export async function fetchLatestRemediationPlan(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<RemediationPlanResponse | null> {
+  const plans = await fetchRemediationPlans(tenantId, { limit: 1 }, fetcher);
+  const latest = plans[0];
+  if (!latest) return null;
+  return fetchRemediationPlan(latest.id, fetcher);
+}
+
 export async function generateRemediationPlan(
-  input: { tenantId: string; runId?: string },
+  input: { tenantId: string; runId?: string; useLatestMerged?: boolean },
   fetcher?: Fetcher,
 ): Promise<{ planId: string; jobId: string; status: string }> {
   const response = await asFetcher(fetcher)("/v1/remediation/plans", {
@@ -140,6 +175,59 @@ export async function generateRemediationPlan(
     jobId: string;
     status: string;
   };
+}
+
+export async function verifyRemediationAction(
+  actionId: string,
+  section = "",
+  fetcher?: Fetcher,
+): Promise<{ actionId: string; jobId: string; tenantId: string; status: string }> {
+  const response = await asFetcher(fetcher)(
+    `/v1/remediation/actions/${encodeURIComponent(actionId)}/verify`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ section }),
+    },
+  );
+  return (await expectOk(response, "Verifying remediation")) as {
+    actionId: string;
+    jobId: string;
+    tenantId: string;
+    status: string;
+  };
+}
+
+export async function startSectionReassessment(
+  tenantId: string,
+  sections: readonly string[],
+  fetcher?: Fetcher,
+): Promise<{ runId: string; status: string }> {
+  const response = await asFetcher(fetcher)("/v1/runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tenantId, sections: [...sections] }),
+  });
+  const body = (await expectOk(response, "Starting section re-assessment")) as {
+    run?: { id: string; status: string };
+    children?: ReadonlyArray<{ id: string; status: string }>;
+  };
+  const target = body.children?.[0] ?? body.run;
+  if (!target?.id) throw new Error("Starting section re-assessment returned no run id");
+  return { runId: target.id, status: target.status };
+}
+
+export async function fetchRunStatus(
+  runId: string,
+  fetcher?: Fetcher,
+): Promise<{ id: string; status: string; finishedAt: string | null }> {
+  const response = await asFetcher(fetcher)(`/v1/runs/${encodeURIComponent(runId)}`);
+  const body = (await expectOk(response, "Checking assessment run status")) as {
+    id: string;
+    status: string;
+    finishedAt?: string | null;
+  };
+  return { id: body.id, status: body.status, finishedAt: body.finishedAt ?? null };
 }
 
 export async function fetchRemediationInstruction(
@@ -515,6 +603,200 @@ export async function fetchTenantUserOptions(
       badge: item.status || null,
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Loads Entra users keyed by userPrincipalName for UPN-based user pickers. */
+export async function fetchTenantUserUpnOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/users?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading tenant users")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      displayName?: string | null;
+      userPrincipalName?: string;
+      status?: string;
+      userType?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  return items
+    .filter(
+      (item): item is typeof item & { userPrincipalName: string } =>
+        typeof item?.userPrincipalName === "string" && item.userPrincipalName.trim() !== "",
+    )
+    .map((item) => ({
+      id: item.userPrincipalName,
+      label: item.displayName || item.userPrincipalName,
+      sublabel: item.displayName ? item.userPrincipalName : null,
+      badge: item.status || null,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Loads Exchange Online mailboxes (all or shared-only) keyed by primary SMTP / UPN. */
+export async function fetchTenantMailboxOptions(
+  tenantId: string,
+  options: { sharedOnly?: boolean } = {},
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const query = new URLSearchParams({ limit: "200" });
+  if (options.sharedOnly) query.set("type", "shared");
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/mailboxes?${query.toString()}`,
+  );
+  const body = (await expectOk(response, options.sharedOnly ? "Loading shared mailboxes" : "Loading tenant mailboxes")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      displayName?: string | null;
+      primarySmtpAddress?: string;
+      userPrincipalName?: string;
+      type?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  const seen = new Set<string>();
+  const result: TenantDirectoryOption[] = [];
+  for (const item of items) {
+    const address = (item?.primarySmtpAddress || item?.userPrincipalName || "").trim();
+    if (!address) continue;
+    const key = address.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      id: address,
+      label: item.displayName?.trim() || address,
+      sublabel: item.displayName?.trim() ? address : null,
+      badge: item.type || null,
+    });
+  }
+  return result.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Loads Entra groups keyed by mail address (falling back to display name) for mail-group pickers. */
+export async function fetchTenantGroupMailOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/groups?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading tenant groups")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      displayName?: string;
+      name?: string;
+      mail?: string;
+      type?: string;
+      groupType?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  const seen = new Set<string>();
+  const result: TenantDirectoryOption[] = [];
+  for (const item of items) {
+    const value = (item?.mail || item?.displayName || item?.name || "").trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const label = (item.displayName || item.name || value).trim();
+    result.push({
+      id: value,
+      label,
+      sublabel: item.mail && label !== item.mail ? item.mail : null,
+      badge: item.type || item.groupType || null,
+    });
+  }
+  return result.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Loads SharePoint sites keyed by site URL. */
+export async function fetchTenantSiteOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/sharepoint/sites?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading SharePoint sites")) as {
+    items?: ReadonlyArray<{
+      id?: string;
+      name?: string;
+      url?: string;
+      type?: string;
+      sharing?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  return items
+    .filter((item): item is typeof item & { url: string } => typeof item?.url === "string" && item.url.trim() !== "")
+    .map((item) => ({
+      id: item.url,
+      label: item.name?.trim() || item.url,
+      sublabel: item.name?.trim() ? item.url : null,
+      badge: item.type || null,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Loads tenant accepted domains keyed by domain name. */
+export async function fetchTenantDomainOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const response = await asFetcher(fetcher)(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/domains?limit=200`,
+  );
+  const body = (await expectOk(response, "Loading tenant domains")) as {
+    items?: ReadonlyArray<{
+      domain?: string;
+      type?: string;
+      verification?: string;
+    }>;
+  };
+  const items = Array.isArray(body?.items) ? body.items : [];
+  return items
+    .filter(
+      (item): item is typeof item & { domain: string } =>
+        typeof item?.domain === "string" && item.domain.trim() !== "",
+    )
+    .map((item) => ({
+      id: item.domain,
+      label: item.domain,
+      sublabel: item.verification || null,
+      badge: item.type || null,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Dispatches to the right tenant lookup endpoint for any RemediationInputPicker kind. */
+export function fetchDirectoryOptionsForPicker(
+  tenantId: string,
+  picker: RemediationInputPicker,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  switch (picker) {
+    case "group":
+      return fetchTenantGroupOptions(tenantId, fetcher);
+    case "user":
+      return fetchTenantUserOptions(tenantId, fetcher);
+    case "user-upn":
+      return fetchTenantUserUpnOptions(tenantId, fetcher);
+    case "shared-mailbox-upn":
+      return fetchTenantMailboxOptions(tenantId, { sharedOnly: true }, fetcher);
+    case "mailbox-upn":
+      return fetchTenantMailboxOptions(tenantId, { sharedOnly: false }, fetcher);
+    case "group-mail":
+      return fetchTenantGroupMailOptions(tenantId, fetcher);
+    case "site-url":
+      return fetchTenantSiteOptions(tenantId, fetcher);
+    case "domain":
+      return fetchTenantDomainOptions(tenantId, fetcher);
+  }
 }
 
 export interface RemediationInputGroupCheck {

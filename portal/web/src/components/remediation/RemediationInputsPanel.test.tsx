@@ -512,4 +512,65 @@ describe("RemediationInputsPanel", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(screen.getByLabelText("AssignToGroupId for every check in this tenant").tagName).toBe("TEXTAREA");
   });
+
+  it("loads shared mailboxes as searchable checkboxes for shared-mailbox-upn pickers", async () => {
+    const writes: { check: string; name: string; value: unknown }[] = [];
+    const current = planInputs({
+      missingCount: 1,
+      actions: [
+        {
+          actionId: "a1",
+          check: "EXO-SHAREDMBX-001.1",
+          inputs: [
+            {
+              name: "ExcludeMailbox",
+              type: "String[]",
+              mandatory: true,
+              validValues: [],
+              value: null,
+              source: null,
+              description: "Shared mailboxes to leave enabled.",
+              picker: "shared-mailbox-upn",
+            },
+          ],
+          missing: ["ExcludeMailbox"],
+        },
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.startsWith(`/v1/tenants/${TENANT}/mailboxes`)) {
+        expect(target).toContain("type=shared");
+        return json({
+          items: [
+            { id: "m1", displayName: "Front Desk", primarySmtpAddress: "desk@contoso.example", type: "shared" },
+            { id: "m2", displayName: "Printer Relay", primarySmtpAddress: "printer@contoso.example", type: "shared" },
+          ],
+        });
+      }
+      if (init?.method === "PUT") {
+        const write = JSON.parse(String(init.body)) as { check: string; name: string; value: unknown };
+        writes.push(write);
+        return json({ tenantId: TENANT, ...write });
+      }
+      return json(current);
+    }) as unknown as typeof fetch;
+
+    render(<RemediationInputsPanel planId="plan-1" canEdit fetcher={fetcher} />);
+
+    const listbox = await screen.findByRole("listbox", { name: /shared mailboxes/i });
+    expect(listbox.textContent).toContain("Front Desk");
+    expect(listbox.textContent).toContain("Printer Relay");
+
+    // Select all picks both mailboxes in one click.
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(screen.getByTestId("input-save-ExcludeMailbox"));
+
+    await waitFor(() =>
+      expect(writes).toEqual([
+        { check: "*", name: "ExcludeMailbox", value: ["desk@contoso.example", "printer@contoso.example"] },
+      ]),
+    );
+  });
 });

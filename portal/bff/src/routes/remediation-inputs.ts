@@ -206,6 +206,7 @@ export function createRemediationInputRoutes(options: RemediationInputRouteOptio
         actions: resolved,
         missingCount: resolved.filter((action) => action.missing.length > 0 || action.missingOneOf.length > 0).length,
       },
+      headers: { "Cache-Control": "no-store" },
     };
   }
 

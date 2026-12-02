@@ -491,8 +491,8 @@ try {
             Add-Setting @settingParams
         }
         else {
-            $disabledNames = ($disabledAudit | Select-Object -First 5 | ForEach-Object { $_.UserPrincipalName }) -join '; '
-            $suffix = if ($disabledAudit.Count -gt 5) { " (and $($disabledAudit.Count - 5) more)" } else { '' }
+            $disabledNames = ($disabledAudit | Select-Object -First 50 | ForEach-Object { $_.UserPrincipalName }) -join '; '
+            $suffix = if ($disabledAudit.Count -gt 50) { " (and $($disabledAudit.Count - 50) more)" } else { '' }
             $settingParams = @{
                 Category         = 'Audit'
                 Setting          = "Mailbox Auditing (sample of $sampleSize)"
@@ -561,12 +561,11 @@ try {
             Add-Setting @settingParams
         }
         else {
-            $upnList = ($enabledAccounts | Select-Object -First 5) -join ', '
-            $suffix = if ($enabledAccounts.Count -gt 5) { " (+$($enabledAccounts.Count - 5) more)" } else { '' }
+            $upnList = $enabledAccounts -join ', '
             $settingParams = @{
                 Category         = 'Mailbox Security'
                 Setting          = 'Shared Mailbox Sign-In Blocked'
-                CurrentValue     = "$($enabledAccounts.Count)/$($sharedMailboxes.Count) enabled: $upnList$suffix"
+                CurrentValue     = "$($enabledAccounts.Count)/$($sharedMailboxes.Count) enabled: $upnList"
                 RecommendedValue = 'All shared mailbox accounts disabled'
                 Status           = 'Fail'
                 CheckId          = 'EXO-SHAREDMBX-001'
@@ -657,8 +656,8 @@ try {
         Add-Setting @settingParams
     }
     else {
-        $upnList = ($hiddenMailboxes | Select-Object -First 5 | ForEach-Object { $_.PrimarySmtpAddress }) -join ', '
-        $suffix = if ($hiddenMailboxes.Count -gt 5) { " (+$($hiddenMailboxes.Count - 5) more)" } else { '' }
+        $upnList = ($hiddenMailboxes | Select-Object -First 50 | ForEach-Object { $_.PrimarySmtpAddress }) -join ', '
+        $suffix = if ($hiddenMailboxes.Count -gt 50) { " (+$($hiddenMailboxes.Count - 50) more)" } else { '' }
         $settingParams = @{
             Category         = 'Mailbox Security'
             Setting          = 'Hidden User Mailboxes'

@@ -14,6 +14,7 @@
 import {
   cisDecisionNeedsJustification,
   isCisDecision,
+  type CisCheckContext,
   type CisDecisionRecord,
   type CisRecommendation,
   type CisRunRef,
@@ -66,6 +67,7 @@ export interface CisRouteOptions {
   readonly store: CisStore;
   readonly runs: CisRunSource;
   readonly catalog: () => readonly CisRecommendation[];
+  readonly checkContext?: (checkId: string) => CisCheckContext | undefined;
   readonly tenantName?: (tenantId: string) => Promise<string | null>;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
   readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
@@ -197,6 +199,7 @@ export function createCisRoutes(options: CisRouteOptions): Route[] {
       baseline,
       baselineIsDefault: chosenIndex < 0,
       decisions,
+      ...(options.checkContext ? { checkContext: options.checkContext } : {}),
       now,
     });
   }
@@ -215,7 +218,7 @@ export function createCisRoutes(options: CisRouteOptions): Route[] {
       path: CIS_PATH,
       handler: async (ctx): Promise<RouteResponse> => {
         const { tenantId } = await scopedTenant(ctx, CIS_PERMISSIONS.read);
-        return { status: 200, body: await loadView(tenantId) };
+        return { status: 200, body: await loadView(tenantId), headers: { "Cache-Control": "no-store" } };
       },
     },
     {

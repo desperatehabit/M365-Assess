@@ -1,0 +1,999 @@
+"use client";
+
+// Inline remediation workspace for one CIS recommendation.
+// Brings together what was previously split across /remediation and /runs:
+//   - Check context ("what this fix changes", rationale, impact, disruption risk)
+//   - Instant per-tenant allowlist toggle (preserving all other allowed checks)
+//   - Inline tenant/check remediation inputs with Entra group & user pickers
+//   - Command preview, Dry run, Apply, Before -> After diff, Verify, & Re-assess section
+//   - Inline ManualSteps for manual or unvalidated checks
+// Zero colour literals: report theme tokens only.
+
+import React, { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import type { CisCheckContext, CisRecommendationView } from "@m365-assess/contracts/cis";
+import {
+  SHARED_INPUT_CHECK,
+  fetchRemediationInstruction,
+  formatTransition,
+  inputKind,
+  inputValueToText,
+  registryCheckOf,
+  saveRemediationInput,
+  textToInputValue,
+  type Fetcher,
+  type RemediationActionInputs,
+  type RemediationActionItem,
+  type RemediationCheckContext,
+  type RemediationInputPicker,
+  type RemediationInstruction,
+  type RemediationResolvedInput,
+} from "../../lib/remediationApi";
+import { CheckContextDetails, disruptionBadgeStyle } from "../remediation/CheckContextDetails";
+import { ManualSteps } from "../remediation/ManualSteps";
+import { EMPTY_DIR, RemediationValueEditor, type DirectoryState } from "../remediation/RemediationInputControl";
+
+export type DirectoryMap = Readonly<Partial<Record<RemediationInputPicker, DirectoryState>>>;
+
+export interface CisInlineRemediationProps {
+  readonly tenantId: string;
+  readonly view: CisRecommendationView;
+  readonly planId: string | null;
+  readonly planGenerating: boolean;
+  readonly actions: readonly RemediationActionItem[];
+  readonly actionInputsByCheck: ReadonlyMap<string, RemediationActionInputs>;
+  readonly allowedChecks: ReadonlySet<string>;
+  readonly canPlan: boolean;
+  readonly canApply: boolean;
+  readonly canCreateRun: boolean;
+  readonly directories: DirectoryMap;
+  readonly onEnsureDirectory: (picker: RemediationInputPicker) => void;
+  readonly onRetryDirectory: (picker: RemediationInputPicker) => void;
+  readonly onGeneratePlan: () => Promise<void>;
+  readonly onToggleAllowlist: (check: string, allowed: boolean) => Promise<void>;
+  readonly onInputSaved: () => Promise<void>;
+  readonly onOpenApply: (actions: readonly RemediationActionItem[], dryRun: boolean) => void;
+  readonly onVerifyAction: (action: RemediationActionItem, section: string) => Promise<void>;
+  readonly verifyingActionId: string | null;
+  /** Active dry-run or apply jobs keyed by actionId so the card shows live progress. */
+  readonly pendingActions?: ReadonlyMap<string, "dryrun" | "apply" | "verify">;
+  readonly onReassessSections: (sections: readonly string[]) => Promise<void>;
+  readonly reassessing: boolean;
+  readonly fetcher?: Fetcher;
+}
+
+interface DryRunStep {
+  readonly target: string | null;
+  readonly status: string | null;
+  readonly message: string | null;
+  readonly before: unknown;
+  readonly desired: unknown;
+  readonly after: unknown;
+}
+
+interface DryRunPreview {
+  readonly ranAt: string | null;
+  readonly state: string;
+  readonly before: unknown;
+  readonly intendedChange: unknown;
+  readonly steps: readonly DryRunStep[];
+  readonly error: string | null;
+}
+
+function readDryRunPreview(action: RemediationActionItem): DryRunPreview | null {
+  const raw = action.result?.["dryRunPreview"];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const rawSteps = Array.isArray(rec["steps"]) ? (rec["steps"] as unknown[]) : [];
+  const steps: DryRunStep[] = rawSteps
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((step) => ({
+      target: typeof (step["Target"] ?? step["target"]) === "string" ? String(step["Target"] ?? step["target"]) : null,
+      status: typeof (step["Status"] ?? step["status"]) === "string" ? String(step["Status"] ?? step["status"]) : null,
+      message: typeof (step["Message"] ?? step["message"]) === "string" ? String(step["Message"] ?? step["message"]) : null,
+      before: step["Before"] ?? step["before"] ?? null,
+      desired: step["Desired"] ?? step["desired"] ?? null,
+      after: step["After"] ?? step["after"] ?? null,
+    }));
+  return {
+    ranAt: typeof rec["ranAt"] === "string" ? rec["ranAt"] : null,
+    state: typeof rec["state"] === "string" ? rec["state"] : "dryrun",
+    before: rec["before"] ?? null,
+    intendedChange: rec["intendedChange"] ?? null,
+    steps,
+    error: typeof rec["error"] === "string" && rec["error"] !== "" ? rec["error"] : null,
+  };
+}
+
+function formatCompactValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+/** Formats live M365 before/after objects cleanly for humans instead of raw JSON noise. */
+function formatLiveState(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  const formatOne = (item: unknown): string => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return formatCompactValue(item);
+    const rec = item as Record<string, unknown>;
+    const displayName = rec["Name"] ?? rec["displayName"] ?? rec["DisplayName"];
+    const principal = rec["PrincipalId"] ?? rec["userPrincipalName"] ?? rec["UserPrincipalName"];
+    if (typeof displayName === "string" && displayName.trim() !== "") {
+      return typeof principal === "string" && principal.trim() !== ""
+        ? `${displayName} (${principal})`
+        : displayName;
+    }
+    const entries = Object.entries(rec).filter(([, v]) => v !== null && v !== undefined && v !== "");
+    if (entries.length === 0) return "(none)";
+    if (entries.every(([, v]) => typeof v !== "object")) {
+      return entries.map(([k, v]) => `${k}: ${String(v)}`).join("\n");
+    }
+    return formatCompactValue(rec);
+  };
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "(none)";
+    return value.map(formatOne).join("\n");
+  }
+  return formatOne(value);
+}
+
+const BOILERPLATE_WHATIF_MESSAGE = /^change not applied \(whatif or declined\)\.?$/i;
+
+function dryRunStepLabel(status: string | null): { text: string; tone: "ok" | "warn" | "danger" | "accent" | "neutral" } {
+  const s = (status ?? "").toLowerCase();
+  if (s === "whatif" || s === "wouldchange" || s === "dryrun") return { text: "Would change", tone: "accent" };
+  if (s === "alreadycompliant") return { text: "Already compliant", tone: "ok" };
+  if (s === "failed" || s === "verifyfailed") return { text: status ?? "Failed", tone: "danger" };
+  return { text: status ?? "Preview", tone: "neutral" };
+}
+
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolveInputDisplay(
+  input: RemediationResolvedInput,
+  directories: DirectoryMap,
+): string {
+  if (input.value === null) return "—";
+  const dir = input.picker ? directories[input.picker]?.items ?? null : null;
+  const labelOf = (raw: string): string => {
+    const match = dir?.find((item) => item.id.toLowerCase() === raw.toLowerCase());
+    if (!match) return raw;
+    if (match.label.toLowerCase() === raw.toLowerCase()) return match.label;
+    return `${match.label} (${GUID_PATTERN.test(raw) ? `${raw.slice(0, 8)}…` : raw})`;
+  };
+  if (Array.isArray(input.value)) {
+    return input.value.map((item) => labelOf(String(item))).join(", ");
+  }
+  return labelOf(String(input.value));
+}
+
+function formatInvocationPreview(
+  command: string,
+  inputs: readonly RemediationResolvedInput[],
+): string {
+  const args: string[] = [];
+  for (const input of inputs) {
+    if (input.value === null) continue;
+    if (typeof input.value === "boolean") {
+      if (input.value) args.push(`-${input.name}`);
+      continue;
+    }
+    if (Array.isArray(input.value)) {
+      if (input.value.length === 0) continue;
+      const quoted = input.value.map((v) => `'${String(v).replace(/'/g, "''")}'`).join(", ");
+      args.push(`-${input.name} @(${quoted})`);
+      continue;
+    }
+    if (typeof input.value === "number") {
+      args.push(`-${input.name} ${input.value}`);
+      continue;
+    }
+    args.push(`-${input.name} '${String(input.value).replace(/'/g, "''")}'`);
+  }
+  return args.length > 0 ? `${command} ${args.join(" ")}` : command;
+}
+
+const sectionBoxStyle: CSSProperties = {
+  border: "1px solid var(--border)",
+  borderRadius: "8px",
+  background: "var(--surface)",
+  padding: "12px 14px",
+  display: "flex",
+  flexDirection: "column",
+  gap: "12px",
+};
+
+const checkCardStyle: CSSProperties = {
+  border: "1px solid var(--border)",
+  borderRadius: "6px",
+  background: "var(--bg-elev)",
+  padding: "12px",
+  display: "flex",
+  flexDirection: "column",
+  gap: "10px",
+};
+
+const mutedStyle: CSSProperties = { fontSize: "12px", color: "var(--text-soft)", margin: 0 };
+
+const buttonStyle: CSSProperties = {
+  font: "inherit",
+  fontSize: "13px",
+  fontWeight: 600,
+  padding: "6px 12px",
+  borderRadius: "6px",
+  border: "1px solid var(--border)",
+  background: "var(--surface)",
+  color: "var(--text)",
+  cursor: "pointer",
+};
+
+const primaryButtonStyle: CSSProperties = {
+  ...buttonStyle,
+  background: "var(--accent)",
+  color: "var(--on-accent)",
+  border: "1px solid var(--accent)",
+};
+
+const disabledButtonStyle: CSSProperties = {
+  ...buttonStyle,
+  opacity: 0.45,
+  cursor: "not-allowed",
+};
+
+const codeBlockStyle: CSSProperties = {
+  fontFamily: "var(--font-mono, monospace)",
+  fontSize: "12px",
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  borderRadius: "6px",
+  padding: "8px 10px",
+  whiteSpace: "pre-wrap",
+  wordBreak: "break-word",
+  margin: "6px 0 0",
+};
+
+function pillStyle(tone: "ok" | "warn" | "danger" | "accent" | "neutral"): CSSProperties {
+  const base: CSSProperties = {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: "2px 8px",
+    borderRadius: "999px",
+    fontSize: "11px",
+    fontWeight: 600,
+    whiteSpace: "nowrap",
+  };
+  if (tone === "ok") return { ...base, background: "var(--success-soft)", color: "var(--success-text)", border: "1px solid var(--success)" };
+  if (tone === "danger") return { ...base, background: "var(--danger-soft)", color: "var(--danger-text)", border: "1px solid var(--danger)" };
+  if (tone === "warn") return { ...base, background: "var(--warn-soft, var(--surface))", color: "var(--warn-text, var(--text))", border: "1px solid var(--warn, var(--border))" };
+  if (tone === "accent") return { ...base, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" };
+  return { ...base, background: "var(--chip, var(--surface))", color: "var(--text-soft)", border: "1px solid var(--border)" };
+}
+
+function toCheckContext(ctx: CisCheckContext): RemediationCheckContext {
+  return {
+    checkId: ctx.checkId,
+    name: ctx.name,
+    collector: ctx.collector,
+    severity: ctx.severity,
+    cisControlId: null,
+    cisProfiles: [],
+    rationale: ctx.rationale,
+    impact: ctx.impact,
+    disruptionRisk: ctx.disruptionRisk,
+    disruptionNote: ctx.disruptionNote,
+    remediationSummary: ctx.remediationSummary,
+  };
+}
+
+function InlineInputRow({
+  tenantId,
+  checkId,
+  input,
+  canEdit,
+  directories,
+  onEnsureDirectory,
+  onRetryDirectory,
+  onSaved,
+  fetcher,
+}: {
+  readonly tenantId: string;
+  readonly checkId: string;
+  readonly input: RemediationResolvedInput;
+  readonly canEdit: boolean;
+  readonly directories: DirectoryMap;
+  readonly onEnsureDirectory: (picker: RemediationInputPicker) => void;
+  readonly onRetryDirectory: (picker: RemediationInputPicker) => void;
+  readonly onSaved: () => Promise<void>;
+  readonly fetcher?: Fetcher;
+}): ReactElement {
+  const kind = inputKind(input);
+  const storedText = inputValueToText(input.value);
+  const [text, setText] = useState(storedText);
+  const [scope, setScope] = useState<"tenant" | "check">(input.source === "check" ? "check" : "tenant");
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setText(storedText);
+  }, [storedText]);
+
+  useEffect(() => {
+    if (!canEdit || !input.picker) return;
+    onEnsureDirectory(input.picker);
+  }, [canEdit, input.picker, onEnsureDirectory]);
+
+  const parsedValue = textToInputValue(text, kind);
+  const dirty = JSON.stringify(parsedValue) !== JSON.stringify(input.value);
+  const isAlternative = (input.sets ?? []).length > 0;
+  const activePicker = input.picker ?? null;
+  const activeDir = activePicker ? (directories[activePicker] ?? EMPTY_DIR) : undefined;
+
+  const handleSave = async (): Promise<void> => {
+    setSaving(true);
+    setStatus(null);
+    try {
+      await saveRemediationInput(
+        tenantId,
+        {
+          check: scope === "tenant" ? SHARED_INPUT_CHECK : checkId,
+          name: input.name,
+          value: parsedValue,
+        },
+        fetcher,
+      );
+      setStatus(parsedValue === null ? "Cleared." : "Saved.");
+      await onSaved();
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "6px",
+        padding: "8px 10px",
+        border: "1px solid var(--border)",
+        borderRadius: "6px",
+        background: "var(--surface)",
+      }}
+      data-testid={`cis-input-${checkId}-${input.name}`}
+    >
+      <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+        <code style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, fontSize: "13px" }}>
+          {input.name}
+        </code>
+        {input.mandatory && input.value === null && <span style={pillStyle("warn")}>Required</span>}
+        {!input.mandatory && isAlternative && input.value === null && <span style={pillStyle("warn")}>One required</span>}
+        {input.value !== null && (
+          <span style={pillStyle("ok")}>
+            Set ({input.source === "check" ? "this check" : "tenant-wide"})
+          </span>
+        )}
+      </div>
+      {input.description && <p style={mutedStyle}>{input.description}</p>}
+      <RemediationValueEditor
+        id={`cis-input-${checkId}-${input.name}`}
+        label={`${input.name} for ${checkId}`}
+        kind={kind}
+        validValues={input.validValues}
+        picker={activePicker}
+        directory={activeDir}
+        onRetryDirectory={activePicker ? () => onRetryDirectory(activePicker) : undefined}
+        text={text}
+        disabled={!canEdit || saving}
+        onText={(next) => {
+          setStatus(null);
+          setText(next);
+        }}
+      />
+      {canEdit && (
+        <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            style={dirty && !saving ? primaryButtonStyle : disabledButtonStyle}
+            disabled={!dirty || saving}
+            onClick={() => void handleSave()}
+            data-testid={`cis-input-save-${checkId}-${input.name}`}
+          >
+            {saving ? "Saving…" : scope === "tenant" ? "Save for tenant" : "Save for this check"}
+          </button>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px", color: "var(--text-soft)" }}>
+            <input
+              type="checkbox"
+              checked={scope === "tenant"}
+              onChange={(e) => setScope(e.target.checked ? "tenant" : "check")}
+            />
+            Reuse across all checks needing {input.name}
+          </label>
+          {status && (
+            <span style={mutedStyle} role="status">
+              {status}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InlineManualInstructions({
+  checkId,
+  fallbackTarget,
+  fetcher,
+}: {
+  readonly checkId: string;
+  readonly fallbackTarget: string | null;
+  readonly fetcher?: Fetcher;
+}): ReactElement {
+  const [instruction, setInstruction] = useState<RemediationInstruction | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void (async () => {
+      try {
+        const result = await fetchRemediationInstruction(checkId, fetcher);
+        if (active) setInstruction(result);
+      } catch {
+        if (active) setInstruction(null);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [checkId, fetcher]);
+
+  if (loading) return <p style={mutedStyle}>Loading manual steps for {checkId}…</p>;
+  return (
+    <ManualSteps
+      portalPath={instruction?.portalPath ?? fallbackTarget ?? null}
+      steps={instruction?.steps ?? []}
+      notes={instruction?.notes ?? null}
+    />
+  );
+}
+
+export function CisInlineRemediation({
+  tenantId,
+  view,
+  planId,
+  planGenerating,
+  actions,
+  actionInputsByCheck,
+  allowedChecks,
+  canPlan,
+  canApply,
+  canCreateRun,
+  directories,
+  onEnsureDirectory,
+  onRetryDirectory,
+  onGeneratePlan,
+  onToggleAllowlist,
+  onInputSaved,
+  onOpenApply,
+  onVerifyAction,
+  verifyingActionId,
+  pendingActions,
+  onReassessSections,
+  reassessing,
+  fetcher,
+}: CisInlineRemediationProps): ReactElement | null {
+  const [togglingCheck, setTogglingCheck] = useState<string | null>(null);
+  const [allowMessage, setAllowMessage] = useState<string | null>(null);
+  const [showOptionalFor, setShowOptionalFor] = useState<ReadonlySet<string>>(new Set());
+
+  const contextByCheck = useMemo(() => {
+    const map = new Map<string, RemediationCheckContext>();
+    for (const ctx of view.checkContexts ?? []) {
+      map.set(registryCheckOf(ctx.checkId), toCheckContext(ctx));
+    }
+    return map;
+  }, [view.checkContexts]);
+
+  const sections = view.assessmentSections ?? [];
+  const hasActions = actions.length > 0;
+  const hasContexts = contextByCheck.size > 0;
+  const needsRemediation = view.status === "fail" || view.status === "partial" || view.status === "needs-answer";
+
+  if (!needsRemediation && !hasActions && !hasContexts) return null;
+
+  const handleToggleAllow = async (check: string, nextAllowed: boolean): Promise<void> => {
+    setTogglingCheck(check);
+    setAllowMessage(null);
+    try {
+      await onToggleAllowlist(check, nextAllowed);
+      setAllowMessage(nextAllowed ? `${check} allowed for this tenant.` : `${check} removed from allowed list.`);
+    } catch (err) {
+      setAllowMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTogglingCheck(null);
+    }
+  };
+
+  // Deduplicate actions by base check id so we don't repeat identical cards, preferring automated/applied actions.
+  const uniqueActions = useMemo(() => {
+    const byBase = new Map<string, RemediationActionItem>();
+    for (const action of actions) {
+      const base = registryCheckOf(action.check);
+      const existing = byBase.get(base);
+      if (!existing || (existing.mode !== "auto" && action.mode === "auto") || (existing.state !== "applied" && action.state === "applied")) {
+        byBase.set(base, action);
+      }
+    }
+    return [...byBase.values()];
+  }, [actions]);
+
+  // Checks that have context even when no plan is loaded yet.
+  const contextOnlyChecks = useMemo(() => {
+    if (uniqueActions.length > 0) return [];
+    return view.recommendation.checkIds
+      .map((checkId) => contextByCheck.get(registryCheckOf(checkId)))
+      .filter((ctx): ctx is RemediationCheckContext => ctx !== undefined);
+  }, [uniqueActions.length, view.recommendation.checkIds, contextByCheck]);
+
+  return (
+    <div style={sectionBoxStyle} data-testid={`cis-remediation-${view.recommendation.id}`}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+        <div style={{ fontSize: "13px", fontWeight: 700 }}>
+          Remediation &amp; context
+        </div>
+        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+          {sections.length > 0 && canCreateRun && (
+            <button
+              type="button"
+              style={reassessing ? disabledButtonStyle : buttonStyle}
+              disabled={reassessing}
+              onClick={() => void onReassessSections(sections)}
+              data-testid={`cis-reassess-${view.recommendation.id}`}
+            >
+              {reassessing ? "Re-assessing…" : `Re-assess ${sections.join(", ")}`}
+            </button>
+          )}
+          {!planId && canPlan && needsRemediation && (
+            <button
+              type="button"
+              style={planGenerating ? disabledButtonStyle : primaryButtonStyle}
+              disabled={planGenerating}
+              onClick={() => void onGeneratePlan()}
+              data-testid={`cis-prepare-plan-${view.recommendation.id}`}
+            >
+              {planGenerating ? "Preparing plan…" : "Prepare remediation plan"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!planId && needsRemediation && (
+        <p style={mutedStyle}>
+          No remediation plan is loaded for this tenant yet. Prepare a plan to toggle allowed fixes, enter required inputs, and apply validated fixes inline.
+        </p>
+      )}
+
+      {allowMessage && (
+        <p style={mutedStyle} role="status">
+          {allowMessage}
+        </p>
+      )}
+
+      {contextOnlyChecks.map((info) => (
+        <div key={info.checkId} style={checkCardStyle}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <code style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, fontSize: "13px" }}>
+              {info.checkId}
+            </code>
+            <span style={{ fontSize: "13px", fontWeight: 600 }}>{info.name}</span>
+            {info.disruptionRisk && <span style={disruptionBadgeStyle}>User-impacting</span>}
+          </div>
+          <CheckContextDetails info={info} />
+        </div>
+      ))}
+
+      {uniqueActions.map((action) => {
+        const baseCheck = registryCheckOf(action.check);
+        const info = action.checkInfo ?? contextByCheck.get(baseCheck) ?? null;
+        const isAuto = action.mode === "auto" && action.classification !== "undetermined";
+        const validated = action.result?.["validated"] === true;
+        const isAllowed = allowedChecks.has(baseCheck);
+        const actionInputs = actionInputsByCheck.get(baseCheck) ?? null;
+        const requiredInputs = (actionInputs?.inputs ?? []).filter(
+          (item) => item.mandatory || (item.sets ?? []).length > 0,
+        );
+        const optionalInputs = (actionInputs?.inputs ?? []).filter(
+          (item) => !item.mandatory && (item.sets ?? []).length === 0,
+        );
+        const missingRequired = (actionInputs?.missing.length ?? 0) > 0 || (actionInputs?.missingOneOf?.length ?? 0) > 0;
+        const verifiedStatus =
+          action.result && typeof action.result["verifiedStatus"] === "string"
+            ? String(action.result["verifiedStatus"])
+            : null;
+        const canRunFix = Boolean(planId && canApply && isAuto && validated && isAllowed && !missingRequired);
+        const disabledReason = !canApply
+          ? "Requires Remediation.Apply permission."
+          : !validated
+            ? "This script has not been validated yet — follow the manual steps below."
+            : !isAllowed
+              ? "Tick 'Allow this fix on this tenant' above before running."
+              : missingRequired
+                ? "Fill in and save the required input(s) above before running."
+                : null;
+        const showOptional = showOptionalFor.has(baseCheck);
+        const pendingKind = pendingActions?.get(action.id) ?? null;
+        const dryRunPreview = readDryRunPreview(action);
+
+        return (
+          <div key={action.id} style={checkCardStyle} data-testid={`cis-action-${baseCheck}`}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                <code style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, fontSize: "13px" }}>
+                  {baseCheck}
+                </code>
+                {isAuto && validated && <span style={pillStyle("accent")}>Automated · Validated</span>}
+                {isAuto && !validated && <span style={pillStyle("warn")}>Unvalidated script</span>}
+                {!isAuto && <span style={pillStyle("neutral")}>{action.classification === "undetermined" ? "Triage required" : "Manual"}</span>}
+                {action.state === "applied" && <span style={pillStyle("ok")}>Applied</span>}
+                {action.state === "failed" && <span style={pillStyle("danger")}>Apply failed</span>}
+                {verifiedStatus && (
+                  <span style={pillStyle(verifiedStatus.toLowerCase() === "pass" ? "ok" : "warn")}>
+                    Verified: {verifiedStatus}
+                  </span>
+                )}
+                {info?.disruptionRisk && <span style={disruptionBadgeStyle}>User-impacting</span>}
+              </div>
+              {info?.severity && <span style={pillStyle("neutral")}>{info.severity}</span>}
+            </div>
+
+            {info && <CheckContextDetails info={info} />}
+
+            {isAuto && (
+              <>
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor: canApply && validated ? "pointer" : "default",
+                  }}
+                  data-testid={`cis-allow-toggle-${baseCheck}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isAllowed}
+                    disabled={!canApply || !validated || togglingCheck === baseCheck}
+                    onChange={(event) => void handleToggleAllow(baseCheck, event.target.checked)}
+                  />
+                  <span>
+                    Allow this fix on this tenant
+                    {!validated ? " (not validated yet; cannot be applied)" : ""}
+                    {togglingCheck === baseCheck ? " — saving…" : ""}
+                  </span>
+                </label>
+
+                {requiredInputs.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--text-soft)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                      Required tenant inputs
+                    </div>
+                    {requiredInputs.map((input) => (
+                      <InlineInputRow
+                        key={`${baseCheck}:${input.name}`}
+                        tenantId={tenantId}
+                        checkId={baseCheck}
+                        input={input}
+                        canEdit={canPlan}
+                        directories={directories}
+                        onEnsureDirectory={onEnsureDirectory}
+                        onRetryDirectory={onRetryDirectory}
+                        onSaved={onInputSaved}
+                        fetcher={fetcher}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {optionalInputs.length > 0 && (
+                  <div>
+                    <button
+                      type="button"
+                      style={{ ...buttonStyle, fontSize: "12px", padding: "4px 10px" }}
+                      onClick={() =>
+                        setShowOptionalFor((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(baseCheck)) next.delete(baseCheck);
+                          else next.add(baseCheck);
+                          return next;
+                        })
+                      }
+                      data-testid={`cis-optional-toggle-${baseCheck}`}
+                    >
+                      {showOptional ? "Hide" : "Show"} optional parameters ({optionalInputs.map((item) => item.name).join(", ")})
+                    </button>
+                    {showOptional && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}>
+                        {optionalInputs.map((input) => (
+                          <InlineInputRow
+                            key={`${baseCheck}:${input.name}`}
+                            tenantId={tenantId}
+                            checkId={baseCheck}
+                            input={input}
+                            canEdit={canPlan}
+                            directories={directories}
+                            onEnsureDirectory={onEnsureDirectory}
+                            onRetryDirectory={onRetryDirectory}
+                            onSaved={onInputSaved}
+                            fetcher={fetcher}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(action.command || action.scriptPreview) && (
+                  <details data-testid={`cis-command-preview-${baseCheck}`}>
+                    <summary style={{ cursor: "pointer", fontSize: "12px", fontWeight: 600, color: "var(--accent-text)" }}>
+                      Command preview
+                    </summary>
+                    {action.command && (
+                      <pre style={codeBlockStyle}>
+                        {formatInvocationPreview(action.command, actionInputs?.inputs ?? [])}
+                      </pre>
+                    )}
+                    {action.scriptPreview && (
+                      <div style={{ marginTop: "6px" }}>
+                        <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-soft)", marginBottom: "2px" }}>
+                          PowerShell executed by this remediation
+                        </div>
+                        <pre style={{ ...codeBlockStyle, margin: 0, maxHeight: "320px", overflowY: "auto" }}>
+                          {action.scriptPreview}
+                        </pre>
+                      </div>
+                    )}
+                  </details>
+                )}
+
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={canRunFix && !pendingKind ? buttonStyle : disabledButtonStyle}
+                    disabled={!canRunFix || pendingKind !== null}
+                    onClick={() => onOpenApply([action], true)}
+                    data-testid={`cis-dryrun-${baseCheck}`}
+                  >
+                    {pendingKind === "dryrun" ? "Running dry run…" : "Dry run"}
+                  </button>
+                  <button
+                    type="button"
+                    style={canRunFix && !pendingKind ? primaryButtonStyle : disabledButtonStyle}
+                    disabled={!canRunFix || pendingKind !== null}
+                    onClick={() => onOpenApply([action], false)}
+                    data-testid={`cis-apply-${baseCheck}`}
+                  >
+                    {pendingKind === "apply" ? "Applying…" : "Apply fix"}
+                  </button>
+                  {action.state === "applied" && canPlan && (
+                    <button
+                      type="button"
+                      style={verifyingActionId === action.id || pendingKind === "verify" ? disabledButtonStyle : buttonStyle}
+                      disabled={verifyingActionId === action.id || pendingKind === "verify"}
+                      onClick={() => void onVerifyAction(action, sections[0] ?? "")}
+                      data-testid={`cis-verify-${baseCheck}`}
+                    >
+                      {verifyingActionId === action.id || pendingKind === "verify" ? "Verifying…" : "Verify check"}
+                    </button>
+                  )}
+                  {pendingKind && (
+                    <span style={mutedStyle} role="status" data-testid={`cis-pending-${baseCheck}`}>
+                      {pendingKind === "dryrun"
+                        ? "Connecting to tenant and checking what would change (typically 15–45s)…"
+                        : pendingKind === "apply"
+                          ? "Applying change to tenant and verifying (typically 20–60s)…"
+                          : "Re-collecting setting from tenant…"}
+                    </span>
+                  )}
+                  {!pendingKind && disabledReason && <span style={mutedStyle}>{disabledReason}</span>}
+                </div>
+              </>
+            )}
+
+            {dryRunPreview && (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--accent)",
+                  background: "var(--surface)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                  fontSize: "12px",
+                }}
+                data-testid={`cis-dryrun-preview-${baseCheck}`}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                    <strong>Dry run preview (no changes made)</strong>
+                    <span style={pillStyle(dryRunPreview.error ? "danger" : "accent")}>
+                      {dryRunPreview.error ? "Blocked / Error" : dryRunPreview.state === "skipped" ? "Skipped" : "Preview ready"}
+                    </span>
+                  </div>
+                  {dryRunPreview.ranAt && (
+                    <span style={mutedStyle}>
+                      Checked {dryRunPreview.ranAt.slice(0, 19).replace("T", " ")} UTC
+                    </span>
+                  )}
+                </div>
+
+                {dryRunPreview.error && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: "6px 8px",
+                      borderRadius: "6px",
+                      border: "1px solid var(--danger)",
+                      background: "var(--danger-soft)",
+                      color: "var(--danger-text)",
+                    }}
+                  >
+                    {dryRunPreview.error}
+                  </div>
+                )}
+
+                {dryRunPreview.steps.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                    {dryRunPreview.steps.map((step, idx) => {
+                      const badge = dryRunStepLabel(step.status);
+                      const liveBefore = step.before !== null ? step.before : idx === 0 ? dryRunPreview.before : null;
+                      const customMessage =
+                        step.message && !BOILERPLATE_WHATIF_MESSAGE.test(step.message.trim()) ? step.message : null;
+                      const configuredInputs = (actionInputs?.inputs ?? []).filter((item) => item.value !== null);
+                      return (
+                        <div
+                          key={`${baseCheck}-step-${idx}`}
+                          style={{
+                            padding: "8px 10px",
+                            borderRadius: "6px",
+                            border: "1px solid var(--border)",
+                            background: "var(--bg-elev)",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "6px",
+                          }}
+                        >
+                          <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                            <span style={pillStyle(badge.tone)}>{badge.text}</span>
+                            {step.target && (
+                              <strong style={{ fontSize: "13px" }}>{step.target}</strong>
+                            )}
+                          </div>
+                          {customMessage && <div style={{ color: "var(--text)" }}>{customMessage}</div>}
+                          {(liveBefore !== null || step.desired !== null || configuredInputs.length > 0) && (
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "8px", marginTop: "2px" }}>
+                              {liveBefore !== null && (
+                                <div>
+                                  <div style={{ fontWeight: 600, color: "var(--text-soft)", marginBottom: "2px" }}>Current (live on tenant)</div>
+                                  <div style={{ ...codeBlockStyle, margin: 0, fontFamily: "inherit" }}>
+                                    {formatLiveState(liveBefore)}
+                                  </div>
+                                </div>
+                              )}
+                              {(step.desired !== null || configuredInputs.length > 0) && (
+                                <div>
+                                  <div style={{ fontWeight: 600, color: "var(--text-soft)", marginBottom: "2px" }}>Target / planned change</div>
+                                  <div style={{ ...codeBlockStyle, margin: 0, fontFamily: typeof step.desired === "object" && step.desired !== null ? "var(--font-mono, monospace)" : "inherit" }}>
+                                    {step.desired !== null && <div>{formatCompactValue(step.desired)}</div>}
+                                    {configuredInputs.length > 0 && (
+                                      <div style={{ marginTop: step.desired !== null ? "6px" : 0, paddingTop: step.desired !== null ? "6px" : 0, borderTop: step.desired !== null ? "1px solid var(--border)" : "none" }}>
+                                        {configuredInputs.map((inp) => (
+                                          <div key={inp.name}>
+                                            <strong>{inp.name}:</strong> {resolveInputDisplay(inp, directories)}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {dryRunPreview.steps.length === 0 && (dryRunPreview.before !== null || dryRunPreview.intendedChange !== null) && (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "8px" }}>
+                    {dryRunPreview.before !== null && (
+                      <div>
+                        <div style={{ fontWeight: 600, color: "var(--text-soft)", marginBottom: "2px" }}>Current (live on tenant)</div>
+                        <div style={{ ...codeBlockStyle, margin: 0, fontFamily: "inherit" }}>
+                          {formatLiveState(dryRunPreview.before)}
+                        </div>
+                      </div>
+                    )}
+                    {dryRunPreview.intendedChange !== null && (
+                      <div>
+                        <div style={{ fontWeight: 600, color: "var(--text-soft)", marginBottom: "2px" }}>Planned change</div>
+                        <pre style={{ ...codeBlockStyle, margin: 0 }}>{formatCompactValue(dryRunPreview.intendedChange)}</pre>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!dryRunPreview.error && canRunFix && !pendingKind && (
+                  <div>
+                    <button
+                      type="button"
+                      style={primaryButtonStyle}
+                      onClick={() => onOpenApply([action], false)}
+                      data-testid={`cis-dryrun-proceed-${baseCheck}`}
+                    >
+                      Looks good — Apply fix
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(action.before || action.after) && (
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                  fontSize: "12px",
+                }}
+                data-testid={`cis-transition-${baseCheck}`}
+              >
+                <strong>Observed change (before → after): </strong>
+                <span style={{ fontFamily: "var(--font-mono, monospace)" }}>
+                  {formatTransition(action.before ?? null, action.after ?? null)}
+                </span>
+              </div>
+            )}
+
+            {action.error && action.error !== "not-allowlisted" && (
+              <div
+                role="alert"
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--danger)",
+                  background: "var(--danger-soft)",
+                  color: "var(--danger-text)",
+                  fontSize: "12px",
+                }}
+              >
+                {action.error}
+              </div>
+            )}
+
+            {(!isAuto || !validated) && (
+              <InlineManualInstructions
+                checkId={baseCheck}
+                fallbackTarget={action.target}
+                fetcher={fetcher}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
