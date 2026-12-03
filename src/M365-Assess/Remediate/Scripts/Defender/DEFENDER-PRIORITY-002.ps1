@@ -8,10 +8,9 @@
     Desired state: Strict preset applied to the chosen recipients
     Requires: Exchange Online (Connect-ExchangeOnline).
 
-    The preset policies (and their rules) only exist after the preset has been turned on once in
-    the Defender portal (Email & collaboration > Policies & rules > Threat policies > Preset
-    security policies). If the rule is missing, this script reports Failed with that instruction.
-    Recipients already assigned are replaced by the ones you pass.
+    The preset policies (and their rules) are created automatically with Microsoft's Strict
+    recommended settings if they do not exist yet. Recipients already assigned are replaced by
+    the ones you pass.
 
     Triage bucket: Needs decision (Needs org-specific values).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
@@ -54,16 +53,24 @@ $step1 = @{
     Target    = "EOP strict preset rule"
     Desired   = 'Enabled for chosen recipients'
     GetState  = {
-        $rule = Get-EOPProtectionPolicyRule -Identity 'Strict Preset Security Policy' -ErrorAction SilentlyContinue
-        if ($null -eq $rule) { throw 'The Strict preset security policy has not been turned on yet. Turn it on once in the Defender portal, then re-run.' }
-        $rule
+        Get-EOPProtectionPolicyRule -Identity 'Strict Preset Security Policy' -ErrorAction SilentlyContinue
     }
     TestState = {
         param($State)
-        $State.State -eq 'Enabled' -and (Test-RemediationProperty -State $State -Expected $scope)
+        $null -ne $State -and $State.State -eq 'Enabled' -and (Test-RemediationProperty -State $State -Expected $scope)
     }
     SetState  = {
         param($State)
+        if ($null -eq $State) {
+            $cf = Get-HostedContentFilterPolicy -Identity 'Strict Preset Security Policy' -ErrorAction SilentlyContinue
+            if ($null -eq $cf) { $cf = New-HostedContentFilterPolicy -Name 'Strict Preset Security Policy' -RecommendedPolicyType Strict }
+            $mf = Get-MalwareFilterPolicy -Identity 'Strict Preset Security Policy' -ErrorAction SilentlyContinue
+            if ($null -eq $mf) { $mf = New-MalwareFilterPolicy -Name 'Strict Preset Security Policy' -RecommendedPolicyType Strict }
+            $ap = Get-AntiPhishPolicy -Identity 'Strict Preset Security Policy' -ErrorAction SilentlyContinue
+            if ($null -eq $ap) { $ap = New-AntiPhishPolicy -Name 'Strict Preset Security Policy' -RecommendedPolicyType Strict }
+            $null = New-EOPProtectionPolicyRule -Name 'Strict Preset Security Policy' -HostedContentFilterPolicy $cf.Name -MalwareFilterPolicy $mf.Name -AntiPhishPolicy $ap.Name -Enabled $true @scope
+            return
+        }
         Set-EOPProtectionPolicyRule -Identity 'Strict Preset Security Policy' @scope
         if ($State.State -ne 'Enabled') { Enable-EOPProtectionPolicyRule -Identity 'Strict Preset Security Policy' -Confirm:$false }
     }
@@ -79,10 +86,22 @@ $step2 = @{
     }
     TestState = {
         param($State)
-        $null -eq $State -or ($State.State -eq 'Enabled' -and (Test-RemediationProperty -State $State -Expected $scope))
+        if ($null -eq $State) {
+            $hasAtp = $null -ne (Get-Command -Name New-SafeAttachmentPolicy -ErrorAction SilentlyContinue)
+            return -not $hasAtp
+        }
+        $State.State -eq 'Enabled' -and (Test-RemediationProperty -State $State -Expected $scope)
     }
     SetState  = {
         param($State)
+        if ($null -eq $State) {
+            $sa = Get-SafeAttachmentPolicy -Identity 'Strict Preset Security Policy' -ErrorAction SilentlyContinue
+            if ($null -eq $sa) { $sa = New-SafeAttachmentPolicy -Name 'Strict Preset Security Policy' -RecommendedPolicyType Strict }
+            $sl = Get-SafeLinksPolicy -Identity 'Strict Preset Security Policy' -ErrorAction SilentlyContinue
+            if ($null -eq $sl) { $sl = New-SafeLinksPolicy -Name 'Strict Preset Security Policy' -RecommendedPolicyType Strict }
+            $null = New-ATPProtectionPolicyRule -Name 'Strict Preset Security Policy' -SafeAttachmentPolicy $sa.Name -SafeLinksPolicy $sl.Name -Enabled $true @scope
+            return
+        }
         Set-ATPProtectionPolicyRule -Identity 'Strict Preset Security Policy' @scope
         if ($State.State -ne 'Enabled') { Enable-ATPProtectionPolicyRule -Identity 'Strict Preset Security Policy' -Confirm:$false }
     }

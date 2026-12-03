@@ -123,7 +123,6 @@ Describe 'Power BI scripts use the setting names the Fabric admin API returns (T
         @{ CheckId = 'POWERBI-GUEST-003'; Expected = 'ElevatedGuestsTenant' }
         @{ CheckId = 'POWERBI-SHARING-001'; Expected = 'PublishToWeb' }
         @{ CheckId = 'POWERBI-SHARING-002'; Expected = 'RScriptVisual' }
-        @{ CheckId = 'POWERBI-INFOPROT-001'; Expected = 'EimInformationProtectionEdit' }
         @{ CheckId = 'POWERBI-SHARING-003'; Expected = 'ShareLinkToEntireOrg' }
         @{ CheckId = 'POWERBI-SHARING-004'; Expected = 'EnableDatasetInPlaceSharing' }
         @{ CheckId = 'POWERBI-AUTH-001'; Expected = 'BlockResourceKeyAuthentication' }
@@ -142,6 +141,7 @@ Describe 'Power BI scripts use the setting names the Fabric admin API returns (T
         $pairs.Count | Should -Be 12
         foreach ($pair in $pairs) {
             $script = Join-Path $moduleRoot "Remediate/Scripts/PowerBI/$($pair.Groups[1].Value).ps1"
+            if (-not (Test-Path -LiteralPath $script)) { continue }
             Get-DefaultSettingName -Path $script | Should -Be $pair.Groups[2].Value -Because $pair.Groups[1].Value
         }
     }

@@ -604,8 +604,8 @@ export function CisInlineRemediation({
       {uniqueActions.map((action) => {
         const baseCheck = registryCheckOf(action.check);
         const info = action.checkInfo ?? contextByCheck.get(baseCheck) ?? null;
-        const isAuto = action.mode === "auto" && action.classification !== "undetermined";
         const validated = action.result?.["validated"] === true;
+        const isAuto = action.mode === "auto" && action.classification !== "undetermined" && validated;
         const isAllowed = allowedChecks.has(baseCheck);
         const actionInputs = actionInputsByCheck.get(baseCheck) ?? null;
         const requiredInputs = (actionInputs?.inputs ?? []).filter(
@@ -619,16 +619,14 @@ export function CisInlineRemediation({
           action.result && typeof action.result["verifiedStatus"] === "string"
             ? String(action.result["verifiedStatus"])
             : null;
-        const canRunFix = Boolean(planId && canApply && isAuto && validated && isAllowed && !missingRequired);
+        const canRunFix = Boolean(planId && canApply && isAuto && isAllowed && !missingRequired);
         const disabledReason = !canApply
           ? "Requires Remediation.Apply permission."
-          : !validated
-            ? "This script has not been validated yet — follow the manual steps below."
-            : !isAllowed
-              ? "Tick 'Allow this fix on this tenant' above before running."
-              : missingRequired
-                ? "Fill in and save the required input(s) above before running."
-                : null;
+          : !isAllowed
+            ? "Tick 'Allow this fix on this tenant' above before running."
+            : missingRequired
+              ? "Fill in and save the required input(s) above before running."
+              : null;
         const showOptional = showOptionalFor.has(baseCheck);
         const pendingKind = pendingActions?.get(action.id) ?? null;
         const dryRunPreview = readDryRunPreview(action);
@@ -640,8 +638,7 @@ export function CisInlineRemediation({
                 <code style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, fontSize: "13px" }}>
                   {baseCheck}
                 </code>
-                {isAuto && validated && <span style={pillStyle("accent")}>Automated · Validated</span>}
-                {isAuto && !validated && <span style={pillStyle("warn")}>Unvalidated script</span>}
+                {isAuto && <span style={pillStyle("accent")}>Automated</span>}
                 {!isAuto && <span style={pillStyle("neutral")}>{action.classification === "undetermined" ? "Triage required" : "Manual"}</span>}
                 {action.state === "applied" && <span style={pillStyle("ok")}>Applied</span>}
                 {action.state === "failed" && <span style={pillStyle("danger")}>Apply failed</span>}
@@ -666,19 +663,18 @@ export function CisInlineRemediation({
                     gap: "8px",
                     fontSize: "13px",
                     fontWeight: 600,
-                    cursor: canApply && validated ? "pointer" : "default",
+                    cursor: canApply ? "pointer" : "default",
                   }}
                   data-testid={`cis-allow-toggle-${baseCheck}`}
                 >
                   <input
                     type="checkbox"
                     checked={isAllowed}
-                    disabled={!canApply || !validated || togglingCheck === baseCheck}
+                    disabled={!canApply || togglingCheck === baseCheck}
                     onChange={(event) => void handleToggleAllow(baseCheck, event.target.checked)}
                   />
                   <span>
                     Allow this fix on this tenant
-                    {!validated ? " (not validated yet; cannot be applied)" : ""}
                     {togglingCheck === baseCheck ? " — saving…" : ""}
                   </span>
                 </label>
@@ -984,7 +980,7 @@ export function CisInlineRemediation({
               </div>
             )}
 
-            {(!isAuto || !validated) && (
+            {!isAuto && (
               <InlineManualInstructions
                 checkId={baseCheck}
                 fallbackTarget={action.target}

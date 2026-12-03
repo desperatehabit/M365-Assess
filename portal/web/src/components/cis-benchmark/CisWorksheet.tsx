@@ -412,11 +412,12 @@ function RecommendationCard({
   const hasAppliedAction = useMemo(() => recActions.some((a) => a.state === "applied"), [recActions]);
   const hasMissingInputs = useMemo(
     () =>
+      hasValidatedAuto &&
       recommendation.checkIds.some((id) => {
         const entry = remediation.actionInputsByCheck.get(registryCheckOf(id));
         return Boolean(entry && (entry.missing.length > 0 || (entry.missingOneOf?.length ?? 0) > 0));
       }),
-    [recommendation.checkIds, remediation.actionInputsByCheck],
+    [hasValidatedAuto, recommendation.checkIds, remediation.actionInputsByCheck],
   );
 
   const beforeByFindingKey = useMemo(() => {
@@ -1151,12 +1152,14 @@ export function CisWorksheet({
   const missingInputChecks = useMemo(() => {
     const set = new Set<string>();
     for (const entry of planInputs?.actions ?? []) {
+      const base = registryCheckOf(entry.check);
+      if (!autoFixChecks.has(base)) continue;
       if (entry.missing.length > 0 || (entry.missingOneOf?.length ?? 0) > 0) {
-        set.add(registryCheckOf(entry.check));
+        set.add(base);
       }
     }
     return set;
-  }, [planInputs]);
+  }, [planInputs, autoFixChecks]);
 
   const shown = useMemo(
     () =>
