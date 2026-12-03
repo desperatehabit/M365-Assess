@@ -41,10 +41,6 @@
       "reason": "manual",
       "note": "No write API"
     },
-    "ENTRA-ADMIN-003": {
-      "reason": "manual",
-      "note": "Account provisioning"
-    },
     "ENTRA-ADMINROLE-SEPARATION-001": {
       "reason": "manual",
       "note": "Account provisioning"

@@ -943,7 +943,7 @@ describe("CisWorksheet", () => {
     expect(preview.textContent).toContain("Get-Mailbox -RecipientTypeDetails SharedMailbox");
   });
 
-  it("auto-refreshes inputs, starts Security re-assessment, and regenerates the merged plan after ENTRA-BREAKGLASS-001 applies", async () => {
+  it("auto-refreshes inputs, starts Security re-assessment, and regenerates the merged plan after ENTRA-ADMIN-003 (CIS 1.1.2) applies", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       let applied = false;
@@ -965,7 +965,7 @@ describe("CisWorksheet", () => {
                 level: 1,
                 licence: "E3",
                 profiles: ["E3-L1"],
-                checkIds: ["ENTRA-BREAKGLASS-001"],
+                checkIds: ["ENTRA-ADMIN-003"],
               },
               status: securityDone ? "pass" : "fail",
               statusSource: "automated",
@@ -974,11 +974,11 @@ describe("CisWorksheet", () => {
                 outcome: securityDone ? "pass" : "fail",
                 findings: [
                   {
-                    checkId: "ENTRA-BREAKGLASS-001.1",
+                    checkId: "ENTRA-ADMIN-003.1",
                     status: securityDone ? "Pass" : "Fail",
-                    setting: "Emergency Access Accounts",
-                    currentValue: securityDone ? "2 emergency accounts found" : "0 emergency accounts found",
-                    recommendedValue: "2 cloud-only break-glass Global Admin accounts",
+                    setting: "Two emergency access accounts defined",
+                    currentValue: securityDone ? "2 emergency access account(s) detected" : "0 emergency access account(s) detected",
+                    recommendedValue: "At least 2 cloud-only emergency access accounts with Global Admin role",
                     collector: "StrykerReadiness",
                     runId: securityDone ? "run-sec-1" : "run-2",
                   },
@@ -1029,7 +1029,7 @@ describe("CisWorksheet", () => {
                 id: "plan-bg",
                 tenantId: TENANT,
                 runId: "run-2",
-                findingIds: ["ENTRA-BREAKGLASS-001.1", "CA-MFA-ADMIN-001.1"],
+                findingIds: ["ENTRA-ADMIN-003.1", "CA-MFA-ADMIN-001.1"],
                 mode: "mixed",
                 createdAt: "2026-12-03T10:00:00.000Z",
                 createdBy: "admin",
@@ -1047,7 +1047,7 @@ describe("CisWorksheet", () => {
               id: "plan-bg",
               tenantId: TENANT,
               runId: "run-2",
-              findingIds: ["ENTRA-BREAKGLASS-001.1", "CA-MFA-ADMIN-001.1"],
+              findingIds: ["ENTRA-ADMIN-003.1", "CA-MFA-ADMIN-001.1"],
               mode: "mixed",
               createdAt: "2026-12-03T10:00:00.000Z",
               createdBy: "admin",
@@ -1055,8 +1055,8 @@ describe("CisWorksheet", () => {
             actions: [
               {
                 id: "act-bg",
-                check: "ENTRA-BREAKGLASS-001.1",
-                command: "Scripts/Entra/ENTRA-BREAKGLASS-001.ps1",
+                check: "ENTRA-ADMIN-003.1",
+                command: "Scripts/Entra/ENTRA-ADMIN-003.ps1",
                 target: null,
                 mode: "auto",
                 classification: "automated",
@@ -1141,7 +1141,7 @@ describe("CisWorksheet", () => {
         if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
           return jsonResponse({
             tenantId: TENANT,
-            checks: [{ check: "ENTRA-BREAKGLASS-001" }, { check: "CA-MFA-ADMIN-001" }],
+            checks: [{ check: "ENTRA-ADMIN-003" }, { check: "CA-MFA-ADMIN-001" }],
           });
         }
         if (target.startsWith(`/v1/tenants/${TENANT}/users`)) {
@@ -1187,18 +1187,18 @@ describe("CisWorksheet", () => {
       expect((await screen.findByTestId("cis-apply-CA-MFA-ADMIN-001") as HTMLButtonElement).disabled).toBe(true);
       await waitFor(() => expect(userDirFetches).toBe(1));
 
-      // Apply ENTRA-BREAKGLASS-001 via the confirmation dialog.
-      fireEvent.click(screen.getByTestId("cis-apply-ENTRA-BREAKGLASS-001"));
+      // Apply ENTRA-ADMIN-003 via the confirmation dialog.
+      fireEvent.click(screen.getByTestId("cis-apply-ENTRA-ADMIN-003"));
       fireEvent.change(screen.getByTestId("apply-reason"), { target: { value: "Provision standardized break-glass accounts" } });
       fireEvent.click(screen.getByTestId("apply-confirm"));
       await screen.findByTestId("apply-done-close");
       fireEvent.click(screen.getByTestId("apply-done-close"));
 
-      // Advance poll timer so pendingJobs sees ENTRA-BREAKGLASS-001 applied.
+      // Advance poll timer so pendingJobs sees ENTRA-ADMIN-003 applied.
       await vi.advanceTimersByTimeAsync(3100);
 
       await waitFor(() => expect(runPosts).toEqual([{ tenantId: TENANT, sections: ["Security"] }]));
-      expect(screen.getByTestId("cis-autopopulated-ENTRA-BREAKGLASS-001").textContent).toContain(
+      expect(screen.getByTestId("cis-autopopulated-ENTRA-ADMIN-003").textContent).toContain(
         "BreakGlass01@contoso.onmicrosoft.com",
       );
       expect(inputsFetches).toBeGreaterThanOrEqual(2);

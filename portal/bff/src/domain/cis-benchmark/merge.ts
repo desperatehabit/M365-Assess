@@ -254,15 +254,12 @@ export function buildCisWorksheet(input: BuildCisWorksheetInput): CisWorksheetVi
     const sectionSet = new Set<string>();
     for (const checkId of recommendation.checkIds) {
       const ctx = input.checkContext?.(checkId);
-      if (ctx) {
-        checkContexts.push(ctx);
-        const mapped = cisCollectorToRunSection(ctx.collector, checkId);
-        if (mapped) sectionSet.add(mapped);
-      } else {
-        const findingCollector = findings.find((f) => baseCheckId(f.checkId) === checkId)?.collector ?? null;
-        const mapped = cisCollectorToRunSection(findingCollector, checkId);
-        if (mapped) sectionSet.add(mapped);
-      }
+      if (ctx) checkContexts.push(ctx);
+      const findingCollector = findings.find((f) => baseCheckId(f.checkId) === checkId)?.collector ?? null;
+      const mapped =
+        (findingCollector ? cisCollectorToRunSection(findingCollector, null) : null) ??
+        cisCollectorToRunSection(ctx?.collector ?? null, checkId);
+      if (mapped) sectionSet.add(mapped);
     }
     return {
       recommendation,

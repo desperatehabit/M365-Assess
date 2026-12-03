@@ -141,16 +141,20 @@ export interface CisCheckContext {
 const COLLECTOR_TO_RUN_SECTION: Readonly<Record<string, string>> = Object.freeze({
   Entra: "Identity",
   CAEvaluator: "Identity",
+  Identity: "Identity",
   ExchangeOnline: "Email",
   DNS: "Email",
+  Email: "Email",
   Defender: "Security",
   Compliance: "Security",
   StrykerReadiness: "Security",
   CriticalExposure: "Security",
+  Security: "Security",
   Intune: "Intune",
   SharePoint: "Collaboration",
   Teams: "Collaboration",
   Forms: "Collaboration",
+  Collaboration: "Collaboration",
   PowerBI: "PowerBI",
 });
 

@@ -1136,7 +1136,7 @@ export function CisWorksheet({
             if (job.mode === "dryrun") {
               finishedMessages.push(`Dry run preview ready for ${check}.`);
             } else if (job.mode === "apply") {
-              if (check === "ENTRA-BREAKGLASS-001" && (current.state === "applied" || hasAutoPop)) {
+              if ((check === "ENTRA-BREAKGLASS-001" || check === "ENTRA-ADMIN-003") && (current.state === "applied" || hasAutoPop)) {
                 breakGlassUpdated = true;
                 const count = autoPopUpns.length || autoPopIds.length;
                 const populatedNote =

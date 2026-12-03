@@ -135,7 +135,7 @@ Describe 'Resolve-Remediation with bindings (T-0973)' {
     }
 
     It 'keeps a check with no binding manual' {
-        $resolved = Resolve-Remediation -CheckId 'ENTRA-BREAKGLASS-001'
+        $resolved = Resolve-Remediation -CheckId 'ENTRA-ADMIN-002'
         $resolved.Mode | Should -Be 'manual'
         $resolved.BindingKind | Should -Be 'not-implemented'
     }
