@@ -28,6 +28,7 @@ import type { RemediationApplyHandle, RemediationIdempotencyStore } from "../dom
 import type { JobQueue, RunWorkerFn } from "../jobs/queue.js";
 import { WorkerResultError, superviseJob, type SuperviseJobOptions } from "../jobs/supervisor.js";
 import type { RemediationPlanStore, RemediationQueue } from "../routes/remediation.js";
+import type { RemediationInputStore } from "../routes/remediation-inputs.js";
 import type { CredentialStoreRow } from "../routes/credentials.js";
 import type {
   ScheduleHistoryStore,
@@ -394,17 +395,101 @@ export function withRemediationPlanIngestion(runWorker: RunWorkerFn, options: Re
 export interface RemediationApplyIngestionOptions {
   readonly remediation: Pick<RemediationRepository, "updateRemediationAction">;
   readonly storageRoot: string;
+  /** Optional tenant input store; used to auto-populate BreakGlassAccountId / BreakGlassUpn after ENTRA-BREAKGLASS-001 applies. */
+  readonly inputs?: Pick<RemediationInputStore, "listInputs" | "setInput">;
+}
+
+const BREAK_GLASS_CHECK_PATTERN = /^ENTRA-BREAKGLASS-001(?:\.\d+)?$/i;
+
+function readAccountsFromState(state: unknown): Array<{ id: string | null; upn: string | null }> {
+  if (!state || typeof state !== "object" || Array.isArray(state)) return [];
+  const rec = state as Record<string, unknown>;
+  const rawAccounts = rec["Accounts"] ?? rec["accounts"];
+  const list = Array.isArray(rawAccounts) ? rawAccounts : rawAccounts && typeof rawAccounts === "object" ? [rawAccounts] : [];
+  const out: Array<{ id: string | null; upn: string | null }> = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const acc = item as Record<string, unknown>;
+    const rawId = acc["Id"] ?? acc["id"];
+    const rawUpn = acc["UserPrincipalName"] ?? acc["userPrincipalName"];
+    const id = typeof rawId === "string" && rawId.trim() !== "" ? rawId.trim() : null;
+    const upn = typeof rawUpn === "string" && rawUpn.trim() !== "" ? rawUpn.trim() : null;
+    if (id || upn) out.push({ id, upn });
+  }
+  return out;
+}
+
+function extractBreakGlassAccounts(record: Record<string, unknown>): { ids: string[]; upns: string[] } {
+  const candidates: unknown[] = [record["after"], record["before"]];
+  if (Array.isArray(record["steps"])) {
+    for (const step of record["steps"]) {
+      if (step && typeof step === "object" && !Array.isArray(step)) {
+        const s = step as Record<string, unknown>;
+        candidates.push(s["After"] ?? s["after"], s["Before"] ?? s["before"]);
+      }
+    }
+  }
+  const seenIds = new Set<string>();
+  const seenUpns = new Set<string>();
+  const ids: string[] = [];
+  const upns: string[] = [];
+  for (const candidate of candidates) {
+    const accounts = readAccountsFromState(candidate);
+    if (accounts.length === 0) continue;
+    for (const acc of accounts) {
+      if (acc.id) {
+        const key = acc.id.toLowerCase();
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          ids.push(acc.id);
+        }
+      }
+      if (acc.upn) {
+        const key = acc.upn.toLowerCase();
+        if (!seenUpns.has(key)) {
+          seenUpns.add(key);
+          upns.push(acc.upn);
+        }
+      }
+    }
+    if (ids.length > 0 || upns.length > 0) break;
+  }
+  return { ids, upns };
+}
+
+function mergeStringList(existing: unknown, additions: readonly string[]): string[] {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: unknown): void => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(trimmed);
+  };
+  if (Array.isArray(existing)) {
+    for (const item of existing) add(item);
+  } else if (typeof existing === "string") {
+    add(existing);
+  }
+  for (const item of additions) add(item);
+  return merged;
 }
 
 /**
  * Stores an apply job's per-action results before the queue reports the job
  * finished, so the plan and history routes serve them. Dry runs change no action
  * state (state, appliedAt, appliedBy remain untouched) but record their preview
- * under `result.dryRunPreview` so the UI can show what would change. Output that
+ * under `result.dryRunPreview` so the UI can show what would change. When
+ * ENTRA-BREAKGLASS-001 applies (or confirms already-compliant), its break-glass
+ * account IDs and UPNs are merged into the tenant-wide BreakGlassAccountId and
+ * BreakGlassUpn inputs so dependent controls unlock automatically. Output that
  * is missing or malformed on a succeeded job fails the job, mirroring plan ingestion.
  */
 export function withRemediationApplyIngestion(runWorker: RunWorkerFn, options: RemediationApplyIngestionOptions): RunWorkerFn {
-  const { remediation, storageRoot } = options;
+  const { remediation, storageRoot, inputs } = options;
   return async (envelope, signal) => {
     const result = await runWorker(envelope, signal);
     if (envelope.jobType !== "remediation" || operationOf(envelope) !== "apply") {
@@ -466,6 +551,40 @@ export function withRemediationApplyIngestion(runWorker: RunWorkerFn, options: R
         const error = record["error"];
         if (typeof error === "string" && error !== "") update.error = error;
         if (envelope.correlationId) update.correlationId = envelope.correlationId;
+
+        // Auto-populate tenant-wide BreakGlassAccountId & BreakGlassUpn after ENTRA-BREAKGLASS-001
+        // provisions or verifies break-glass accounts so every CA/Entra/PIM fix unlocks immediately.
+        const checkId = typeof record["checkId"] === "string" ? record["checkId"] : typeof record["check"] === "string" ? record["check"] : "";
+        const isBreakGlassReady =
+          BREAK_GLASS_CHECK_PATTERN.test(checkId) &&
+          (state === "applied" || (state === "skipped" && error === "already-compliant"));
+        if (inputs && isBreakGlassReady) {
+          const { ids, upns } = extractBreakGlassAccounts(record);
+          if (ids.length > 0 || upns.length > 0) {
+            const existingInputs = await inputs.listInputs(envelope.tenantId);
+            const existingIds = existingInputs.find((entry) => entry.check === "*" && entry.name === "BreakGlassAccountId")?.value;
+            const existingUpns = existingInputs.find((entry) => entry.check === "*" && entry.name === "BreakGlassUpn")?.value;
+            const inputActor = typeof actor === "string" && actor !== "" ? actor : "system";
+            const populated: Record<string, string[]> = {};
+            if (ids.length > 0) {
+              const mergedIds = mergeStringList(existingIds, ids);
+              await inputs.setInput(envelope.tenantId, { check: "*", name: "BreakGlassAccountId", value: mergedIds }, inputActor);
+              populated["BreakGlassAccountId"] = mergedIds;
+            }
+            if (upns.length > 0) {
+              const mergedUpns = mergeStringList(existingUpns, upns);
+              await inputs.setInput(envelope.tenantId, { check: "*", name: "BreakGlassUpn", value: mergedUpns }, inputActor);
+              populated["BreakGlassUpn"] = mergedUpns;
+            }
+            const baseResult =
+              update.result && typeof update.result === "object" && !Array.isArray(update.result)
+                ? update.result
+                : {};
+            update.result = { ...baseResult, autoPopulatedInputs: populated };
+            update.mergeResult = true;
+          }
+        }
+
         await remediation.updateRemediationAction(actionId, update);
       }
       return result;

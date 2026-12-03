@@ -829,7 +829,14 @@ export function CisWorksheet({
       readonly startedAt: number;
     }>
   >([]);
-  const [activeReassess, setActiveReassess] = useState<{ runId: string; sections: readonly string[]; status: string } | null>(null);
+  const [activeReassess, setActiveReassess] = useState<{
+    readonly runId: string;
+    readonly sections: readonly string[];
+    readonly status: string;
+    readonly refreshPlanAfter?: boolean;
+  } | null>(null);
+  const activeReassessRef = useRef(activeReassess);
+  activeReassessRef.current = activeReassess;
   const [detailDrawer, setDetailDrawer] = useState<FindingDetailSelection | null>(null);
 
   // Lazy directory cache for all tenant object pickers (groups, users, mailboxes, sites, domains).
@@ -934,6 +941,31 @@ export function CisWorksheet({
     [fetchDirectory],
   );
 
+  const refreshMergedPlan = useCallback(
+    async (formatNotice?: (actionCount: number) => string): Promise<void> => {
+      setPlanGenerating(true);
+      if (!formatNotice) setRemediationNotice(null);
+      try {
+        const created = await generateRemediationPlan({ tenantId, useLatestMerged: true }, fetcher);
+        const loaded = await waitForRemediationPlan(created.planId, fetcher);
+        setPlan(loaded);
+        await loadPlanInputs(loaded.plan.id);
+        setRemediationNotice(
+          formatNotice
+            ? formatNotice(loaded.actions.length)
+            : `Remediation plan ready (${loaded.actions.length} actions across latest findings).`,
+        );
+      } catch (err) {
+        setRemediationNotice(err instanceof Error ? err.message : String(err));
+      } finally {
+        setPlanGenerating(false);
+      }
+    },
+    [tenantId, fetcher, loadPlanInputs],
+  );
+
+  const handleGeneratePlan = useCallback((): Promise<void> => refreshMergedPlan(), [refreshMergedPlan]);
+
   // Poll active section re-assessment run until it finishes, then refresh worksheet & plan.
   useEffect(() => {
     if (!activeReassess) return;
@@ -946,14 +978,25 @@ export function CisWorksheet({
           const next = await fetchRunStatus(activeReassess.runId, fetcher);
           if (!active) return;
           if (terminal.includes(next.status.toLowerCase())) {
+            const { sections: doneSections, refreshPlanAfter } = activeReassess;
+            const failed = next.status.toLowerCase() === "failed";
             setActiveReassess(null);
             setRemediationNotice(
-              next.status === "failed"
-                ? `Re-assessment of ${activeReassess.sections.join(", ")} failed. Check Runs for details.`
-                : `Re-assessment of ${activeReassess.sections.join(", ")} finished (${next.status}). Worksheet updated.`,
+              failed
+                ? `Re-assessment of ${doneSections.join(", ")} failed. Check Runs for details.`
+                : refreshPlanAfter && canPlan
+                  ? `Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Updating worksheet and remediation plan…`
+                  : `Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Worksheet updated.`,
             );
             await load();
-            await loadRemediation();
+            if (!failed && refreshPlanAfter && canPlan) {
+              await refreshMergedPlan(
+                (actionCount) =>
+                  `Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Worksheet and remediation plan updated (${actionCount} actions).`,
+              );
+            } else {
+              await loadRemediation();
+            }
           } else {
             setActiveReassess((prev) => (prev ? { ...prev, status: next.status } : null));
           }
@@ -966,23 +1009,7 @@ export function CisWorksheet({
       active = false;
       clearTimeout(timer);
     };
-  }, [activeReassess, fetcher, load, loadRemediation]);
-
-  const handleGeneratePlan = useCallback(async (): Promise<void> => {
-    setPlanGenerating(true);
-    setRemediationNotice(null);
-    try {
-      const created = await generateRemediationPlan({ tenantId, useLatestMerged: true }, fetcher);
-      const loaded = await waitForRemediationPlan(created.planId, fetcher);
-      setPlan(loaded);
-      await loadPlanInputs(loaded.plan.id);
-      setRemediationNotice(`Remediation plan ready (${loaded.actions.length} actions across latest findings).`);
-    } catch (err) {
-      setRemediationNotice(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPlanGenerating(false);
-    }
-  }, [tenantId, fetcher, loadPlanInputs]);
+  }, [activeReassess, fetcher, load, loadRemediation, canPlan, refreshMergedPlan]);
 
   const handleToggleAllowlist = useCallback(
     async (check: string, allowed: boolean): Promise<void> => {
@@ -1011,8 +1038,42 @@ export function CisWorksheet({
       action.after ?? null,
       preview?.ranAt ?? null,
       action.result?.["verifiedStatus"] ?? null,
+      action.result?.["autoPopulatedInputs"] ?? null,
     ]);
   }, []);
+
+  const startReassessSections = useCallback(
+    async (
+      sections: readonly string[],
+      options?: { readonly refreshPlanAfter?: boolean; readonly noticePrefix?: string },
+    ): Promise<void> => {
+      if (!options?.noticePrefix) setRemediationNotice(null);
+      try {
+        const started = await startSectionReassessment(tenantId, sections, fetcher);
+        setActiveReassess({
+          runId: started.runId,
+          sections,
+          status: started.status,
+          refreshPlanAfter: options?.refreshPlanAfter,
+        });
+        const suffix = options?.refreshPlanAfter
+          ? `Re-assessing ${sections.join(", ")}… the worksheet and remediation plan will refresh automatically when done.`
+          : `Re-assessing ${sections.join(", ")}… the worksheet will refresh automatically when done.`;
+        setRemediationNotice(options?.noticePrefix ? `${options.noticePrefix} ${suffix}` : suffix);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setRemediationNotice(
+          options?.noticePrefix ? `${options.noticePrefix} Could not start re-assessment: ${message}` : message,
+        );
+      }
+    },
+    [tenantId, fetcher],
+  );
+
+  const handleReassessSections = useCallback(
+    (sections: readonly string[]): Promise<void> => startReassessSections(sections),
+    [startReassessSections],
+  );
 
   const watchActions = useCallback(
     (planId: string, actions: readonly RemediationActionItem[], mode: "dryrun" | "apply" | "verify"): void => {
@@ -1060,19 +1121,38 @@ export function CisWorksheet({
         const now = Date.now();
         const finishedMessages: string[] = [];
         let changed = false;
+        let breakGlassUpdated = false;
         const remaining = pendingJobs.filter((job) => {
           const current = updatedByAction.get(job.actionId);
           if (current && actionStamp(current) !== job.prevStamp) {
             changed = true;
             const check = registryCheckOf(current.check);
+            const autoPop = current.result?.["autoPopulatedInputs"] as
+              | { BreakGlassAccountId?: unknown; BreakGlassUpn?: unknown }
+              | undefined;
+            const autoPopIds = Array.isArray(autoPop?.BreakGlassAccountId) ? autoPop.BreakGlassAccountId : [];
+            const autoPopUpns = Array.isArray(autoPop?.BreakGlassUpn) ? autoPop.BreakGlassUpn : [];
+            const hasAutoPop = autoPopIds.length > 0 || autoPopUpns.length > 0;
             if (job.mode === "dryrun") {
               finishedMessages.push(`Dry run preview ready for ${check}.`);
             } else if (job.mode === "apply") {
-              finishedMessages.push(
-                current.state === "applied"
-                  ? `Applied ${check}. Review before → after below or re-assess the section.`
-                  : `Remediation for ${check} finished (${current.state}).`,
-              );
+              if (check === "ENTRA-BREAKGLASS-001" && (current.state === "applied" || hasAutoPop)) {
+                breakGlassUpdated = true;
+                const count = autoPopUpns.length || autoPopIds.length;
+                const populatedNote =
+                  count > 0
+                    ? ` Auto-populated BreakGlassAccountId and BreakGlassUpn (${count} account${count === 1 ? "" : "s"}) for all dependent controls.`
+                    : "";
+                finishedMessages.push(
+                  `${current.state === "applied" ? `Applied ${check}.` : `${check} already compliant.`}${populatedNote} Reset break-glass passwords and enroll MFA in the Entra admin center.`,
+                );
+              } else {
+                finishedMessages.push(
+                  current.state === "applied"
+                    ? `Applied ${check}. Review before → after below or re-assess the section.`
+                    : `Remediation for ${check} finished (${current.state}).`,
+                );
+              }
             } else {
               finishedMessages.push(`Verification finished for ${check}.`);
             }
@@ -1087,9 +1167,23 @@ export function CisWorksheet({
         if (changed) {
           setPendingJobs(remaining);
         }
+        if (breakGlassUpdated) {
+          for (const picker of ["user", "user-upn"] as const) {
+            if (requestedDirsRef.current.has(picker)) {
+              void fetchDirectory(picker);
+            }
+          }
+        }
         if (finishedMessages.length > 0) {
-          setRemediationNotice(finishedMessages.join(" "));
+          const summaryMsg = finishedMessages.join(" ");
+          setRemediationNotice(summaryMsg);
           if (plan?.plan?.id) await loadPlanInputs(plan.plan.id);
+          if (breakGlassUpdated && canCreateRun && !activeReassessRef.current) {
+            await startReassessSections(["Security"], {
+              refreshPlanAfter: canPlan,
+              noticePrefix: summaryMsg,
+            });
+          }
         }
       } finally {
         inFlight = false;
@@ -1100,7 +1194,17 @@ export function CisWorksheet({
       active = false;
       clearInterval(timer);
     };
-  }, [pendingJobs, fetcher, plan?.plan?.id, actionStamp, loadPlanInputs]);
+  }, [
+    pendingJobs,
+    fetcher,
+    plan?.plan?.id,
+    actionStamp,
+    loadPlanInputs,
+    fetchDirectory,
+    canCreateRun,
+    canPlan,
+    startReassessSections,
+  ]);
 
   const handleVerifyAction = useCallback(
     async (action: RemediationActionItem, targetSection: string): Promise<void> => {
@@ -1117,20 +1221,6 @@ export function CisWorksheet({
       }
     },
     [fetcher, plan?.plan?.id, watchActions],
-  );
-
-  const handleReassessSections = useCallback(
-    async (sections: readonly string[]): Promise<void> => {
-      setRemediationNotice(null);
-      try {
-        const started = await startSectionReassessment(tenantId, sections, fetcher);
-        setActiveReassess({ runId: started.runId, sections, status: started.status });
-        setRemediationNotice(`Re-assessing ${sections.join(", ")}… the worksheet will refresh automatically when done.`);
-      } catch (err) {
-        setRemediationNotice(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [tenantId, fetcher],
   );
 
   async function chooseBaseline(value: string): Promise<void> {
