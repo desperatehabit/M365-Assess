@@ -1171,4 +1171,68 @@ describe("break-glass auto-population after ENTRA-BREAKGLASS-001 apply", () => {
       ["*", "BreakGlassUpn", ["BreakGlass01@contoso.onmicrosoft.com", "BreakGlass02@contoso.onmicrosoft.com"]],
     ]);
   });
+
+  it("also auto-populates tenant-wide break-glass inputs when CIS 1.1.2 (ENTRA-ADMIN-003) applies", async () => {
+    const { db, version } = await setup();
+    const remediation = new SqliteRemediationRepository(db, version);
+    await remediation.createRemediationPlan({
+      id: "plan-7",
+      tenantId: "t-a",
+      runId: "run-1",
+      findingIds: ["f-bg"],
+      mode: "automated",
+      createdBy: "user-1",
+      actions: [
+        {
+          id: "act-admin003",
+          planId: "plan-7",
+          checkId: "ENTRA-ADMIN-003.1",
+          command: "Scripts/Entra/ENTRA-ADMIN-003.ps1",
+          target: null,
+          state: "planned",
+          result: { validated: true },
+        },
+      ],
+    } as never);
+
+    const root = tempRoot();
+    const { store, setCalls } = makeInputStore();
+    const worker = withRemediationApplyIngestion(
+      async (e) => {
+        const folder = path.join(root, e.payload.outputRef);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          path.join(folder, "remediation-apply.json"),
+          JSON.stringify({
+            DryRun: false,
+            Results: [
+              {
+                actionId: "act-admin003",
+                checkId: "ENTRA-ADMIN-003.1",
+                state: "applied",
+                appliedAt: "2026-12-03T13:00:00.000Z",
+                actor: "operator-1",
+                after: {
+                  Count: 2,
+                  Accounts: [
+                    { Id: "bg-id-1", UserPrincipalName: "BreakGlass01@contoso.onmicrosoft.com" },
+                    { Id: "bg-id-2", UserPrincipalName: "BreakGlass02@contoso.onmicrosoft.com" },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+        return succeeded(e);
+      },
+      { remediation, storageRoot: root, inputs: store },
+    );
+
+    const res = await worker(planEnvelope("apply", "job-admin003"), new AbortController().signal);
+    expect(res.status).toBe("succeeded");
+    expect(setCalls.map((c) => [c.check, c.name, c.value])).toEqual([
+      ["*", "BreakGlassAccountId", ["bg-id-1", "bg-id-2"]],
+      ["*", "BreakGlassUpn", ["BreakGlass01@contoso.onmicrosoft.com", "BreakGlass02@contoso.onmicrosoft.com"]],
+    ]);
+  });
 });

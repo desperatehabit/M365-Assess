@@ -399,7 +399,7 @@ export interface RemediationApplyIngestionOptions {
   readonly inputs?: Pick<RemediationInputStore, "listInputs" | "setInput">;
 }
 
-const BREAK_GLASS_CHECK_PATTERN = /^ENTRA-BREAKGLASS-001(?:\.\d+)?$/i;
+const BREAK_GLASS_CHECK_PATTERN = /^(?:ENTRA-BREAKGLASS-001|ENTRA-ADMIN-003)(?:\.\d+)?$/i;
 
 function readAccountsFromState(state: unknown): Array<{ id: string | null; upn: string | null }> {
   if (!state || typeof state !== "object" || Array.isArray(state)) return [];
