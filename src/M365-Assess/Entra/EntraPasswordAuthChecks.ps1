@@ -1,4 +1,4 @@
-﻿# -------------------------------------------------------------------
+# -------------------------------------------------------------------
 # Entra ID -- Password & Authentication Checks
 # Extracted from Get-EntraSecurityConfig.ps1 (#256)
 # Runs in shared scope: $settings, $checkIdCounter, Add-Setting,
@@ -694,8 +694,8 @@ catch {
 # ------------------------------------------------------------------
 # ENTRA-SESSION-001: "Stay signed in?" prompt hidden (CIS 5.1.2.5)
 # ------------------------------------------------------------------
-# The prompt is controlled by company branding: loginPageTextVisibilitySettings
-# .hideKeepMeSignedIn on the default (locale 0) branding. A tenant with no
+# The prompt is controlled by company branding: isKeepMeSignedInDisabled on
+# /beta/organization/{id}/branding (default locale 0). A tenant with no
 # branding configured shows the prompt, which Graph reports as 404.
 try {
     Write-Verbose "Checking 'Stay signed in' prompt visibility..."
@@ -704,12 +704,13 @@ try {
     try {
         $graphParams = @{
             Method      = 'GET'
-            Uri         = "/v1.0/organization/$($context.TenantId)/branding"
+            Uri         = "/beta/organization/$($context.TenantId)/branding"
             ErrorAction = 'Stop'
         }
         $branding = Invoke-MgGraphRequest @graphParams
         $visibility = if ($branding) { $branding['loginPageTextVisibilitySettings'] } else { $null }
-        $kmsiHidden = ($null -ne $visibility -and $visibility['hideKeepMeSignedIn'] -eq $true)
+        $kmsiHidden = ($null -ne $branding -and $branding['isKeepMeSignedInDisabled'] -eq $true) -or
+            ($null -ne $visibility -and $visibility['hideKeepMeSignedIn'] -eq $true)
     }
     catch {
         if ($_.Exception.Message -notmatch '404|NotFound|ResourceNotFound') { throw }

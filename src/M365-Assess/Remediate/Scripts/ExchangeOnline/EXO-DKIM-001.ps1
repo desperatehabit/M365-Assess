@@ -47,14 +47,19 @@ $step = @{
     Target    = "DKIM signing for: $($targets -join ', ')"
     Desired   = 'Enabled'
     GetState  = {
+        $allConfigs = @(Get-DkimSigningConfig -ErrorAction SilentlyContinue)
         @(foreach ($domain in $targets) {
-            $config = Get-DkimSigningConfig -Identity $domain -ErrorAction SilentlyContinue
+            $config = $allConfigs | Where-Object { $null -ne $_ -and "$($_.Domain)" -eq $domain } | Select-Object -First 1
+            if ($null -eq $config) {
+                $config = @(Get-DkimSigningConfig -Identity $domain -ErrorAction SilentlyContinue) | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['Enabled'] } | Select-Object -First 1
+            }
+            $exists = $null -ne $config
             [PSCustomObject]@{
                 Domain          = $domain
-                Exists          = $null -ne $config
-                Enabled         = [bool]$config.Enabled
-                Selector1CNAME  = $config.Selector1CNAME
-                Selector2CNAME  = $config.Selector2CNAME
+                Exists          = $exists
+                Enabled         = if ($exists) { [bool]$config.Enabled } else { $false }
+                Selector1CNAME  = if ($exists) { $config.Selector1CNAME } else { $null }
+                Selector2CNAME  = if ($exists) { $config.Selector2CNAME } else { $null }
             }
         })
     }

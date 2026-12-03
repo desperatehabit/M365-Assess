@@ -85,6 +85,10 @@
       "reason": "manual",
       "note": "Informational"
     },
+    "ENTRA-GUEST-004": {
+      "reason": "manual",
+      "note": "No app-only Graph permission (Policy.ReadWrite.B2BManagement is delegated-only)"
+    },
     "ENTRA-HYBRID-001": {
       "reason": "manual",
       "note": "On-premises"
@@ -124,6 +128,14 @@
     "INTUNE-WIPEAUDIT-001": {
       "reason": "manual",
       "note": "Investigate"
+    },
+    "PBI-LABELS-001": {
+      "reason": "manual",
+      "note": "No app-only write API (Fabric blocks app-only writes)"
+    },
+    "POWERBI-INFOPROT-001": {
+      "reason": "manual",
+      "note": "No app-only write API (Fabric blocks app-only writes)"
     },
     "SPO-SHARING-001": {
       "reason": "typed-binding",

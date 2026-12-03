@@ -4,12 +4,11 @@
 .DESCRIPTION
     Hides the "Stay signed in?" prompt on the Microsoft sign-in page (company branding).
 
-    Desired state: loginPageTextVisibilitySettings.hideKeepMeSignedIn = true
+    Desired state: isKeepMeSignedInDisabled = true on default company branding (/beta)
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: OrganizationalBranding.ReadWrite.All, Organization.Read.All.
 
-    Applies to the default company branding. A tenant that has never set company branding has
-    nothing to change: create it once in the Entra admin center (Company branding > Customize),
-    then run this again. The step says so instead of failing with a bare 404.
+    Applies to the default company branding. If the tenant has no company branding yet, the script
+    initializes a minimal default branding localization first so the setting can be enabled.
 
     Triage bucket: Scriptable (Tenant setting).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
@@ -41,7 +40,7 @@ $step = @{
         # A tenant that has never set company branding answers 404: there is nothing to read yet.
         $branding = @{}
         try {
-            $branding = Invoke-MgGraphRequest -Method GET -Uri "/v1.0/organization/$orgId/branding" -Headers @{ 'Accept-Language' = '0' } -OutputType HashTable
+            $branding = Invoke-MgGraphRequest -Method GET -Uri "/beta/organization/$orgId/branding" -Headers @{ 'Accept-Language' = '0' } -OutputType HashTable
         }
         catch {
             if ($_.Exception.Message -notmatch 'NotFound|Not Found|404') { throw }
@@ -51,15 +50,27 @@ $step = @{
     }
     TestState = {
         param($State)
-        $visibility = $State['loginPageTextVisibilitySettings']
-        $null -ne $visibility -and $visibility['hideKeepMeSignedIn'] -eq $true
+        $null -ne $State -and $State['isKeepMeSignedInDisabled'] -eq $true
     }
     SetState  = {
         param($State)
+        $orgId = $State['orgId']
         if (-not $State.ContainsKey('id')) {
-            throw 'This tenant has no company branding yet. Create it once in the Entra admin center (Company branding > Customize), then run this again.'
+            # Creating a minimal localization automatically initializes the default branding (id = 0).
+            Invoke-MgGraphRequest -Method POST -Uri "/v1.0/organization/$orgId/branding/localizations" -ContentType 'application/json' -Body (@{ id = 'en-US'; backgroundColor = '#004578' } | ConvertTo-Json) | Out-Null
+            # Wait briefly for default branding object to replicate before patching it.
+            for ($attempt = 0; $attempt -lt 5; $attempt++) {
+                Start-Sleep -Seconds 2
+                try {
+                    $null = Invoke-MgGraphRequest -Method GET -Uri "/beta/organization/$orgId/branding" -Headers @{ 'Accept-Language' = '0' } -OutputType HashTable
+                    break
+                }
+                catch {
+                    if ($_.Exception.Message -notmatch 'NotFound|Not Found|404') { throw }
+                }
+            }
         }
-        Invoke-MgGraphRequest -Method PATCH -Uri "/v1.0/organization/$($State['orgId'])/branding" -Headers @{ 'Accept-Language' = '0' } -ContentType 'application/json' -Body (@{ loginPageTextVisibilitySettings = @{ hideKeepMeSignedIn = $true } } | ConvertTo-Json -Depth 5) | Out-Null
+        Invoke-MgGraphRequest -Method PATCH -Uri "/beta/organization/$orgId/branding" -Headers @{ 'Accept-Language' = '0' } -ContentType 'application/json' -Body (@{ isKeepMeSignedInDisabled = $true } | ConvertTo-Json) | Out-Null
     }
 }
 Invoke-RemediationStep -Cmdlet $PSCmdlet @step
