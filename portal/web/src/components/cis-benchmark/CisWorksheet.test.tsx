@@ -241,10 +241,16 @@ describe("CisWorksheet", () => {
     fireEvent.click(await screen.findByText(/Sways cannot be shared/));
 
     const card = screen.getByTestId("recommendation-1.3.8");
+    // Implemented hides Accepted by / Revisit on and shows Notes (optional).
+    expect(card.textContent).not.toContain("Accepted by (optional)");
+    expect(card.textContent).toContain("Notes (optional)");
+
     fireEvent.change(card.querySelector("select")!, { target: { value: "accepted-risk" } });
     const save = screen.getByText("Save decision") as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(card.textContent).toContain("Reason (required)");
+    expect(card.textContent).toContain("Accepted by (optional)");
+    expect(card.textContent).toContain("Revisit on (optional)");
     expect(card.textContent).toContain("Write the reason down to save this decision.");
 
     fireEvent.change(card.querySelector("textarea")!, { target: { value: "Marketing shares Sways with agencies." } });

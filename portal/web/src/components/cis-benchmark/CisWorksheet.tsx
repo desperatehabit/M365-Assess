@@ -437,7 +437,13 @@ function RecommendationCard({
     setMessage(null);
     try {
       const evidence = evidenceText.split("\n").map((line) => line.trim()).filter((line) => line !== "");
-      await saveCisDecision(tenantId, recommendation.id, { ...answer, evidence }, fetcher);
+      const payload: CisDecisionInput = {
+        ...answer,
+        owner: answer.decision === "accepted-risk" ? answer.owner : null,
+        reviewDate: answer.decision === "accepted-risk" ? answer.reviewDate : null,
+        evidence,
+      };
+      await saveCisDecision(tenantId, recommendation.id, payload, fetcher);
       setMessage("Saved.");
       onSaved();
       if (advance) onSaveAndNext?.();
@@ -688,32 +694,51 @@ function RecommendationCard({
                     ))}
                   </select>
                 </label>
-                <label style={labelStyle}>
-                  Owner
-                  <input style={inputStyle} value={answer.owner ?? ""} onChange={(event) => setAnswer({ ...answer, owner: event.target.value || null })} />
-                </label>
-                <label style={labelStyle}>
-                  Review by
-                  <input
-                    type="date"
-                    style={inputStyle}
-                    value={answer.reviewDate ?? ""}
-                    onChange={(event) => setAnswer({ ...answer, reviewDate: event.target.value || null })}
-                  />
-                </label>
+                {answer.decision === "accepted-risk" && (
+                  <>
+                    <label style={labelStyle}>
+                      Accepted by (optional)
+                      <input
+                        style={inputStyle}
+                        placeholder="e.g. IT Manager or customer contact"
+                        value={answer.owner ?? ""}
+                        onChange={(event) => setAnswer({ ...answer, owner: event.target.value || null })}
+                      />
+                    </label>
+                    <label style={labelStyle}>
+                      Revisit on (optional)
+                      <input
+                        type="date"
+                        style={inputStyle}
+                        value={answer.reviewDate ?? ""}
+                        onChange={(event) => setAnswer({ ...answer, reviewDate: event.target.value || null })}
+                      />
+                    </label>
+                  </>
+                )}
               </div>
               <label style={labelStyle}>
-                {needsReason ? "Reason (required)" : "What was checked, or why"}
+                {needsReason ? "Reason (required)" : "Notes (optional)"}
                 <textarea
-                  style={{ ...inputStyle, minHeight: "80px", resize: "vertical" }}
+                  style={{ ...inputStyle, minHeight: "72px", resize: "vertical" }}
+                  placeholder={
+                    answer.decision === "accepted-risk"
+                      ? "Why the customer is accepting this risk"
+                      : answer.decision === "not-applicable"
+                        ? "Why this recommendation does not apply to this tenant"
+                        : answer.decision === "implemented"
+                          ? "What you configured or verified in the admin center"
+                          : "Context or next steps"
+                  }
                   value={answer.justification}
                   onChange={(event) => setAnswer({ ...answer, justification: event.target.value })}
                 />
               </label>
               <label style={labelStyle}>
-                Evidence (one reference per line)
+                Evidence references (optional, one per line)
                 <textarea
-                  style={{ ...inputStyle, minHeight: "56px", resize: "vertical" }}
+                  style={{ ...inputStyle, minHeight: "52px", resize: "vertical" }}
+                  placeholder="e.g. Ticket #1234 or screenshot filename"
                   value={evidenceText}
                   onChange={(event) => setEvidenceText(event.target.value)}
                 />
