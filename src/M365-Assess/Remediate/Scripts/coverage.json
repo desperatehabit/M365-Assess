@@ -49,10 +49,6 @@
       "reason": "manual",
       "note": "Account provisioning"
     },
-    "ENTRA-BREAKGLASS-001": {
-      "reason": "manual",
-      "note": "Account provisioning"
-    },
     "ENTRA-CA-002": {
       "reason": "manual",
       "note": "Informational"
