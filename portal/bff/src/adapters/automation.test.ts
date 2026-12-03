@@ -947,3 +947,228 @@ describe("apply and verify keep what the plan recorded (T-0983)", () => {
     expect((await remediation.getRemediationAction("act-1"))?.result).toEqual({ ...planned, steps: 1, verifiedStatus: "Pass" });
   });
 });
+
+describe("break-glass auto-population after ENTRA-BREAKGLASS-001 apply", () => {
+  function tempRoot(): string {
+    const root = mkdtempSync(path.join(tmpdir(), "m365-bg-"));
+    dirs.push(root);
+    return root;
+  }
+
+  function makeInputStore(initial: Array<{ check: string; name: string; value: unknown }> = []) {
+    const rows = initial.map((r) => ({ tenantId: "t-a", updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: "seed", ...r }));
+    const setCalls: Array<{ tenantId: string; check: string; name: string; value: unknown; updatedBy: string }> = [];
+    return {
+      rows,
+      setCalls,
+      store: {
+        listInputs: async (tenantId: string) => rows.filter((r) => r.tenantId === tenantId),
+        setInput: async (
+          tenantId: string,
+          input: { check: string; name: string; value: unknown },
+          actor: string,
+        ) => {
+          const entry = { tenantId, check: input.check, name: input.name, value: input.value, updatedBy: actor };
+          setCalls.push(entry);
+          const idx = rows.findIndex(
+            (r) => r.tenantId === entry.tenantId && r.check === entry.check && r.name === entry.name,
+          );
+          const saved = { ...entry, updatedAt: "2026-12-03T00:00:00.000Z" };
+          if (idx >= 0) rows[idx] = saved;
+          else rows.push(saved);
+          return saved;
+        },
+      },
+    };
+  }
+
+  it("merges newly provisioned break-glass IDs and UPNs into tenant-wide inputs on apply", async () => {
+    const { db, version } = await setup();
+    const remediation = new SqliteRemediationRepository(db, version);
+    await remediation.createRemediationPlan({
+      id: "plan-7",
+      tenantId: "t-a",
+      runId: "run-1",
+      findingIds: ["f-bg"],
+      mode: "automated",
+      createdBy: "user-1",
+      actions: [
+        {
+          id: "act-bg",
+          planId: "plan-7",
+          checkId: "ENTRA-BREAKGLASS-001.1",
+          command: "Scripts/Entra/ENTRA-BREAKGLASS-001.ps1",
+          target: null,
+          state: "planned",
+          result: { validated: true },
+        },
+      ],
+    } as never);
+
+    const root = tempRoot();
+    const { store, setCalls } = makeInputStore([
+      { check: "*", name: "BreakGlassAccountId", value: ["existing-id-0", "BG-ID-1"] },
+      { check: "*", name: "BreakGlassUpn", value: ["existing@contoso.onmicrosoft.com"] },
+    ]);
+
+    const worker = withRemediationApplyIngestion(
+      async (e) => {
+        const folder = path.join(root, e.payload.outputRef);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          path.join(folder, "remediation-apply.json"),
+          JSON.stringify({
+            DryRun: false,
+            Results: [
+              {
+                actionId: "act-bg",
+                checkId: "ENTRA-BREAKGLASS-001.1",
+                state: "applied",
+                appliedAt: "2026-12-03T12:00:00.000Z",
+                actor: "operator-1",
+                after: {
+                  Count: 2,
+                  InitialDomain: "contoso.onmicrosoft.com",
+                  Accounts: [
+                    { Id: "bg-id-1", DisplayName: "Break Glass Admin 01", UserPrincipalName: "BreakGlass01@contoso.onmicrosoft.com" },
+                    { Id: "bg-id-2", DisplayName: "Break Glass Admin 02", UserPrincipalName: "BreakGlass02@contoso.onmicrosoft.com" },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+        return succeeded(e);
+      },
+      { remediation, storageRoot: root, inputs: store },
+    );
+
+    const res = await worker(planEnvelope("apply"), new AbortController().signal);
+    expect(res.status).toBe("succeeded");
+    expect(setCalls).toEqual([
+      {
+        tenantId: "t-a",
+        check: "*",
+        name: "BreakGlassAccountId",
+        value: ["existing-id-0", "BG-ID-1", "bg-id-2"],
+        updatedBy: "operator-1",
+      },
+      {
+        tenantId: "t-a",
+        check: "*",
+        name: "BreakGlassUpn",
+        value: [
+          "existing@contoso.onmicrosoft.com",
+          "BreakGlass01@contoso.onmicrosoft.com",
+          "BreakGlass02@contoso.onmicrosoft.com",
+        ],
+        updatedBy: "operator-1",
+      },
+    ]);
+
+    const action = await remediation.getRemediationAction("act-bg");
+    expect(action?.state).toBe("applied");
+    expect(action?.result).toMatchObject({
+      validated: true,
+      autoPopulatedInputs: {
+        BreakGlassAccountId: ["existing-id-0", "BG-ID-1", "bg-id-2"],
+        BreakGlassUpn: [
+          "existing@contoso.onmicrosoft.com",
+          "BreakGlass01@contoso.onmicrosoft.com",
+          "BreakGlass02@contoso.onmicrosoft.com",
+        ],
+      },
+    });
+  });
+
+  it("populates tenant-wide break-glass inputs when already-compliant and skips on dryRun", async () => {
+    const { db, version } = await setup();
+    const remediation = new SqliteRemediationRepository(db, version);
+    await remediation.createRemediationPlan({
+      id: "plan-7",
+      tenantId: "t-a",
+      runId: "run-1",
+      findingIds: ["f-bg"],
+      mode: "automated",
+      createdBy: "user-1",
+      actions: [
+        {
+          id: "act-bg",
+          planId: "plan-7",
+          checkId: "ENTRA-BREAKGLASS-001.1",
+          command: "Scripts/Entra/ENTRA-BREAKGLASS-001.ps1",
+          target: null,
+          state: "planned",
+        },
+      ],
+    } as never);
+
+    const root = tempRoot();
+    const dryRunStore = makeInputStore();
+    const dryWorker = withRemediationApplyIngestion(
+      async (e) => {
+        const folder = path.join(root, e.payload.outputRef);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          path.join(folder, "remediation-apply.json"),
+          JSON.stringify({
+            DryRun: true,
+            Results: [
+              {
+                actionId: "act-bg",
+                checkId: "ENTRA-BREAKGLASS-001.1",
+                state: "dryrun",
+                after: {
+                  Accounts: [{ Id: "bg-id-1", UserPrincipalName: "BreakGlass01@contoso.onmicrosoft.com" }],
+                },
+              },
+            ],
+          }),
+        );
+        return succeeded(e);
+      },
+      { remediation, storageRoot: root, inputs: dryRunStore.store },
+    );
+
+    await dryWorker(planEnvelope("apply", "job-dry"), new AbortController().signal);
+    expect(dryRunStore.setCalls).toEqual([]);
+
+    const compliantStore = makeInputStore();
+    const compliantWorker = withRemediationApplyIngestion(
+      async (e) => {
+        const folder = path.join(root, e.payload.outputRef);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          path.join(folder, "remediation-apply.json"),
+          JSON.stringify({
+            DryRun: false,
+            Results: [
+              {
+                actionId: "act-bg",
+                checkId: "ENTRA-BREAKGLASS-001.1",
+                state: "skipped",
+                error: "already-compliant",
+                actor: "operator-1",
+                before: {
+                  Count: 2,
+                  Accounts: [
+                    { Id: "bg-id-1", UserPrincipalName: "BreakGlass01@contoso.onmicrosoft.com" },
+                    { Id: "bg-id-2", UserPrincipalName: "BreakGlass02@contoso.onmicrosoft.com" },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+        return succeeded(e);
+      },
+      { remediation, storageRoot: root, inputs: compliantStore.store },
+    );
+
+    await compliantWorker(planEnvelope("apply", "job-compliant"), new AbortController().signal);
+    expect(compliantStore.setCalls.map((c) => [c.check, c.name, c.value])).toEqual([
+      ["*", "BreakGlassAccountId", ["bg-id-1", "bg-id-2"]],
+      ["*", "BreakGlassUpn", ["BreakGlass01@contoso.onmicrosoft.com", "BreakGlass02@contoso.onmicrosoft.com"]],
+    ]);
+  });
+});

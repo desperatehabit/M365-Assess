@@ -942,4 +942,276 @@ describe("CisWorksheet", () => {
     expect(preview.textContent).toContain("Scripts/ExchangeOnline/EXO-SHAREDMBX-001.ps1");
     expect(preview.textContent).toContain("Get-Mailbox -RecipientTypeDetails SharedMailbox");
   });
+
+  it("auto-refreshes inputs, starts Security re-assessment, and regenerates the merged plan after ENTRA-BREAKGLASS-001 applies", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let applied = false;
+      let securityDone = false;
+      let cisFetches = 0;
+      let inputsFetches = 0;
+      let userDirFetches = 0;
+      const runPosts: Array<Record<string, unknown>> = [];
+      const planPosts: Array<Record<string, unknown>> = [];
+
+      const buildWorksheet = () =>
+        worksheet({
+          recommendations: [
+            item("1.1.2", "Ensure two emergency access accounts have been defined", {
+              recommendation: {
+                id: "1.1.2",
+                title: "Ensure two emergency access accounts have been defined",
+                section: "1",
+                level: 1,
+                licence: "E3",
+                profiles: ["E3-L1"],
+                checkIds: ["ENTRA-BREAKGLASS-001"],
+              },
+              status: securityDone ? "pass" : "fail",
+              statusSource: "automated",
+              assessmentSections: ["Security"],
+              current: {
+                outcome: securityDone ? "pass" : "fail",
+                findings: [
+                  {
+                    checkId: "ENTRA-BREAKGLASS-001.1",
+                    status: securityDone ? "Pass" : "Fail",
+                    setting: "Emergency Access Accounts",
+                    currentValue: securityDone ? "2 emergency accounts found" : "0 emergency accounts found",
+                    recommendedValue: "2 cloud-only break-glass Global Admin accounts",
+                    collector: "StrykerReadiness",
+                    runId: securityDone ? "run-sec-1" : "run-2",
+                  },
+                ],
+              },
+            }),
+            item("5.2.2.1", "Ensure MFA is enabled for all admins", {
+              recommendation: {
+                id: "5.2.2.1",
+                title: "Ensure MFA is enabled for all admins",
+                section: "5",
+                level: 1,
+                licence: "E3",
+                profiles: ["E3-L1"],
+                checkIds: ["CA-MFA-ADMIN-001"],
+              },
+              status: "fail",
+              statusSource: "automated",
+              assessmentSections: ["Identity"],
+              current: {
+                outcome: "fail",
+                findings: [
+                  {
+                    checkId: "CA-MFA-ADMIN-001.1",
+                    status: "Fail",
+                    setting: "CA MFA Admins",
+                    currentValue: "No matching policy",
+                    recommendedValue: "CA policy requiring MFA for admins",
+                    collector: "ConditionalAccess",
+                    runId: "run-2",
+                  },
+                ],
+              },
+            }),
+          ],
+        });
+
+      const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const target = String(url);
+        if (target === `/v1/tenants/${TENANT}/cis`) {
+          cisFetches += 1;
+          return jsonResponse(buildWorksheet());
+        }
+        if (target.startsWith("/v1/remediation/plans?")) {
+          return jsonResponse({
+            items: [
+              {
+                id: "plan-bg",
+                tenantId: TENANT,
+                runId: "run-2",
+                findingIds: ["ENTRA-BREAKGLASS-001.1", "CA-MFA-ADMIN-001.1"],
+                mode: "mixed",
+                createdAt: "2026-12-03T10:00:00.000Z",
+                createdBy: "admin",
+              },
+            ],
+          });
+        }
+        if (target === "/v1/remediation/plans" && init?.method === "POST") {
+          planPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return jsonResponse({ planId: "plan-bg-2", jobId: "job-plan-2" }, 202);
+        }
+        if (target === "/v1/remediation/plans/plan-bg") {
+          return jsonResponse({
+            plan: {
+              id: "plan-bg",
+              tenantId: TENANT,
+              runId: "run-2",
+              findingIds: ["ENTRA-BREAKGLASS-001.1", "CA-MFA-ADMIN-001.1"],
+              mode: "mixed",
+              createdAt: "2026-12-03T10:00:00.000Z",
+              createdBy: "admin",
+            },
+            actions: [
+              {
+                id: "act-bg",
+                check: "ENTRA-BREAKGLASS-001.1",
+                command: "Scripts/Entra/ENTRA-BREAKGLASS-001.ps1",
+                target: null,
+                mode: "auto",
+                classification: "automated",
+                state: applied ? "applied" : "planned",
+                result: applied
+                  ? {
+                      validated: true,
+                      autoPopulatedInputs: {
+                        BreakGlassAccountId: ["bg-id-1", "bg-id-2"],
+                        BreakGlassUpn: ["BreakGlass01@contoso.onmicrosoft.com", "BreakGlass02@contoso.onmicrosoft.com"],
+                      },
+                    }
+                  : { validated: true },
+              },
+              {
+                id: "act-ca",
+                check: "CA-MFA-ADMIN-001.1",
+                command: "Scripts/ConditionalAccess/CA-MFA-ADMIN-001.ps1",
+                target: null,
+                mode: "auto",
+                classification: "automated",
+                state: "planned",
+                result: { validated: true },
+              },
+            ],
+          });
+        }
+        if (target === "/v1/remediation/plans/plan-bg-2") {
+          return jsonResponse({
+            plan: {
+              id: "plan-bg-2",
+              tenantId: TENANT,
+              runId: "run-sec-1",
+              findingIds: ["CA-MFA-ADMIN-001.1"],
+              mode: "mixed",
+              createdAt: "2026-12-03T10:05:00.000Z",
+              createdBy: "admin",
+            },
+            actions: [
+              {
+                id: "act-ca-2",
+                check: "CA-MFA-ADMIN-001.1",
+                command: "Scripts/ConditionalAccess/CA-MFA-ADMIN-001.ps1",
+                target: null,
+                mode: "auto",
+                classification: "automated",
+                state: "planned",
+                result: { validated: true },
+              },
+            ],
+          });
+        }
+        if (target === "/v1/remediation/plans/plan-bg/inputs" || target === "/v1/remediation/plans/plan-bg-2/inputs") {
+          inputsFetches += 1;
+          return jsonResponse({
+            planId: target.includes("plan-bg-2") ? "plan-bg-2" : "plan-bg",
+            tenantId: TENANT,
+            missingCount: applied ? 0 : 1,
+            actions: [
+              {
+                actionId: target.includes("plan-bg-2") ? "act-ca-2" : "act-ca",
+                check: "CA-MFA-ADMIN-001.1",
+                inputs: [
+                  {
+                    name: "BreakGlassAccountId",
+                    type: "String[]",
+                    mandatory: true,
+                    sets: [],
+                    validValues: [],
+                    value: applied ? ["bg-id-1", "bg-id-2"] : null,
+                    source: applied ? "tenant" : null,
+                    description: "Emergency access account object IDs to exclude.",
+                    picker: "user",
+                  },
+                ],
+                missing: applied ? [] : ["BreakGlassAccountId"],
+                missingOneOf: [],
+              },
+            ],
+          });
+        }
+        if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
+          return jsonResponse({
+            tenantId: TENANT,
+            checks: [{ check: "ENTRA-BREAKGLASS-001" }, { check: "CA-MFA-ADMIN-001" }],
+          });
+        }
+        if (target.startsWith(`/v1/tenants/${TENANT}/users`)) {
+          userDirFetches += 1;
+          return jsonResponse({
+            items: applied
+              ? [
+                  { id: "bg-id-1", displayName: "Break Glass Admin 01", userPrincipalName: "BreakGlass01@contoso.onmicrosoft.com" },
+                  { id: "bg-id-2", displayName: "Break Glass Admin 02", userPrincipalName: "BreakGlass02@contoso.onmicrosoft.com" },
+                ]
+              : [],
+          });
+        }
+        if (target === "/v1/remediation/plans/plan-bg/apply" && init?.method === "POST") {
+          applied = true;
+          return jsonResponse({ jobId: "job-apply-bg", planId: "plan-bg", dryRun: false, status: "queued" }, 202);
+        }
+        if (target === "/v1/runs" && init?.method === "POST") {
+          runPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return jsonResponse({ run: { id: "run-sec-1", status: "queued" } }, 202);
+        }
+        if (target === "/v1/runs/run-sec-1") {
+          securityDone = true;
+          return jsonResponse({ id: "run-sec-1", status: "succeeded" });
+        }
+        return jsonResponse({});
+      }) as unknown as typeof fetch;
+
+      render(
+        <CisWorksheet
+          tenantId={TENANT}
+          fetcher={fetcher}
+          canPlan
+          canApply
+          canCreateRun
+          enableRemediation
+        />,
+      );
+
+      // Expand both 1.1.2 (break-glass) and 5.2.2.1 (CA MFA) so user directory is cached & CA starts blocked.
+      fireEvent.click(await screen.findByText(/Ensure two emergency access accounts have been defined/));
+      fireEvent.click(screen.getByText(/Ensure MFA is enabled for all admins/));
+      expect((await screen.findByTestId("cis-apply-CA-MFA-ADMIN-001") as HTMLButtonElement).disabled).toBe(true);
+      await waitFor(() => expect(userDirFetches).toBe(1));
+
+      // Apply ENTRA-BREAKGLASS-001 via the confirmation dialog.
+      fireEvent.click(screen.getByTestId("cis-apply-ENTRA-BREAKGLASS-001"));
+      fireEvent.change(screen.getByTestId("apply-reason"), { target: { value: "Provision standardized break-glass accounts" } });
+      fireEvent.click(screen.getByTestId("apply-confirm"));
+      await screen.findByTestId("apply-done-close");
+      fireEvent.click(screen.getByTestId("apply-done-close"));
+
+      // Advance poll timer so pendingJobs sees ENTRA-BREAKGLASS-001 applied.
+      await vi.advanceTimersByTimeAsync(3100);
+
+      await waitFor(() => expect(runPosts).toEqual([{ tenantId: TENANT, sections: ["Security"] }]));
+      expect(screen.getByTestId("cis-autopopulated-ENTRA-BREAKGLASS-001").textContent).toContain(
+        "BreakGlass01@contoso.onmicrosoft.com",
+      );
+      expect(inputsFetches).toBeGreaterThanOrEqual(2);
+      expect(userDirFetches).toBeGreaterThanOrEqual(2);
+      expect((screen.getByTestId("cis-apply-CA-MFA-ADMIN-001") as HTMLButtonElement).disabled).toBe(false);
+
+      // Advance poll timer so activeReassess sees Security run succeeded -> refreshes worksheet + merged plan.
+      await vi.advanceTimersByTimeAsync(3100);
+
+      await waitFor(() => expect(planPosts).toEqual([{ tenantId: TENANT, useLatestMerged: true }]));
+      expect(cisFetches).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

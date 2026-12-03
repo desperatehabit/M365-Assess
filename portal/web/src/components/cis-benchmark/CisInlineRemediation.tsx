@@ -144,6 +144,23 @@ function formatLiveState(value: unknown): string {
 
 const BOILERPLATE_WHATIF_MESSAGE = /^change not applied \(whatif or declined\)\.?$/i;
 
+function readAutoPopulatedInputs(
+  result: Record<string, unknown> | null | undefined,
+): { readonly ids: readonly string[]; readonly upns: readonly string[] } | null {
+  if (!result || typeof result !== "object") return null;
+  const raw = result["autoPopulatedInputs"];
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  const ids = Array.isArray(rec["BreakGlassAccountId"])
+    ? rec["BreakGlassAccountId"].map((v) => String(v)).filter((v) => v.length > 0)
+    : [];
+  const upns = Array.isArray(rec["BreakGlassUpn"])
+    ? rec["BreakGlassUpn"].map((v) => String(v)).filter((v) => v.length > 0)
+    : [];
+  if (ids.length === 0 && upns.length === 0) return null;
+  return { ids, upns };
+}
+
 function dryRunStepLabel(status: string | null): { text: string; tone: "ok" | "warn" | "danger" | "accent" | "neutral" } {
   const s = (status ?? "").toLowerCase();
   if (s === "whatif" || s === "wouldchange" || s === "dryrun") return { text: "Would change", tone: "accent" };
@@ -508,21 +525,6 @@ export function CisInlineRemediation({
   const hasContexts = contextByCheck.size > 0;
   const needsRemediation = view.status === "fail" || view.status === "partial" || view.status === "needs-answer";
 
-  if (!needsRemediation && !hasActions && !hasContexts) return null;
-
-  const handleToggleAllow = async (check: string, nextAllowed: boolean): Promise<void> => {
-    setTogglingCheck(check);
-    setAllowMessage(null);
-    try {
-      await onToggleAllowlist(check, nextAllowed);
-      setAllowMessage(nextAllowed ? `${check} allowed for this tenant.` : `${check} removed from allowed list.`);
-    } catch (err) {
-      setAllowMessage(err instanceof Error ? err.message : String(err));
-    } finally {
-      setTogglingCheck(null);
-    }
-  };
-
   // Deduplicate actions by base check id so we don't repeat identical cards, preferring automated/applied actions.
   const uniqueActions = useMemo(() => {
     const byBase = new Map<string, RemediationActionItem>();
@@ -543,6 +545,21 @@ export function CisInlineRemediation({
       .map((checkId) => contextByCheck.get(registryCheckOf(checkId)))
       .filter((ctx): ctx is RemediationCheckContext => ctx !== undefined);
   }, [uniqueActions.length, view.recommendation.checkIds, contextByCheck]);
+
+  if (!needsRemediation && !hasActions && !hasContexts) return null;
+
+  const handleToggleAllow = async (check: string, nextAllowed: boolean): Promise<void> => {
+    setTogglingCheck(check);
+    setAllowMessage(null);
+    try {
+      await onToggleAllowlist(check, nextAllowed);
+      setAllowMessage(nextAllowed ? `${check} allowed for this tenant.` : `${check} removed from allowed list.`);
+    } catch (err) {
+      setAllowMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTogglingCheck(null);
+    }
+  };
 
   return (
     <div style={sectionBoxStyle} data-testid={`cis-remediation-${view.recommendation.id}`}>
@@ -630,6 +647,7 @@ export function CisInlineRemediation({
         const showOptional = showOptionalFor.has(baseCheck);
         const pendingKind = pendingActions?.get(action.id) ?? null;
         const dryRunPreview = readDryRunPreview(action);
+        const autoPopulated = readAutoPopulatedInputs(action.result);
 
         return (
           <div key={action.id} style={checkCardStyle} data-testid={`cis-action-${baseCheck}`}>
@@ -943,6 +961,31 @@ export function CisInlineRemediation({
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+
+            {autoPopulated && (
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--success)",
+                  background: "var(--success-soft)",
+                  color: "var(--success-text)",
+                  fontSize: "12px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "4px",
+                }}
+                data-testid={`cis-autopopulated-${baseCheck}`}
+              >
+                <strong>Break-glass inputs saved tenant-wide</strong>
+                <span>
+                  {autoPopulated.upns.length > 0 ? autoPopulated.upns.join(", ") : `${autoPopulated.ids.length} account(s)`} — now pre-filled on every Conditional Access &amp; Entra remediation that requires break-glass exclusions.
+                </span>
+                <span>
+                  Next step: reset these account passwords and enroll FIDO2/hardware MFA in the Microsoft Entra admin center.
+                </span>
               </div>
             )}
 
