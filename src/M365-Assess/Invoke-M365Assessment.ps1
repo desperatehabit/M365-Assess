@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Runs a comprehensive read-only Microsoft 365 environment assessment.
 .DESCRIPTION
@@ -1476,7 +1476,7 @@ foreach ($sectionName in $Section) {
                     if ((Get-Command -Name Test-PowerBILicensed -ErrorAction SilentlyContinue) -and -not (Test-PowerBILicensed -TenantLicenses $resolvedTenantLicenses)) {
                         Write-AssessmentLog -Level INFO -Message 'No Power BI or Microsoft Fabric license detected in tenant -- recording Power BI checks as NotLicensed without connecting to Power BI.' -Section $sectionName -Collector $collector.Label
                         $null = & $scriptPath -OutputPath $csvPath -NotLicensed
-                        $results = if (Test-Path -LiteralPath $csvPath) { @(Import-Csv -Path $csvPath) } else { @() }
+                        $results = @(if (Test-Path -LiteralPath $csvPath) { Import-Csv -Path $csvPath })
                         $itemCount = $results.Count
                         $status = 'Complete'
                         $collectorDuration = ((Get-Date) - $collectorStart).TotalSeconds

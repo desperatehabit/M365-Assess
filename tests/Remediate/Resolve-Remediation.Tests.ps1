@@ -87,7 +87,7 @@ Describe 'Resolve-Remediation (T-0102)' {
         }
 
         It 'classifies a portal-only check with no binding as manual' {
-            $result = Resolve-Remediation -CheckId 'ENTRA-BREAKGLASS-001.1'
+            $result = Resolve-Remediation -CheckId 'DEFENDER-CLOUDAPPS-001.1'
             $result.Mode        | Should -Be 'manual'
             $result.PortalPath  | Should -Not -BeNullOrEmpty
             $result.PortalSteps | Should -Not -BeNullOrEmpty

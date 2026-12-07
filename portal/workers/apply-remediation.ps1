@@ -1,4 +1,4 @@
-# apply-remediation.ps1 — worker entrypoint for EPIC-006 gated apply (T-0108).
+﻿# apply-remediation.ps1 — worker entrypoint for EPIC-006 gated apply (T-0108).
 #
 # Reads a `remediation` job envelope carrying { planId, actionIds, dryRun,
 # continueOnFailure, reason, actor }, loads the plan artifact written by
@@ -224,12 +224,57 @@ try {
         $exitCode = if ($status -eq 'succeeded') { 0 } else { 1 }
         $applyErrorMessage = ''
         if ($status -eq 'failed') {
+            $actionCheckById = @{}
+            foreach ($planAction in @($actions)) {
+                $planActionId = if ($planAction -is [System.Collections.IDictionary] -and $planAction.Contains('id')) {
+                    [string]$planAction['id']
+                }
+                elseif ($planAction.PSObject.Properties['id']) {
+                    [string]$planAction.id
+                }
+                else { '' }
+                $planCheckId = if ($planAction -is [System.Collections.IDictionary] -and $planAction.Contains('checkId')) {
+                    [string]$planAction['checkId']
+                }
+                elseif ($planAction.PSObject.Properties['checkId']) {
+                    [string]$planAction.checkId
+                }
+                else { '' }
+                if ($planActionId -and $planCheckId) {
+                    $actionCheckById[$planActionId] = $planCheckId
+                }
+            }
             $failedParts = @(
                 $applyResult.Results |
                     Where-Object { $_.state -eq 'failed' } |
                     ForEach-Object {
-                        $baseId = ([string]$_.checkId) -replace '\.\d+$', ''
-                        $errText = [string]$_.error
+                        $rawCheckId = if ($_ -is [System.Collections.IDictionary] -and $_.Contains('checkId')) {
+                            [string]$_['checkId']
+                        }
+                        elseif ($_.PSObject.Properties['checkId']) {
+                            [string]$_.checkId
+                        }
+                        else { '' }
+                        if (-not $rawCheckId) {
+                            $resActionId = if ($_ -is [System.Collections.IDictionary] -and $_.Contains('actionId')) {
+                                [string]$_['actionId']
+                            }
+                            elseif ($_.PSObject.Properties['actionId']) {
+                                [string]$_.actionId
+                            }
+                            else { '' }
+                            if ($resActionId -and $actionCheckById.ContainsKey($resActionId)) {
+                                $rawCheckId = $actionCheckById[$resActionId]
+                            }
+                        }
+                        $baseId = $rawCheckId -replace '\.\d+$', ''
+                        $errText = if ($_ -is [System.Collections.IDictionary] -and $_.Contains('error')) {
+                            [string]$_['error']
+                        }
+                        elseif ($_.PSObject.Properties['error']) {
+                            [string]$_.error
+                        }
+                        else { '' }
                         if ($baseId -and $errText) { "${baseId}: $errText" }
                         elseif ($errText) { $errText }
                         elseif ($baseId) { "${baseId}: failed" }
