@@ -2492,6 +2492,26 @@ paths:
       x-permission: Identity.Role.ReadWrite
       security:
         - bearerAuth: []
+  /jobs:
+    get:
+      operationId: getJobs
+      summary: GET /jobs
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Tenant.Runs.Read
+      security:
+        - bearerAuth: []
+  /jobs/{jobId}/cancel:
+    post:
+      operationId: postJobsJobIdCancel
+      summary: POST /jobs/{jobId}/cancel
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Tenant.Runs.ReadWrite
+      security:
+        - bearerAuth: []
   /license-pricing:
     get:
       operationId: getLicensePricing
@@ -5604,6 +5624,16 @@ paths:
     put:
       operationId: putTenantsTenantIdCisBaseline
       summary: PUT /tenants/{tenantId}/cis/baseline
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Cis.ReadWrite
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/cis/recommendations:
+    put:
+      operationId: putTenantsTenantIdCisRecommendations
+      summary: PUT /tenants/{tenantId}/cis/recommendations
       responses:
         "200":
           description: Successful response.

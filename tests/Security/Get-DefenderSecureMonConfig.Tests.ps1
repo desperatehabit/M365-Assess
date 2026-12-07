@@ -1,4 +1,4 @@
-Describe 'Get-DefenderSecureMonConfig - Recent Score' {
+﻿Describe 'Get-DefenderSecureMonConfig - Recent Score' {
     BeforeAll {
         function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
 
@@ -133,9 +133,9 @@ Describe 'Get-DefenderSecureMonConfig - Defender for Cloud Apps (CIS 2.4.3)' {
         $row.Status | Should -Be 'Fail'
     }
 
-    It 'is Fail when no Defender for Cloud Apps plan exists' {
+    It 'is NotLicensed when no Defender for Cloud Apps plan exists' {
         $row = Get-CloudAppsRow -ServicePlans @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success'; appliesTo = 'User' })
-        $row.Status | Should -Be 'Fail'
+        $row.Status | Should -Be 'NotLicensed'
     }
 
     AfterAll {

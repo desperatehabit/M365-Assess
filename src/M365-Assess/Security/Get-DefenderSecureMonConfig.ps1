@@ -140,7 +140,8 @@ else {
 # ------------------------------------------------------------------
 # Graph exposes Defender for Cloud Apps licensing but not its app-connector
 # configuration, so a licensed and enabled plan reports Review with the steps
-# to confirm the Microsoft 365 connector; no plan, or a disabled one, is Fail.
+# to confirm the Microsoft 365 connector; no plan is NotLicensed, and a
+# licensed-but-disabled plan is Fail.
 try {
     Write-Verbose 'Checking Microsoft Defender for Cloud Apps licensing...'
     $graphParams = @{
@@ -168,7 +169,7 @@ try {
     }
     $enabledFull = @($found | Where-Object { $_.Plan -eq 'ADALLOM_S_STANDALONE' -and $_.Status -eq 'Success' })
     $enabledO365 = @($found | Where-Object { $_.Plan -eq 'ADALLOM_S_O365' -and $_.Status -eq 'Success' })
-    $connectorSteps = 'Microsoft Defender portal > Settings > Cloud Apps > Connected apps > App Connectors: confirm Microsoft 365 is connected; under Microsoft Defender for Endpoint integration, confirm it is enabled.'
+    $connectorSteps = 'Microsoft Defender portal (https://security.microsoft.com) > System > Settings > Cloud apps > Connected apps > App connectors: confirm Microsoft 365 is connected; under Cloud Discovery > Microsoft Defender for Endpoint, confirm Enforce app access is enabled; under Information Protection > Files, enable file monitoring.'
 
     if ($enabledFull.Count -gt 0) {
         $currentValue = 'Microsoft Defender for Cloud Apps licensed and enabled; app-connector status is not readable through Graph'
@@ -178,7 +179,7 @@ try {
     elseif ($enabledO365.Count -gt 0) {
         $currentValue = 'Only Office 365 Cloud App Security is enabled (a subset of Defender for Cloud Apps)'
         $status = 'Warning'
-        $remediation = "License Microsoft Defender for Cloud Apps (Microsoft 365 E5 or E5 Security) for full coverage, then: $connectorSteps"
+        $remediation = "License Microsoft Defender for Cloud Apps (Microsoft 365 E5, E5 Security, or EMS E5) for full coverage, then: $connectorSteps"
     }
     elseif ($found.Count -gt 0) {
         $currentValue = "Defender for Cloud Apps licensed but not enabled ($((($found | ForEach-Object { "$($_.Plan)=$($_.Status)" }) | Select-Object -Unique) -join ', '))"
@@ -186,9 +187,9 @@ try {
         $remediation = "Enable the Defender for Cloud Apps service plan on the license, then: $connectorSteps"
     }
     else {
-        $currentValue = 'No Defender for Cloud Apps service plan found'
-        $status = 'Fail'
-        $remediation = "License Microsoft Defender for Cloud Apps (Microsoft 365 E5 or E5 Security), then: $connectorSteps"
+        $currentValue = 'No Defender for Cloud Apps service plan found (requires Microsoft 365 E5, E5 Security, EMS E5, Defender Suite, or standalone MDCA)'
+        $status = 'NotLicensed'
+        $remediation = "License Microsoft Defender for Cloud Apps (Microsoft 365 E5, E5 Security, EMS E5, or standalone), then: $connectorSteps"
     }
 
     $settingParams = @{

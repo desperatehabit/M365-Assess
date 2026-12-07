@@ -257,8 +257,9 @@ export function buildCisWorksheet(input: BuildCisWorksheetInput): CisWorksheetVi
       if (ctx) checkContexts.push(ctx);
       const findingCollector = findings.find((f) => baseCheckId(f.checkId) === checkId)?.collector ?? null;
       const mapped =
+        (ctx?.collector ? cisCollectorToRunSection(ctx.collector, null) : null) ??
         (findingCollector ? cisCollectorToRunSection(findingCollector, null) : null) ??
-        cisCollectorToRunSection(ctx?.collector ?? null, checkId);
+        cisCollectorToRunSection(null, checkId);
       if (mapped) sectionSet.add(mapped);
     }
     return {

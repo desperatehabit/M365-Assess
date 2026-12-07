@@ -83,6 +83,7 @@ $script:pimMessage = $null
 
 # Check if tenant has P2/E5 capability for PIM
 $hasPimLicense = $false
+$hasUnassignedPimSku = $false
 try {
     $skus = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/subscribedSkus' -ErrorAction Stop
     $skuList = if ($skus -and $skus['value']) { @($skus['value']) } else { @() }
@@ -96,10 +97,16 @@ try {
     $aadP2ServicePlanId = 'eec0eb4f-6444-4f95-aba0-50c24d67f998'
     foreach ($sku in $skuList) {
         if ($sku['capabilityStatus'] -ne 'Enabled') { continue }
+        $isUnassignedUserSku = $sku.ContainsKey('consumedUnits') -and $null -ne $sku['consumedUnits'] -and [int]$sku['consumedUnits'] -le 0 -and $sku['appliesTo'] -ne 'Company'
         $servicePlans = if ($sku['servicePlans']) { @($sku['servicePlans']) } else { @() }
         foreach ($sp in $servicePlans) {
             if ($sp['servicePlanId'] -eq $aadP2ServicePlanId -and $sp['provisioningStatus'] -eq 'Success') {
-                $hasPimLicense = $true
+                if ($isUnassignedUserSku) {
+                    $hasUnassignedPimSku = $true
+                }
+                else {
+                    $hasPimLicense = $true
+                }
                 break
             }
         }
@@ -110,11 +117,16 @@ catch {
     Write-Verbose "Could not check SKU licenses: $_"
 }
 
-# Skip PIM API query entirely when no P2 license -- empty results from PIM APIs
+# Skip PIM API query entirely when no assigned P2 license -- empty results from PIM APIs
 # on unlicensed tenants would be falsely interpreted as "no permanent assignments"
 if (-not $hasPimLicense) {
     $pimAvailable = $false
-    $script:pimMessage = 'PIM not licensed (Entra ID P2 required) -- cannot verify role assignment permanence'
+    $script:pimMessage = if ($hasUnassignedPimSku) {
+        'PIM not actively licensed (Entra ID P2 SKU has 0 assigned seats) -- cannot verify role assignment permanence'
+    }
+    else {
+        'PIM not licensed (Entra ID P2 required) -- cannot verify role assignment permanence'
+    }
 }
 else {
     try {
@@ -224,6 +236,7 @@ else {
 
 # CIS 5.3.2/5.3.3 -- Access reviews for guests and privileged roles
 $accessReviews = $null
+$accessReviewsError = $null
 if ($pimAvailable) {
     try {
         Write-Verbose "Checking access reviews..."
@@ -236,10 +249,11 @@ if ($pimAvailable) {
     }
     catch {
         if ($_.Exception.Message -match '403|Forbidden|Authorization|license') {
-            $pimAvailable = $false
+            $accessReviewsError = 'Access reviews could not be verified (requires Entra ID P2 and AccessReview.Read.All permission)'
         }
         else {
             Write-Warning "Could not check access reviews: $_"
+            $accessReviewsError = "Could not check access reviews: $($_.Exception.Message)"
         }
     }
 }
@@ -277,11 +291,21 @@ if ($accessReviews -and $accessReviews['value']) {
     }
     Add-Setting @settingParams
 }
-elseif (-not $pimAvailable) {
+elseif (-not $pimAvailable -or $accessReviewsError) {
+    $reviewReason = if ($accessReviewsError) {
+        $accessReviewsError
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($script:pimMessage)) {
+        $script:pimMessage
+    }
+    else {
+        'PIM unavailable (requires Entra ID P2)'
+    }
+
     $settingParams = @{
         Category         = 'Privileged Identity Management'
         Setting          = 'Access Reviews for Guest Users'
-        CurrentValue     = $script:pimMessage
+        CurrentValue     = $reviewReason
         RecommendedValue = 'At least 1 access review for guests'
         Status           = 'Review'
         CheckId          = 'ENTRA-PIM-002'
@@ -292,7 +316,7 @@ elseif (-not $pimAvailable) {
     $settingParams = @{
         Category         = 'Privileged Identity Management'
         Setting          = 'Access Reviews for Privileged Roles'
-        CurrentValue     = $script:pimMessage
+        CurrentValue     = $reviewReason
         RecommendedValue = 'At least 1 access review for admin roles'
         Status           = 'Review'
         CheckId          = 'ENTRA-PIM-003'
@@ -367,11 +391,17 @@ if ($pimAvailable) {
     }
 }
 elseif (-not $pimAvailable) {
+    $pimFallbackMessage = if (-not [string]::IsNullOrWhiteSpace($script:pimMessage)) {
+        $script:pimMessage
+    }
+    else {
+        'PIM unavailable (requires Entra ID P2)'
+    }
     foreach ($role in $pimApprovalRoles) {
         $settingParams = @{
             Category         = 'Privileged Identity Management'
             Setting          = $role.Setting
-            CurrentValue     = $script:pimMessage
+            CurrentValue     = $pimFallbackMessage
             RecommendedValue = 'Yes'
             Status           = 'Review'
             CheckId          = $role.CheckId

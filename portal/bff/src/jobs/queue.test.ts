@@ -334,4 +334,58 @@ describe("JobQueue lifecycle", () => {
     });
     expect(await queue.cancel("job-missing")).toBe(false);
   });
+
+  it("serializes live remediation apply jobs per tenant while letting other tenants and dry runs proceed concurrently", async () => {
+    const TENANT_B = "11111111-1111-1111-1111-111111111111";
+    const gates = new Map<string, Deferred<ResultEnvelope>>();
+    const started: string[] = [];
+
+    const queue = new JobQueue({
+      persistence: new MemoryJobStore(),
+      poolSize: 2,
+      runWorker: async (envelope) => {
+        started.push(envelope.jobId);
+        const gate = deferred<ResultEnvelope>();
+        gates.set(envelope.jobId, gate);
+        return gate.promise;
+      },
+    });
+
+    const applyJob = (jobId: string, tenantId: string, dryRun: boolean): JobEnvelope => ({
+      ...makeJob(jobId),
+      jobType: "remediation",
+      tenantId,
+      payload: {
+        ...makeJob(jobId).payload,
+        operation: "apply",
+        dryRun,
+      },
+    });
+
+    const a1 = applyJob("apply-a1", TENANT_ID, false);
+    const a2 = applyJob("apply-a2", TENANT_ID, false);
+    const b1 = applyJob("apply-b1", TENANT_B, false);
+
+    await queue.enqueue(a1);
+    await queue.enqueue(a2);
+    await queue.enqueue(b1);
+
+    // a1 and b1 run concurrently (different tenants), while a2 waits behind a1 (same tenant).
+    await waitFor(() => started.length === 2, "a1 and b1 to start");
+    expect(started).toEqual(["apply-a1", "apply-b1"]);
+    expect(await queue.getState("apply-a2")).toBe("queued");
+
+    // Finishing b1 frees a worker slot, but a2 MUST still wait until a1 completes.
+    gates.get("apply-b1")!.resolve(makeResult(b1));
+    await waitFor(() => queue.activeCount === 1, "b1 to finish");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(started).toEqual(["apply-a1", "apply-b1"]);
+
+    // Finishing a1 unlocks a2 immediately.
+    gates.get("apply-a1")!.resolve(makeResult(a1));
+    await waitFor(() => started.includes("apply-a2"), "a2 to start after a1");
+    gates.get("apply-a2")!.resolve(makeResult(a2));
+    await queue.drain();
+    expect(await queue.getState("apply-a2")).toBe("succeeded");
+  });
 });

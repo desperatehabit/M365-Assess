@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,11 @@ const REPO_WORKERS_DIR = path.resolve(
   "../../../workers",
 );
 const HOST_SOURCE = path.join(REPO_WORKERS_DIR, "worker-host.ps1");
+const ERROR_TEXT_HELPER_SOURCE = path.join(
+  REPO_WORKERS_DIR,
+  "M365Portal.Workers",
+  "Get-WorkerErrorText.ps1",
+);
 
 const cleanupDirs: string[] = [];
 const activePools: FeatureWorkerPool[] = [];
@@ -19,6 +24,11 @@ async function makeTempWorkersDir(): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), "m365-pool-test-"));
   cleanupDirs.push(dir);
   await copyFile(HOST_SOURCE, path.join(dir, "worker-host.ps1"));
+  await mkdir(path.join(dir, "M365Portal.Workers"), { recursive: true });
+  await copyFile(
+    ERROR_TEXT_HELPER_SOURCE,
+    path.join(dir, "M365Portal.Workers", "Get-WorkerErrorText.ps1"),
+  );
 
   // Echo worker: writes stray diagnostic text + JSON with current pwsh $PID.
   await writeFile(

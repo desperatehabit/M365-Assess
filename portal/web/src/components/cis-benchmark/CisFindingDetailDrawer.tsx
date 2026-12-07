@@ -208,6 +208,7 @@ const LIVE_PICKER_LABEL: Readonly<Record<RemediationInputPicker, string>> = {
   "group-mail": "Entra groups",
   "site-url": "SharePoint sites",
   domain: "tenant domains",
+  "sensitive-info-type": "sensitive information types",
 };
 
 export function CisFindingDetailDrawer({

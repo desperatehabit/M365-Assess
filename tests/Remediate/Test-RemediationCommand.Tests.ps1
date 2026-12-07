@@ -159,8 +159,8 @@ Describe 'Test-RemediationCommand (T-0110)' {
             $invoked = @{ Value = $false }
             $get = { 'current' }.GetNewClosure()
             $apply = { $invoked.Value = $true; 'mutated' }.GetNewClosure()
-            $result = Test-RemediationCommand -CheckId 'ENTRA-BREAKGLASS-001.1' -TenantId 'tenant-a' `
-                -CallerContext (New-TestCaller) -AllowlistCheckIds @('ENTRA-BREAKGLASS-001') `
+            $result = Test-RemediationCommand -CheckId 'DEFENDER-CLOUDAPPS-001.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -AllowlistCheckIds @('DEFENDER-CLOUDAPPS-001') `
                 -GetState $get -ApplyChange $apply
             $result.Validated | Should -BeFalse
             $result.SpecStatus | Should -Be 'not-started'

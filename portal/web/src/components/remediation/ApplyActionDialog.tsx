@@ -19,6 +19,8 @@ export interface ApplyActionDialogProps {
   readonly actions: readonly RemediationActionItem[];
   /** Starting state of the dry-run checkbox (defaults to true for safety). */
   readonly initialDryRun?: boolean;
+  /** Optional hook run immediately before submitting (e.g. auto-allowing selected checks). */
+  readonly onBeforeSubmit?: (actions: readonly RemediationActionItem[]) => Promise<void>;
   readonly onClose?: () => void;
   readonly onApplied?: (result: { planId: string; jobId: string; dryRun: boolean; status: string }) => void;
   readonly fetcher?: typeof fetch;
@@ -117,6 +119,7 @@ export function ApplyActionDialog({
   tenantId,
   actions,
   initialDryRun = true,
+  onBeforeSubmit,
   onClose,
   onApplied,
   fetcher,
@@ -125,6 +128,7 @@ export function ApplyActionDialog({
   const [step, setStep] = useState<"confirm" | "batch" | "done">("confirm");
   const [reason, setReason] = useState("");
   const [dryRun, setDryRun] = useState(initialDryRun);
+  const [continueOnFailure, setContinueOnFailure] = useState(actions.length > 1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<
@@ -144,10 +148,19 @@ export function ApplyActionDialog({
     setSubmitting(true);
     setError(null);
     try {
+      if (onBeforeSubmit) {
+        await onBeforeSubmit(actions);
+      }
       const key = (idempotencyKeyFactory ?? defaultKey)();
       const result = await applyRemediationPlan(
         planId,
-        { dryRun, reason: reason.trim(), actionIds: actions.map((a) => a.id), idempotencyKey: key },
+        {
+          dryRun,
+          reason: reason.trim(),
+          actionIds: actions.map((a) => a.id),
+          continueOnFailure: isBatch ? continueOnFailure : false,
+          idempotencyKey: key,
+        },
         fetcher,
       );
       setResults(actions.map((a) => ({ id: a.id, check: a.check, state: dryRun ? "dryrun" : "queued" })));
@@ -229,9 +242,13 @@ export function ApplyActionDialog({
                 </span>
               </div>
             ))}
-            {dryRun && (
+            {dryRun ? (
               <p style={{ margin: "8px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
                 Dry run is running against the tenant. Close this dialog to watch the preview of planned changes appear automatically.
+              </p>
+            ) : (
+              <p style={{ margin: "8px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
+                Applying fix to the tenant. Close this dialog to follow live progress and automatic re-assessment on the control card.
               </p>
             )}
             <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "12px" }}>
@@ -263,6 +280,18 @@ export function ApplyActionDialog({
               />
               Dry run (no tenant writes)
             </label>
+
+            {isBatch && (
+              <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "14px" }}>
+                <input
+                  type="checkbox"
+                  checked={continueOnFailure}
+                  onChange={(e) => setContinueOnFailure(e.target.checked)}
+                  data-testid="apply-continue-on-failure"
+                />
+                Continue remaining fixes if one fails
+              </label>
+            )}
 
             {error && (
               <div style={{ padding: "10px", background: "var(--danger-soft)", border: "1px solid var(--danger)", borderRadius: "6px", color: "var(--danger-text)" }} role="alert" data-testid="apply-error">

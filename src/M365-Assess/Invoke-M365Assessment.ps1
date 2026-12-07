@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Runs a comprehensive read-only Microsoft 365 environment assessment.
 .DESCRIPTION
@@ -1459,6 +1459,41 @@ foreach ($sectionName in $Section) {
             # ships Microsoft.Identity.Client 4.64 while Microsoft.Graph loads 4.78;
             # a child process gets its own AppDomain and avoids the clash.
             if ($collector.ContainsKey('IsChildProcess') -and $collector.IsChildProcess) {
+                # License-gate Power BI when Graph resolved tenant licenses and found no
+                # Power BI / Microsoft Fabric plans or SKUs. Emits all 12 checks as
+                # NotLicensed in-process (no PowerBI module loaded, no Fabric 403 error).
+                $resolvedTenantLicenses = if ($ctx -and $ctx.Services -and $ctx.Services.TenantLicenses) {
+                    $ctx.Services.TenantLicenses
+                }
+                else {
+                    $script:tenantLicenses
+                }
+                if ($sectionName -eq 'PowerBI' -and $resolvedTenantLicenses) {
+                    $licenseHelperPath = Join-Path -Path $projectRoot -ChildPath 'Common\Resolve-TenantLicenses.ps1'
+                    if (-not (Get-Command -Name Test-PowerBILicensed -ErrorAction SilentlyContinue) -and (Test-Path -Path $licenseHelperPath)) {
+                        . $licenseHelperPath
+                    }
+                    if ((Get-Command -Name Test-PowerBILicensed -ErrorAction SilentlyContinue) -and -not (Test-PowerBILicensed -TenantLicenses $resolvedTenantLicenses)) {
+                        Write-AssessmentLog -Level INFO -Message 'No Power BI or Microsoft Fabric license detected in tenant -- recording Power BI checks as NotLicensed without connecting to Power BI.' -Section $sectionName -Collector $collector.Label
+                        $null = & $scriptPath -OutputPath $csvPath -NotLicensed
+                        $results = @(if (Test-Path -LiteralPath $csvPath) { Import-Csv -Path $csvPath })
+                        $itemCount = $results.Count
+                        $status = 'Complete'
+                        $collectorDuration = ((Get-Date) - $collectorStart).TotalSeconds
+                        Show-CollectorResult -Label $collector.Label -Status $status -Items $itemCount -DurationSeconds $collectorDuration -ErrorMessage ''
+                        $summaryResults.Add([PSCustomObject]@{
+                            Section   = $sectionName
+                            Collector = $collector.Label
+                            FileName  = "$($collector.Name).csv"
+                            Status    = $status
+                            Items     = $itemCount
+                            Duration  = '{0:mm\:ss}' -f [timespan]::FromSeconds($collectorDuration)
+                            Error     = ''
+                        })
+                        Write-AssessmentLog -Level INFO -Message "Completed: $($collector.Label) -- $status (NotLicensed), $itemCount items, $([math]::Round($collectorDuration, 1))s" -Section $sectionName -Collector $collector.Label
+                        continue
+                    }
+                }
                 # MicrosoftPowerBIMgmt device code auth hangs on Linux/macOS.
                 # Service principal auth works cross-platform; interactive auth requires Windows.
                 $hasSp = $ClientId -and ($CertificateThumbprint -or $ClientSecret)

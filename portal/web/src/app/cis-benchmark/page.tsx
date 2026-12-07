@@ -24,6 +24,7 @@ export default function CisBenchmarkPage(): ReactElement {
   return (
     <RequireTenant tenantId={tenantId}>
       <CisWorksheet
+        key={tenantId}
         tenantId={tenantId}
         canPlan={canPlan}
         canApply={canApply}

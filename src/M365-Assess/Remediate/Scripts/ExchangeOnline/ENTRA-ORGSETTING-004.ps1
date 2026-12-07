@@ -15,10 +15,10 @@
     and not registered in Remediate/Get-RemediationCommand.ps1. Run with
     -WhatIf first, then re-run the assessment to confirm the check passes.
 .EXAMPLE
-    PS> ./Remediate/Scripts/Entra/ENTRA-ORGSETTING-004.ps1 -WhatIf
+    PS> ./Remediate/Scripts/ExchangeOnline/ENTRA-ORGSETTING-004.ps1 -WhatIf
     Shows what would change without changing anything.
 .EXAMPLE
-    PS> ./Remediate/Scripts/Entra/ENTRA-ORGSETTING-004.ps1
+    PS> ./Remediate/Scripts/ExchangeOnline/ENTRA-ORGSETTING-004.ps1
     Applies the change after a confirmation prompt and verifies it.
 .OUTPUTS
     PSCustomObject per step: CheckId, Target, Status, Desired, Before, After, Message.

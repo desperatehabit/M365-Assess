@@ -16,6 +16,10 @@
     see docs/user/POWER-BI-SETUP.md.
 .PARAMETER OutputPath
     Optional path to export results as CSV. If not specified, results are returned to the pipeline.
+.PARAMETER NotLicensed
+    Emit all 12 Power BI checks as NotLicensed without connecting to Power BI or
+    calling the Fabric admin API. Used when the tenant has no Power BI or
+    Microsoft Fabric licenses.
 .EXAMPLE
     PS> . .\Common\Connect-Service.ps1
     PS> Connect-Service -Service PowerBI
@@ -34,19 +38,24 @@
 param(
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$OutputPath
+    [string]$OutputPath,
+
+    [Parameter()]
+    [switch]$NotLicensed
 )
 
 # Stop on errors: API failures should halt this collector rather than produce partial results.
 $ErrorActionPreference = 'Stop'
 
-# Verify Power BI connection by attempting to get an access token
-try {
-    Get-PowerBIAccessToken -ErrorAction Stop -WarningAction SilentlyContinue | Out-Null
-}
-catch {
-    Write-Error "Power BI connection check failed: $($_.Exception.Message). Ensure you have run Connect-PowerBIServiceAccount."
-    return
+# Verify Power BI connection by attempting to get an access token (skipped when NotLicensed)
+if (-not $NotLicensed) {
+    try {
+        Get-PowerBIAccessToken -ErrorAction Stop -WarningAction SilentlyContinue | Out-Null
+    }
+    catch {
+        Write-Error "Power BI connection check failed: $($_.Exception.Message). Ensure you have run Connect-PowerBIServiceAccount."
+        return
+    }
 }
 
 # Load shared security-config helpers
@@ -69,73 +78,75 @@ $collectorOutcome = $null
 $fabricTenantSettingsUri = 'https://api.fabric.microsoft.com/v1/admin/tenantsettings'
 $script:settingsError = $null
 $allSettings = [System.Collections.Generic.List[object]]::new()
-try {
-    # Fabric pages the response (continuationUri) at a 25 requests/minute limit.
-    $nextUri = $fabricTenantSettingsUri
-    $pageCount = 0
-    while ($nextUri -and $pageCount -lt 100) {
-        $pageCount++
-        $page = Invoke-PowerBIRestMethod -Url $nextUri -Method Get -WarningAction SilentlyContinue | ConvertFrom-Json
+if (-not $NotLicensed) {
+    try {
+        # Fabric pages the response (continuationUri) at a 25 requests/minute limit.
+        $nextUri = $fabricTenantSettingsUri
+        $pageCount = 0
+        while ($nextUri -and $pageCount -lt 100) {
+            $pageCount++
+            $page = Invoke-PowerBIRestMethod -Url $nextUri -Method Get -WarningAction SilentlyContinue | ConvertFrom-Json
 
-        # Fabric returns { value: [...] } with an 'enabled' flag. Keep the older
-        # Power BI shape ({ tenantSettings: [...] } with 'isEnabled') as a
-        # fallback so cached/proxied responses still parse.
-        $pageSettings = if ($page.PSObject.Properties['value']) { $page.value }
-                        elseif ($page.PSObject.Properties['tenantSettings']) { $page.tenantSettings }
-                        else { @() }
-        foreach ($setting in @($pageSettings)) { $allSettings.Add($setting) }
+            # Fabric returns { value: [...] } with an 'enabled' flag. Keep the older
+            # Power BI shape ({ tenantSettings: [...] } with 'isEnabled') as a
+            # fallback so cached/proxied responses still parse.
+            $pageSettings = if ($page.PSObject.Properties['value']) { $page.value }
+                            elseif ($page.PSObject.Properties['tenantSettings']) { $page.tenantSettings }
+                            else { @() }
+            foreach ($setting in @($pageSettings)) { $allSettings.Add($setting) }
 
-        $nextUri = if ($page.PSObject.Properties['continuationUri']) { [string]$page.continuationUri } else { '' }
+            $nextUri = if ($page.PSObject.Properties['continuationUri']) { [string]$page.continuationUri } else { '' }
+        }
     }
-}
-catch {
-    $errMsg = $_.Exception.Message
-    $statusCode = $null
-    if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) {
-        try { $statusCode = [int]$_.Exception.Response.StatusCode } catch { $statusCode = $null }
-    }
-    if (-not $statusCode) {
-        if ($errMsg -match '(^|\D)401(\D|$)') { $statusCode = 401 }
-        elseif ($errMsg -match '(^|\D)403(\D|$)') { $statusCode = 403 }
-        elseif ($errMsg -match '(^|\D)404(\D|$)') { $statusCode = 404 }
-    }
+    catch {
+        $errMsg = $_.Exception.Message
+        $statusCode = $null
+        if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) {
+            try { $statusCode = [int]$_.Exception.Response.StatusCode } catch { $statusCode = $null }
+        }
+        if (-not $statusCode) {
+            if ($errMsg -match '(^|\D)401(\D|$)') { $statusCode = 401 }
+            elseif ($errMsg -match '(^|\D)403(\D|$)') { $statusCode = 403 }
+            elseif ($errMsg -match '(^|\D)404(\D|$)') { $statusCode = 404 }
+        }
 
-    if ($statusCode -eq 401 -or $statusCode -eq 403) {
-        # A 401/403 is about who is calling, not where. Name the role and scope.
-        $script:settingsError = "Access denied (HTTP $statusCode) calling $fabricTenantSettingsUri. An app registration can read Power BI tenant settings only after a Fabric administrator turns on 'Service principals can access read-only admin APIs' in the Fabric admin portal for a security group that contains the app. A signed-in user must be a Fabric administrator. This is a per-tenant setup step, not a missing endpoint: see docs/user/POWER-BI-SETUP.md."
-    }
-    elseif ($statusCode -eq 404) {
-        # A 404 is about the endpoint, so do not send the operator to the role page.
-        $script:settingsError = "Fabric admin API endpoint not found (HTTP 404) at $fabricTenantSettingsUri -- the endpoint or API version is not available in this cloud or tenant. This is an endpoint or API problem, not a Power BI role problem."
-    }
-    else {
-        $script:settingsError = "Could not retrieve Power BI tenant settings from $fabricTenantSettingsUri`: $errMsg"
-    }
-    Write-Warning $script:settingsError
-    $allSettings = @()
+        if ($statusCode -eq 401 -or $statusCode -eq 403) {
+            # A 401/403 is about who is calling, not where. Name the role and scope.
+            $script:settingsError = "Access denied (HTTP $statusCode) calling $fabricTenantSettingsUri. An app registration can read Power BI tenant settings only after a Fabric administrator turns on 'Service principals can access read-only admin APIs' in the Fabric admin portal for a security group that contains the app. A signed-in user must be a Fabric administrator. This is a per-tenant setup step, not a missing endpoint: see docs/user/POWER-BI-SETUP.md."
+        }
+        elseif ($statusCode -eq 404) {
+            # A 404 is about the endpoint, so do not send the operator to the role page.
+            $script:settingsError = "Fabric admin API endpoint not found (HTTP 404) at $fabricTenantSettingsUri -- the endpoint or API version is not available in this cloud or tenant. This is an endpoint or API problem, not a Power BI role problem."
+        }
+        else {
+            $script:settingsError = "Could not retrieve Power BI tenant settings from $fabricTenantSettingsUri`: $errMsg"
+        }
+        Write-Warning $script:settingsError
+        $allSettings = @()
 
-    # Sentinel Warning entry so the report shows a visible failure instead of
-    # silently producing Review status for all CIS 9.x checks. It carries a real
-    # CheckId (registered in controls/local-extensions.json) so it survives the
-    # CheckId filter in Build-SectionHtml and Export-ComplianceMatrix and the CSV,
-    # HTML, JSON and XLSX row counts stay aligned (T-0930).
-    $sentinelParams = @{
-        Category         = 'Power BI'
-        Setting          = 'Power BI Tenant Settings'
-        CurrentValue     = "Could not verify -- $($script:settingsError)"
-        RecommendedValue = 'Verify settings in Fabric Admin Portal > Tenant settings'
-        Status           = 'Warning'
-        CheckId          = 'POWERBI-COLLECTOR-000'
-        Remediation      = "Fabric admin portal > Tenant settings > Admin API settings > 'Service principals can access read-only admin APIs': enable it for a security group that contains the assessment app (M365-Assess-Reader). A signed-in user must be a Fabric administrator. Steps: docs/user/POWER-BI-SETUP.md."
-    }
-    Add-Setting @sentinelParams
+        # Sentinel Warning entry so the report shows a visible failure instead of
+        # silently producing Review status for all CIS 9.x checks. It carries a real
+        # CheckId (registered in controls/local-extensions.json) so it survives the
+        # CheckId filter in Build-SectionHtml and Export-ComplianceMatrix and the CSV,
+        # HTML, JSON and XLSX row counts stay aligned (T-0930).
+        $sentinelParams = @{
+            Category         = 'Power BI'
+            Setting          = 'Power BI Tenant Settings'
+            CurrentValue     = "Could not verify -- $($script:settingsError)"
+            RecommendedValue = 'Verify settings in Fabric Admin Portal > Tenant settings'
+            Status           = 'Warning'
+            CheckId          = 'POWERBI-COLLECTOR-000'
+            Remediation      = "Fabric admin portal > Tenant settings > Admin API settings > 'Service principals can access read-only admin APIs': enable it for a security group that contains the assessment app (M365-Assess-Reader). A signed-in user must be a Fabric administrator. Steps: docs/user/POWER-BI-SETUP.md."
+        }
+        Add-Setting @sentinelParams
 
-    # T-0937: no tenant settings were retrieved, so the collector Failed. The
-    # placeholder rows must not make the summary read Complete.
-    $collectorOutcome = [PSCustomObject]@{
-        PSTypeName = 'M365Assess.CollectorOutcome'
-        Outcome    = 'Failed'
-        Reason     = $script:settingsError
+        # T-0937: no tenant settings were retrieved, so the collector Failed. The
+        # placeholder rows must not make the summary read Complete.
+        $collectorOutcome = [PSCustomObject]@{
+            PSTypeName = 'M365Assess.CollectorOutcome'
+            Outcome    = 'Failed'
+            Reason     = $script:settingsError
+        }
     }
 }
 
@@ -265,16 +276,25 @@ $cisChecks = @(
 )
 
 foreach ($check in $cisChecks) {
-    $evaluationParams = @{ SettingName = $check.Name; Rule = $check.Rule }
-    if ($check.ContainsKey('RequiredProperty')) {
-        $evaluationParams['RequiredProperty'] = $check.RequiredProperty
-        $evaluationParams['PropertyFailText'] = $check.PropertyFailText
-    }
-    $evaluation = Get-TenantSettingEvaluation @evaluationParams
-
     $recommended = if ($check.ContainsKey('Recommended')) { $check.Recommended }
                    elseif ($check.Rule -eq 'Restricted') { $restricted }
                    else { $check.Rule }
+
+    if ($NotLicensed) {
+        $evaluation = @{
+            Status       = 'NotLicensed'
+            CurrentValue = 'No Power BI or Microsoft Fabric license detected in tenant (requires Power BI Free/Pro/PPU or Microsoft Fabric)'
+        }
+    }
+    else {
+        $evaluationParams = @{ SettingName = $check.Name; Rule = $check.Rule }
+        if ($check.ContainsKey('RequiredProperty')) {
+            $evaluationParams['RequiredProperty'] = $check.RequiredProperty
+            $evaluationParams['PropertyFailText'] = $check.PropertyFailText
+        }
+        $evaluation = Get-TenantSettingEvaluation @evaluationParams
+    }
+
     $settingParams = @{
         Category         = $check.Category
         Setting          = $check.Setting

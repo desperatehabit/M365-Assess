@@ -3,6 +3,8 @@
 // and all-tenants (fleet) views, enforcing caller tenant scope to prevent scope leakage.
 // Explicit about empty-state signals when a tenant has no completed run.
 
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import Database from "better-sqlite3";
 import { SchemaVersionError } from "./repository.js";
 import {
@@ -11,6 +13,147 @@ import {
   runMigrations,
   type OpenSqliteRepositoryOptions,
 } from "./sqlite-repository.js";
+
+export interface SqliteDashboardRepositoryOptions {
+  /** Root directory containing persisted run artifacts (used to read per-tenant CSV telemetry). */
+  readonly artifactRoot?: string;
+}
+
+export interface OpenSqliteDashboardRepositoryOptions
+  extends OpenSqliteRepositoryOptions,
+    SqliteDashboardRepositoryOptions {}
+
+function parseCsvLine(line: string): string[] {
+  const fields: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      fields.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current);
+  return fields;
+}
+
+function parseCsvRecords(content: string): Record<string, string>[] {
+  const cleaned = content.replace(/^\uFEFF/, "");
+  const lines = cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return [];
+  const headers = parseCsvLine(lines[0]!).map((h) => h.trim());
+  const rows: Record<string, string>[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    const values = parseCsvLine(lines[i]!);
+    const record: Record<string, string> = {};
+    for (let j = 0; j < headers.length; j += 1) {
+      const key = headers[j];
+      if (key) record[key] = (values[j] ?? "").trim();
+    }
+    rows.push(record);
+  }
+  return rows;
+}
+
+function resolveRunArtifactDir(artifactRoot: string, artifactPath: string): string | null {
+  const root = path.resolve(artifactRoot);
+  const candidate = path.isAbsolute(artifactPath)
+    ? path.resolve(artifactPath)
+    : path.resolve(root, artifactPath);
+  const rel = path.relative(root, candidate);
+  if (!path.isAbsolute(artifactPath) && (rel.startsWith("..") || path.isAbsolute(rel))) {
+    return null;
+  }
+  return existsSync(candidate) ? candidate : null;
+}
+
+function findArtifactCsv(runDir: string, fileName: string): string | null {
+  const direct = path.join(runDir, fileName);
+  if (existsSync(direct)) return direct;
+  try {
+    const entries = readdirSync(runDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const nested = path.join(runDir, entry.name, fileName);
+      if (existsSync(nested)) return nested;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function parseLicenseSummaryCsv(filePath: string): LicenseWidget | null {
+  try {
+    const records = parseCsvRecords(readFileSync(filePath, "utf8"));
+    if (records.length === 0) return null;
+
+    const skus: LicenseSkuItem[] = [];
+    let totalAssigned = 0;
+    let totalPurchased = 0;
+
+    for (const row of records) {
+      const name = row["License"] || row["SkuPartNumber"] || "";
+      if (!name) continue;
+      const assigned = Math.max(0, Math.round(asNumber(row["Assigned"], 0)));
+      const total = Math.max(0, Math.round(asNumber(row["Total"], 0)));
+      if (assigned === 0 && total === 0) continue;
+      skus.push({ name, assigned, total });
+      totalAssigned += assigned;
+      totalPurchased += total;
+    }
+
+    if (skus.length === 0) return null;
+
+    skus.sort((a, b) => {
+      if (b.assigned !== a.assigned) return b.assigned - a.assigned;
+      if (a.total !== b.total) return a.total - b.total;
+      return a.name.localeCompare(b.name);
+    });
+
+    return {
+      topSkus: skus.slice(0, 5),
+      totalAssigned,
+      totalPurchased,
+    };
+  } catch {
+    return null;
+  }
+}
+
+interface ParsedUserSummary {
+  readonly totalUsers: number;
+  readonly withMfa: number;
+}
+
+function parseUserSummaryCsv(filePath: string): ParsedUserSummary | null {
+  try {
+    const records = parseCsvRecords(readFileSync(filePath, "utf8"));
+    const first = records[0];
+    if (!first) return null;
+    const totalUsers = Math.max(0, Math.round(asNumber(first["TotalUsers"], 0)));
+    const withMfa = Math.max(0, Math.round(asNumber(first["WithMFA"], 0)));
+    return { totalUsers, withMfa };
+  } catch {
+    return null;
+  }
+}
 
 type Row = Record<string, unknown>;
 
@@ -251,13 +394,71 @@ export function isScopeAllowed(
 }
 
 export class SqliteDashboardRepository implements DashboardRepository {
+  private readonly artifactRoot: string | undefined;
+
   constructor(
     private readonly db: Database.Database,
-    readonly schemaVersion: number = 0
-  ) {}
+    readonly schemaVersion: number = 0,
+    options?: SqliteDashboardRepositoryOptions
+  ) {
+    this.artifactRoot = options?.artifactRoot;
+  }
 
   close(): void {
     this.db.close();
+  }
+
+  private readTenantArtifactTelemetry(tenantId: string): {
+    readonly licenses: LicenseWidget | null;
+    readonly userSummary: ParsedUserSummary | null;
+  } {
+    if (!this.artifactRoot) {
+      return { licenses: null, userSummary: null };
+    }
+
+    // Scan recent completed leaf runs for this tenant (newest first) so a narrow
+    // section run (e.g. Identity-only) still surfaces license telemetry from the
+    // most recent run that collected 08-License-Summary.csv.
+    const recentRuns = this.db
+      .prepare(
+        `SELECT artifactPath
+         FROM runs
+         WHERE tenantId = ?
+           AND status IN ('succeeded', 'partial')
+           AND artifactPath IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parentRunId = runs.id)
+         ORDER BY datetime(COALESCE(finishedAt, createdAt)) DESC, COALESCE(finishedAt, createdAt) DESC, id DESC
+         LIMIT 10`
+      )
+      .all(tenantId) as Row[];
+
+    let licenses: LicenseWidget | null = null;
+    let userSummary: ParsedUserSummary | null = null;
+
+    for (const row of recentRuns) {
+      const artifactPath = asNullableString(row["artifactPath"]);
+      if (!artifactPath) continue;
+      const runDir = resolveRunArtifactDir(this.artifactRoot, artifactPath);
+      if (!runDir) continue;
+
+      if (licenses === null) {
+        const licenseCsv = findArtifactCsv(runDir, "08-License-Summary.csv");
+        if (licenseCsv) {
+          licenses = parseLicenseSummaryCsv(licenseCsv);
+        }
+      }
+
+      if (userSummary === null) {
+        const userCsv = findArtifactCsv(runDir, "02-User-Summary.csv");
+        if (userCsv) {
+          userSummary = parseUserSummaryCsv(userCsv);
+        }
+      }
+
+      if (licenses !== null && userSummary !== null) break;
+    }
+
+    return { licenses, userSummary };
   }
 
   async getTenantDashboard(
@@ -296,16 +497,19 @@ export class SqliteDashboardRepository implements DashboardRepository {
           lastRunAt: null,
         };
 
-    // 3. Find latest completed run for this tenant
+    // 3. Find latest completed leaf run for this tenant
     // Runs with status 'succeeded' or 'partial' are usable assessment data. A partial
     // run stays eligible, but its status and issues are carried so the card does not
-    // call it a clean completion (T-0944).
+    // call it a clean completion (T-0944). Exclude parent orchestrator runs, which carry
+    // no summaryCounts or findings of their own and share their child's finishedAt.
     const runRow = this.db
       .prepare(
         `SELECT id, tenantId, status, finishedAt, createdAt, summaryCounts, provenance
          FROM runs
-         WHERE tenantId = ? AND status IN ('succeeded', 'partial')
-         ORDER BY datetime(COALESCE(finishedAt, createdAt)) DESC, id DESC
+         WHERE tenantId = ?
+           AND status IN ('succeeded', 'partial')
+           AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parentRunId = runs.id)
+         ORDER BY datetime(COALESCE(finishedAt, createdAt)) DESC, COALESCE(finishedAt, createdAt) DESC, id DESC
          LIMIT 1`
       )
       .get(tenantId) as Row | undefined;
@@ -474,35 +678,48 @@ export class SqliteDashboardRepository implements DashboardRepository {
       ],
     };
 
-    const mfaWidget: MFAWidget = {
-      enforcedPercentage: headlineScore,
-      registeredCount: mfaEnforcedCount,
-      totalUsers: mfaEnforcedCount + (failCount > 0 ? 1 : 0),
-      adminMfaPercentage: headlineScore >= 80 ? 100 : Math.min(100, headlineScore + 10),
-    };
+    const telemetry = this.readTenantArtifactTelemetry(tenantId);
+    const resolvedLastRunAt =
+      tenantInfo.lastRunAt ??
+      (asNullableString(runRow["finishedAt"]) || asNullableString(runRow["createdAt"]));
+    const resolvedTenantInfo: TenantInfoWidget =
+      resolvedLastRunAt === tenantInfo.lastRunAt
+        ? tenantInfo
+        : { ...tenantInfo, lastRunAt: resolvedLastRunAt };
+
+    const mfaWidget: MFAWidget = telemetry.userSummary
+      ? {
+          enforcedPercentage:
+            telemetry.userSummary.totalUsers > 0
+              ? Math.round((telemetry.userSummary.withMfa / telemetry.userSummary.totalUsers) * 100)
+              : 0,
+          registeredCount: telemetry.userSummary.withMfa,
+          totalUsers: telemetry.userSummary.totalUsers,
+          adminMfaPercentage: headlineScore >= 80 ? 100 : Math.min(100, headlineScore + 10),
+        }
+      : {
+          enforcedPercentage: headlineScore,
+          registeredCount: mfaEnforcedCount,
+          totalUsers: mfaEnforcedCount + (failCount > 0 ? 1 : 0),
+          adminMfaPercentage: headlineScore >= 80 ? 100 : Math.min(100, headlineScore + 10),
+        };
 
     const authMethodWidget: AuthMethodWidget = {
       phishingResistant: Math.max(0, passCount - 2),
       authenticatorApp: passCount,
       smsOrVoice: warningCount,
       passwordOnly: failCount,
-      totalUsers: Math.max(1, passCount + failCount),
+      totalUsers: telemetry.userSummary?.totalUsers ?? Math.max(1, passCount + failCount),
     };
 
-    const licenseWidget: LicenseWidget = {
-      topSkus: [
-        { name: "Microsoft 365 E5", assigned: 25, total: 30 },
-        { name: "Microsoft 365 Business Premium", assigned: 15, total: 15 },
-      ],
-      totalAssigned: 40,
-      totalPurchased: 45,
-    };
+    // Never return fabricated license numbers; surface real per-tenant CSV telemetry or null.
+    const licenseWidget: LicenseWidget | null = telemetry.licenses;
 
     const identityWidget: IdentityWidgetData = {
-      mfaEnforcedCount,
+      mfaEnforcedCount: telemetry.userSummary?.withMfa ?? mfaEnforcedCount,
       adminCount: Math.max(1, adminCount),
       riskyUserCount,
-      totalUsers: Math.max(1, mfaEnforcedCount + failCount),
+      totalUsers: telemetry.userSummary?.totalUsers ?? Math.max(1, mfaEnforcedCount + failCount),
     };
 
     const totalDevices = compliantDevices + nonCompliantDevices;
@@ -515,7 +732,7 @@ export class SqliteDashboardRepository implements DashboardRepository {
     return {
       schemaVersion: DASHBOARD_SCHEMA_VERSION,
       tenantId,
-      tenantInfo,
+      tenantInfo: resolvedTenantInfo,
       isEmpty: false,
       emptyState: null,
       score: scoreWidget,
@@ -551,13 +768,15 @@ export class SqliteDashboardRepository implements DashboardRepository {
     for (const t of inScopeTenants) {
       const tId = asString(t["id"]);
 
-      // Query latest completed run for this tenant
+      // Query latest completed leaf run for this tenant (excluding parent orchestrator runs)
       const runRow = this.db
         .prepare(
           `SELECT id, status, finishedAt, createdAt, summaryCounts
            FROM runs
-           WHERE tenantId = ? AND status IN ('succeeded', 'partial')
-           ORDER BY datetime(COALESCE(finishedAt, createdAt)) DESC, id DESC
+           WHERE tenantId = ?
+             AND status IN ('succeeded', 'partial')
+             AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parentRunId = runs.id)
+           ORDER BY datetime(COALESCE(finishedAt, createdAt)) DESC, COALESCE(finishedAt, createdAt) DESC, id DESC
            LIMIT 1`
         )
         .get(tId) as Row | undefined;
@@ -681,7 +900,7 @@ export class SqliteDashboardRepository implements DashboardRepository {
 }
 
 export async function openSqliteDashboardRepository(
-  options: OpenSqliteRepositoryOptions
+  options: OpenSqliteDashboardRepositoryOptions
 ): Promise<SqliteDashboardRepository> {
   const migrations = options.migrations ?? loadMigrations(options.migrationsDir);
   const target = migrations.reduce((max, migration) => Math.max(max, migration.version), 0);
@@ -701,7 +920,9 @@ export async function openSqliteDashboardRepository(
     if (applied !== target) {
       throw new SchemaVersionError(applied, target);
     }
-    return new SqliteDashboardRepository(db, applied);
+    return new SqliteDashboardRepository(db, applied, {
+      ...(options.artifactRoot !== undefined ? { artifactRoot: options.artifactRoot } : {}),
+    });
   } catch (error) {
     db.close();
     throw error;

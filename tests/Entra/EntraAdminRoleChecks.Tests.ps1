@@ -414,3 +414,152 @@ Describe 'EntraAdminRoleChecks - single Global Admin (T-0950)' {
         Remove-Item Function:\Add-Setting -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'EntraAdminRoleChecks - Unassigned Entra ID P2 SKU and Access Reviews 403' {
+    Context 'when Entra ID P2 SKU exists with 0 assigned seats' {
+        BeforeAll {
+            function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+            function global:Get-MgContext { return @{ TenantId = 'test-tenant-id' } }
+            Mock Import-Module { }
+            Mock Invoke-MgGraphRequest {
+                param($Method, $Uri, $Headers, $ErrorAction)
+                switch -Wildcard ($Uri) {
+                    '*/subscribedSkus' {
+                        return @{ value = @(
+                            @{
+                                skuPartNumber    = 'AAD_PREMIUM_P2'
+                                capabilityStatus = 'Enabled'
+                                consumedUnits    = 0
+                                appliesTo        = 'User'
+                                servicePlans     = @(
+                                    @{ servicePlanId = 'eec0eb4f-6444-4f95-aba0-50c24d67f998'; servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }
+                                )
+                            }
+                        )}
+                    }
+                    default { return @{ value = @() } }
+                }
+            }
+
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            . "$PSScriptRoot/../../src/M365-Assess/Common/SecurityConfigHelper.ps1"
+            $ctx            = Initialize-SecurityConfig
+            $settings       = $ctx.Settings
+            $checkIdCounter = $ctx.CheckIdCounter
+            function Add-Setting {
+                param([string]$Category, [string]$Setting, [string]$CurrentValue,
+                      [string]$RecommendedValue, [string]$Status,
+                      [string]$CheckId = '', [string]$Remediation = '')
+                Add-SecuritySetting -Settings $settings -CheckIdCounter $checkIdCounter `
+                    -Category $Category -Setting $Setting -CurrentValue $CurrentValue `
+                    -RecommendedValue $RecommendedValue -Status $Status `
+                    -CheckId $CheckId -Remediation $Remediation
+            }
+            $script:authPolicy = @{ restrictNonAdminUsers = $true }
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraHelpers.ps1"
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraAdminRoleChecks.ps1"
+        }
+
+        It 'reports non-empty 0-assigned-seats reason for ENTRA-PIM-002 through ENTRA-PIM-005' {
+            foreach ($id in @('ENTRA-PIM-002', 'ENTRA-PIM-003', 'ENTRA-PIM-004', 'ENTRA-PIM-005')) {
+                $row = $settings | Where-Object { $_.CheckId -like "$id.*" }
+                $row | Should -Not -BeNullOrEmpty
+                $row.Status | Should -Be 'Review'
+                $row.CurrentValue | Should -Match '0 assigned seats'
+            }
+        }
+
+        AfterAll {
+            Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
+            Remove-Item Function:\Add-Setting -ErrorAction SilentlyContinue
+        }
+    }
+
+    Context 'when Entra ID P2 is assigned but Access Reviews endpoint returns 403' {
+        BeforeAll {
+            function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+            function global:Get-MgContext { return @{ TenantId = 'test-tenant-id' } }
+            Mock Import-Module { }
+            Mock Invoke-MgGraphRequest {
+                param($Method, $Uri, $Headers, $ErrorAction)
+                switch -Wildcard ($Uri) {
+                    '*/subscribedSkus' {
+                        return @{ value = @(
+                            @{
+                                skuPartNumber    = 'AAD_PREMIUM_P2'
+                                capabilityStatus = 'Enabled'
+                                consumedUnits    = 5
+                                appliesTo        = 'User'
+                                servicePlans     = @(
+                                    @{ servicePlanId = 'eec0eb4f-6444-4f95-aba0-50c24d67f998'; servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }
+                                )
+                            }
+                        )}
+                    }
+                    '*/beta/identityGovernance/accessReviews/definitions*' {
+                        throw 'HTTP 403 Forbidden'
+                    }
+                    '*/v1.0/policies/roleManagementPolicyAssignments*' {
+                        return @{ value = @(
+                            @{
+                                policy = @{
+                                    rules = @(
+                                        @{
+                                            '@odata.type' = '#microsoft.graph.unifiedRoleManagementPolicyApprovalRule'
+                                            setting       = @{ isApprovalRequired = $true }
+                                        }
+                                    )
+                                }
+                            }
+                        )}
+                    }
+                    default { return @{ value = @() } }
+                }
+            }
+
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            . "$PSScriptRoot/../../src/M365-Assess/Common/SecurityConfigHelper.ps1"
+            $ctx            = Initialize-SecurityConfig
+            $settings       = $ctx.Settings
+            $checkIdCounter = $ctx.CheckIdCounter
+            function Add-Setting {
+                param([string]$Category, [string]$Setting, [string]$CurrentValue,
+                      [string]$RecommendedValue, [string]$Status,
+                      [string]$CheckId = '', [string]$Remediation = '')
+                Add-SecuritySetting -Settings $settings -CheckIdCounter $checkIdCounter `
+                    -Category $Category -Setting $Setting -CurrentValue $CurrentValue `
+                    -RecommendedValue $RecommendedValue -Status $Status `
+                    -CheckId $CheckId -Remediation $Remediation
+            }
+            $script:authPolicy = @{ restrictNonAdminUsers = $true }
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraHelpers.ps1"
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraAdminRoleChecks.ps1"
+        }
+
+        It 'emits a non-empty Review reason for Access Reviews checks without blanking them' {
+            foreach ($id in @('ENTRA-PIM-002', 'ENTRA-PIM-003')) {
+                $row = $settings | Where-Object { $_.CheckId -like "$id.*" }
+                $row | Should -Not -BeNullOrEmpty
+                $row.Status | Should -Be 'Review'
+                $row.CurrentValue | Should -Not -BeNullOrEmpty
+                $row.CurrentValue | Should -Match 'AccessReview\.Read\.All'
+            }
+        }
+
+        It 'still evaluates PIM activation approval checks (ENTRA-PIM-004 and ENTRA-PIM-005)' {
+            foreach ($id in @('ENTRA-PIM-004', 'ENTRA-PIM-005')) {
+                $row = $settings | Where-Object { $_.CheckId -like "$id.*" }
+                $row | Should -Not -BeNullOrEmpty
+                $row.Status | Should -Be 'Pass'
+                $row.CurrentValue | Should -Be 'Yes'
+            }
+        }
+
+        AfterAll {
+            Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
+            Remove-Item Function:\Add-Setting -ErrorAction SilentlyContinue
+        }
+    }
+}

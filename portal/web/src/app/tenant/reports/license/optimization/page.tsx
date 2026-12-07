@@ -2,7 +2,7 @@
 
 // Licence Optimization page (EPIC-033 SPEC.md §3.2, §4.2, §11.1; T-0648).
 // Advisory unused/overused/expiring findings with links to affected users.
-import React, { useCallback, useEffect, useState, type CSSProperties } from "react";
+import React, { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
 import { RequireTenant } from "../../../../../components/shell/RequireTenant";
 import { OptimizationCards } from "../../../../../components/licensing/OptimizationCards";
@@ -46,17 +46,28 @@ function OptimizationView({ tenantId }: { readonly tenantId: string }) {
   const [result, setResult] = useState<LicenseOptimizationResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const load = useCallback(
     async (days: number): Promise<void> => {
+      const seq = ++requestSeqRef.current;
       setLoading(true);
       setError(null);
+      setResult(null);
       try {
-        setResult(await getLicenseOptimization(tenantId, days));
+        const next = await getLicenseOptimization(tenantId, days);
+        if (requestSeqRef.current === seq) {
+          setResult(next);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (requestSeqRef.current === seq) {
+          setResult(null);
+          setError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
-        setLoading(false);
+        if (requestSeqRef.current === seq) {
+          setLoading(false);
+        }
       }
     },
     [tenantId],
@@ -64,6 +75,9 @@ function OptimizationView({ tenantId }: { readonly tenantId: string }) {
 
   useEffect(() => {
     void load(inactivityDays);
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [load, inactivityDays]);
 
   return (
@@ -122,7 +136,7 @@ export default function LicenseOptimizationPage() {
   const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
   return (
     <RequireTenant tenantId={tenantId}>
-      <OptimizationView tenantId={tenantId} />
+      <OptimizationView key={tenantId} tenantId={tenantId} />
     </RequireTenant>
   );
 }

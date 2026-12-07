@@ -380,13 +380,20 @@ function Connect-WorkerTenant {
     # filters, permissions) must therefore connect Graph first; the extra session is tracked
     # and closed by Disconnect-WorkerTenant.
     # SharePoint needs Graph first as well: the admin URL comes from the root site.
-    # Teams goes before Exchange Online and Purview: the MicrosoftTeams module cannot be
-    # loaded once ExchangeOnlineManagement is in the process, and both work when Teams is
-    # loaded first (seen live, T-0983).
+    # SharePoint and Teams both require Microsoft.Identity.Client 4.82.0.0 while
+    # ExchangeOnlineManagement ships an older MSAL (4.66.1.0). Once ExchangeOnline
+    # or Purview loads into the default AppDomain, Connect-SPOService and
+    # Connect-MicrosoftTeams fail with an MSAL assembly version conflict. Connecting
+    # Graph -> SharePoint -> Teams BEFORE ExchangeOnline/Purview binds 4.82.0.0 first,
+    # which satisfies ExchangeOnlineManagement cleanly.
     $orderedServices = @()
-    if ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview' -or $Service -contains 'SharePoint') { $orderedServices += 'Graph' }
+    if ($Service -contains 'Graph' -or $Service -contains 'ExchangeOnline' -or $Service -contains 'Purview' -or $Service -contains 'SharePoint') {
+        $orderedServices += 'Graph'
+    }
+    if ($Service -contains 'SharePoint' -and ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview')) {
+        $orderedServices += 'SharePoint'
+    }
     if ($Service -contains 'Teams' -and ($Service -contains 'ExchangeOnline' -or $Service -contains 'Purview')) {
-        if ($Service -contains 'Graph' -and $orderedServices -notcontains 'Graph') { $orderedServices += 'Graph' }
         $orderedServices += 'Teams'
     }
     foreach ($svc in $Service) { if ($orderedServices -notcontains $svc) { $orderedServices += $svc } }

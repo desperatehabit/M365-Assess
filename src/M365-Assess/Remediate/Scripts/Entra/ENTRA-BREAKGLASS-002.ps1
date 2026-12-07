@@ -1,34 +1,32 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-BREAKGLASS-002: Ensure emergency access account activity is monitored
+    Remediates ENTRA-BREAKGLASS-002: Ensure emergency access account activity is monitored (CIS 2.2.1)
 .DESCRIPTION
-    Sends Entra sign-in and audit logs to a Log Analytics workspace and, optionally, creates an
-    alert that fires on any sign-in by a break-glass account.
+    Creates or updates an enabled Microsoft Defender XDR custom detection rule via Microsoft Graph
+    (/beta/security/rules/detectionRules) that monitors Entra ID sign-ins for every emergency access
+    (break-glass) account UPN and raises a High severity alert whenever any of them signs in.
 
-    Desired state: Diagnostic setting to Log Analytics (+ break-glass sign-in alert)
-    Requires: Azure Resource Manager (Connect-AzAccount).
+    Desired state: Enabled Defender XDR custom detection rule monitoring all break-glass account sign-ins.
+    Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: CustomDetection.ReadWrite.All, CustomDetection.Read.All.
 
-    Uses Azure Resource Manager (Invoke-AzRestMethod, Az.Accounts). Requires Entra ID P1/P2 for
-    sign-in log export and Contributor on the workspace resource group. Log Analytics ingestion is billed.
+    Requires Microsoft Defender XDR (Microsoft 365 E5 / Defender Suite). The operator app must hold
+    CustomDetection.ReadWrite.All (granted via the security write group) and Security Administrator
+    or Defender XDR Detection tuning (Manage) RBAC permissions.
 
-    Triage bucket: Needs decision (Policy template).
-    Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
-    and not registered in Remediate/Get-RemediationCommand.ps1. Run with
-    -WhatIf first, then re-run the assessment to confirm the check passes.
-.PARAMETER WorkspaceResourceId
-    Resource ID of the Log Analytics workspace (/subscriptions/.../workspaces/<name>).
+    Triage bucket: Scriptable (Defender XDR custom detection).
 .PARAMETER BreakGlassUpn
-    User principal names of break-glass accounts to alert on.
-.PARAMETER ActionGroupResourceId
-    Resource ID of the Azure Monitor action group the alert notifies (required with -BreakGlassUpn).
-.PARAMETER SettingName
-    Name of the diagnostic setting and alert rule.
+    User principal names of emergency-access (break-glass) accounts to monitor on every sign-in.
+    Auto-populated tenant-wide when break-glass accounts are provisioned via CIS 1.1.2 / 1.1.4.
+.PARAMETER RuleName
+    Display name of the Defender XDR custom detection rule to create or update.
+.PARAMETER Period
+    How often Defender XDR runs the detection rule (0 = continuous / near-real-time, 1H, 3H, 12H, or 24H).
 .EXAMPLE
-    PS> ./Remediate/Scripts/Entra/ENTRA-BREAKGLASS-002.ps1 -WorkspaceResourceId '/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<ws>' -WhatIf
-    Shows what would change without changing anything.
+    PS> ./Remediate/Scripts/Entra/ENTRA-BREAKGLASS-002.ps1 -BreakGlassUpn 'BreakGlass01@contoso.onmicrosoft.com','BreakGlass02@contoso.onmicrosoft.com' -WhatIf
+    Shows whether a matching Defender XDR custom detection rule exists or would be created without changing anything.
 .EXAMPLE
-    PS> ./Remediate/Scripts/Entra/ENTRA-BREAKGLASS-002.ps1 -WorkspaceResourceId '/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<ws>'
-    Applies the change after a confirmation prompt and verifies it.
+    PS> ./Remediate/Scripts/Entra/ENTRA-BREAKGLASS-002.ps1 -BreakGlassUpn 'BreakGlass01@contoso.onmicrosoft.com','BreakGlass02@contoso.onmicrosoft.com'
+    Creates or updates the Defender XDR custom detection rule and verifies it is enabled.
 .OUTPUTS
     PSCustomObject per step: CheckId, Target, Status, Desired, Before, After, Message.
 #>
@@ -37,81 +35,109 @@
 param(
     [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
-    [string]$WorkspaceResourceId,
-
-    [Parameter()]
     [string[]]$BreakGlassUpn,
 
     [Parameter()]
-    [string]$ActionGroupResourceId,
+    [ValidateNotNullOrEmpty()]
+    [string]$RuleName = 'M365-Assess - Break-Glass Account Sign-In',
 
     [Parameter()]
-    [ValidateNotNullOrEmpty()]
-    [string]$SettingName = 'M365-Assess-EntraLogs'
+    [ValidateSet('0', '1H', '3H', '12H', '24H')]
+    [string]$Period = '1H'
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath '../Common/RemediationScriptHelper.ps1')
-Assert-RemediationConnection -Service 'Azure'
+Assert-RemediationConnection -Service 'Graph' -GraphScope 'CustomDetection.ReadWrite.All', 'CustomDetection.Read.All'
 
-$diagPath = "/providers/microsoft.aadiam/diagnosticSettings/$SettingName`?api-version=2017-04-01"
-$diagBody = @{ properties = @{ workspaceId = $WorkspaceResourceId; logs = @(
-    @{ category = 'SignInLogs'; enabled = $true }
-    @{ category = 'AuditLogs'; enabled = $true }
-    @{ category = 'NonInteractiveUserSignInLogs'; enabled = $true }
-) } } | ConvertTo-Json -Depth 6
-$rgId = ($WorkspaceResourceId -split '/providers/')[0]
-$alertPath = "$rgId/providers/Microsoft.Insights/scheduledQueryRules/$SettingName-breakglass?api-version=2023-03-15-preview"
+$cleanUpns = @($BreakGlassUpn | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' } | Select-Object -Unique)
+if ($cleanUpns.Count -eq 0) {
+    throw 'At least one non-empty BreakGlassUpn is required.'
+}
 
-$step1 = @{
-    CheckId   = 'ENTRA-BREAKGLASS-002'
-    Target    = "Entra diagnostic setting $SettingName"
-    Desired   = 'Sign-in and audit logs to the workspace'
-    GetState  = {
-        $response = Invoke-AzRestMethod -Method GET -Path $diagPath
-        if ($response.StatusCode -eq 200) { $response.Content | ConvertFrom-Json } else { $null }
+$quotedUpns = ($cleanUpns | ForEach-Object { "'$($_.Replace("'", "''"))'" }) -join ', '
+$queryText = "EntraIdSignInEvents`n| where AccountUpn in~ ($quotedUpns)`n| project Timestamp, ReportId, AccountUpn, AccountObjectId, Application, IPAddress, Country, ErrorCode"
+
+$ruleBody = @{
+    displayName    = $RuleName
+    isEnabled      = $true
+    queryCondition = @{
+        queryText = $queryText
     }
-    TestState = {
-        param($State)
-        $null -ne $State -and $State.properties.workspaceId -eq $WorkspaceResourceId -and @($State.properties.logs | Where-Object { $_.category -eq 'SignInLogs' -and $_.enabled }).Count -gt 0
+    schedule       = @{
+        period = $Period
     }
-    SetState  = {
-        param($State)
-        $r = Invoke-AzRestMethod -Method PUT -Path $diagPath -Payload $diagBody
-        if ($r.StatusCode -ge 300) { throw "ARM returned $($r.StatusCode): $($r.Content)" }
+    detectionAction = @{
+        alertTemplate       = @{
+            title              = $RuleName
+            description        = 'An emergency access (break-glass) account signed in to Microsoft Entra ID. Verify immediately whether this sign-in is authorized.'
+            severity           = 'high'
+            category           = 'InitialAccess'
+            recommendedActions = 'Confirm with the on-call security team whether emergency access was invoked. If unauthorized, revoke sessions, reset credentials, and investigate.'
+            impactedAssets     = @(
+                @{
+                    '@odata.type' = '#microsoft.graph.security.impactedUserAsset'
+                    identifier    = 'accountObjectId'
+                }
+            )
+            mitreTechniques    = @('T1078')
+        }
+        organizationalScope = $null
+        responseActions     = @()
     }
 }
-Invoke-RemediationStep -Cmdlet $PSCmdlet @step1
 
-$step2 = @{
+$step = @{
     CheckId   = 'ENTRA-BREAKGLASS-002'
-    Target    = "Break-glass sign-in alert $SettingName-breakglass"
-    Desired   = 'Exists when -BreakGlassUpn is set'
+    Target    = "Defender XDR custom detection rule '$RuleName'"
+    Desired   = "Enabled custom detection monitoring $($cleanUpns.Count) break-glass account(s): $($cleanUpns -join ', ')"
     GetState  = {
-        if (@($BreakGlassUpn | Where-Object { $_ }).Count -eq 0) { return 'not-requested' }
-        $response = Invoke-AzRestMethod -Method GET -Path $alertPath
-        if ($response.StatusCode -eq 200) { $response.Content | ConvertFrom-Json } else { $null }
-    }
-    TestState = {
-        param($State)
-        $State -eq 'not-requested' -or $null -ne $State
-    }
-    SetState  = {
-        param($State)
-        if ([string]::IsNullOrWhiteSpace($ActionGroupResourceId)) { throw 'Pass -ActionGroupResourceId with -BreakGlassUpn.' }
-        $upns = (@($BreakGlassUpn) | ForEach-Object { "'$_'" }) -join ','
-        $alert = @{
-            location   = (Invoke-AzRestMethod -Method GET -Path "$WorkspaceResourceId`?api-version=2022-10-01").Content | ConvertFrom-Json | Select-Object -ExpandProperty location
-            properties = @{
-                displayName = 'Break-glass account sign-in'
-                severity = 0; enabled = $true; evaluationFrequency = 'PT5M'; windowSize = 'PT5M'
-                scopes = @($WorkspaceResourceId)
-                criteria = @{ allOf = @(@{ query = "SigninLogs | where UserPrincipalName in~ ($upns)"; timeAggregation = 'Count'; operator = 'GreaterThan'; threshold = 0 }) }
-                actions = @{ actionGroups = @($ActionGroupResourceId) }
+        $resp = Invoke-MgGraphRequest -Method GET -Uri '/beta/security/rules/detectionRules' -OutputType HashTable
+        $rules = if ($resp -and $resp['value']) { @($resp['value']) } else { @() }
+
+        # Prefer an existing rule with our exact displayName so re-runs update it in place.
+        $byName = @($rules | Where-Object { $_ -and [string]$_['displayName'] -eq $RuleName }) | Select-Object -First 1
+        if ($null -ne $byName) {
+            $q = if ($byName['queryCondition']) { [string]$byName['queryCondition']['queryText'] } else { '' }
+            return [PSCustomObject]@{
+                Id          = [string]$byName['id']
+                DisplayName = [string]$byName['displayName']
+                IsEnabled   = ($byName['isEnabled'] -ne $false -and [string]$byName['status'] -ne 'disabled')
+                QueryText   = $q
+                MatchedAll  = (@($cleanUpns | Where-Object { $q.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -eq $cleanUpns.Count)
             }
-        } | ConvertTo-Json -Depth 10
-        $r = Invoke-AzRestMethod -Method PUT -Path $alertPath -Payload $alert
-        if ($r.StatusCode -ge 300) { throw "ARM returned $($r.StatusCode): $($r.Content)" }
+        }
+
+        # Otherwise check whether any already-enabled custom detection covers every break-glass UPN.
+        foreach ($r in $rules) {
+            if ($null -eq $r) { continue }
+            $enabled = ($r['isEnabled'] -ne $false -and [string]$r['status'] -ne 'disabled')
+            $q = if ($r['queryCondition']) { [string]$r['queryCondition']['queryText'] } else { '' }
+            if ($enabled -and @($cleanUpns | Where-Object { $q.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -eq $cleanUpns.Count) {
+                return [PSCustomObject]@{
+                    Id          = [string]$r['id']
+                    DisplayName = [string]$r['displayName']
+                    IsEnabled   = $true
+                    QueryText   = $q
+                    MatchedAll  = $true
+                }
+            }
+        }
+
+        return $null
+    }
+    TestState = {
+        param($State)
+        $null -ne $State -and $State.IsEnabled -and $State.MatchedAll
+    }
+    SetState  = {
+        param($State)
+        if ($null -ne $State -and -not [string]::IsNullOrWhiteSpace($State.Id)) {
+            Set-RemediationGraphObject -Uri "/beta/security/rules/detectionRules/$($State.Id)" -Method PATCH -Body $ruleBody
+        }
+        else {
+            Set-RemediationGraphObject -Uri '/beta/security/rules/detectionRules' -Method POST -Body $ruleBody
+        }
     }
 }
-Invoke-RemediationStep -Cmdlet $PSCmdlet @step2
+Invoke-RemediationStep -Cmdlet $PSCmdlet @step

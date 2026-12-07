@@ -3,16 +3,48 @@
 // Shell top bar: the theme switcher and the global tenant selector. The chosen tenant is
 // stored by tenant-preference.ts and read by pages through useCurrentTenantId().
 
-import { useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { TenantSelector, type TenantItem } from "../TenantSelector";
 import { useDemoMode } from "./DemoProvider";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
+const TENANT_DASHBOARD_PATTERN = /^\/dashboard\/(?!custom(?:\/|$))[^/]+$/;
+
 export function TenantBar(): ReactElement {
   const { enabled: demoEnabled, toggle: toggleDemo } = useDemoMode();
+  const pathname = usePathname() ?? "";
+  const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [tenants, setTenants] = useState<TenantItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleTenantChange = useCallback(
+    (nextTenantId: string | null) => {
+      // Keep dynamic per-tenant dashboard routes aligned with the top-bar switcher.
+      if (TENANT_DASHBOARD_PATTERN.test(pathname)) {
+        router.push(nextTenantId ? `/dashboard/${encodeURIComponent(nextTenantId)}` : "/dashboard");
+        return;
+      }
+
+      // If the current page is pinned by a ?tenantId= query param (which takes
+      // precedence over localStorage in resolveTenantId), update or remove it so
+      // changing the dropdown always switches the displayed tenant data.
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has("tenantId")) {
+          if (nextTenantId) {
+            params.set("tenantId", nextTenantId);
+          } else {
+            params.delete("tenantId");
+          }
+          const qs = params.toString();
+          router.replace(qs ? `${pathname}?${qs}` : pathname);
+        }
+      }
+    },
+    [pathname, router],
+  );
 
   useEffect(() => {
     setMounted(true);
@@ -58,7 +90,12 @@ export function TenantBar(): ReactElement {
       {/* Rendered after the tenant list loads, which is also after hydration: the selector
           reads the stored tenant from localStorage when it mounts. */}
       {tenants && (
-        <TenantSelector tenants={tenants} showFleetOption fleetOptionLabel="All tenants" />
+        <TenantSelector
+          tenants={tenants}
+          showFleetOption
+          fleetOptionLabel="All tenants"
+          onTenantChange={handleTenantChange}
+        />
       )}
       <button
         type="button"

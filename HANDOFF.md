@@ -1,215 +1,145 @@
-# Handoff — M365-Assess portal
+# Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-01 (live smoke test of the friendliness overhaul; fixes on `feat/group-drawer-membership`)._
+_Last updated: 2026-12-07 (CIS guided remediation UX, license gating, Purview SIT picker, batch error visibility, and SharePoint MSAL ordering)._
 
-## Current Branch & Open Work
+## Completed & Merged Batch (2026-12-07)
 
-- The Portal End-User Friendliness Overhaul is merged to `main` (PR #69).
-- Branch `feat/group-drawer-membership`, **working tree (uncommitted, ready to review & commit)**:
-  what the 2026-12-01 live smoke test found and
-  fixed, plus the group drawer follow-up. Nothing in it changes the assessment module or its
-  version.
-  1. **Group owners and members on demand.** New read-only worker
-     `portal/workers/get-group-membership.ps1` (`Get-GroupMembership`), BFF route
-     `GET /v1/tenants/:tenantId/groups/:groupId/membership` (`routes/groups-membership.ts`,
-     `Identity.Group.Read`, cached with the groups list and invalidated by group writes), and
-     `GroupDetailDrawer.tsx` reads it when a group is opened.
-  2. **Groups list counts were always 0.** `Get-Groups` never asked Graph for member or owner
-     counts. It now reads `members/$count` and `owners/$count` through `$batch` (ten groups a
-     request). The membership-size filter depended on these counts.
-  3. **Directory audits and audit search never worked on a live tenant.** Three separate
-     defects: a mandatory parameter rejected `$null` for app-initiated events (502); the
-     `-Category` filter was overwritten by a same-named local variable and never applied; and
-     the BFF passed the worker's PascalCase rows to a UI that reads camelCase. Paging now stops
-     at `-Top` (22s to 3s on the test tenant) and timestamps are UTC ISO 8601.
-  4. **Pages that sent the literal tenant id `current`.** Intune devices, device detail,
-     Domains and the DNS analyser now use the tenant chosen in the shell (`RequireTenant`).
-  5. **Unreadable primary buttons.** Ten styles drew `--accent-text` on an `--accent` fill;
-     they now use `--on-accent`. The JIT "Request Activation" button uses `--primary-contrast`.
-  6. **Smaller items.** Offboarding confirmation shows the tenant name (`lib/tenantNames.ts`);
-     Users and Groups rows no longer stretch to the height of a one-button-wide actions column;
-     the Groups table no longer says "No groups match criteria" while it is still loading.
-- **Verification (2026-12-01):**
-  - `npm run typecheck` at `portal/`: clean.
-  - Web: **175 files / 1,702 tests passed**. BFF: **403 files / 4,760 tests passed**.
-  - Pester: `Get-Groups` 16/16, `Get-GroupMembership` 6/6, `Get-AuditDirectory` 7/7,
-    `Search-AuditLog` 4/4.
-  - Live, test tenant, reader certificate: the three workers were run directly, and the branch
-    BFF was driven through headless Chrome in dark and light mode on 33 pages. No console
-    errors and no failed `/v1` calls on the pages re-checked after the fixes.
+All changes below are verified and merged to `main` (remember to restart `node scripts/dev.mjs` after pulling `main` so the BFF loads the rebuilt `portal/bff/dist`). Nothing in this batch bumps the module version.
+
+### 1. Accurate License Gating & Unassigned SKU Handling
+- **Unassigned / inactive SKU filtering (`src/M365-Assess/Common/Resolve-TenantLicenses.ps1`):** `Resolve-TenantLicenses` now skips inactive SKUs (`CapabilityStatus` not in `Enabled`/`Warning`) and user-assigned SKUs with `ConsumedUnits <= 0`, recording them in `UnassignedSkus`. Added `Test-PowerBILicensed` (checks `BI_AZURE_*`, `POWER_BI_*`, `PBI_*`, `FABRIC_*`; fails open if licenses were not resolved).
+- **Power BI / Fabric gating (`src/M365-Assess/PowerBI/Get-PowerBISecurityConfig.ps1`, `Invoke-M365Assessment.ps1`, `RunContext.ps1`, `Connect-RequiredService.ps1`):** Resolved `$TenantLicenses` is stored on `$ctx.Services.TenantLicenses`. When the tenant lacks an assigned Power BI / Fabric license, `Get-PowerBISecurityConfig -NotLicensed` emits all 12 CIS 9.1.x checks as `NotLicensed` in-process without attempting Fabric admin auth or emitting a `POWERBI-COLLECTOR-000` error.
+- **E5 / Purview / Defender licensing overlay (`src/M365-Assess/controls/licensing-overlay.json`, `Show-CheckProgress.ps1`, `Export-ComplianceOverview.ps1`):** Added missing E5-gated checks (`ENTRA-PIM-006/008/009/010`, `DEFENDER-VULNSCAN-001`, `DEFENDER-CFGDETECT-001`, `DEFENDER-CLOUDAPPS-001`) and friendly plan display names.
+- **PIM & Access Reviews reliability (`src/M365-Assess/Entra/EntraAdminRoleChecks.ps1`):** Ignores unassigned `AAD_PREMIUM_P2` SKUs (`consumedUnits <= 0`) with explicit `0 assigned seats` messaging, and decouples Access Reviews `403` errors from `$pimAvailable` so `ENTRA-PIM-002`/`003` always populate `CurrentValue` and `ENTRA-PIM-004`/`005` still evaluate when PIM is licensed.
+
+### 2. Guided Remediation UX, Live Tenant Pickers & Batched Re-Assessment
+- **Live Purview Sensitive Information Types checkbox picker (`portal/bff/src/domain/remediation/context.ts`, `portal/web/src/lib/remediationApi.ts`, `RemediationInputControl.tsx`, `RemediationInputsPanel.tsx`, `CisInlineRemediation.tsx`, `CisFindingDetailDrawer.tsx`):** Added `"sensitive-info-type"` picker backed by `GET /v1/tenants/:tenantId/purview/sits?limit=1000` (with cursor paging) for `COMPLIANCE-DLP-001/002/003` and `COMPLIANCE-LABELS-002`. Uses newline-only splitting so SIT names containing commas stay intact.
+- **Purview worker GUID sign-in (`portal/workers/M365Portal.Workers/Get-PurviewLabels.ps1`):** `Connect-WorkerPurview` connects Graph first when `TenantId` is a GUID so `Connect-IPPSSession` can resolve the tenant's `*.onmicrosoft.com` domain, then cleans up Graph on disconnect.
+- **Batched post-fix re-assessment banner + opt-in auto toggle (`portal/web/src/components/cis-benchmark/CisWorksheet.tsx`, `CisInlineRemediation.tsx`):** Defaults to manual batching so applying multiple fixes does not re-assess twice per fix. Shows a sticky `cis-pending-reassess-banner` listing affected sections with `Re-assess ... now` and `Dismiss`, plus an opt-in `Auto re-assess after fixes` toggle (`cis-auto-reassess-toggle`).
+- **CIS Worksheet enhancements (`CisWorksheet.tsx`, `portal/bff/src/routes/cis.ts`, `portal/bff/src/domain/cis-benchmark/merge.ts`):** Bulk decision updates (`POST /v1/tenants/:tenantId/cis/recommendations`), walkthrough mode, inline remediation guidance, and expanded remediation script bindings (`ENTRA-BREAKGLASS-002`, `DNS-DKIM-001`, `EXO-DKIM-001`, `ENTRA-PASSWORD-001`, `ENTRA-PIM-001`, `CA-INTUNE-001`).
+
+### 3. Job Queue Visibility, Error Reporting & Worker Reliability
+- **Global Job Queue Tray (`portal/bff/src/jobs/queue.ts`, `portal/bff/src/routes/jobs.ts`, `portal/web/src/components/shell/JobQueueTray.tsx`, `TenantBar.tsx`):** Live job queue drawer with `/v1/jobs` listing and `/v1/jobs/:jobId/cancel` cancellation, plus OpenAPI contract sync (`portal/contracts/openapi/portal.v1.yaml`).
+- **Per-check remediation error reporting (`portal/bff/src/routes/jobs.ts`, `portal/workers/apply-remediation.ps1`):** Replaces generic `"one or more remediation actions failed"` job errors with concise `CHECK-ID: <reason>` per-action summaries in both worker `result.json` and the `/v1/jobs` response.
+- **SharePoint MSAL assembly conflict fix (`portal/workers/M365Portal.Workers/Connect-WorkerTenant.ps1`):** Connects `Graph -> SharePoint -> Teams` before `ExchangeOnline`/`Purview` in mixed-workload remediation batches so `Microsoft.Identity.Client 4.82.0.0` binds before EXO's `4.66.1.0`.
+- **Mandatory `-ReviewerId` (`src/M365-Assess/Remediate/Scripts/Entra/ENTRA-CONSENT-002.ps1`):** Marked `-ReviewerId` `[Parameter(Mandatory)]` + `[ValidateNotNullOrEmpty()]` so the remediation input panel always prompts for a reviewer before apply.
+- **Dashboard & tenant switching fixes (`portal/db/src/dashboard-repository.ts`, `portal/web/src/app/dashboard/[tenantId]/page.tsx`, `portal/web/src/app/tenant/reports/license/**`):** Excludes parent orchestrator runs from fleet/tenant rollups, loads distinct per-tenant artifact telemetry, and guards against stale cross-tenant responses when switching tenants.
+
+### Verification Snapshot (2026-12-07)
+- `portal/` typecheck (`npm run typecheck`): **clean** across `contracts`, `db`, `bff`, `web`.
+- `portal/db`: `dashboard-repository.test.ts` **7/7 passed**.
+- `portal/bff`: `guard`, `jobs`, `queue`, `cis`, `context`, `remediation-inputs`, `openapi`, `purview`, `purview-labels` — **all passed**.
+- `portal/web`: `JobQueueTray`, `shell`, `LicensingReport`, `RemediationInputsPanel`, `CisWorksheet`, `remediation/page` — **6 files / 89 tests passed**.
+- Pester: `Resolve-TenantLicenses`, `Import-ControlRegistry`, `RunContext`, `Get-PowerBISecurityConfig`, `EntraAdminRoleChecks`, `registry-integrity`, `Get-LicenseGates`, `Get-DefenderSecureMonConfig`, `tests/Orchestrator`, `Get-PurviewLabels`, `Connect-WorkerTenant`, `ScriptBinding`, `Get-ExoSecurityConfig`, `Get-DefenderSecurityConfig`, `BreakGlassMonitor`, `DkimSigning` — **all passed**.
+- PSScriptAnalyzer: **0 warnings** on modified PowerShell files.
 
 ---
 
-## Open Finding: one warm worker host per tenant blocks the whole tenant
+## Next Session Priority Plan
 
-Found during the smoke test; **not fixed**, because it is a design decision for the warm pool
-(`portal/bff/src/jobs/worker-pool.ts`).
+Start fresh with these three tracks in order (track 1 and track 2 establish the reusable components/patterns that track 3 generalizes across all frameworks):
 
-- The pool keeps one PowerShell host per `(tenant, credential purpose)` and runs its jobs
-  first-in, first-out. Every read for a tenant waits behind whatever is running.
-- A request is not cancelled when the browser leaves the page, so abandoned slow reads
-  (report-only signals, group usage, MFA report, licence report) stay in the queue.
-- Observed: after about 60 page loads in ten minutes, a users read that normally takes 2s
-  timed out at 100s, and the host was killed by the 5-minute job timeout and respawned
-  repeatedly. One operator opening a slow report and then moving on sees the same thing on a
-  smaller scale.
-- Options: allow two or three hosts per tenant and pick the least busy; pass an abort signal
-  from the HTTP request down to the pool so abandoned jobs are dropped; give slow report
-  workers their own lane.
+### Track 1: Bring CIS Guided Remediation & Worksheet UX to CMMC (`/ssp`)
+**Goal:** Give the CMMC 2.0 System Security Plan worksheet the same guided assessment + remediation polish that `CisWorksheet.tsx` now has, while keeping every CMMC-specific field intact.
+
+- **Reference implementation (CIS):**
+  - UI: `portal/web/src/components/cis-benchmark/CisWorksheet.tsx`, `CisInlineRemediation.tsx`, `CisFindingDetailDrawer.tsx`
+  - BFF: `portal/bff/src/routes/cis.ts`, `portal/bff/src/domain/cis-benchmark/{catalog,merge,report}.ts`
+- **Target (CMMC / SSP):**
+  - UI: `portal/web/src/app/ssp/page.tsx`, `portal/web/src/components/ssp/SspQuestionnaire.tsx`, `portal/web/src/lib/sspApi.ts`
+  - BFF: `portal/bff/src/routes/ssp.ts`, `portal/bff/src/domain/ssp/{practice-map,merge,document-content,document-docx,document-html}.ts`
+- **Key capabilities to bring over (ideally by extracting shared components rather than copy-pasting):**
+  1. **Inline guided remediation** per mapped check inside each CMMC practice card (live tenant input pickers including SITs, users, groups, domains, policies; allowlist toggle; dry-run / apply / verify; remediation guidance drawer).
+  2. **Sticky batched post-fix re-assessment banner** (`pendingReassessSections` + opt-in `Auto re-assess after fixes` toggle) so operators can remediate several CMMC practices and re-assess affected sections once.
+  3. **Walkthrough / guided review mode & bulk actions** for triaging practices and updating status/responsibility/decisions in batches.
+  4. **Finding detail drawer** showing check current/recommended values, licensing state (`NotLicensed`), manual remediation steps, and live remediation history.
+  5. **Preserve CMMC-specific fields:** Practice family & SPRS weight, implementation status (`Implemented` / `Partially Implemented` / `Planned` / `Not Applicable`), responsibility (`Customer` / `Shared` / `Inherited`), implementation narrative, evidence references, owner, POA&M target date, and DOCX/HTML SSP export.
+
+### Track 2: Bring the Remediation Page (`/remediation`) Up to Speed Style- & UX-Wise
+**Goal:** Unify visual language and workflow between `/remediation`, `/cis-benchmark`, and `/ssp` so operators have one consistent remediation experience everywhere.
+
+- **Target files:**
+  - `portal/web/src/app/remediation/page.tsx`
+  - `portal/web/src/components/remediation/RemediationView.tsx`
+  - `portal/web/src/components/remediation/RemediationPlanTable.tsx`
+  - `portal/web/src/components/remediation/ApplyActionDialog.tsx`
+  - `portal/web/src/components/remediation/RemediationInputsPanel.tsx`
+  - `portal/web/src/components/remediation/RemediationAllowlistPanel.tsx`
+  - `portal/web/src/components/remediation/RemediationHistoryTable.tsx`
+- **Improvements to make:**
+  1. Align card/table typography, status pills, theme tokens, inline expandable remediation drawers, and live input pickers with `CisInlineRemediation.tsx`.
+  2. Surface per-check failure messages cleanly (leveraging the new `/v1/jobs` per-check error summary) instead of opaque failures.
+  3. Add the same batched post-fix re-assessment banner + opt-in auto toggle on `/remediation` after applying single or bulk actions.
+  4. Keep bulk apply and plan-sync controls clear, fast, and aligned with the job queue tray.
+
+### Track 3: Generalized Multi-Framework Rollup & Tailored Compliance Worksheets
+**Goal:** Extend the check-to-control rollup and guided remediation experience to the remaining 13 shipped compliance frameworks in `src/M365-Assess/controls/frameworks/`, with a shared core engine and framework-specific interface adapters where frameworks differ.
+
+- **All 15 shipped frameworks (`src/M365-Assess/controls/frameworks/`):**
+  - *Already have dedicated worksheets:* `cis-m365-v6.json` (CIS M365 v6.0.1), `cmmc.json` (CMMC 2.0)
+  - *Ready to light up:*
+    - `hipaa.json` — HIPAA Security Rule (Safeguard categories: Administrative / Physical / Technical, Required vs. Addressable implementation specs, risk analysis/documentation notes)
+    - `pci-dss-v4.json` — PCI DSS v4.0.1 (12 Requirement families, Compensating Control / Customized Approach notes, RoC evidence artifacts)
+    - `nist-800-53-r5.json` — NIST SP 800-53 Rev 5 (Control families AC/AU/IA/SC/SI/etc., baseline tags Low/Moderate/High)
+    - `nist-csf.json` — NIST CSF 2.0 (Functions GV/ID/PR/DE/RS/RC -> Categories -> Subcategories)
+    - `soc2-tsc.json` — SOC 2 Trust Services Criteria (Security/Availability/Confidentiality/Processing Integrity/Privacy criteria, observation period evidence)
+    - `iso-27001.json` & `iso-27002.json` — ISO/IEC 27001:2022 & 27002:2022 (Annex A themes: Organizational / People / Physical / Technological, Statement of Applicability rationale)
+    - `cisa-scuba.json` — CISA SCuBA (Product baselines: AAD/EXO/Defender/SPO/Teams, Shall vs. Should criticality)
+    - `fedramp.json` — FedRAMP Rev 5 (Baseline impact level + SSP/POA&M alignment)
+    - `essential-eight.json` — ASD Essential Eight (Maturity Levels ML1/ML2/ML3 per mitigation strategy)
+    - `cis-controls-v8.json` — CIS Controls v8.1 (Implementation Groups IG1/IG2/IG3)
+    - `stig.json` — DISA STIG (CAT I / CAT II / CAT III severity rollups)
+    - `mitre-attack.json` — MITRE ATT&CK (Tactic/Technique coverage matrix)
+- **Suggested architecture to design at the start of Track 3 (consider `/plan` or `/grill-me` with the user first):**
+  1. **Shared backend framework rollup engine (`portal/bff/src/domain/frameworks/`):** Auto-discover the 15 framework JSONs (mirroring how the PowerShell module loads `controls/frameworks/*.json`), merge the tenant's latest assessment findings + `NotLicensed` status + remediation plans + persisted per-framework control decisions/notes, and expose `GET /v1/tenants/:tenantId/frameworks` and `GET /v1/tenants/:tenantId/frameworks/:frameworkId` (plus decision/note PATCH & bulk endpoints).
+  2. **Shared React worksheet primitives (`portal/web/src/components/compliance-worksheet/`):** Extract the common pieces from `CisWorksheet` / `SspQuestionnaire` — summary header & rollup progress bar, search/status/auto-fixable filter bar, collapsible section/family rollup cards, shared `InlineRemediationPanel`, shared `FindingDetailDrawer`, sticky batched re-assessment banner, and walkthrough mode.
+  3. **Framework-specific profile/UI adapters (slot-based):** Let each framework type declare its own:
+     - Grouping hierarchy & badge metadata (e.g., CIS L1/L2 + E3/E5; CMMC Domain + SPRS; HIPAA Required/Addressable; PCI Req Family + Customized Approach; Essential Eight ML1-3; STIG CAT I-III).
+     - Tailored attestation/evidence form fields (e.g., CMMC SSP narrative + POA&M; HIPAA documentation/addressable rationale; PCI compensating control; ISO 27001 SoA justification; generic decision/notes for the rest).
+     - Export actions (e.g., CIS report, CMMC SSP DOCX/HTML, generic compliance workbook/evidence export).
+  4. **Navigation:** Add a unified Frameworks Hub (`/frameworks` or under Compliance) listing all enabled frameworks with rollup compliance bars, drilling into `/frameworks/[frameworkId]` (while keeping `/cis-benchmark` and `/ssp` working as first-class views or routes backed by the same shared primitives).
 
 ---
 
-## Next Session Goals
+## Open Finding (Deferred): Single Warm Worker Host per Tenant
 
-1. Review, commit and merge `feat/group-drawer-membership`, then restart `node scripts/dev.mjs` so the
-   BFF picks it up.
-2. Decide how to remove the single-host bottleneck above.
-3. A human look at the portal in both themes is still worth doing: the automated pass checks
-   contrast, errors and failed calls, not layout taste.
-4. Clean up the two parked EPIC-041 pages (`copilot/settings/page.tsx`,
-   `copilot/shadow-ai/page.tsx`) if/when EPIC-041 is unparked.
-5. Resume Phase 2 live verification (`T-0941` / `T-0917` below).
+Still open from earlier smoke testing in `portal/bff/src/jobs/worker-pool.ts`:
+- The pool keeps one PowerShell host per `(tenant, credential purpose)` running jobs FIFO, and HTTP disconnects do not cancel queued reads.
+- Heavy report pages can queue behind one another and hit timeouts during rapid navigation.
+- Options to revisit when needed: allow 2-3 hosts per tenant (pick least busy), propagate HTTP abort signals to drop abandoned reads, or isolate slow report workers into their own lane.
 
 ---
 
-## Previous State (2026-11-20 Phase 2 batch)
-
-- Previous branch: `fix/phase2-ticket-batch`, based on `main`.
-- 119 active tickets: 69 `fixed-unverified`, 2 `open` (T-0917, T-0941),
-  39 epics, 9 closed epics. T-0899, T-0906, T-0907, T-0908 and T-0913 were
-  verified from CI/local checks and closed on 2026-11-22. T-0942 adds the
-  per-tenant Access tab for write-access management; the remaining
-  `fixed-unverified` tickets need the Phase 2 live walk.
-- Batch highlights:
-  - **Run validity:** EXO/Purview `-Organization` resolves to the initial domain;
-    run options reach the worker and are validated; `partial` runs and
-    `_Assessment-Issues` are served; Info is in every summary roll-up; duplicate
-    single-tenant runs are collapsed; the Runs list shows tenant names.
-  - **Collectors:** SharePoint/Forms read the documented and legacy property names
-    and return Review when a property is unverifiable; Power BI uses the Fabric admin
-    endpoint and a real sentinel id; licence gating records `NotLicensed`; collectors
-    report `Complete | Partial | Skipped | Failed`; XLSX uses one strict pass rate;
-    the Entra/CA spot-check items are fixed.
-  - **Portal:** collapsible nav with per-item descriptions; styled report builder
-    with data-bound blocks and built-in templates; run-screen remediation drawer,
-    bulk apply and remediation tab; run templates and locked built-in templates;
-    webhook `clientState` storage plus `POST /v1/webhooks/notify`.
-  - **Onboarding:** module preflight before the wizard starts; `Agreement.Read.All`
-    in the read set; device-code sign-in for a headless BFF; opt-in
-    `M365-Assess-Operator` app with purpose-aware credentials. Remaining write
-    adapters are T-0940; live runbook verification is T-0941.
-- Verification (2026-11-20):
-  - `npm run typecheck` at `portal/`: clean.
-  - BFF: `385 files / 4501 tests` passed.
-  - Web: `163 files / 1567 tests` passed.
-  - DB: `46 files / 310 tests` passed.
-  - Pester: 5811 passed, 2 failed (pre-existing Windows `chmod` limitation in
-    `Invoke-ReportRender`), 14 skipped.
-- T-0917 stays `open` until T-0941 verifies the runbook W rows on a live tenant.
-  Every other ticket in the batch is `fixed-unverified`.
-
-## Verification commands
+## Verification Commands
 
 ```powershell
 cd portal
 npm run typecheck
+npm run build --workspace @m365-assess/db
+npm run build --workspace @m365-assess/bff
 npm test --workspace @m365-assess/db
 npm test --workspace @m365-assess/bff
 npm test --workspace @m365-assess/web
 ```
 
-## Next issues up to bat
+Targeted Pester (always use `pwsh`, never `powershell.exe`):
+```powershell
+pwsh -NoProfile -Command "Invoke-Pester -Path './tests/Portal/Workers/<Name>.Tests.ps1' -Output Detailed"
+```
 
-- **T-0941** - run the Phase 2 runbook W rows with the operator app; add the
-  Security & Compliance and MicrosoftTeams connection paths or document the blockers.
-- **T-0917** - close once T-0941 passes.
-- Phase 2 live verification of the `fixed-unverified` batch, starting with the
-  high-severity run-validity and write-path tickets.
+PSScriptAnalyzer lint:
+```powershell
+pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recurse -Severity Warning"
+```
 
-## Compliance-console epics (drafted 2026-11-16)
+---
 
-The ordered checklist for everything that remains is in `MASTER_PLAN.md`.
+## Environment Caveats
 
-EPIC-042 to EPIC-048 extend the portal from M365 management to a multi-source
-compliance console (frameworks, evidence, Intune CIS baselines, ConnectWise
-Automate and NinjaOne, policy documents, network posture, agent). SPECs are
-**Drafted, not Approved**, and no child tickets exist yet; new children start at
-T-0905. Epic tickets live only in `ISSUES/epics/` (the `epic.md` drafts were
-removed 2026-11-16). An epic is `closed` only when every child is closed; 32
-epics were reopened on that rule, so most EPIC-001 to EPIC-041 are `epic` until
-their `fixed-unverified` children are verified in Phase 2.
-
-Each ticket file under `ISSUES/` has the authoritative scope, SPEC link, and
-acceptance criteria.
-
-## Recipe for a “mount and deliver” ticket
-
-1. Read the ticket and its `SPEC.md` §6. Confirm which route factories already
-   exist under `portal/bff/src/routes/` and which are only in tests.
-2. Add the worker-backed adapter under `portal/bff/src/adapters/` using
-   `createTenantWorker` / `createEnvelopeWorker` from `adapters/workers.ts`.
-   Check the worker’s `Read-*Job` function for exact job field names: several
-   teams/sharing workers read flat top-level fields rather than the T-0007
-   `payload`, and some read `action` at the envelope’s top level.
-3. If a store is in-memory only, add a SQLite repository over the existing
-   migration. Keep it in `portal/bff/src/repository/` when it implements a
-   BFF-owned interface (see `defender-deployment-templates.ts`), or export a
-   `@m365-assess/db` repository from `portal/db/src/index.ts` when it already
-   lives there (see `transport-template-repository.ts`). After editing db
-   sources run `npm run build` in `portal/db` — `dist/` is gitignored but BFF
-   typecheck/tests resolve it.
-4. Mount in `portal/bff/src/app.ts`: pass `resolveCaller`, the shared
-   authorizer, tenant-scope guards, the audit sink, and any template store.
-   Keep static paths before `:param` paths (`/teams/activity` and `/teams/lis`
-   before `/teams/:teamId`).
-5. Register every endpoint in `portal/bff/src/rbac/permissions.ts` and add the
-   route module’s OpenAPI fragment to `ROUTE_OPENAPI_FRAGMENTS` in
-   `portal/bff/src/routes/openapi.ts`. Regenerate the checked-in contract:
-
-   ```powershell
-   # temporary file under portal/bff/src, then delete it
-   npx vitest run src/__regen-openapi.test.ts
-   ```
-
-   The temp test writes `portal/contracts/openapi/portal.v1.yaml` from
-   `renderOpenApiYaml()`. The drift test fails if this is stale.
-6. Add an adapter unit test and an `app-epic0XX-mounts.test.ts` that probes every
-   endpoint through the real app (no credential gives 409; portal-local stores
-   give 200/201; a domain 404 is allowed when the route reaches a store, but
-   assert “not a router 404”).
-7. For missing PowerShell entrypoints, add the wrapper under `portal/workers/`
-   plus the implementation under `M365Portal.Workers/`, following the flat-job
-   or T-0007-envelope convention of the neighbouring worker. Add a Pester test
-   under `tests/Portal/Workers/`.
-8. Update the ticket frontmatter (`status: fixed-unverified`, real `scope` and
-   `tests` lists), tick acceptance, and add a `## Fix` section. Update the two
-   rows and counts in `TICKETS.md`.
-
-## Environment caveats
-
-- The `fleet/` ticket tool was removed on 2026-11-16. `TICKETS.md` is
-  maintained by hand: when a ticket's status changes, update its row and the
-  counts in the same commit. Ticket format:
-  `docs/portal-specs/99-reference/ticket-conventions.md`.
-- The BFF guard test bans collector constructs, not finding data. `checkId`,
-  `CheckID`, and action tokens such as `set-default` are allowed; do not
-  reintroduce `securityconfighelper`, `Initialize-SecurityConfig`,
-  `Add-Setting`, or real PowerShell cmdlet calls into `portal/bff/src`.
-- Local full-suite Pester is unreliable with the installed **Pester 6.2.0**:
-  several tests use the Pester 5 `Assert-MockCalled`, and
-  `Get-LicenseReport.Tests.ps1` leaks a `global:Test-Path` mock into later
-  files. Run only the worker test you touched:
-
-  ```powershell
-  pwsh -NoProfile -Command "Invoke-Pester -Path './tests/Portal/Workers/<Name>.Tests.ps1' -Output Detailed"
-  ```
-
-  The local `Pester 3.4.0` install also shadows `BeforeAll` when `#Requires
-  -Module Pester` runs; explicit single-file runs avoid it.
-- The web suite occasionally flakes on `src/components/settings/Settings.test.tsx`
-  when the whole suite runs (a jsdom timing issue, not a code failure); rerun
-  the file or the suite before treating it as a regression.
-- SQLite migrations are forward-only. Add a new numbered migration; never edit
-  an applied one.
-- `portal/contracts/openapi/portal.v1.yaml` drift is enforced by
-  `src/routes/openapi.test.ts`.
+- **OpenAPI contract drift:** `portal/contracts/openapi/portal.v1.yaml` is enforced by `portal/bff/src/routes/openapi.test.ts`. Whenever routes change in `portal/bff/src/routes/openapi.ts`, rebuild `@m365-assess/bff` and regenerate `portal.v1.yaml` via `renderOpenApiYaml()` from `portal/bff/dist/routes/openapi.js`.
+- **Workspace builds:** After editing `portal/db/src`, run `npm run build --workspace @m365-assess/db` so `@m365-assess/bff` typechecks against updated declarations.
+- **BFF guard test:** `portal/bff/src/guard.test.ts` bans collector constructs (`securityconfighelper`, `Initialize-SecurityConfig`, `Add-Setting`, raw PowerShell cmdlet calls) inside `portal/bff/src`.
+- **Pester 6.2.0 / 3.4.0 locally:** Prefer targeted file/folder Pester runs; full-suite local runs can trip over legacy Pester 5 mocks or `Get-LicenseReport.Tests.ps1` global `Test-Path` mock leakage.
+- **Web Vitest flake:** `src/components/settings/Settings.test.tsx` occasionally flakes under full-suite jsdom load; rerun the file before treating it as a regression.
+- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one.
+- **Git & privacy rules:** Never commit tenant names, domains, or UPNs; never bump module version without explicit user approval; never force-push `main` (always use a feature branch + PR).

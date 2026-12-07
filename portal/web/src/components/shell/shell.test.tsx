@@ -1,6 +1,6 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setCurrentTenantId } from "../../lib/tenant-preference";
 import { resolveTenantId, useCurrentTenantId } from "../../lib/useCurrentTenant";
 import { MODE_KEY, THEME_BOOT_SCRIPT, THEME_KEY, getStoredTheme } from "../../lib/theme";
@@ -8,9 +8,27 @@ import { NAV_GROUPS, activeHref } from "./AppNav";
 import { RequireTenant } from "./RequireTenant";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
+const navMock = vi.hoisted(() => ({
+  pathname: "/dashboard",
+  push: vi.fn(),
+  replace: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => navMock.pathname,
+  useRouter: () => ({ push: navMock.push, replace: navMock.replace }),
+}));
+
+import { TenantBar } from "./TenantBar";
+
 afterEach(() => {
   cleanup();
   setCurrentTenantId(null);
+  navMock.pathname = "/dashboard";
+  navMock.push.mockReset();
+  navMock.replace.mockReset();
+  vi.unstubAllGlobals();
+  window.history.replaceState({}, "", "/");
 });
 
 describe("AppNav", () => {
@@ -151,6 +169,59 @@ describe("tenant selection", () => {
       </RequireTenant>,
     );
     expect(screen.getByTestId("content")).toBeDefined();
+  });
+
+  it("navigates TenantBar to the newly selected tenant on /dashboard/:tenantId", async () => {
+    navMock.pathname = "/dashboard/tenant-a";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              { id: "tenant-a", displayName: "Tenant A" },
+              { id: "tenant-b", displayName: "Tenant B" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    render(<TenantBar />);
+    await waitFor(() => expect(screen.getByTestId("tenant-selector-trigger")).toBeDefined());
+
+    fireEvent.click(screen.getByTestId("tenant-selector-trigger"));
+    fireEvent.click(screen.getByTestId("tenant-item-tenant-b"));
+
+    expect(navMock.push).toHaveBeenCalledWith("/dashboard/tenant-b");
+  });
+
+  it("updates ?tenantId= in the URL when switching tenants from TenantBar", async () => {
+    navMock.pathname = "/tenant/reports/license";
+    window.history.replaceState({}, "", "/tenant/reports/license?tenantId=tenant-a");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              { id: "tenant-a", displayName: "Tenant A" },
+              { id: "tenant-b", displayName: "Tenant B" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    render(<TenantBar />);
+    await waitFor(() => expect(screen.getByTestId("tenant-selector-trigger")).toBeDefined());
+
+    fireEvent.click(screen.getByTestId("tenant-selector-trigger"));
+    fireEvent.click(screen.getByTestId("tenant-item-tenant-b"));
+
+    expect(navMock.replace).toHaveBeenCalledWith("/tenant/reports/license?tenantId=tenant-b");
   });
 });
 

@@ -34,14 +34,22 @@ import { EMPTY_DIR, RemediationValueEditor, type DirectoryState } from "../remed
 
 export type DirectoryMap = Readonly<Partial<Record<RemediationInputPicker, DirectoryState>>>;
 
+export type CisRemediationFeedback =
+  | { readonly phase: "queued-reassess"; readonly pendingCount: number }
+  | { readonly phase: "ready-reassess"; readonly sections: readonly string[] }
+  | { readonly phase: "reassessing"; readonly sections: readonly string[] }
+  | { readonly phase: "passed"; readonly checkId: string }
+  | { readonly phase: "still-open"; readonly checkId: string };
+
 export interface CisInlineRemediationProps {
   readonly tenantId: string;
   readonly view: CisRecommendationView;
   readonly planId: string | null;
+  readonly planStale?: boolean;
   readonly planGenerating: boolean;
   readonly actions: readonly RemediationActionItem[];
   readonly actionInputsByCheck: ReadonlyMap<string, RemediationActionInputs>;
-  readonly allowedChecks: ReadonlySet<string>;
+  readonly allowedChecks?: ReadonlySet<string>;
   readonly canPlan: boolean;
   readonly canApply: boolean;
   readonly canCreateRun: boolean;
@@ -49,15 +57,19 @@ export interface CisInlineRemediationProps {
   readonly onEnsureDirectory: (picker: RemediationInputPicker) => void;
   readonly onRetryDirectory: (picker: RemediationInputPicker) => void;
   readonly onGeneratePlan: () => Promise<void>;
-  readonly onToggleAllowlist: (check: string, allowed: boolean) => Promise<void>;
+  readonly onToggleAllowlist?: (check: string, allowed: boolean) => Promise<void>;
   readonly onInputSaved: () => Promise<void>;
   readonly onOpenApply: (actions: readonly RemediationActionItem[], dryRun: boolean) => void;
-  readonly onVerifyAction: (action: RemediationActionItem, section: string) => Promise<void>;
-  readonly verifyingActionId: string | null;
+  readonly onVerifyAction?: (action: RemediationActionItem, section: string) => Promise<void>;
+  readonly verifyingActionId?: string | null;
   /** Active dry-run or apply jobs keyed by actionId so the card shows live progress. */
   readonly pendingActions?: ReadonlyMap<string, "dryrun" | "apply" | "verify">;
+  /** Post-apply verification/re-assessment feedback for this recommendation. */
+  readonly feedback?: CisRemediationFeedback | null;
   readonly onReassessSections: (sections: readonly string[]) => Promise<void>;
   readonly reassessing: boolean;
+  /** Optional shortcut to jump to the decision form to accept risk or exclude this control. */
+  readonly onExcludeControl?: (decision: "accepted-risk" | "not-applicable") => void;
   readonly fetcher?: Fetcher;
 }
 
@@ -307,6 +319,14 @@ function toCheckContext(ctx: CisCheckContext): RemediationCheckContext {
   };
 }
 
+const CHECK_SPECIFIC_INPUT_PATTERN = /^(PolicyName|RuleName|DisplayName|PolicyIdentity|Name)$/i;
+
+function defaultInputScope(input: RemediationResolvedInput): "tenant" | "check" {
+  if (input.source === "check") return "check";
+  if (input.source === "tenant") return "tenant";
+  return CHECK_SPECIFIC_INPUT_PATTERN.test(input.name) ? "check" : "tenant";
+}
+
 function InlineInputRow({
   tenantId,
   checkId,
@@ -331,9 +351,10 @@ function InlineInputRow({
   const kind = inputKind(input);
   const storedText = inputValueToText(input.value);
   const [text, setText] = useState(storedText);
-  const [scope, setScope] = useState<"tenant" | "check">(input.source === "check" ? "check" : "tenant");
+  const [scope, setScope] = useState<"tenant" | "check">(() => defaultInputScope(input));
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const isCheckSpecificName = CHECK_SPECIFIC_INPUT_PATTERN.test(input.name);
 
   useEffect(() => {
     setText(storedText);
@@ -344,7 +365,7 @@ function InlineInputRow({
     onEnsureDirectory(input.picker);
   }, [canEdit, input.picker, onEnsureDirectory]);
 
-  const parsedValue = textToInputValue(text, kind);
+  const parsedValue = textToInputValue(text, kind, input.picker);
   const dirty = JSON.stringify(parsedValue) !== JSON.stringify(input.value);
   const isAlternative = (input.sets ?? []).length > 0;
   const activePicker = input.picker ?? null;
@@ -392,9 +413,12 @@ function InlineInputRow({
         {input.mandatory && input.value === null && <span style={pillStyle("warn")}>Required</span>}
         {!input.mandatory && isAlternative && input.value === null && <span style={pillStyle("warn")}>One required</span>}
         {input.value !== null && (
-          <span style={pillStyle("ok")}>
+          <span style={pillStyle(isCheckSpecificName && input.source === "tenant" ? "warn" : "ok")}>
             Set ({input.source === "check" ? "this check" : "tenant-wide"})
           </span>
+        )}
+        {input.value !== null && isCheckSpecificName && input.source === "tenant" && (
+          <span style={mutedStyle}>Inherited from another check — override for this check if needed.</span>
         )}
       </div>
       {input.description && <p style={mutedStyle}>{input.description}</p>}
@@ -487,10 +511,10 @@ export function CisInlineRemediation({
   tenantId,
   view,
   planId,
+  planStale = false,
   planGenerating,
   actions,
   actionInputsByCheck,
-  allowedChecks,
   canPlan,
   canApply,
   canCreateRun,
@@ -498,18 +522,15 @@ export function CisInlineRemediation({
   onEnsureDirectory,
   onRetryDirectory,
   onGeneratePlan,
-  onToggleAllowlist,
   onInputSaved,
   onOpenApply,
-  onVerifyAction,
-  verifyingActionId,
   pendingActions,
+  feedback = null,
   onReassessSections,
   reassessing,
+  onExcludeControl,
   fetcher,
 }: CisInlineRemediationProps): ReactElement | null {
-  const [togglingCheck, setTogglingCheck] = useState<string | null>(null);
-  const [allowMessage, setAllowMessage] = useState<string | null>(null);
   const [showOptionalFor, setShowOptionalFor] = useState<ReadonlySet<string>>(new Set());
 
   const contextByCheck = useMemo(() => {
@@ -524,6 +545,7 @@ export function CisInlineRemediation({
   const hasActions = actions.length > 0;
   const hasContexts = contextByCheck.size > 0;
   const needsRemediation = view.status === "fail" || view.status === "partial" || view.status === "needs-answer";
+  const isExcludedByDecision = view.status === "accepted-risk" || view.status === "not-applicable";
 
   // Deduplicate actions by base check id so we don't repeat identical cards, preferring automated/applied actions.
   const uniqueActions = useMemo(() => {
@@ -546,20 +568,52 @@ export function CisInlineRemediation({
       .filter((ctx): ctx is RemediationCheckContext => ctx !== undefined);
   }, [uniqueActions.length, view.recommendation.checkIds, contextByCheck]);
 
-  if (!needsRemediation && !hasActions && !hasContexts) return null;
+  // True when an older persisted plan has an unscripted/undetermined action for a check
+  // whose remediation script now exists on disk (e.g. newly bound after an upgrade).
+  const hasNewlyScriptedAction = useMemo(
+    () => uniqueActions.some((action) => !action.command && Boolean(action.scriptPreview)),
+    [uniqueActions],
+  );
+  const needsPlanRefresh = Boolean(
+    planId && !planGenerating && !reassessing && (hasNewlyScriptedAction || (planStale && needsRemediation)),
+  );
 
-  const handleToggleAllow = async (check: string, nextAllowed: boolean): Promise<void> => {
-    setTogglingCheck(check);
-    setAllowMessage(null);
-    try {
-      await onToggleAllowlist(check, nextAllowed);
-      setAllowMessage(nextAllowed ? `${check} allowed for this tenant.` : `${check} removed from allowed list.`);
-    } catch (err) {
-      setAllowMessage(err instanceof Error ? err.message : String(err));
-    } finally {
-      setTogglingCheck(null);
-    }
-  };
+  if (!needsRemediation && !hasActions && !hasContexts && !feedback) return null;
+
+  if (isExcludedByDecision) {
+    const excludedLabel = view.status === "accepted-risk" ? "Accepted risk" : "Not applicable";
+    return (
+      <div style={sectionBoxStyle} data-testid={`cis-remediation-excluded-${view.recommendation.id}`}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ fontSize: "13px", fontWeight: 700 }}>Remediation skipped</span>
+            <span style={pillStyle(view.status === "accepted-risk" ? "warn" : "neutral")}>{excludedLabel}</span>
+          </div>
+          {sections.length > 0 && canCreateRun && (
+            <button
+              type="button"
+              style={reassessing ? disabledButtonStyle : buttonStyle}
+              disabled={reassessing}
+              onClick={() => void onReassessSections(sections)}
+              data-testid={`cis-reassess-${view.recommendation.id}`}
+            >
+              {reassessing ? "Re-assessing…" : `Re-assess ${sections.join(", ")}`}
+            </button>
+          )}
+        </div>
+        <p style={mutedStyle}>
+          {view.status === "accepted-risk"
+            ? "This control is marked as Accepted risk for this tenant, so automated remediation is hidden. Clear or change the decision below to re-enable remediation."
+            : "This control is marked as Not applicable and excluded from this tenant's compliance score. Clear or change the decision below to re-enable remediation."}
+        </p>
+      </div>
+    );
+  }
+
+  const openFindings = view.current.findings.filter((f) => {
+    const s = f.status.toLowerCase();
+    return s === "fail" || s === "warning";
+  });
 
   return (
     <div style={sectionBoxStyle} data-testid={`cis-remediation-${view.recommendation.id}`}>
@@ -568,6 +622,16 @@ export function CisInlineRemediation({
           Remediation &amp; context
         </div>
         <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+          {needsRemediation && onExcludeControl && (
+            <button
+              type="button"
+              style={buttonStyle}
+              onClick={() => onExcludeControl("accepted-risk")}
+              data-testid={`cis-exclude-shortcut-${view.recommendation.id}`}
+            >
+              Accept risk / Exclude…
+            </button>
+          )}
           {sections.length > 0 && canCreateRun && (
             <button
               type="button"
@@ -590,19 +654,148 @@ export function CisInlineRemediation({
               {planGenerating ? "Preparing plan…" : "Prepare remediation plan"}
             </button>
           )}
+          {needsPlanRefresh && canPlan && (
+            <button
+              type="button"
+              style={planGenerating ? disabledButtonStyle : primaryButtonStyle}
+              disabled={planGenerating}
+              onClick={() => void onGeneratePlan()}
+              data-testid={`cis-refresh-plan-inline-${view.recommendation.id}`}
+            >
+              {planGenerating ? "Refreshing plan…" : "Refresh remediation plan"}
+            </button>
+          )}
         </div>
       </div>
 
+      {feedback?.phase === "queued-reassess" && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 10px",
+            borderRadius: "6px",
+            border: "1px solid var(--accent)",
+            background: "var(--accent-soft)",
+            color: "var(--accent-text)",
+            fontSize: "12px",
+            fontWeight: 600,
+          }}
+          data-testid={`cis-feedback-${view.recommendation.id}`}
+        >
+          Fix applied — waiting for {feedback.pendingCount} remaining queued fix{feedback.pendingCount === 1 ? "" : "es"} before running one combined re-assessment…
+        </div>
+      )}
+
+      {feedback?.phase === "ready-reassess" && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 10px",
+            borderRadius: "6px",
+            border: "1px solid var(--accent)",
+            background: "var(--accent-soft)",
+            color: "var(--accent-text)",
+            fontSize: "12px",
+            fontWeight: 600,
+          }}
+          data-testid={`cis-feedback-${view.recommendation.id}`}
+        >
+          Fix applied — click &ldquo;Re-assess now&rdquo; in the banner when you&apos;re done applying fixes ({feedback.sections.join(", ")}).
+        </div>
+      )}
+
+      {feedback?.phase === "reassessing" && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 10px",
+            borderRadius: "6px",
+            border: "1px solid var(--accent)",
+            background: "var(--accent-soft)",
+            color: "var(--accent-text)",
+            fontSize: "12px",
+            fontWeight: 600,
+          }}
+          data-testid={`cis-feedback-${view.recommendation.id}`}
+        >
+          Fix applied — re-assessing {feedback.sections.join(", ")} automatically to confirm this control passes…
+        </div>
+      )}
+
+      {feedback?.phase === "passed" && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 10px",
+            borderRadius: "6px",
+            border: "1px solid var(--success)",
+            background: "var(--success-soft)",
+            color: "var(--success-text)",
+            fontSize: "12px",
+            fontWeight: 600,
+          }}
+          data-testid={`cis-feedback-${view.recommendation.id}`}
+        >
+          Confirmed passing — re-assessment verified {feedback.checkId} is now in place.
+        </div>
+      )}
+
+      {feedback?.phase === "still-open" && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 10px",
+            borderRadius: "6px",
+            border: "1px solid var(--warn, var(--border))",
+            background: "var(--warn-soft, var(--surface))",
+            color: "var(--warn-text, var(--text))",
+            fontSize: "12px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+          data-testid={`cis-feedback-${view.recommendation.id}`}
+        >
+          <strong>
+            Fix ran for {feedback.checkId}, but re-assessment still reports{" "}
+            {view.status === "partial" ? "Partially in place" : "Not in place"}.
+          </strong>
+          {openFindings.length > 0 ? (
+            <span>
+              Remaining non-passing check{openFindings.length === 1 ? "" : "s"}:{" "}
+              {openFindings
+                .map((f) => `${f.setting || f.checkId} (${f.status}${f.currentValue ? `: ${f.currentValue}` : ""})`)
+                .join(" · ")}
+            </span>
+          ) : (
+            <span>Microsoft 365 settings can take a few minutes to replicate. Re-assess again shortly if the change was just applied.</span>
+          )}
+        </div>
+      )}
+
       {!planId && needsRemediation && (
         <p style={mutedStyle}>
-          No remediation plan is loaded for this tenant yet. Prepare a plan to toggle allowed fixes, enter required inputs, and apply validated fixes inline.
+          No remediation plan is loaded for this tenant yet. Prepare a plan to enter required inputs, preview changes, and apply validated fixes inline.
         </p>
       )}
 
-      {allowMessage && (
-        <p style={mutedStyle} role="status">
-          {allowMessage}
-        </p>
+      {needsPlanRefresh && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 10px",
+            borderRadius: "6px",
+            border: "1px solid var(--warn, var(--border))",
+            background: "var(--warn-soft, var(--surface))",
+            color: "var(--warn-text, var(--text))",
+            fontSize: "12px",
+          }}
+          data-testid={`cis-plan-stale-notice-${view.recommendation.id}`}
+        >
+          {hasNewlyScriptedAction
+            ? "An automated remediation script is now available for this check, but the loaded plan was created before it was added. Refresh the remediation plan to load it."
+            : "The loaded remediation plan is from an older assessment run. Refresh the remediation plan to sync with the latest findings and scripts."}
+        </div>
       )}
 
       {contextOnlyChecks.map((info) => (
@@ -623,7 +816,6 @@ export function CisInlineRemediation({
         const info = action.checkInfo ?? contextByCheck.get(baseCheck) ?? null;
         const validated = action.result?.["validated"] === true;
         const isAuto = action.mode === "auto" && action.classification !== "undetermined" && validated;
-        const isAllowed = allowedChecks.has(baseCheck);
         const actionInputs = actionInputsByCheck.get(baseCheck) ?? null;
         const requiredInputs = (actionInputs?.inputs ?? []).filter(
           (item) => item.mandatory || (item.sets ?? []).length > 0,
@@ -636,14 +828,12 @@ export function CisInlineRemediation({
           action.result && typeof action.result["verifiedStatus"] === "string"
             ? String(action.result["verifiedStatus"])
             : null;
-        const canRunFix = Boolean(planId && canApply && isAuto && isAllowed && !missingRequired);
+        const canRunFix = Boolean(planId && canApply && isAuto && !missingRequired);
         const disabledReason = !canApply
           ? "Requires Remediation.Apply permission."
-          : !isAllowed
-            ? "Tick 'Allow this fix on this tenant' above before running."
-            : missingRequired
-              ? "Fill in and save the required input(s) above before running."
-              : null;
+          : missingRequired
+            ? "Fill in and save the required input(s) above before running."
+            : null;
         const showOptional = showOptionalFor.has(baseCheck);
         const pendingKind = pendingActions?.get(action.id) ?? null;
         const dryRunPreview = readDryRunPreview(action);
@@ -674,29 +864,6 @@ export function CisInlineRemediation({
 
             {isAuto && (
               <>
-                <label
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    fontSize: "13px",
-                    fontWeight: 600,
-                    cursor: canApply ? "pointer" : "default",
-                  }}
-                  data-testid={`cis-allow-toggle-${baseCheck}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={isAllowed}
-                    disabled={!canApply || togglingCheck === baseCheck}
-                    onChange={(event) => void handleToggleAllow(baseCheck, event.target.checked)}
-                  />
-                  <span>
-                    Allow this fix on this tenant
-                    {togglingCheck === baseCheck ? " — saving…" : ""}
-                  </span>
-                </label>
-
                 {requiredInputs.length > 0 && (
                   <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                     <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--text-soft)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
@@ -799,23 +966,12 @@ export function CisInlineRemediation({
                   >
                     {pendingKind === "apply" ? "Applying…" : "Apply fix"}
                   </button>
-                  {action.state === "applied" && canPlan && (
-                    <button
-                      type="button"
-                      style={verifyingActionId === action.id || pendingKind === "verify" ? disabledButtonStyle : buttonStyle}
-                      disabled={verifyingActionId === action.id || pendingKind === "verify"}
-                      onClick={() => void onVerifyAction(action, sections[0] ?? "")}
-                      data-testid={`cis-verify-${baseCheck}`}
-                    >
-                      {verifyingActionId === action.id || pendingKind === "verify" ? "Verifying…" : "Verify check"}
-                    </button>
-                  )}
                   {pendingKind && (
                     <span style={mutedStyle} role="status" data-testid={`cis-pending-${baseCheck}`}>
                       {pendingKind === "dryrun"
                         ? "Connecting to tenant and checking what would change (typically 15–45s)…"
                         : pendingKind === "apply"
-                          ? "Applying change to tenant and verifying (typically 20–60s)…"
+                          ? "Applying change to tenant (typically 20–60s) — will re-assess automatically when done…"
                           : "Re-collecting setting from tenant…"}
                     </span>
                   )}

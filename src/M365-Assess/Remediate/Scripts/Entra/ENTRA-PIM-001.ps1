@@ -50,7 +50,14 @@ $step = @{
     Desired   = 'Converted to PIM eligible'
     GetState  = {
         @(@((Invoke-MgGraphRequest -Method GET -Uri "/v1.0/roleManagement/directory/roleAssignmentSchedules?`$filter=roleDefinitionId eq '62e90394-69f5-4237-9190-012177145e10'" -OutputType HashTable)['value']) |
-            Where-Object { $null -ne $_ -and $_['assignmentType'] -eq 'Assigned' -and @($BreakGlassAccountId) -notcontains $_['principalId'] -and $_['scheduleInfo']['expiration']['type'] -eq 'noExpiration' } |
+            Where-Object {
+                $null -ne $_ -and
+                $_['assignmentType'] -eq 'Assigned' -and
+                @($BreakGlassAccountId) -notcontains $_['principalId'] -and
+                $null -ne $_['scheduleInfo'] -and
+                $null -ne $_['scheduleInfo']['expiration'] -and
+                $_['scheduleInfo']['expiration']['type'] -eq 'noExpiration'
+            } |
             ForEach-Object { [PSCustomObject]@{ PrincipalId = $_['principalId'] } })
     }
     TestState = {

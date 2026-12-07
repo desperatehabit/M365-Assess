@@ -11,6 +11,7 @@ import {
   CIS_PATH,
   CIS_PERMISSIONS,
   CIS_RECOMMENDATION_NOT_FOUND,
+  CIS_RECOMMENDATIONS_BULK_PATH,
   CIS_RECOMMENDATION_PATH,
   CIS_REPORT_PATH,
   CIS_RUN_NOT_FOUND,
@@ -413,9 +414,48 @@ describe("CIS worksheet routes (T-0990)", () => {
   it("declares a permission for every route in its OpenAPI fragment", () => {
     expect(CIS_OPENAPI["/v1/tenants/{tenantId}/cis"].get.permission).toBe(CIS_PERMISSIONS.read);
     expect(CIS_OPENAPI["/v1/tenants/{tenantId}/cis/report"].get.permission).toBe(CIS_PERMISSIONS.read);
+    expect(CIS_OPENAPI["/v1/tenants/{tenantId}/cis/recommendations"].put.permission).toBe(CIS_PERMISSIONS.write);
     expect(CIS_OPENAPI["/v1/tenants/{tenantId}/cis/recommendations/{recommendationId}"].put.permission).toBe(CIS_PERMISSIONS.write);
     expect(CIS_OPENAPI["/v1/tenants/{tenantId}/cis/recommendations/{recommendationId}"].delete.permission).toBe(CIS_PERMISSIONS.write);
     expect(CIS_OPENAPI["/v1/tenants/{tenantId}/cis/baseline"].put.permission).toBe(CIS_PERMISSIONS.write);
+  });
+
+  it("saves and clears decisions in bulk across multiple recommendations", async () => {
+    const { routes, store } = harness();
+    const saved = await invoke(routes, "PUT", CIS_RECOMMENDATIONS_BULK_PATH, {
+      params: A,
+      body: {
+        recommendationIds: ["1.1.1", "1.3.8", "1.1.1"],
+        decision: "not-applicable",
+        justification: "Excluded for Level 2 scope.",
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect((saved.body as { count: number; decisions: CisDecisionRecord[] }).count).toBe(2);
+    expect(store.decisions.get(`${TENANT_A}:1.1.1`)?.decision).toBe("not-applicable");
+    expect(store.decisions.get(`${TENANT_A}:1.3.8`)?.justification).toBe("Excluded for Level 2 scope.");
+
+    await expect(
+      invoke(routes, "PUT", CIS_RECOMMENDATIONS_BULK_PATH, {
+        params: A,
+        body: { recommendationIds: ["1.3.8"], decision: "not-applicable", justification: "" },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      invoke(routes, "PUT", CIS_RECOMMENDATIONS_BULK_PATH, {
+        params: A,
+        body: { recommendationIds: ["9.9.9"], decision: "not-applicable", justification: "Nope" },
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+
+    const cleared = await invoke(routes, "PUT", CIS_RECOMMENDATIONS_BULK_PATH, {
+      params: A,
+      body: { recommendationIds: ["1.1.1", "1.3.8"], decision: null },
+    });
+    expect(cleared.status).toBe(200);
+    expect((cleared.body as { cleared: number }).cleared).toBe(2);
+    expect(store.decisions.size).toBe(0);
   });
 });
 

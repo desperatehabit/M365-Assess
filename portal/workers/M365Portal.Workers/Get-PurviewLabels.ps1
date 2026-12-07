@@ -608,27 +608,47 @@ function Connect-WorkerPurview {
     if ($CredentialStore) { $resolveParams['CredentialStore'] = $CredentialStore }
     $auth = Resolve-TenantCredential @resolveParams
 
+    $customConnectScript = $PSBoundParameters.ContainsKey('ConnectScript') -and -not [string]::IsNullOrWhiteSpace($ConnectScript)
     if (-not $ConnectScript) { $ConnectScript = Get-DefaultConnectServiceScript }
     if (-not (Test-Path -LiteralPath $ConnectScript -PathType Leaf)) {
         throw "Connect-Service script not found at '$ConnectScript' (code: worker.connect_failed)"
     }
 
-    $connectParams = @{ Service = 'Purview'; TenantId = $block.TenantId }
+    $connectedServices = [System.Collections.Generic.List[string]]::new()
+    $baseConnectParams = @{ TenantId = $block.TenantId }
     foreach ($key in @('ClientId', 'CertificateThumbprint', 'Certificate', 'CertificatePath', 'CertificatePassword', 'M365Environment')) {
-        if ($null -ne $auth[$key] -and [string]$auth[$key] -ne '') { $connectParams[$key] = $auth[$key] }
+        if ($null -ne $auth[$key] -and [string]$auth[$key] -ne '') { $baseConnectParams[$key] = $auth[$key] }
     }
+
+    # App-only Purview sign-in needs the tenant's initial (*.onmicrosoft.*) domain,
+    # which Connect-Service resolves through Graph when TenantId is a GUID.
+    $needsGraphForDomain = (-not $customConnectScript) -and ($block.TenantId -notmatch '\.')
     try {
+        if ($needsGraphForDomain) {
+            $graphParams = $baseConnectParams.Clone()
+            $graphParams['Service'] = 'Graph'
+            $graphConnected = & $ConnectScript @graphParams
+            if ($graphConnected -eq $false) { throw 'Connect-Service (Graph) returned false' }
+            $connectedServices.Add('Graph')
+        }
+
+        $connectParams = $baseConnectParams.Clone()
+        $connectParams['Service'] = 'Purview'
         $connected = & $ConnectScript @connectParams
         if ($connected -eq $false) { throw "Connect-Service returned false" }
+        $connectedServices.Add('Purview')
     }
     catch {
+        if ($connectedServices.Contains('Graph') -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
+            try { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } catch { Write-Verbose "Disconnect of Graph failed: $($_.Exception.Message)" }
+        }
         $message = Protect-WorkerSecret -Message $_.Exception.Message -Secrets @($auth.ClientSecret, $auth.CertificatePassword)
         throw "Failed to connect Purview for tenant '$($block.TenantId)' (code: worker.connect_failed): $message"
     }
 
     return [pscustomobject]@{
         TenantId = $block.TenantId
-        Services = [System.Collections.Generic.List[string]]::new()
+        Services = $connectedServices
     }
 }
 
@@ -650,9 +670,20 @@ function Disconnect-WorkerPurview {
         if (Get-Command -Name 'Disconnect-IPPSSession' -ErrorAction SilentlyContinue) {
             Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue
         }
+        elseif (Get-Command -Name 'Disconnect-ExchangeOnline' -ErrorAction SilentlyContinue) {
+            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
+        }
     }
     catch {
         Write-Verbose "Disconnect of Purview failed: $($_.Exception.Message)"
+    }
+    if ($Session.Services -and $Session.Services.Contains('Graph') -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
+        try {
+            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
+        }
+        catch {
+            Write-Verbose "Disconnect of Graph failed: $($_.Exception.Message)"
+        }
     }
     $Session.Services.Clear()
 }

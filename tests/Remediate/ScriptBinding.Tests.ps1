@@ -462,3 +462,54 @@ param(
         @($binding.ParameterInfo | Where-Object { $_.Mandatory }) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'ENTRA-PASSWORD-001 domain password policy remediation' {
+    It 'sends both passwordValidityPeriodInDays and passwordNotificationWindowInDays on PATCH' {
+        $scriptPath = Join-Path $script:remediateDir 'Scripts/Entra/ENTRA-PASSWORD-001.ps1'
+        $domains = @(
+            @{ id = 'unset.example'; isVerified = $true; authenticationType = 'Managed'; passwordValidityPeriodInDays = $null; passwordNotificationWindowInDays = $null }
+            @{ id = 'custom.example'; isVerified = $true; authenticationType = 'Managed'; passwordValidityPeriodInDays = 90; passwordNotificationWindowInDays = 7 }
+            @{ id = 'fed.example'; isVerified = $true; authenticationType = 'Federated'; passwordValidityPeriodInDays = $null; passwordNotificationWindowInDays = $null }
+        )
+        $patches = [System.Collections.Generic.List[object]]::new()
+
+        function global:Get-MgContext { @{ Scopes = @('Domain.ReadWrite.All') } }
+        function global:Invoke-MgGraphRequest {
+            param([string]$Method, [string]$Uri, [object]$Body, [string]$ContentType, [string]$OutputType)
+            if ($Method -eq 'GET' -and $Uri -eq '/v1.0/domains') {
+                return @{ value = $domains }
+            }
+            if ($Method -eq 'PATCH' -and $Uri -like '/v1.0/domains/*') {
+                $domainId = $Uri.Substring('/v1.0/domains/'.Length)
+                $parsed = if ($Body -is [string]) { $Body | ConvertFrom-Json -AsHashtable } else { $Body }
+                $patches.Add(@{ domain = $domainId; body = $parsed }) | Out-Null
+                foreach ($d in $domains) {
+                    if ($d['id'] -eq $domainId) {
+                        $d['passwordValidityPeriodInDays'] = $parsed['passwordValidityPeriodInDays']
+                        $d['passwordNotificationWindowInDays'] = $parsed['passwordNotificationWindowInDays']
+                    }
+                }
+                return $null
+            }
+            throw "Unexpected Graph call: $Method $Uri"
+        }
+
+        try {
+            $res = & $scriptPath -Confirm:$false
+            $res.Status | Should -Be 'Applied'
+            $patches.Count | Should -Be 2
+
+            $unsetPatch = $patches | Where-Object { $_.domain -eq 'unset.example' }
+            $unsetPatch.body['passwordValidityPeriodInDays'] | Should -Be 2147483647
+            $unsetPatch.body['passwordNotificationWindowInDays'] | Should -Be 14
+
+            $customPatch = $patches | Where-Object { $_.domain -eq 'custom.example' }
+            $customPatch.body['passwordValidityPeriodInDays'] | Should -Be 2147483647
+            $customPatch.body['passwordNotificationWindowInDays'] | Should -Be 7
+        }
+        finally {
+            Remove-Item -Path 'Function:\Get-MgContext' -ErrorAction SilentlyContinue
+            Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+        }
+    }
+}

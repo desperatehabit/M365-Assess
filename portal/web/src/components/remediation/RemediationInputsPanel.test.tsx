@@ -573,4 +573,83 @@ describe("RemediationInputsPanel", () => {
       ]),
     );
   });
+
+  it("loads Purview sensitive information types as checkboxes and preserves SIT names with commas", async () => {
+    const writes: { check: string; name: string; value: unknown }[] = [];
+    const current = planInputs({
+      missingCount: 1,
+      actions: [
+        {
+          actionId: "a1",
+          check: "COMPLIANCE-DLP-001.1",
+          inputs: [
+            {
+              name: "SensitiveInformationType",
+              type: "String[]",
+              mandatory: true,
+              validValues: [],
+              value: null,
+              source: null,
+              description: "Sensitive information type names to detect.",
+              picker: "sensitive-info-type",
+            },
+          ],
+          missing: ["SensitiveInformationType"],
+        },
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.startsWith(`/v1/tenants/${TENANT}/purview/sits`)) {
+        return json({
+          items: [
+            { id: "sit-1", name: "Credit Card Number", type: "builtin", patternConfidence: "85", basedOn: null },
+            {
+              id: "sit-2",
+              name: "U.S. Social Security Number (SSN)",
+              type: "builtin",
+              patternConfidence: "85",
+              basedOn: null,
+            },
+            {
+              id: "sit-3",
+              name: "Client Matter, Confidential",
+              type: "custom",
+              patternConfidence: "75",
+              basedOn: null,
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (init?.method === "PUT") {
+        const write = JSON.parse(String(init.body)) as { check: string; name: string; value: unknown };
+        writes.push(write);
+        return json({ tenantId: TENANT, ...write });
+      }
+      return json(current);
+    }) as unknown as typeof fetch;
+
+    render(<RemediationInputsPanel planId="plan-1" canEdit fetcher={fetcher} />);
+
+    const listbox = await screen.findByRole("listbox", { name: /sensitive information types/i });
+    expect(listbox.textContent).toContain("Credit Card Number");
+    expect(listbox.textContent).toContain("U.S. Social Security Number (SSN)");
+    expect(listbox.textContent).toContain("Client Matter, Confidential");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Credit Card Number/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Client Matter, Confidential/i }));
+    fireEvent.click(screen.getByTestId("input-save-SensitiveInformationType"));
+
+    await waitFor(() =>
+      expect(writes).toEqual([
+        {
+          check: "*",
+          name: "SensitiveInformationType",
+          value: ["Credit Card Number", "Client Matter, Confidential"],
+        },
+      ]),
+    );
+  });
 });

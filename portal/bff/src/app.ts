@@ -446,6 +446,7 @@ import { CUSTOM_SCRIPT_COMMAND, createScheduleRoutes } from "./routes/schedules.
 import { createScriptRoutes, type ScriptAuditPort } from "./routes/scripts.js";
 import { createSspRoutes } from "./routes/ssp.js";
 import { createCisRoutes } from "./routes/cis.js";
+import { createJobRoutes } from "./routes/jobs.js";
 import { createCisRunSource, createCisStore } from "./adapters/cis.js";
 import { loadCisCatalog } from "./domain/cis-benchmark/catalog.js";
 import { loadPracticeCheckMap } from "./domain/ssp/practice-map.js";
@@ -1389,7 +1390,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     ...createDashboardRoutes({
       // The repository returns the route's payload; its widgets are typed as interfaces
       // where the route declares plain records, which TypeScript will not relate.
-      store: new SqliteDashboardRepository(db, schemaVersion) as unknown as DashboardRoutesStore,
+      store: new SqliteDashboardRepository(db, schemaVersion, {
+        artifactRoot: config.artifactPath,
+      }) as unknown as DashboardRoutesStore,
       hasPermission: (c, permission) => canAccess(c as RequestCaller, permission),
       ...caller,
     }),
@@ -1545,6 +1548,19 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         };
       },
       tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
+      ...caller,
+    }),
+    ...createJobRoutes({
+      queue: runJobs,
+      tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
+      listPlanActionChecks: async (planId) => {
+        const actions = await createRemediationStore(remediationRepo).listRemediationActions(planId);
+        return new Map(actions.map((a) => [a.id, a.check]));
+      },
+      listPlanActionErrors: async (planId) => {
+        const actions = await createRemediationStore(remediationRepo).listRemediationActions(planId);
+        return new Map(actions.map((a) => [a.id, a.error ?? null]));
+      },
       ...caller,
     }),
     ...createScriptRoutes({

@@ -19,16 +19,19 @@ import {
   type LicensePricing,
 } from "../../lib/licensingApi";
 
+const tenantState = vi.hoisted(() => ({ current: "tenant-a" as string | null }));
+
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("../../lib/useCurrentTenant", () => ({
-  useCurrentTenantId: () => "tenant-a",
+  useCurrentTenantId: () => tenantState.current,
   resolveTenantId: (query: string | null, current: string | null) =>
     query?.trim() || current || "",
 }));
 
+import LicensePage from "../../app/tenant/reports/license/page";
 import LicensePricingPage from "../../app/tenant/reports/license/pricing/page";
 
 const LICENSES: readonly LicenseItem[] = [
@@ -87,6 +90,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 beforeEach(() => {
+  tenantState.current = "tenant-a";
   resetPermissionCache();
 });
 
@@ -328,5 +332,58 @@ describe("licensingApi (T-0647)", () => {
       expect.objectContaining({ method: "PUT" }),
     );
     expect(saved.unitPrice).toBe(99);
+  });
+});
+
+describe("LicensePage tenant switching isolation", () => {
+  it("clears previous tenant rows immediately and ignores stale out-of-order responses", async () => {
+    let resolveTenantA!: (value: Response) => void;
+    const tenantAPromise = new Promise<Response>((resolve) => {
+      resolveTenantA = resolve;
+    });
+
+    const tenantBLicense: LicenseItem = {
+      skuId: "sku-basic",
+      skuPartNumber: "O365_BUSINESS_ESSENTIALS",
+      license: "Microsoft 365 Business Basic",
+      enabled: 3,
+      assigned: 3,
+      available: 0,
+      suspended: 0,
+      warning: 0,
+      utilizationPct: 100,
+      monthlyCost: "no pricing",
+      currency: "",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/v1/tenants/tenant-a/licenses") {
+          return tenantAPromise;
+        }
+        if (url === "/v1/tenants/tenant-b/licenses") {
+          return Promise.resolve(json({ tenantId: "tenant-b", items: [tenantBLicense] }));
+        }
+        return Promise.resolve(json({ tenantId: "", items: [] }));
+      }),
+    );
+
+    const { rerender } = render(<LicensePage />);
+    expect(screen.getByTestId("license-table-loading")).toBeTruthy();
+
+    // Switch to tenant-b before tenant-a finishes loading
+    tenantState.current = "tenant-b";
+    rerender(<LicensePage />);
+
+    await waitFor(() => expect(screen.getByTestId("license-row-sku-basic")).toBeTruthy());
+    expect(screen.queryByTestId("license-row-sku-e5")).toBeNull();
+
+    // Now resolve the slower tenant-a response; it MUST NOT overwrite tenant-b's table
+    resolveTenantA(json({ tenantId: "tenant-a", items: LICENSES }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(screen.getByTestId("license-row-sku-basic")).toBeTruthy();
+    expect(screen.queryByTestId("license-row-sku-e5")).toBeNull();
   });
 });

@@ -24,8 +24,14 @@ import {
 } from "../src/lib/demo-mode";
 import { DemoBanner } from "../src/components/shell/DemoBanner";
 import { DemoProvider, useDemoMode } from "../src/components/shell/DemoProvider";
-import { TenantBar } from "../src/components/shell/TenantBar";
 import { setCurrentTenantId } from "../src/lib/tenant-preference";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
+
+import { TenantBar } from "../src/components/shell/TenantBar";
 
 let baselineFetch: typeof fetch;
 
