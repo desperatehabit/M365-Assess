@@ -258,11 +258,25 @@ const SEVERITY_RANK: Readonly<Record<string, number>> = {
 };
 
 function latestFinishedRunId(
-  runs: ReadonlyArray<{ readonly id: string; readonly status: string; readonly finishedAt: string | null; readonly trigger: string }>,
+  runs: ReadonlyArray<{
+    readonly id: string;
+    readonly parentRunId?: string | null;
+    readonly status: string;
+    readonly finishedAt: string | null;
+    readonly trigger: string;
+  }>,
 ): string | null {
+  const parentIds = new Set(
+    runs.map((run) => run.parentRunId).filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
   return (
     runs
-      .filter((run) => (run.status === "succeeded" || run.status === "partial") && run.trigger !== "parent")
+      .filter(
+        (run) =>
+          (run.status === "succeeded" || run.status === "partial") &&
+          run.trigger !== "parent" &&
+          !parentIds.has(run.id),
+      )
       .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0]?.id ?? null
   );
 }

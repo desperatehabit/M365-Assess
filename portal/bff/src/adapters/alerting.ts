@@ -212,8 +212,14 @@ export function createAlertingStores(options: AlertingStoreOptions): AlertingSto
       // reports zero evaluated rows instead of inventing a match.
       if (tenantId === "all" || tenantId.length === 0) return [];
       const runs = await options.findings.listRuns(tenantId);
+      const parentIds = new Set(
+        runs.map((entry) => entry.parentRunId).filter((id): id is string => typeof id === "string" && id.length > 0),
+      );
       const run = runs
-        .filter((entry) => entry.status === "succeeded" || entry.status === "partial")
+        .filter(
+          (entry) =>
+            (entry.status === "succeeded" || entry.status === "partial") && !parentIds.has(entry.id),
+        )
         .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
       if (run === undefined) return [];
       const findings = await options.findings.listFindings(tenantId, run.id);

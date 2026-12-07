@@ -161,7 +161,7 @@ function GroupEditor({ group, canEdit, saving, directory, onRetryDirectory, onSa
   const [showChecks, setShowChecks] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
 
-  const pending = textToInputValue(text, kind);
+  const pending = textToInputValue(text, kind, group.picker);
   const dirty = !sameValue(pending, group.tenantValue);
   const fieldId = `remediation-input-${group.name}`;
   const hint = KIND_HINT[kind];
@@ -273,7 +273,7 @@ function GroupEditor({ group, canEdit, saving, directory, onRetryDirectory, onSa
           {group.checks.map((check) => {
             const own = check.source === "check" ? check.value : null;
             const draft = overrides[check.actionId] ?? inputValueToText(own);
-            const draftValue = textToInputValue(draft, kind);
+            const draftValue = textToInputValue(draft, kind, group.picker);
             const overrideId = `${fieldId}-${check.actionId}`;
             const info = check.checkInfo;
             return (

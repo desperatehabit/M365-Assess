@@ -288,7 +288,16 @@ describe("CisWorksheet", () => {
     fireEvent.change(sway.querySelector("textarea")!, { target: { value: "Half-written note" } });
 
     const teams = screen.getByTestId("recommendation-8.1.1");
-    fireEvent.click(Array.from(teams.querySelectorAll("button")).find((button) => button.textContent === "Save decision")!);
+    // Already-saved decision starts disabled as "Saved ✓" until edited.
+    const saveBtn = screen.getByTestId("save-decision-8.1.1") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(saveBtn.textContent).toBe("Saved ✓");
+
+    // Editing the reason re-enables the button as "Save changes".
+    fireEvent.change(teams.querySelector("textarea")!, { target: { value: "Design team uses Dropbox with clients (reviewed)." } });
+    expect(saveBtn.disabled).toBe(false);
+    expect(saveBtn.textContent).toBe("Save changes");
+    fireEvent.click(saveBtn);
     await waitFor(() => expect(calls.filter((call) => !call.init?.method).length).toBe(2));
 
     expect((screen.getByTestId("recommendation-1.3.8").querySelector("textarea") as HTMLTextAreaElement).value).toBe("Half-written note");
@@ -720,25 +729,17 @@ describe("CisWorksheet", () => {
     await screen.findByTestId("cis-plan-bar");
     expect(screen.getByTestId("cis-plan-bar").textContent).toContain("1 validated auto-fix");
 
-    // Expand 5.2.2.1: Apply is disabled until allowlist + required input are set.
+    // Expand 5.2.2.1: Apply is disabled only until required input is set (no redundant allowlist checkbox).
     fireEvent.click(screen.getByText(/Ensure MFA is enabled for all admins/));
     const applyBtn = (await screen.findByTestId("cis-apply-CA-MFA-ADMIN-001")) as HTMLButtonElement;
     expect(applyBtn.disabled).toBe(true);
+    expect(screen.queryByTestId("cis-allow-toggle-CA-MFA-ADMIN-001")).toBeNull();
     expect(screen.getByTestId("cis-dryrun-preview-CA-MFA-ADMIN-001").textContent).toContain("Would create report-only CA policy requiring MFA for all admin roles.");
     expect(screen.getByTestId("cis-dryrun-preview-CA-MFA-ADMIN-001").textContent).toContain("Would change");
     expect(screen.getByTestId("cis-transition-CA-MFA-ADMIN-001").textContent).toContain("policyCount: 0");
     expect(screen.getByTestId("cis-transition-CA-MFA-ADMIN-001").textContent).toContain("policyCount: 1");
 
-    // Toggle allowlist inline: preserves EXO-MAILTIPS-001 and adds CA-MFA-ADMIN-001.
-    const allowCheckbox = screen.getByTestId("cis-allow-toggle-CA-MFA-ADMIN-001").querySelector("input")!;
-    fireEvent.click(allowCheckbox);
-    await waitFor(() =>
-      expect(calls.some((c) => c.url.endsWith("/remediation-allowlist") && c.init?.method === "PUT")).toBe(true),
-    );
-    const allowPut = calls.find((c) => c.url.endsWith("/remediation-allowlist") && c.init?.method === "PUT")!;
-    expect(JSON.parse(String(allowPut.init?.body))).toEqual({ checks: ["CA-MFA-ADMIN-001", "EXO-MAILTIPS-001"] });
-
-    // Enter BreakGlassAccountId and save tenant-wide.
+    // Enter BreakGlassAccountId and save tenant-wide -> Apply becomes enabled immediately without ticking allowlist.
     const inputBox = screen.getByLabelText("BreakGlassAccountId for CA-MFA-ADMIN-001");
     fireEvent.change(inputBox, { target: { value: "bg-user-1" } });
     fireEvent.click(screen.getByTestId("cis-input-save-CA-MFA-ADMIN-001-BreakGlassAccountId"));
@@ -747,17 +748,19 @@ describe("CisWorksheet", () => {
     );
     await waitFor(() => expect((screen.getByTestId("cis-apply-CA-MFA-ADMIN-001") as HTMLButtonElement).disabled).toBe(false));
 
-    // Clicking Apply fix opens ApplyActionDialog with dryRun unchecked.
+    // Clicking Apply fix opens ApplyActionDialog with dryRun unchecked, and confirming auto-allowlists + applies.
     fireEvent.click(screen.getByTestId("cis-apply-CA-MFA-ADMIN-001"));
     expect(screen.getByTestId("apply-action-dialog")).toBeTruthy();
     expect((screen.getByTestId("apply-dry-run") as HTMLInputElement).checked).toBe(false);
-    fireEvent.click(screen.getByTestId("apply-dialog-close"));
-
-    // Verify check posts to /v1/remediation/actions/act-1/verify.
-    fireEvent.click(screen.getByTestId("cis-verify-CA-MFA-ADMIN-001"));
+    fireEvent.change(screen.getByTestId("apply-reason"), { target: { value: "Enable admin MFA per CIS 5.2.2.1" } });
+    fireEvent.click(screen.getByTestId("apply-confirm"));
     await waitFor(() =>
-      expect(calls.some((c) => c.url === "/v1/remediation/actions/act-1/verify" && c.init?.method === "POST")).toBe(true),
+      expect(calls.some((c) => c.url.endsWith("/remediation-allowlist") && c.init?.method === "PUT")).toBe(true),
     );
+    const allowPut = calls.find((c) => c.url.endsWith("/remediation-allowlist") && c.init?.method === "PUT")!;
+    expect(JSON.parse(String(allowPut.init?.body))).toEqual({ checks: ["CA-MFA-ADMIN-001", "EXO-MAILTIPS-001"] });
+    await screen.findByTestId("apply-done-close");
+    fireEvent.click(screen.getByTestId("apply-done-close"));
 
     // Re-assess Identity posts to /v1/runs with sections: ["Identity"].
     fireEvent.click(screen.getByTestId("cis-reassess-5.2.2.1"));
@@ -1197,7 +1200,9 @@ describe("CisWorksheet", () => {
       // Advance poll timer so pendingJobs sees ENTRA-ADMIN-003 applied.
       await vi.advanceTimersByTimeAsync(3100);
 
-      await waitFor(() => expect(runPosts).toEqual([{ tenantId: TENANT, sections: ["Security"] }]));
+      // Default mode batches re-assessment into the sticky banner instead of auto-starting a run.
+      await screen.findByTestId("cis-pending-reassess-banner");
+      expect(runPosts).toHaveLength(0);
       expect(screen.getByTestId("cis-autopopulated-ENTRA-ADMIN-003").textContent).toContain(
         "BreakGlass01@contoso.onmicrosoft.com",
       );
@@ -1205,11 +1210,640 @@ describe("CisWorksheet", () => {
       expect(userDirFetches).toBeGreaterThanOrEqual(2);
       expect((screen.getByTestId("cis-apply-CA-MFA-ADMIN-001") as HTMLButtonElement).disabled).toBe(false);
 
+      // Clicking "Re-assess now" on the banner starts Security re-assessment.
+      fireEvent.click(screen.getByTestId("cis-reassess-pending-button"));
+      await waitFor(() => expect(runPosts).toEqual([{ tenantId: TENANT, sections: ["Security"] }]));
+
       // Advance poll timer so activeReassess sees Security run succeeded -> refreshes worksheet + merged plan.
       await vi.advanceTimersByTimeAsync(3100);
 
       await waitFor(() => expect(planPosts).toEqual([{ tenantId: TENANT, useLatestMerged: true }]));
       expect(cisFetches).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flags an outdated remediation plan when a newly added script is available and offers inline refresh", async () => {
+    const planPosts: Array<Record<string, unknown>> = [];
+    const ws = worksheet({
+      recommendations: [
+        item("1.1.2", "Ensure two emergency access accounts have been defined", {
+          recommendation: {
+            id: "1.1.2",
+            title: "Ensure two emergency access accounts have been defined",
+            section: "1",
+            level: 1,
+            licence: "E3",
+            profiles: ["E3-L1"],
+            checkIds: ["ENTRA-ADMIN-003"],
+          },
+          current: {
+            outcome: "fail",
+            findings: [
+              {
+                checkId: "ENTRA-ADMIN-003.1",
+                status: "Fail",
+                setting: "Emergency Access Accounts",
+                currentValue: "0 emergency access account(s) detected",
+                recommendedValue: "At least 2 emergency access accounts",
+                collector: "Entra",
+                runId: "run-2",
+              },
+            ],
+          },
+          status: "fail",
+          statusSource: "automated",
+        }),
+      ],
+    });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target === `/v1/tenants/${TENANT}/cis`) return jsonResponse(ws);
+      if (target.startsWith("/v1/remediation/plans?")) {
+        return jsonResponse({
+          items: [
+            {
+              id: "plan-old",
+              tenantId: TENANT,
+              runId: "run-1",
+              findingIds: ["ENTRA-ADMIN-003.1"],
+              mode: "mixed",
+              createdAt: "2026-12-02T17:45:00.000Z",
+              createdBy: "admin",
+            },
+          ],
+        });
+      }
+      if (target === "/v1/remediation/plans/plan-old") {
+        return jsonResponse({
+          plan: {
+            id: "plan-old",
+            tenantId: TENANT,
+            runId: "run-1",
+            findingIds: ["ENTRA-ADMIN-003.1"],
+            mode: "mixed",
+            createdAt: "2026-12-02T17:45:00.000Z",
+            createdBy: "admin",
+          },
+          actions: [
+            {
+              id: "act-old",
+              check: "ENTRA-ADMIN-003.1",
+              command: "",
+              scriptPreview: "# ENTRA-ADMIN-003.ps1 body now exists on disk",
+              target: null,
+              mode: "manual",
+              classification: "undetermined",
+              state: "skipped",
+              error: "undetermined: no remediation defined in the registry",
+              result: { mode: "undetermined", bindingKind: "not-implemented" },
+            },
+          ],
+        });
+      }
+      if (target === "/v1/remediation/plans" && init?.method === "POST") {
+        planPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonResponse({ planId: "plan-new", jobId: "job-new", tenantId: TENANT, runId: "run-2", status: "queued" }, 202);
+      }
+      if (target === "/v1/remediation/plans/plan-new") {
+        return jsonResponse({
+          plan: {
+            id: "plan-new",
+            tenantId: TENANT,
+            runId: "run-2",
+            findingIds: ["ENTRA-ADMIN-003.1"],
+            mode: "mixed",
+            createdAt: "2026-12-03T19:50:00.000Z",
+            createdBy: "admin",
+          },
+          actions: [
+            {
+              id: "act-new",
+              check: "ENTRA-ADMIN-003.1",
+              command: "Scripts/Entra/ENTRA-ADMIN-003.ps1",
+              scriptPreview: "# ENTRA-ADMIN-003.ps1 body now exists on disk",
+              target: null,
+              mode: "auto",
+              classification: "automated",
+              state: "planned",
+              result: { validated: true },
+            },
+          ],
+        });
+      }
+      if (target.endsWith("/inputs")) {
+        return jsonResponse({ planId: target.includes("plan-new") ? "plan-new" : "plan-old", tenantId: TENANT, missingCount: 0, actions: [] });
+      }
+      if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
+        return jsonResponse({ tenantId: TENANT, checks: [] });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} canPlan canApply enableRemediation />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("cis-plan-bar").textContent).toContain("Remediation plan out of date"),
+    );
+
+    fireEvent.click(screen.getByText(/Ensure two emergency access accounts have been defined/));
+    expect(await screen.findByTestId("cis-plan-stale-notice-1.1.2")).toBeTruthy();
+    expect(screen.getByTestId("cis-plan-stale-notice-1.1.2").textContent).toContain(
+      "An automated remediation script is now available for this check",
+    );
+
+    fireEvent.click(screen.getByTestId("cis-refresh-plan-inline-1.1.2"));
+
+    await waitFor(() => expect(planPosts).toEqual([{ tenantId: TENANT, useLatestMerged: true }]));
+    await waitFor(() => expect(screen.getByTestId("cis-apply-ENTRA-ADMIN-003")).toBeTruthy());
+    expect(screen.queryByTestId("cis-plan-stale-notice-1.1.2")).toBeNull();
+  });
+
+  it("lets operators decline or exclude a failing automated control and hides remediation once excluded", async () => {
+    let savedDecision: CisDecisionRecord | null = null;
+
+    const makeWorksheet = (): CisWorksheetView =>
+      worksheet({
+        recommendations: [
+          item("1.3.2", "Ensure 'Idle session timeout' is set to '3 hours (or less)' for unmanaged devices", {
+            recommendation: {
+              id: "1.3.2",
+              title: "Ensure 'Idle session timeout' is set to '3 hours (or less)' for unmanaged devices",
+              section: "1",
+              level: 1,
+              licence: "E3",
+              profiles: ["E3-L1"],
+              checkIds: ["SPO-SESSION-001"],
+            },
+            current: {
+              outcome: "fail",
+              findings: [
+                {
+                  checkId: "SPO-SESSION-001.1",
+                  status: "Warning",
+                  setting: "Idle Session Timeout Policy",
+                  currentValue: "Not configured",
+                  recommendedValue: "Configured (<= 3 hours)",
+                  collector: "SharePoint",
+                  runId: "run-2",
+                },
+              ],
+            },
+            decision: savedDecision,
+            status: savedDecision ? (savedDecision.decision === "not-applicable" ? "not-applicable" : "accepted-risk") : "fail",
+            statusSource: savedDecision ? "decision" : "automated",
+          }),
+        ],
+      });
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target === `/v1/tenants/${TENANT}/cis`) return jsonResponse(makeWorksheet());
+      if (target === `/v1/tenants/${TENANT}/cis/recommendations/1.3.2` && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as {
+          decision: CisDecisionRecord["decision"];
+          justification: string;
+          evidence: string[];
+          owner: string | null;
+          reviewDate: string | null;
+        };
+        savedDecision = {
+          tenantId: TENANT,
+          recommendationId: "1.3.2",
+          ...body,
+          updatedBy: "dev-user",
+          updatedAt: "2026-12-04T06:00:00.000Z",
+        };
+        return jsonResponse({ decision: savedDecision });
+      }
+      if (target.startsWith("/v1/remediation/plans?")) {
+        return jsonResponse({
+          items: [
+            {
+              id: "plan-132",
+              tenantId: TENANT,
+              runId: "run-2",
+              findingIds: ["SPO-SESSION-001.1"],
+              mode: "mixed",
+              createdAt: "2026-12-04T05:00:00.000Z",
+              createdBy: "admin",
+            },
+          ],
+        });
+      }
+      if (target === "/v1/remediation/plans/plan-132") {
+        return jsonResponse({
+          plan: {
+            id: "plan-132",
+            tenantId: TENANT,
+            runId: "run-2",
+            findingIds: ["SPO-SESSION-001.1"],
+            mode: "mixed",
+            createdAt: "2026-12-04T05:00:00.000Z",
+            createdBy: "admin",
+          },
+          actions: [
+            {
+              id: "act-132",
+              check: "SPO-SESSION-001.1",
+              command: "Scripts/SharePoint/SPO-SESSION-001.ps1",
+              target: null,
+              mode: "auto",
+              classification: "automated",
+              state: "planned",
+              result: { validated: true },
+            },
+          ],
+        });
+      }
+      if (target.endsWith("/inputs")) {
+        return jsonResponse({ planId: "plan-132", tenantId: TENANT, missingCount: 0, actions: [] });
+      }
+      if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
+        return jsonResponse({ tenantId: TENANT, checks: [] });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} canPlan canApply enableRemediation />);
+
+    fireEvent.click(await screen.findByText(/Idle session timeout/));
+
+    const card = screen.getByTestId("recommendation-1.3.2");
+    // Failing automated checks default to accepted-risk and offer the exclude shortcut right in the remediation header.
+    expect((card.querySelector("select") as HTMLSelectElement).value).toBe("accepted-risk");
+    expect(screen.getByTestId("cis-exclude-shortcut-1.3.2")).toBeTruthy();
+    expect(screen.getByTestId("cis-apply-SPO-SESSION-001")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("quick-not-applicable-1.3.2"));
+    expect((card.querySelector("select") as HTMLSelectElement).value).toBe("not-applicable");
+
+    fireEvent.change(card.querySelector("textarea")!, {
+      target: { value: "Customer declined idle session timeout due to workflow disruption." },
+    });
+    fireEvent.click(screen.getByText("Save decision"));
+
+    // After saving, remediation apply controls are replaced by the skipped banner and Save button becomes "Saved ✓".
+    await waitFor(() => expect(screen.getByTestId("cis-remediation-excluded-1.3.2")).toBeTruthy());
+    expect(screen.queryByTestId("cis-apply-SPO-SESSION-001")).toBeNull();
+    const savedBtn = screen.getByTestId("save-decision-1.3.2") as HTMLButtonElement;
+    expect(savedBtn.disabled).toBe(true);
+    expect(savedBtn.textContent).toBe("Saved ✓");
+    expect(screen.getByTestId("collapse-rec-1.3.2")).toBeTruthy();
+  });
+
+  it("supports bulk decision updates across multiple selected controls", async () => {
+    const bulkPuts: Array<Record<string, unknown>> = [];
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target === `/v1/tenants/${TENANT}/cis`) return jsonResponse(worksheet());
+      if (target === `/v1/tenants/${TENANT}/cis/recommendations` && init?.method === "PUT") {
+        bulkPuts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonResponse({ count: 2, decisions: [] });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} />);
+    await screen.findByTestId("cis-select-toolbar");
+
+    fireEvent.click(screen.getByTestId("select-rec-1.3.8"));
+    fireEvent.click(screen.getByTestId("select-rec-7.2.10"));
+    expect(screen.getByTestId("cis-bulk-bar").textContent).toContain("Bulk decision for 2 selected controls");
+
+    const applyBulk = screen.getByTestId("bulk-apply-button") as HTMLButtonElement;
+    expect(applyBulk.disabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId("bulk-reason-input"), { target: { value: "Excluded per engagement scope." } });
+    expect(applyBulk.disabled).toBe(false);
+    fireEvent.click(applyBulk);
+
+    await waitFor(() => expect(bulkPuts).toHaveLength(1));
+    expect(bulkPuts[0]).toEqual({
+      recommendationIds: ["1.3.8", "7.2.10"],
+      decision: "not-applicable",
+      justification: "Excluded per engagement scope.",
+      owner: null,
+      reviewDate: null,
+      evidence: [],
+    });
+    expect(await screen.findByTestId("cis-bulk-status")).toBeTruthy();
+  });
+
+  it("auto-reassesses after applying any automated fix, refreshes the plan, and shows confirmed pass status", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let applied = false;
+      let reassessed = false;
+      const runPosts: Array<Record<string, unknown>> = [];
+      const planPosts: Array<Record<string, unknown>> = [];
+
+      const makeWs = (): CisWorksheetView =>
+        worksheet({
+          latestRunId: reassessed ? "run-sec-2" : "run-2",
+          recommendations: [
+            item("2.1.4", "Ensure Safe Attachments policy is enabled", {
+              recommendation: {
+                id: "2.1.4",
+                title: "Ensure Safe Attachments policy is enabled",
+                section: "2",
+                level: 2,
+                licence: "E5",
+                profiles: ["E5-L2"],
+                checkIds: ["DEFENDER-SAFEATTACH-001"],
+              },
+              assessmentSections: ["Security"],
+              status: reassessed ? "pass" : "partial",
+              statusSource: "automated",
+              current: {
+                outcome: reassessed ? "pass" : "partial",
+                findings: [
+                  {
+                    checkId: "DEFENDER-SAFEATTACH-001.1",
+                    status: reassessed ? "Pass" : "Warning",
+                    setting: "Safe Attachments Policies",
+                    currentValue: reassessed ? "True" : "None configured",
+                    recommendedValue: "True",
+                    collector: "Defender",
+                    runId: reassessed ? "run-sec-2" : "run-2",
+                  },
+                ],
+              },
+            }),
+          ],
+        });
+
+      const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const target = String(url);
+        if (target === `/v1/tenants/${TENANT}/cis`) return jsonResponse(makeWs());
+        if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
+          if (init?.method === "PUT") {
+            return jsonResponse({ tenantId: TENANT, checks: [{ check: "DEFENDER-SAFEATTACH-001" }] });
+          }
+          return jsonResponse({ tenantId: TENANT, checks: [] });
+        }
+        if (target.startsWith("/v1/remediation/plans?")) {
+          return jsonResponse({
+            items: [
+              { id: "plan-sa", tenantId: TENANT, runId: "run-2", findingIds: ["DEFENDER-SAFEATTACH-001.1"], mode: "mixed", createdAt: "2026-12-07T10:00:00.000Z", createdBy: "admin" },
+            ],
+          });
+        }
+        if (target === "/v1/remediation/plans/plan-sa") {
+          return jsonResponse({
+            plan: { id: "plan-sa", tenantId: TENANT, runId: "run-2", findingIds: ["DEFENDER-SAFEATTACH-001.1"], mode: "mixed", createdAt: "2026-12-07T10:00:00.000Z", createdBy: "admin" },
+            actions: [
+              {
+                id: "act-sa",
+                check: "DEFENDER-SAFEATTACH-001.1",
+                command: "Scripts/Defender/DEFENDER-SAFEATTACH-001.ps1",
+                target: null,
+                mode: "auto",
+                classification: "automated",
+                state: applied ? "applied" : "planned",
+                result: { validated: true },
+              },
+            ],
+          });
+        }
+        if (target === "/v1/remediation/plans/plan-sa/apply" && init?.method === "POST") {
+          return jsonResponse({ planId: "plan-sa", jobId: "job-sa", dryRun: false, status: "queued" }, 202);
+        }
+        if (target === "/v1/remediation/plans" && init?.method === "POST") {
+          planPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return jsonResponse({ planId: "plan-sa-2", jobId: "job-plan-2", tenantId: TENANT, runId: "run-sec-2", status: "queued" }, 202);
+        }
+        if (target === "/v1/remediation/plans/plan-sa-2") {
+          return jsonResponse({
+            plan: { id: "plan-sa-2", tenantId: TENANT, runId: "run-sec-2", findingIds: [], mode: "mixed", createdAt: "2026-12-07T10:05:00.000Z", createdBy: "admin" },
+            actions: [],
+          });
+        }
+        if (target.endsWith("/inputs")) {
+          return jsonResponse({
+            planId: "plan-sa",
+            tenantId: TENANT,
+            missingCount: 0,
+            actions: [
+              {
+                actionId: "act-sa",
+                check: "DEFENDER-SAFEATTACH-001.1",
+                missing: [],
+                missingOneOf: [],
+                inputs: [
+                  { name: "PolicyName", type: "String", mandatory: false, validValues: [], value: null, source: null },
+                ],
+              },
+            ],
+          });
+        }
+        if (target === "/v1/runs" && init?.method === "POST") {
+          runPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return jsonResponse({ run: { id: "run-sec-2", status: "queued" } }, 202);
+        }
+        if (target === "/v1/runs/run-sec-2") {
+          reassessed = true;
+          return jsonResponse({ id: "run-sec-2", status: "succeeded", finishedAt: "2026-12-07T10:04:00.000Z" });
+        }
+        return jsonResponse({});
+      }) as unknown as typeof fetch;
+
+      render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} canPlan canApply canCreateRun enableRemediation />);
+      fireEvent.click(await screen.findByText(/Ensure Safe Attachments policy is enabled/));
+
+      // Opt into automatic post-fix re-assessment via the toggle.
+      fireEvent.click(screen.getByTestId("cis-auto-reassess-toggle"));
+
+      // PolicyName optional input defaults to check scope ("Save for this check"), not tenant-wide.
+      fireEvent.click(screen.getByTestId("cis-optional-toggle-DEFENDER-SAFEATTACH-001"));
+      expect(screen.getByTestId("cis-input-save-DEFENDER-SAFEATTACH-001-PolicyName").textContent).toBe("Save for this check");
+
+      // Apply fix directly without checking any allowlist box.
+      fireEvent.click(screen.getByTestId("cis-apply-DEFENDER-SAFEATTACH-001"));
+      fireEvent.change(screen.getByTestId("apply-reason"), { target: { value: "Enable Safe Attachments per CIS 2.1.4" } });
+      fireEvent.click(screen.getByTestId("apply-confirm"));
+      await screen.findByTestId("apply-done-close");
+      fireEvent.click(screen.getByTestId("apply-done-close"));
+
+      // Poll detects apply finished -> auto-starts Security re-assessment.
+      applied = true;
+      await vi.advanceTimersByTimeAsync(3100);
+      await waitFor(() => expect(runPosts).toEqual([{ tenantId: TENANT, sections: ["Security"] }]));
+      expect(screen.getByTestId("cis-feedback-2.1.4").textContent).toContain("re-assessing Security automatically");
+
+      // Poll detects Security run succeeded -> refreshes worksheet + merged plan + shows Confirmed passing.
+      await vi.advanceTimersByTimeAsync(3100);
+      await waitFor(() => expect(planPosts).toEqual([{ tenantId: TENANT, useLatestMerged: true }]));
+      await waitFor(() => expect(screen.getByTestId("cis-feedback-2.1.4").textContent).toContain("Confirmed passing"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("supports batch applying multiple selected auto-fixable controls and holds re-assessment until all queued fixes finish", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fix1Done = false;
+      let fix2Done = false;
+      let reassessed = false;
+      const allowPuts: string[][] = [];
+      const applyPosts: Array<Record<string, unknown>> = [];
+      const runPosts: Array<Record<string, unknown>> = [];
+      const planPosts: Array<Record<string, unknown>> = [];
+
+      const makeWs = (): CisWorksheetView =>
+        worksheet({
+          latestRunId: reassessed ? "run-combined" : "run-2",
+          recommendations: [
+            item("2.1.4", "Ensure Safe Attachments policy is enabled", {
+              recommendation: {
+                id: "2.1.4",
+                title: "Ensure Safe Attachments policy is enabled",
+                section: "2",
+                level: 2,
+                licence: "E5",
+                profiles: ["E5-L2"],
+                checkIds: ["DEFENDER-SAFEATTACH-001"],
+              },
+              assessmentSections: ["Security"],
+              status: reassessed ? "pass" : "fail",
+              statusSource: "automated",
+              current: {
+                outcome: reassessed ? "pass" : "fail",
+                findings: [
+                  { checkId: "DEFENDER-SAFEATTACH-001.1", status: reassessed ? "Pass" : "Fail", setting: "Safe Attachments", currentValue: reassessed ? "True" : "False", recommendedValue: "True", collector: "Defender", runId: reassessed ? "run-combined" : "run-2" },
+                ],
+              },
+            }),
+            item("6.1.1", "Ensure MailTips are enabled for end users", {
+              recommendation: {
+                id: "6.1.1",
+                title: "Ensure MailTips are enabled for end users",
+                section: "6",
+                level: 1,
+                licence: "E3",
+                profiles: ["E3-L1"],
+                checkIds: ["EXO-MAILTIPS-001"],
+              },
+              assessmentSections: ["Email"],
+              status: reassessed ? "pass" : "fail",
+              statusSource: "automated",
+              current: {
+                outcome: reassessed ? "pass" : "fail",
+                findings: [
+                  { checkId: "EXO-MAILTIPS-001.1", status: reassessed ? "Pass" : "Fail", setting: "MailTips", currentValue: reassessed ? "True" : "False", recommendedValue: "True", collector: "ExchangeOnline", runId: reassessed ? "run-combined" : "run-2" },
+                ],
+              },
+            }),
+          ],
+        });
+
+      const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const target = String(url);
+        if (target === `/v1/tenants/${TENANT}/cis`) return jsonResponse(makeWs());
+        if (target === `/v1/tenants/${TENANT}/remediation-allowlist`) {
+          if (init?.method === "PUT") {
+            const checks = (JSON.parse(String(init.body)) as { checks: string[] }).checks;
+            allowPuts.push(checks);
+            return jsonResponse({ tenantId: TENANT, checks: checks.map((check) => ({ check })) });
+          }
+          return jsonResponse({ tenantId: TENANT, checks: [] });
+        }
+        if (target.startsWith("/v1/remediation/plans?")) {
+          return jsonResponse({
+            items: [{ id: "plan-batch", tenantId: TENANT, runId: "run-2", findingIds: [], mode: "mixed", createdAt: "2026-12-07T10:00:00.000Z", createdBy: "admin" }],
+          });
+        }
+        if (target === "/v1/remediation/plans/plan-batch") {
+          return jsonResponse({
+            plan: { id: "plan-batch", tenantId: TENANT, runId: "run-2", findingIds: [], mode: "mixed", createdAt: "2026-12-07T10:00:00.000Z", createdBy: "admin" },
+            actions: [
+              { id: "act-1", check: "DEFENDER-SAFEATTACH-001.1", command: "Scripts/Defender/DEFENDER-SAFEATTACH-001.ps1", target: null, mode: "auto", classification: "automated", state: fix1Done ? "applied" : "planned", result: { validated: true } },
+              { id: "act-2", check: "EXO-MAILTIPS-001.1", command: "Scripts/ExchangeOnline/EXO-MAILTIPS-001.ps1", target: null, mode: "auto", classification: "automated", state: fix2Done ? "applied" : "planned", result: { validated: true } },
+            ],
+          });
+        }
+        if (target === "/v1/remediation/plans/plan-batch/apply" && init?.method === "POST") {
+          applyPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return jsonResponse({ planId: "plan-batch", jobId: "job-batch", dryRun: false, status: "queued" }, 202);
+        }
+        if (target === "/v1/remediation/plans" && init?.method === "POST") {
+          planPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return jsonResponse({ planId: "plan-batch-2", jobId: "job-plan-2", tenantId: TENANT, runId: "run-combined", status: "queued" }, 202);
+        }
+        if (target === "/v1/remediation/plans/plan-batch-2") {
+          return jsonResponse({
+            plan: { id: "plan-batch-2", tenantId: TENANT, runId: "run-combined", findingIds: [], mode: "mixed", createdAt: "2026-12-07T10:05:00.000Z", createdBy: "admin" },
+            actions: [],
+          });
+        }
+        if (target.endsWith("/inputs")) {
+          return jsonResponse({ planId: "plan-batch", tenantId: TENANT, missingCount: 0, actions: [] });
+        }
+        if (target === "/v1/runs" && init?.method === "POST") {
+          runPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return jsonResponse({ run: { id: "run-combined", status: "queued" } }, 202);
+        }
+        if (target === "/v1/runs/run-combined") {
+          reassessed = true;
+          return jsonResponse({ id: "run-combined", status: "succeeded", finishedAt: "2026-12-07T10:04:00.000Z" });
+        }
+        return jsonResponse({});
+      }) as unknown as typeof fetch;
+
+      render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} canPlan canApply canCreateRun enableRemediation />);
+      await screen.findByTestId("bulk-select-autofix");
+
+      // Select all auto-fixable controls in one click and open batch apply.
+      fireEvent.click(screen.getByTestId("bulk-select-autofix"));
+      expect(screen.getByTestId("cis-bulk-remediation-row").textContent).toContain("Automated fixes (2 ready)");
+      fireEvent.click(screen.getByTestId("bulk-apply-fixes"));
+
+      fireEvent.change(screen.getByTestId("apply-reason"), { target: { value: "Apply CIS baseline fixes" } });
+      expect((screen.getByTestId("apply-continue-on-failure") as HTMLInputElement).checked).toBe(true);
+      // Step 1 advances to batch confirmation; step 2 submits.
+      fireEvent.click(screen.getByTestId("apply-confirm"));
+      expect(screen.getByTestId("batch-confirmation")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("apply-confirm"));
+      await screen.findByTestId("apply-done-close");
+      fireEvent.click(screen.getByTestId("apply-done-close"));
+
+      expect(allowPuts).toEqual([["DEFENDER-SAFEATTACH-001", "EXO-MAILTIPS-001"]]);
+      expect(applyPosts[0]).toMatchObject({
+        dryRun: false,
+        continueOnFailure: true,
+        actionIds: ["act-1", "act-2"],
+      });
+
+      // Only fix 1 finishes first -> holds re-assessment while fix 2 is still running.
+      fix1Done = true;
+      await vi.advanceTimersByTimeAsync(3100);
+      await waitFor(() =>
+        expect(screen.getByTestId("cis-remediation-notice").textContent).toContain("Waiting for 1 remaining queued fix"),
+      );
+      expect(runPosts).toHaveLength(0);
+
+      // Fix 2 finishes -> batches both sections into the sticky banner without auto-running /v1/runs.
+      fix2Done = true;
+      await vi.advanceTimersByTimeAsync(3100);
+      const banner = await screen.findByTestId("cis-pending-reassess-banner");
+      expect(banner.textContent).toContain("2 fixes applied");
+      expect(banner.textContent).toContain("Security");
+      expect(banner.textContent).toContain("Email");
+      expect(runPosts).toHaveLength(0);
+
+      // Clicking "Re-assess now" runs ONE combined re-assessment covering both Security and Email!
+      fireEvent.click(screen.getByTestId("cis-reassess-pending-button"));
+      await waitFor(() => expect(runPosts).toHaveLength(1));
+      expect((runPosts[0]!["sections"] as string[]).sort()).toEqual(["Email", "Security"]);
+
+      // Combined re-assessment finishes -> refreshes merged plan once and confirms both pass.
+      await vi.advanceTimersByTimeAsync(3100);
+      await waitFor(() => expect(planPosts).toEqual([{ tenantId: TENANT, useLatestMerged: true }]));
+      expect(screen.getByTestId("cis-remediation-notice").textContent).toContain("CIS 2.1.4 confirmed passing.");
+      expect(screen.getByTestId("cis-remediation-notice").textContent).toContain("CIS 6.1.1 confirmed passing.");
     } finally {
       vi.useRealTimers();
     }

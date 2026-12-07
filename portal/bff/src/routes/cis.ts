@@ -29,6 +29,7 @@ import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const CIS_PATH = "/v1/tenants/:tenantId/cis";
+export const CIS_RECOMMENDATIONS_BULK_PATH = "/v1/tenants/:tenantId/cis/recommendations";
 export const CIS_RECOMMENDATION_PATH = "/v1/tenants/:tenantId/cis/recommendations/:recommendationId";
 export const CIS_BASELINE_PATH = "/v1/tenants/:tenantId/cis/baseline";
 export const CIS_REPORT_PATH = "/v1/tenants/:tenantId/cis/report";
@@ -46,6 +47,7 @@ const MAX_JUSTIFICATION = 4_000;
 const MAX_EVIDENCE_ITEMS = 50;
 const MAX_EVIDENCE_LENGTH = 500;
 const MAX_OWNER = 200;
+const MAX_BULK_RECOMMENDATIONS = 500;
 /** How many runs back the worksheet looks for a check's latest result. */
 export const CIS_MAX_RUNS_READ = 20;
 
@@ -223,6 +225,73 @@ export function createCisRoutes(options: CisRouteOptions): Route[] {
     },
     {
       method: "PUT",
+      path: CIS_RECOMMENDATIONS_BULK_PATH,
+      handler: async (ctx): Promise<RouteResponse> => {
+        const { caller, tenantId } = await scopedTenant(ctx, CIS_PERMISSIONS.write);
+        const body = bodyRecord(ctx);
+        const rawIds = body["recommendationIds"];
+        if (!Array.isArray(rawIds) || rawIds.length === 0) {
+          throw invalid("recommendationIds", "recommendationIds must be a non-empty array of recommendation ids");
+        }
+        if (rawIds.length > MAX_BULK_RECOMMENDATIONS) {
+          throw invalid("recommendationIds", `recommendationIds holds at most ${MAX_BULK_RECOMMENDATIONS} items`);
+        }
+        const catalogIds = new Set(options.catalog().map((recommendation) => recommendation.id));
+        const recommendationIds: string[] = [];
+        for (const [index, rawId] of rawIds.entries()) {
+          if (typeof rawId !== "string" || rawId.trim() === "") {
+            throw invalid(`recommendationIds[${index}]`, "each recommendationId must be a non-empty string");
+          }
+          const id = rawId.trim();
+          if (!catalogIds.has(id)) {
+            throw new AppError(CIS_RECOMMENDATION_NOT_FOUND, `${id} is not a recommendation of this benchmark`, 404);
+          }
+          if (!recommendationIds.includes(id)) recommendationIds.push(id);
+        }
+
+        const actor = actorOf(caller);
+        const decision = body["decision"];
+        if (decision === null) {
+          let cleared = 0;
+          for (const recommendationId of recommendationIds) {
+            if (await options.store.deleteDecision(tenantId, recommendationId, actor)) cleared += 1;
+          }
+          return { status: 200, body: { count: recommendationIds.length, cleared, decisions: [] } };
+        }
+
+        if (!isCisDecision(decision)) {
+          throw invalid("decision", "decision must be implemented, not-implemented, accepted-risk, not-applicable, or null to clear");
+        }
+        const justification = text(body, "justification", MAX_JUSTIFICATION);
+        if (cisDecisionNeedsJustification(decision) && justification === "") {
+          throw invalid("justification", `a ${decision} decision needs the reason written down`);
+        }
+        const owner = text(body, "owner", MAX_OWNER);
+        const evidence = parseEvidence(body["evidence"]);
+        const reviewDate = parseReviewDate(body["reviewDate"]);
+        const timestamp = now();
+
+        const decisions: CisDecisionRecord[] = [];
+        for (const recommendationId of recommendationIds) {
+          decisions.push(
+            await options.store.upsertDecision({
+              tenantId,
+              recommendationId,
+              decision,
+              justification,
+              evidence,
+              owner: owner === "" ? null : owner,
+              reviewDate,
+              updatedBy: actor,
+              updatedAt: timestamp,
+            }),
+          );
+        }
+        return { status: 200, body: { count: decisions.length, decisions } };
+      },
+    },
+    {
+      method: "PUT",
       path: CIS_RECOMMENDATION_PATH,
       handler: async (ctx): Promise<RouteResponse> => {
         const { caller, tenantId } = await scopedTenant(ctx, CIS_PERMISSIONS.write);
@@ -334,6 +403,21 @@ export const CIS_OPENAPI = {
       security: [{ bearerAuth: [] }],
       parameters: [tenantParam],
       responses: { "200": { description: "Worksheet view." }, "403": { description: "Missing permission or tenant out of scope.", ...errorResponse } },
+    },
+  },
+  "/v1/tenants/{tenantId}/cis/recommendations": {
+    put: {
+      tags: ["CIS"],
+      operationId: "putCisDecisionsBulk",
+      summary: "Record or clear the same decision across multiple recommendations in one request.",
+      permission: CIS_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "200": { description: "Saved or cleared decisions." },
+        "400": { description: "Invalid field.", ...errorResponse },
+        "404": { description: "Unknown recommendation.", ...errorResponse },
+      },
     },
   },
   "/v1/tenants/{tenantId}/cis/recommendations/{recommendationId}": {

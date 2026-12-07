@@ -29,6 +29,7 @@ import {
   getCisWorksheet,
   saveCisBaseline,
   saveCisDecision,
+  saveCisDecisionsBulk,
   type Fetcher,
 } from "../../lib/cisApi";
 import {
@@ -53,7 +54,7 @@ import {
 import { ApplyActionDialog } from "../remediation/ApplyActionDialog";
 import { type DirectoryState } from "../remediation/RemediationInputControl";
 import { CisFindingDetailDrawer, shouldOfferDetailDrawer } from "./CisFindingDetailDrawer";
-import { CisInlineRemediation, type DirectoryMap } from "./CisInlineRemediation";
+import { CisInlineRemediation, type CisRemediationFeedback, type DirectoryMap } from "./CisInlineRemediation";
 
 export type RecommendationFilter =
   | "all"
@@ -142,7 +143,12 @@ export function initialDecision(view: CisRecommendationView): CisDecisionInput {
     const { decision, justification, evidence, owner, reviewDate } = view.decision;
     return { decision, justification, evidence, owner, reviewDate };
   }
-  const defaultDecision: CisDecision = view.current.outcome === "pass" ? "not-applicable" : "implemented";
+  const defaultDecision: CisDecision =
+    view.current.outcome === "pass"
+      ? "not-applicable"
+      : view.current.outcome === "fail" || view.current.outcome === "partial"
+        ? "accepted-risk"
+        : "implemented";
   return { decision: defaultDecision, justification: "", evidence: [], owner: null, reviewDate: null };
 }
 
@@ -152,6 +158,30 @@ function isSettledAutomatically(view: CisRecommendationView): boolean {
     view.statusSource === "automated" &&
     (view.status === "pass" || view.status === "not-licensed" || view.status === "not-applicable")
   );
+}
+
+function normalizeEvidence(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
+function isDecisionDirty(
+  answer: CisDecisionInput,
+  evidenceText: string,
+  saved: CisRecommendationView["decision"],
+): boolean {
+  if (!saved) return true;
+  if (answer.decision !== saved.decision) return true;
+  if (answer.justification.trim() !== saved.justification.trim()) return true;
+  const owner = answer.decision === "accepted-risk" ? (answer.owner?.trim() ?? "") : "";
+  if (owner !== (saved.owner ?? "")) return true;
+  const reviewDate = answer.decision === "accepted-risk" ? (answer.reviewDate ?? "") : "";
+  if (reviewDate !== (saved.reviewDate ?? "")) return true;
+  const evidence = normalizeEvidence(evidenceText);
+  if (evidence.length !== saved.evidence.length) return true;
+  return evidence.some((line, index) => line !== saved.evidence[index]);
 }
 
 /** How a run reads in the baseline picker. */
@@ -227,6 +257,13 @@ const primaryButtonStyle: CSSProperties = {
   background: "var(--accent)",
   color: "var(--on-accent)",
   border: "1px solid var(--accent)",
+};
+const savedButtonStyle: CSSProperties = {
+  ...buttonStyle,
+  background: "var(--success-soft)",
+  color: "var(--success-text)",
+  border: "1px solid var(--success)",
+  cursor: "default",
 };
 const linkButtonStyle: CSSProperties = { ...buttonStyle, textDecoration: "none", display: "inline-block" };
 const chipStyle: CSSProperties = {
@@ -320,6 +357,7 @@ function Tile({ label, now, before }: { label: string; now: string; before?: str
 interface RemediationBridge {
   readonly enabled: boolean;
   readonly planId: string | null;
+  readonly planStale: boolean;
   readonly planGenerating: boolean;
   readonly actionsByCheck: ReadonlyMap<string, readonly RemediationActionItem[]>;
   readonly actionInputsByCheck: ReadonlyMap<string, RemediationActionInputs>;
@@ -337,6 +375,7 @@ interface RemediationBridge {
   readonly onVerifyAction: (action: RemediationActionItem, section: string) => Promise<void>;
   readonly verifyingActionId: string | null;
   readonly pendingActions: ReadonlyMap<string, "dryrun" | "apply" | "verify">;
+  readonly feedbackByRec: ReadonlyMap<string, CisRemediationFeedback>;
   readonly onReassessSections: (sections: readonly string[]) => Promise<void>;
   readonly reassessing: boolean;
 }
@@ -355,6 +394,8 @@ function RecommendationCard({
   onSaved,
   defaultOpen = false,
   alwaysOpen = false,
+  selected = false,
+  onToggleSelect,
   onSaveAndNext,
   onOpenFindingDetail,
   remediation,
@@ -365,6 +406,8 @@ function RecommendationCard({
   onSaved: () => void;
   defaultOpen?: boolean;
   alwaysOpen?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (recommendationId: string, shiftKey: boolean) => void;
   onSaveAndNext?: () => void;
   onOpenFindingDetail: (selection: FindingDetailSelection) => void;
   remediation: RemediationBridge;
@@ -374,7 +417,10 @@ function RecommendationCard({
   const [answer, setAnswer] = useState<CisDecisionInput>(() => initialDecision(view));
   const [evidenceText, setEvidenceText] = useState(() => initialDecision(view).evidence.join("\n"));
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const decisionFormRef = useRef<HTMLDivElement | null>(null);
+  const reasonInputRef = useRef<HTMLTextAreaElement | null>(null);
   const { recommendation, current } = view;
   const isExpanded = alwaysOpen || open;
   const settledAutomatically = isSettledAutomatically(view);
@@ -395,6 +441,9 @@ function RecommendationCard({
 
   const needsReason = cisDecisionNeedsJustification(answer.decision);
   const missingReason = needsReason && answer.justification.trim() === "";
+  const dirty = isDecisionDirty(answer, evidenceText, view.decision);
+  const isUnchangedSaved = justSaved || (view.decision !== null && !dirty);
+  const saveDisabled = saving || missingReason || isUnchangedSaved;
 
   const recActions = useMemo(() => {
     const collected: RemediationActionItem[] = [];
@@ -409,6 +458,14 @@ function RecommendationCard({
     () => recActions.some((a) => a.mode === "auto" && a.result?.["validated"] === true),
     [recActions],
   );
+  const activePendingKind = useMemo(() => {
+    for (const act of recActions) {
+      const kind = remediation.pendingActions.get(act.id);
+      if (kind) return kind;
+    }
+    return null;
+  }, [recActions, remediation.pendingActions]);
+  const recFeedback = remediation.feedbackByRec.get(recommendation.id) ?? null;
   const hasAppliedAction = useMemo(() => recActions.some((a) => a.state === "applied"), [recActions]);
   const hasMissingInputs = useMemo(
     () =>
@@ -436,7 +493,7 @@ function RecommendationCard({
     setSaving(true);
     setMessage(null);
     try {
-      const evidence = evidenceText.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+      const evidence = normalizeEvidence(evidenceText);
       const payload: CisDecisionInput = {
         ...answer,
         owner: answer.decision === "accepted-risk" ? answer.owner : null,
@@ -444,6 +501,7 @@ function RecommendationCard({
         evidence,
       };
       await saveCisDecision(tenantId, recommendation.id, payload, fetcher);
+      setJustSaved(true);
       setMessage("Saved.");
       onSaved();
       if (advance) onSaveAndNext?.();
@@ -459,6 +517,7 @@ function RecommendationCard({
     setMessage(null);
     try {
       await clearCisDecision(tenantId, recommendation.id, fetcher);
+      setJustSaved(false);
       onSaved();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -467,54 +526,122 @@ function RecommendationCard({
     }
   }
 
+  const updateAnswer = (next: CisDecisionInput): void => {
+    setJustSaved(false);
+    setMessage(null);
+    setAnswer(next);
+  };
+
   return (
-    <article style={cardStyle} data-testid={`recommendation-${recommendation.id}`}>
-      <button
-        type="button"
-        onClick={() => {
-          if (!alwaysOpen) setOpen(!open);
-        }}
-        aria-expanded={isExpanded}
-        style={{
-          all: "unset",
-          cursor: alwaysOpen ? "default" : "pointer",
-          display: "flex",
-          gap: "12px",
-          alignItems: "flex-start",
-          width: "100%",
-          flexWrap: "wrap",
-        }}
-      >
-        <span style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, minWidth: "72px" }}>{recommendation.id}</span>
-        <span style={{ flex: "1 1 320px", fontWeight: isExpanded ? 600 : 400 }}>{recommendation.title}</span>
-        <span style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
-          <span style={cisStatusChipStyle(view.status)} data-testid={`status-${recommendation.id}`}>
-            {CIS_STATUS_LABELS[view.status]}
+    <article
+      style={{
+        ...cardStyle,
+        ...(selected ? { border: "1px solid var(--accent)", boxShadow: "0 0 0 1px var(--accent)" } : {}),
+        ...(view.status === "not-applicable" && !isExpanded ? { opacity: 0.85 } : {}),
+      }}
+      data-testid={`recommendation-${recommendation.id}`}
+    >
+      <div style={{ display: "flex", gap: "10px", alignItems: "flex-start", width: "100%" }}>
+        {onToggleSelect && !alwaysOpen && (
+          <input
+            type="checkbox"
+            checked={selected}
+            aria-label={`Select ${recommendation.id}`}
+            data-testid={`select-rec-${recommendation.id}`}
+            style={{ marginTop: "4px", cursor: "pointer", flexShrink: 0 }}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleSelect(recommendation.id, event.shiftKey);
+            }}
+            onChange={() => {
+              // Handled in onClick so shiftKey is available for range selection.
+            }}
+          />
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (!alwaysOpen) setOpen(!open);
+          }}
+          aria-expanded={isExpanded}
+          style={{
+            all: "unset",
+            cursor: alwaysOpen ? "default" : "pointer",
+            display: "flex",
+            gap: "12px",
+            alignItems: "flex-start",
+            width: "100%",
+            flexWrap: "wrap",
+          }}
+        >
+          <span style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, minWidth: "72px" }}>{recommendation.id}</span>
+          <span style={{ flex: "1 1 320px", fontWeight: isExpanded ? 600 : 400 }}>{recommendation.title}</span>
+          <span style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+            <span style={cisStatusChipStyle(view.status)} data-testid={`status-${recommendation.id}`}>
+              {CIS_STATUS_LABELS[view.status]}
+            </span>
+            <span style={chipStyle}>{`Level ${recommendation.level}`}</span>
+            {remediation.enabled && activePendingKind === "apply" && (
+              <span style={{ ...chipStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" }}>
+                Applying fix…
+              </span>
+            )}
+            {remediation.enabled && activePendingKind === "dryrun" && (
+              <span style={{ ...chipStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" }}>
+                Dry run…
+              </span>
+            )}
+            {remediation.enabled && recFeedback?.phase === "queued-reassess" && (
+              <span style={{ ...chipStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" }}>
+                Applied (re-assess queued)
+              </span>
+            )}
+            {remediation.enabled && recFeedback?.phase === "ready-reassess" && (
+              <span style={{ ...chipStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" }}>
+                Applied (ready to re-assess)
+              </span>
+            )}
+            {remediation.enabled && recFeedback?.phase === "reassessing" && (
+              <span style={{ ...chipStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" }}>
+                Re-assessing…
+              </span>
+            )}
+            {remediation.enabled && recFeedback?.phase === "passed" && (
+              <span style={{ ...chipStyle, background: "var(--success-soft)", color: "var(--success-text)", border: "1px solid var(--success)" }}>
+                Confirmed pass
+              </span>
+            )}
+            {remediation.enabled && recFeedback?.phase === "still-open" && (
+              <span style={{ ...chipStyle, background: "var(--warn-soft, var(--surface))", color: "var(--warn-text, var(--text))", border: "1px solid var(--warn, var(--border))" }}>
+                Still open after fix
+              </span>
+            )}
+            {remediation.enabled && hasValidatedAuto && OPEN_STATUSES.includes(view.status) && !activePendingKind && !recFeedback && (
+              <span style={{ ...chipStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" }}>
+                Auto-fixable
+              </span>
+            )}
+            {remediation.enabled && hasMissingInputs && OPEN_STATUSES.includes(view.status) && (
+              <span style={{ ...chipStyle, background: "var(--warn-soft, var(--surface))", color: "var(--warn-text, var(--text))" }}>
+                Needs input
+              </span>
+            )}
+            {remediation.enabled && hasAppliedAction && !recFeedback && !activePendingKind && OPEN_STATUSES.includes(view.status) && (
+              <span style={{ ...chipStyle, background: "var(--warn-soft, var(--surface))", color: "var(--warn-text, var(--text))", border: "1px solid var(--warn, var(--border))" }}>
+                Fix applied (re-assess pending)
+              </span>
+            )}
+            {view.decision && view.status !== "not-applicable" && view.status !== "accepted-risk" && (
+              <span style={chipStyle}>Decision recorded</span>
+            )}
+            {view.conflict && (
+              <span style={{ ...chipStyle, background: "var(--warn-soft, var(--surface))", color: "var(--warn-text, var(--text))" }}>
+                Look again
+              </span>
+            )}
           </span>
-          <span style={chipStyle}>{`Level ${recommendation.level}`}</span>
-          {remediation.enabled && hasValidatedAuto && OPEN_STATUSES.includes(view.status) && (
-            <span style={{ ...chipStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" }}>
-              Auto-fixable
-            </span>
-          )}
-          {remediation.enabled && hasMissingInputs && OPEN_STATUSES.includes(view.status) && (
-            <span style={{ ...chipStyle, background: "var(--warn-soft, var(--surface))", color: "var(--warn-text, var(--text))" }}>
-              Needs input
-            </span>
-          )}
-          {remediation.enabled && hasAppliedAction && (
-            <span style={{ ...chipStyle, background: "var(--success-soft)", color: "var(--success-text)", border: "1px solid var(--success)" }}>
-              Fix applied
-            </span>
-          )}
-          {view.decision && <span style={chipStyle}>Decision recorded</span>}
-          {view.conflict && (
-            <span style={{ ...chipStyle, background: "var(--warn-soft, var(--surface))", color: "var(--warn-text, var(--text))" }}>
-              Look again
-            </span>
-          )}
-        </span>
-      </button>
+        </button>
+      </div>
 
       {isExpanded && (
         <div style={{ marginTop: "14px", display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -633,6 +760,7 @@ function RecommendationCard({
               tenantId={tenantId}
               view={view}
               planId={remediation.planId}
+              planStale={remediation.planStale}
               planGenerating={remediation.planGenerating}
               actions={recActions}
               actionInputsByCheck={remediation.actionInputsByCheck}
@@ -650,8 +778,17 @@ function RecommendationCard({
               onVerifyAction={remediation.onVerifyAction}
               verifyingActionId={remediation.verifyingActionId}
               pendingActions={remediation.pendingActions}
+              feedback={recFeedback}
               onReassessSections={remediation.onReassessSections}
               reassessing={remediation.reassessing}
+              onExcludeControl={(decision) => {
+                setShowOverrideForm(true);
+                updateAnswer({ ...answer, decision });
+                setTimeout(() => {
+                  decisionFormRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+                  reasonInputRef.current?.focus();
+                }, 0);
+              }}
               fetcher={fetcher}
             />
           )}
@@ -677,17 +814,63 @@ function RecommendationCard({
           )}
 
           {showForm && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px", paddingTop: "8px", borderTop: "1px solid var(--border)" }}>
-              <div style={{ fontSize: "13px", fontWeight: 700 }}>
-                Customer decision &amp; manual attestation
+            <div
+              ref={decisionFormRef}
+              style={{ display: "flex", flexDirection: "column", gap: "10px", paddingTop: "8px", borderTop: "1px solid var(--border)" }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <div style={{ fontSize: "13px", fontWeight: 700 }}>
+                  Customer decision &amp; exclusions
+                </div>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={
+                      answer.decision === "accepted-risk"
+                        ? { ...buttonStyle, fontSize: "12px", padding: "4px 10px", border: "1px solid var(--accent)", background: "var(--accent-soft)", color: "var(--accent-text)" }
+                        : { ...buttonStyle, fontSize: "12px", padding: "4px 10px" }
+                    }
+                    onClick={() => {
+                      updateAnswer({ ...answer, decision: "accepted-risk" });
+                      reasonInputRef.current?.focus();
+                    }}
+                    data-testid={`quick-accept-risk-${recommendation.id}`}
+                  >
+                    Accept risk (customer declined)
+                  </button>
+                  <button
+                    type="button"
+                    style={
+                      answer.decision === "not-applicable"
+                        ? { ...buttonStyle, fontSize: "12px", padding: "4px 10px", border: "1px solid var(--accent)", background: "var(--accent-soft)", color: "var(--accent-text)" }
+                        : { ...buttonStyle, fontSize: "12px", padding: "4px 10px" }
+                    }
+                    onClick={() => {
+                      updateAnswer({ ...answer, decision: "not-applicable" });
+                      reasonInputRef.current?.focus();
+                    }}
+                    data-testid={`quick-not-applicable-${recommendation.id}`}
+                  >
+                    Exclude (Not applicable)
+                  </button>
+                </div>
               </div>
+              <p style={{ ...mutedStyle, margin: 0 }}>
+                {answer.decision === "accepted-risk"
+                  ? "Accepted risk documents that the customer chose not to implement this control, clears it from the open work queue, and includes the reason in the CIS report."
+                  : answer.decision === "not-applicable"
+                    ? "Not applicable excludes this control from this tenant's in-scope compliance score and clears it from the open work queue."
+                    : answer.decision === "implemented"
+                      ? "Implemented attests that this control was configured or verified manually outside automated checks."
+                      : "Not implemented records that the control remains open."}
+              </p>
               <div style={gridStyle}>
                 <label style={labelStyle}>
                   Decision
                   <select
                     style={inputStyle}
                     value={answer.decision}
-                    onChange={(event) => setAnswer({ ...answer, decision: event.target.value as CisDecision })}
+                    onChange={(event) => updateAnswer({ ...answer, decision: event.target.value as CisDecision })}
                   >
                     {CIS_DECISIONS.map((decision) => (
                       <option key={decision} value={decision}>{CIS_DECISION_LABELS[decision]}</option>
@@ -702,7 +885,7 @@ function RecommendationCard({
                         style={inputStyle}
                         placeholder="e.g. IT Manager or customer contact"
                         value={answer.owner ?? ""}
-                        onChange={(event) => setAnswer({ ...answer, owner: event.target.value || null })}
+                        onChange={(event) => updateAnswer({ ...answer, owner: event.target.value || null })}
                       />
                     </label>
                     <label style={labelStyle}>
@@ -711,7 +894,7 @@ function RecommendationCard({
                         type="date"
                         style={inputStyle}
                         value={answer.reviewDate ?? ""}
-                        onChange={(event) => setAnswer({ ...answer, reviewDate: event.target.value || null })}
+                        onChange={(event) => updateAnswer({ ...answer, reviewDate: event.target.value || null })}
                       />
                     </label>
                   </>
@@ -720,6 +903,7 @@ function RecommendationCard({
               <label style={labelStyle}>
                 {needsReason ? "Reason (required)" : "Notes (optional)"}
                 <textarea
+                  ref={reasonInputRef}
                   style={{ ...inputStyle, minHeight: "72px", resize: "vertical" }}
                   placeholder={
                     answer.decision === "accepted-risk"
@@ -731,7 +915,7 @@ function RecommendationCard({
                           : "Context or next steps"
                   }
                   value={answer.justification}
-                  onChange={(event) => setAnswer({ ...answer, justification: event.target.value })}
+                  onChange={(event) => updateAnswer({ ...answer, justification: event.target.value })}
                 />
               </label>
               <label style={labelStyle}>
@@ -740,22 +924,54 @@ function RecommendationCard({
                   style={{ ...inputStyle, minHeight: "52px", resize: "vertical" }}
                   placeholder="e.g. Ticket #1234 or screenshot filename"
                   value={evidenceText}
-                  onChange={(event) => setEvidenceText(event.target.value)}
+                  onChange={(event) => {
+                    setJustSaved(false);
+                    setMessage(null);
+                    setEvidenceText(event.target.value);
+                  }}
                 />
               </label>
               <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-                <button type="button" style={primaryButtonStyle} disabled={saving || missingReason} onClick={() => void save(false)}>
-                  {saving ? "Saving…" : "Save decision"}
+                <button
+                  type="button"
+                  style={
+                    isUnchangedSaved
+                      ? savedButtonStyle
+                      : saving || missingReason
+                        ? { ...primaryButtonStyle, opacity: 0.45, cursor: "not-allowed" }
+                        : primaryButtonStyle
+                  }
+                  disabled={saveDisabled}
+                  onClick={() => void save(false)}
+                  data-testid={`save-decision-${recommendation.id}`}
+                >
+                  {saving
+                    ? "Saving…"
+                    : isUnchangedSaved
+                      ? "Saved ✓"
+                      : view.decision
+                        ? "Save changes"
+                        : "Save decision"}
                 </button>
                 {onSaveAndNext && (
                   <button
                     type="button"
-                    style={buttonStyle}
+                    style={saving || missingReason ? { ...buttonStyle, opacity: 0.45, cursor: "not-allowed" } : buttonStyle}
                     disabled={saving || missingReason}
                     onClick={() => void save(true)}
                     data-testid={`save-and-next-${recommendation.id}`}
                   >
                     Save &amp; next →
+                  </button>
+                )}
+                {!alwaysOpen && isUnchangedSaved && (
+                  <button
+                    type="button"
+                    style={buttonStyle}
+                    onClick={() => setOpen(false)}
+                    data-testid={`collapse-rec-${recommendation.id}`}
+                  >
+                    Collapse
                   </button>
                 )}
                 {view.decision && (
@@ -764,7 +980,18 @@ function RecommendationCard({
                   </button>
                 )}
                 {missingReason && <span style={mutedStyle}>Write the reason down to save this decision.</span>}
-                {message && <span style={mutedStyle} role="status">{message}</span>}
+                {message && (
+                  <span
+                    style={
+                      message === "Saved."
+                        ? { ...chipStyle, background: "var(--success-soft)", color: "var(--success-text)", border: "1px solid var(--success)" }
+                        : mutedStyle
+                    }
+                    role="status"
+                  >
+                    {message}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -803,6 +1030,8 @@ export function CisWorksheet({
   const remediationEnabled = enableRemediation || canPlan || canApply;
 
   const [view, setView] = useState<CisWorksheetView | null>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [error, setError] = useState<string | null>(null);
   const [section, setSection] = useState("all");
   const [level, setLevel] = useState<LevelFilter>("all");
@@ -812,12 +1041,26 @@ export function CisWorksheet({
   const [activeRecId, setActiveRecId] = useState<string | null>(null);
   const [baselineMessage, setBaselineMessage] = useState<string | null>(null);
 
+  // Bulk decision selection & action bar state (list view).
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const lastClickedIdRef = useRef<string | null>(null);
+  const [bulkDecision, setBulkDecision] = useState<CisDecision | "clear">("not-applicable");
+  const [bulkReason, setBulkReason] = useState("");
+  const [bulkOwner, setBulkOwner] = useState("");
+  const [bulkReviewDate, setBulkReviewDate] = useState("");
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+
   // Inline remediation state (loaded once per tenant when remediationEnabled).
   const [plan, setPlan] = useState<RemediationPlanResponse | null>(null);
   const [planInputs, setPlanInputs] = useState<RemediationPlanInputs | null>(null);
   const [allowedChecks, setAllowedChecks] = useState<ReadonlySet<string>>(new Set());
+  const allowedChecksRef = useRef<ReadonlySet<string>>(allowedChecks);
+  allowedChecksRef.current = allowedChecks;
+  const allowlistMutexRef = useRef<Promise<void>>(Promise.resolve());
   const [planGenerating, setPlanGenerating] = useState(false);
   const [remediationNotice, setRemediationNotice] = useState<string | null>(null);
+  const [remediationFeedback, setRemediationFeedback] = useState<ReadonlyMap<string, CisRemediationFeedback>>(new Map());
   const [applyModal, setApplyModal] = useState<{ actions: readonly RemediationActionItem[]; dryRun: boolean } | null>(null);
   const [verifyingActionId, setVerifyingActionId] = useState<string | null>(null);
   const [pendingJobs, setPendingJobs] = useState<
@@ -829,26 +1072,55 @@ export function CisWorksheet({
       readonly startedAt: number;
     }>
   >([]);
+  const pendingJobsRef = useRef(pendingJobs);
+  pendingJobsRef.current = pendingJobs;
+  // Accumulates finished applies so multiple queued fixes trigger ONE combined re-assessment.
+  const completedApplyBatchRef = useRef<{
+    sections: Set<string>;
+    trackedChecks: Map<string, { readonly recommendationId: string; readonly checkId: string }>;
+    messages: string[];
+  }>({ sections: new Set(), trackedChecks: new Map(), messages: [] });
+  // Holds sections/checks that finished applying while an earlier re-assessment was already running.
+  const queuedReassessRef = useRef<{
+    sections: Set<string>;
+    trackedChecks: Map<string, { readonly recommendationId: string; readonly checkId: string }>;
+    messages: string[];
+  }>({ sections: new Set(), trackedChecks: new Map(), messages: [] });
   const [activeReassess, setActiveReassess] = useState<{
     readonly runId: string;
     readonly sections: readonly string[];
     readonly status: string;
     readonly refreshPlanAfter?: boolean;
+    readonly trackedChecks?: ReadonlyArray<{ readonly recommendationId: string; readonly checkId: string }>;
   } | null>(null);
   const activeReassessRef = useRef(activeReassess);
   activeReassessRef.current = activeReassess;
+  // Opt-in auto re-assessment after applying fixes; defaults to false so applying multiple fixes
+  // sequentially never triggers back-to-back full section assessments until the operator clicks Re-assess.
+  const [autoReassess, setAutoReassess] = useState(false);
+  const autoReassessRef = useRef(autoReassess);
+  autoReassessRef.current = autoReassess;
+  const [pendingReassess, setPendingReassess] = useState<{
+    readonly sections: readonly string[];
+    readonly trackedChecks: ReadonlyArray<{ readonly recommendationId: string; readonly checkId: string }>;
+  } | null>(null);
+  const pendingReassessRef = useRef(pendingReassess);
+  pendingReassessRef.current = pendingReassess;
   const [detailDrawer, setDetailDrawer] = useState<FindingDetailSelection | null>(null);
 
   // Lazy directory cache for all tenant object pickers (groups, users, mailboxes, sites, domains).
   const [directories, setDirectories] = useState<Partial<Record<RemediationInputPicker, DirectoryState>>>({});
   const requestedDirsRef = useRef<Set<RemediationInputPicker>>(new Set());
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<CisWorksheetView | null> => {
     try {
       setError(null);
-      setView(await getCisWorksheet(tenantId, fetcher));
+      const loaded = await getCisWorksheet(tenantId, fetcher);
+      setView(loaded);
+      return loaded;
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
+      return null;
     }
   }, [tenantId, fetcher]);
 
@@ -966,6 +1238,48 @@ export function CisWorksheet({
 
   const handleGeneratePlan = useCallback((): Promise<void> => refreshMergedPlan(), [refreshMergedPlan]);
 
+  const startReassessSections = useCallback(
+    async (
+      sections: readonly string[],
+      options?: {
+        readonly refreshPlanAfter?: boolean;
+        readonly noticePrefix?: string;
+        readonly trackedChecks?: ReadonlyArray<{ readonly recommendationId: string; readonly checkId: string }>;
+      },
+    ): Promise<void> => {
+      if (!options?.noticePrefix) setRemediationNotice(null);
+      try {
+        const started = await startSectionReassessment(tenantId, sections, fetcher);
+        setActiveReassess({
+          runId: started.runId,
+          sections,
+          status: started.status,
+          refreshPlanAfter: options?.refreshPlanAfter,
+          trackedChecks: options?.trackedChecks,
+        });
+        if (options?.trackedChecks && options.trackedChecks.length > 0) {
+          setRemediationFeedback((prev) => {
+            const nextMap = new Map(prev);
+            for (const tracked of options.trackedChecks!) {
+              nextMap.set(tracked.recommendationId, { phase: "reassessing", sections });
+            }
+            return nextMap;
+          });
+        }
+        const suffix = options?.refreshPlanAfter
+          ? `Re-assessing ${sections.join(", ")}… the worksheet and remediation plan will refresh automatically when done.`
+          : `Re-assessing ${sections.join(", ")}… the worksheet will refresh automatically when done.`;
+        setRemediationNotice(options?.noticePrefix ? `${options.noticePrefix} ${suffix}` : suffix);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setRemediationNotice(
+          options?.noticePrefix ? `${options.noticePrefix} Could not start re-assessment: ${message}` : message,
+        );
+      }
+    },
+    [tenantId, fetcher],
+  );
+
   // Poll active section re-assessment run until it finishes, then refresh worksheet & plan.
   useEffect(() => {
     if (!activeReassess) return;
@@ -978,24 +1292,72 @@ export function CisWorksheet({
           const next = await fetchRunStatus(activeReassess.runId, fetcher);
           if (!active) return;
           if (terminal.includes(next.status.toLowerCase())) {
-            const { sections: doneSections, refreshPlanAfter } = activeReassess;
+            const { sections: doneSections, refreshPlanAfter, trackedChecks } = activeReassess;
             const failed = next.status.toLowerCase() === "failed";
             setActiveReassess(null);
             setRemediationNotice(
               failed
                 ? `Re-assessment of ${doneSections.join(", ")} failed. Check Runs for details.`
                 : refreshPlanAfter && canPlan
-                  ? `Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Updating worksheet and remediation plan…`
+                  ? `Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Updating worksheet and syncing remediation plan…`
                   : `Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Worksheet updated.`,
             );
-            await load();
-            if (!failed && refreshPlanAfter && canPlan) {
+            const updatedView = await load();
+            const outcomeSummaries: string[] = [];
+            if (!failed && trackedChecks && trackedChecks.length > 0 && updatedView) {
+              const updates: Array<readonly [string, CisRemediationFeedback]> = [];
+              for (const tracked of trackedChecks) {
+                const rec = updatedView.recommendations.find((r) => r.recommendation.id === tracked.recommendationId);
+                if (!rec) continue;
+                if (rec.status === "pass" || rec.current.outcome === "pass") {
+                  updates.push([tracked.recommendationId, { phase: "passed", checkId: tracked.checkId }]);
+                  outcomeSummaries.push(`CIS ${rec.recommendation.id} confirmed passing.`);
+                } else {
+                  updates.push([tracked.recommendationId, { phase: "still-open", checkId: tracked.checkId }]);
+                  outcomeSummaries.push(
+                    `CIS ${rec.recommendation.id} still reports ${CIS_STATUS_LABELS[rec.status]} — expand card to see remaining check(s).`,
+                  );
+                }
+              }
+              setRemediationFeedback((prev) => {
+                const nextMap = new Map(prev);
+                for (const [recId, fb] of updates) nextMap.set(recId, fb);
+                return nextMap;
+              });
+            } else if (failed && trackedChecks && trackedChecks.length > 0) {
+              setRemediationFeedback((prev) => {
+                const nextMap = new Map(prev);
+                for (const tracked of trackedChecks) nextMap.delete(tracked.recommendationId);
+                return nextMap;
+              });
+            }
+            const outcomePrefix = outcomeSummaries.length > 0 ? `${outcomeSummaries.join(" ")} ` : "";
+            const hasMorePendingApplies = pendingJobsRef.current.some((job) => job.mode === "apply");
+            const queuedFollowUp = queuedReassessRef.current;
+            if (!failed && !hasMorePendingApplies && queuedFollowUp.sections.size > 0 && canCreateRun) {
+              const followSections = [...queuedFollowUp.sections];
+              const followTracked = [...queuedFollowUp.trackedChecks.values()];
+              const followPrefix = [outcomePrefix.trim(), ...queuedFollowUp.messages].filter(Boolean).join(" ");
+              queuedReassessRef.current = { sections: new Set(), trackedChecks: new Map(), messages: [] };
+              await startReassessSections(followSections, {
+                refreshPlanAfter: canPlan,
+                noticePrefix: followPrefix || undefined,
+                trackedChecks: followTracked,
+              });
+            } else if (!failed && !hasMorePendingApplies && refreshPlanAfter && canPlan) {
               await refreshMergedPlan(
                 (actionCount) =>
-                  `Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Worksheet and remediation plan updated (${actionCount} actions).`,
+                  `${outcomePrefix}Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Worksheet and remediation plan updated (${actionCount} actions).`,
               );
             } else {
-              await loadRemediation();
+              if (outcomePrefix) {
+                setRemediationNotice(
+                  `${outcomePrefix}Re-assessment of ${doneSections.join(", ")} finished (${next.status}). Worksheet updated.`,
+                );
+              }
+              if (!hasMorePendingApplies) {
+                await loadRemediation();
+              }
             }
           } else {
             setActiveReassess((prev) => (prev ? { ...prev, status: next.status } : null));
@@ -1009,17 +1371,44 @@ export function CisWorksheet({
       active = false;
       clearTimeout(timer);
     };
-  }, [activeReassess, fetcher, load, loadRemediation, canPlan, refreshMergedPlan]);
+  }, [activeReassess, fetcher, load, loadRemediation, canPlan, canCreateRun, refreshMergedPlan, startReassessSections]);
+
+  const ensureChecksAllowed = useCallback(
+    async (checks: readonly string[]): Promise<void> => {
+      const run = async (): Promise<void> => {
+        const current = allowedChecksRef.current;
+        const missing = checks.filter((check) => !current.has(check));
+        if (missing.length === 0) return;
+        const next = new Set(current);
+        for (const check of missing) next.add(check);
+        const saved = await saveRemediationAllowlist(tenantId, [...next].sort(), fetcher);
+        const updated = new Set((saved.checks ?? []).map((entry) => entry.check));
+        allowedChecksRef.current = updated;
+        setAllowedChecks(updated);
+      };
+      const chained = allowlistMutexRef.current.then(run, run);
+      allowlistMutexRef.current = chained.catch(() => undefined);
+      return chained;
+    },
+    [tenantId, fetcher],
+  );
 
   const handleToggleAllowlist = useCallback(
     async (check: string, allowed: boolean): Promise<void> => {
-      const next = new Set(allowedChecks);
-      if (allowed) next.add(check);
-      else next.delete(check);
-      const saved = await saveRemediationAllowlist(tenantId, [...next].sort(), fetcher);
-      setAllowedChecks(new Set((saved.checks ?? []).map((entry) => entry.check)));
+      const run = async (): Promise<void> => {
+        const next = new Set(allowedChecksRef.current);
+        if (allowed) next.add(check);
+        else next.delete(check);
+        const saved = await saveRemediationAllowlist(tenantId, [...next].sort(), fetcher);
+        const updated = new Set((saved.checks ?? []).map((entry) => entry.check));
+        allowedChecksRef.current = updated;
+        setAllowedChecks(updated);
+      };
+      const chained = allowlistMutexRef.current.then(run, run);
+      allowlistMutexRef.current = chained.catch(() => undefined);
+      return chained;
     },
-    [allowedChecks, tenantId, fetcher],
+    [tenantId, fetcher],
   );
 
   const handleInputSaved = useCallback(async (): Promise<void> => {
@@ -1042,38 +1431,35 @@ export function CisWorksheet({
     ]);
   }, []);
 
-  const startReassessSections = useCallback(
-    async (
-      sections: readonly string[],
-      options?: { readonly refreshPlanAfter?: boolean; readonly noticePrefix?: string },
-    ): Promise<void> => {
-      if (!options?.noticePrefix) setRemediationNotice(null);
-      try {
-        const started = await startSectionReassessment(tenantId, sections, fetcher);
-        setActiveReassess({
-          runId: started.runId,
-          sections,
-          status: started.status,
-          refreshPlanAfter: options?.refreshPlanAfter,
-        });
-        const suffix = options?.refreshPlanAfter
-          ? `Re-assessing ${sections.join(", ")}… the worksheet and remediation plan will refresh automatically when done.`
-          : `Re-assessing ${sections.join(", ")}… the worksheet will refresh automatically when done.`;
-        setRemediationNotice(options?.noticePrefix ? `${options.noticePrefix} ${suffix}` : suffix);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        setRemediationNotice(
-          options?.noticePrefix ? `${options.noticePrefix} Could not start re-assessment: ${message}` : message,
+  const handleReassessSections = useCallback(
+    (sections: readonly string[]): Promise<void> => {
+      const currentPending = pendingReassessRef.current;
+      let trackedFromPending: ReadonlyArray<{ readonly recommendationId: string; readonly checkId: string }> | undefined;
+      if (currentPending) {
+        const ran = new Set(sections);
+        const remainingSections = currentPending.sections.filter((sec) => !ran.has(sec));
+        trackedFromPending = currentPending.trackedChecks;
+        setPendingReassess(
+          remainingSections.length === 0 ? null : { sections: remainingSections, trackedChecks: currentPending.trackedChecks },
         );
       }
+      return startReassessSections(sections, {
+        refreshPlanAfter: canPlan,
+        ...(trackedFromPending && trackedFromPending.length > 0 ? { trackedChecks: trackedFromPending } : {}),
+      });
     },
-    [tenantId, fetcher],
+    [startReassessSections, canPlan],
   );
 
-  const handleReassessSections = useCallback(
-    (sections: readonly string[]): Promise<void> => startReassessSections(sections),
-    [startReassessSections],
-  );
+  const handleReassessPending = useCallback(async (): Promise<void> => {
+    if (!pendingReassess || pendingReassess.sections.length === 0) return;
+    const { sections: pendingSections, trackedChecks } = pendingReassess;
+    setPendingReassess(null);
+    await startReassessSections(pendingSections, {
+      refreshPlanAfter: canPlan,
+      trackedChecks,
+    });
+  }, [pendingReassess, startReassessSections, canPlan]);
 
   const watchActions = useCallback(
     (planId: string, actions: readonly RemediationActionItem[], mode: "dryrun" | "apply" | "verify"): void => {
@@ -1122,6 +1508,7 @@ export function CisWorksheet({
         const finishedMessages: string[] = [];
         let changed = false;
         let breakGlassUpdated = false;
+        const appliedChecks: string[] = [];
         const remaining = pendingJobs.filter((job) => {
           const current = updatedByAction.get(job.actionId);
           if (current && actionStamp(current) !== job.prevStamp) {
@@ -1136,6 +1523,9 @@ export function CisWorksheet({
             if (job.mode === "dryrun") {
               finishedMessages.push(`Dry run preview ready for ${check}.`);
             } else if (job.mode === "apply") {
+              const appliedOk =
+                current.state === "applied" || (current.state === "skipped" && current.error === "already-compliant");
+              if (appliedOk) appliedChecks.push(check);
               if ((check === "ENTRA-BREAKGLASS-001" || check === "ENTRA-ADMIN-003") && (current.state === "applied" || hasAutoPop)) {
                 breakGlassUpdated = true;
                 const count = autoPopUpns.length || autoPopIds.length;
@@ -1149,8 +1539,10 @@ export function CisWorksheet({
               } else {
                 finishedMessages.push(
                   current.state === "applied"
-                    ? `Applied ${check}. Review before → after below or re-assess the section.`
-                    : `Remediation for ${check} finished (${current.state}).`,
+                    ? `Applied ${check}.`
+                    : current.state === "skipped" && current.error === "already-compliant"
+                      ? `${check} is already compliant on the tenant.`
+                      : `Remediation for ${check} finished (${current.state}${current.error ? `: ${current.error}` : ""}).`,
                 );
               }
             } else {
@@ -1158,13 +1550,14 @@ export function CisWorksheet({
             }
             return false;
           }
-          if (now - job.startedAt >= 180_000) {
+          if (now - job.startedAt >= 600_000) {
             changed = true;
             return false;
           }
           return true;
         });
         if (changed) {
+          pendingJobsRef.current = remaining;
           setPendingJobs(remaining);
         }
         if (breakGlassUpdated) {
@@ -1176,13 +1569,96 @@ export function CisWorksheet({
         }
         if (finishedMessages.length > 0) {
           const summaryMsg = finishedMessages.join(" ");
-          setRemediationNotice(summaryMsg);
           if (plan?.plan?.id) await loadPlanInputs(plan.plan.id);
-          if (breakGlassUpdated && canCreateRun && !activeReassessRef.current) {
-            await startReassessSections(["Security"], {
-              refreshPlanAfter: canPlan,
-              noticePrefix: summaryMsg,
-            });
+
+          const batch = completedApplyBatchRef.current;
+          const newlyAffectedRecIds: string[] = [];
+          if (appliedChecks.length > 0 || breakGlassUpdated) {
+            if (breakGlassUpdated) batch.sections.add("Security");
+            const currentRecs = viewRef.current?.recommendations ?? [];
+            for (const check of appliedChecks) {
+              for (const rec of currentRecs) {
+                if (rec.recommendation.checkIds.some((id) => registryCheckOf(id) === check)) {
+                  batch.trackedChecks.set(rec.recommendation.id, {
+                    recommendationId: rec.recommendation.id,
+                    checkId: check,
+                  });
+                  newlyAffectedRecIds.push(rec.recommendation.id);
+                  for (const sec of rec.assessmentSections ?? []) batch.sections.add(sec);
+                }
+              }
+            }
+            batch.messages.push(summaryMsg);
+          }
+
+          const remainingApplies = remaining.filter((job) => job.mode === "apply").length;
+          if (remainingApplies > 0) {
+            if (newlyAffectedRecIds.length > 0) {
+              setRemediationFeedback((prev) => {
+                const nextMap = new Map(prev);
+                for (const recId of newlyAffectedRecIds) {
+                  nextMap.set(recId, { phase: "queued-reassess", pendingCount: remainingApplies });
+                }
+                return nextMap;
+              });
+            }
+            setRemediationNotice(
+              autoReassessRef.current
+                ? `${summaryMsg} Waiting for ${remainingApplies} remaining queued fix${remainingApplies === 1 ? "" : "es"} before running one combined re-assessment…`
+                : `${summaryMsg} Waiting for ${remainingApplies} remaining queued fix${remainingApplies === 1 ? "" : "es"}…`,
+            );
+          } else if (batch.sections.size > 0 && canCreateRun) {
+            const sectionsToRun = [...batch.sections];
+            const trackedChecks = [...batch.trackedChecks.values()];
+            const combinedNotice = batch.messages.join(" ");
+            completedApplyBatchRef.current = { sections: new Set(), trackedChecks: new Map(), messages: [] };
+            if (!autoReassessRef.current) {
+              // Batch fixes into the sticky banner instead of launching back-to-back section assessments.
+              setPendingReassess((prev) => {
+                const mergedSections = new Set(prev?.sections ?? []);
+                for (const sec of sectionsToRun) mergedSections.add(sec);
+                const mergedTracked = new Map(
+                  (prev?.trackedChecks ?? []).map((item) => [item.recommendationId, item] as const),
+                );
+                for (const tc of trackedChecks) mergedTracked.set(tc.recommendationId, tc);
+                return {
+                  sections: [...mergedSections],
+                  trackedChecks: [...mergedTracked.values()],
+                };
+              });
+              setRemediationFeedback((prev) => {
+                const nextMap = new Map(prev);
+                for (const tc of trackedChecks) {
+                  nextMap.set(tc.recommendationId, { phase: "ready-reassess", sections: sectionsToRun });
+                }
+                return nextMap;
+              });
+              setRemediationNotice(
+                `${combinedNotice} Ready to re-assess ${sectionsToRun.join(", ")} when you're done applying fixes.`,
+              );
+            } else if (activeReassessRef.current) {
+              for (const sec of sectionsToRun) queuedReassessRef.current.sections.add(sec);
+              for (const tc of trackedChecks) queuedReassessRef.current.trackedChecks.set(tc.recommendationId, tc);
+              if (combinedNotice) queuedReassessRef.current.messages.push(combinedNotice);
+              setRemediationFeedback((prev) => {
+                const nextMap = new Map(prev);
+                for (const tc of trackedChecks) {
+                  nextMap.set(tc.recommendationId, { phase: "queued-reassess", pendingCount: 1 });
+                }
+                return nextMap;
+              });
+              setRemediationNotice(
+                `${combinedNotice} A re-assessment is already running — will re-assess ${sectionsToRun.join(", ")} automatically right after it finishes.`,
+              );
+            } else {
+              await startReassessSections(sectionsToRun, {
+                refreshPlanAfter: canPlan,
+                noticePrefix: combinedNotice,
+                trackedChecks,
+              });
+            }
+          } else {
+            setRemediationNotice(summaryMsg);
           }
         }
       } finally {
@@ -1332,9 +1808,16 @@ export function CisWorksheet({
   const resolvedCount = summary.compliant + summary.byStatus["accepted-risk"];
   const resolvedPct = summary.inScope > 0 ? Math.round((resolvedCount / summary.inScope) * 100) : 0;
 
+  const planBehindLatestRun = Boolean(plan && view.latestRunId && plan.plan.runId !== view.latestRunId);
+  const planHasNewlyScriptedChecks = Boolean(
+    plan && plan.actions.some((action) => !action.command && Boolean(action.scriptPreview)),
+  );
+  const planStale = planBehindLatestRun || planHasNewlyScriptedChecks;
+
   const remediationBridge: RemediationBridge = {
     enabled: remediationEnabled,
     planId: plan?.plan?.id ?? null,
+    planStale,
     planGenerating,
     actionsByCheck,
     actionInputsByCheck,
@@ -1352,9 +1835,110 @@ export function CisWorksheet({
     onVerifyAction: handleVerifyAction,
     verifyingActionId,
     pendingActions: pendingActionsMap,
+    feedbackByRec: remediationFeedback,
     onReassessSections: handleReassessSections,
     reassessing: activeReassess !== null,
   };
+
+  const toggleSelectRec = (recommendationId: string, shiftKey: boolean): void => {
+    setBulkMessage(null);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastClickedIdRef.current) {
+        const startIdx = shown.findIndex((item) => item.recommendation.id === lastClickedIdRef.current);
+        const endIdx = shown.findIndex((item) => item.recommendation.id === recommendationId);
+        if (startIdx >= 0 && endIdx >= 0) {
+          const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          for (let i = lo; i <= hi; i += 1) {
+            next.add(shown[i]!.recommendation.id);
+          }
+          lastClickedIdRef.current = recommendationId;
+          return next;
+        }
+      }
+      if (next.has(recommendationId)) next.delete(recommendationId);
+      else next.add(recommendationId);
+      lastClickedIdRef.current = recommendationId;
+      return next;
+    });
+  };
+
+  const bulkNeedsReason = bulkDecision !== "clear" && cisDecisionNeedsJustification(bulkDecision);
+  const bulkMissingReason = bulkNeedsReason && bulkReason.trim() === "";
+  const shownOpenIds = shown.filter((item) => OPEN_STATUSES.includes(item.status)).map((item) => item.recommendation.id);
+  const shownAutoFixIds = shown
+    .filter(
+      (item) =>
+        OPEN_STATUSES.includes(item.status) &&
+        item.recommendation.checkIds.some((id) => autoFixChecks.has(registryCheckOf(id))),
+    )
+    .map((item) => item.recommendation.id);
+
+  // Deduplicated validated auto-fixable actions across currently selected open controls.
+  const selectedAutoActions: RemediationActionItem[] = [];
+  let selectedMissingInputCount = 0;
+  if (remediationEnabled && selectedIds.size > 0) {
+    const seenChecks = new Set<string>();
+    for (const item of view.recommendations) {
+      if (!selectedIds.has(item.recommendation.id) || !OPEN_STATUSES.includes(item.status)) continue;
+      let recHasMissingInput = false;
+      for (const rawCheck of item.recommendation.checkIds) {
+        const base = registryCheckOf(rawCheck);
+        if (seenChecks.has(base)) continue;
+        const list = actionsByCheck.get(base) ?? [];
+        const autoAction = list.find(
+          (a) => a.mode === "auto" && a.classification !== "undetermined" && a.result?.["validated"] === true,
+        );
+        if (!autoAction) continue;
+        if (pendingActionsMap.has(autoAction.id)) continue;
+        if (missingInputChecks.has(base)) {
+          recHasMissingInput = true;
+          continue;
+        }
+        seenChecks.add(base);
+        selectedAutoActions.push(autoAction);
+      }
+      if (recHasMissingInput) selectedMissingInputCount += 1;
+    }
+  }
+
+  async function applyBulkDecision(): Promise<void> {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    setBulkSaving(true);
+    setBulkMessage(null);
+    try {
+      if (bulkDecision === "clear") {
+        await saveCisDecisionsBulk(tenantId, { recommendationIds: ids, decision: null }, fetcher);
+        setBulkMessage(`Cleared decisions on ${ids.length} control${ids.length === 1 ? "" : "s"}.`);
+      } else {
+        await saveCisDecisionsBulk(
+          tenantId,
+          {
+            recommendationIds: ids,
+            decision: bulkDecision,
+            justification: bulkReason.trim(),
+            owner: bulkDecision === "accepted-risk" && bulkOwner.trim() !== "" ? bulkOwner.trim() : null,
+            reviewDate: bulkDecision === "accepted-risk" && bulkReviewDate !== "" ? bulkReviewDate : null,
+            evidence: [],
+          },
+          fetcher,
+        );
+        setBulkMessage(
+          `Saved "${CIS_DECISION_LABELS[bulkDecision]}" on ${ids.length} control${ids.length === 1 ? "" : "s"}.`,
+        );
+      }
+      setSelectedIds(new Set());
+      setBulkReason("");
+      setBulkOwner("");
+      setBulkReviewDate("");
+      await load();
+    } catch (bulkError) {
+      setBulkMessage(bulkError instanceof Error ? bulkError.message : String(bulkError));
+    } finally {
+      setBulkSaving(false);
+    }
+  }
 
   const activeItem = activeIndex >= 0 ? shown[activeIndex] ?? null : null;
 
@@ -1470,21 +2054,52 @@ export function CisWorksheet({
               data-testid="cis-plan-bar"
             >
               <span style={mutedStyle}>
-                {plan
-                  ? `Remediation plan ready (${plan.plan.createdAt.slice(0, 16).replace("T", " ")} UTC) · ${autoFixChecks.size} validated auto-fix${autoFixChecks.size === 1 ? "" : "es"}${
-                      planInputs && planInputs.missingCount > 0 ? ` · ${planInputs.missingCount} waiting on inputs` : ""
-                    }`
-                  : "No remediation plan loaded yet"}
+                {planGenerating || activeReassess
+                  ? activeReassess
+                    ? `Re-assessing ${activeReassess.sections.join(", ")} — remediation plan will sync automatically…`
+                    : "Syncing remediation plan with latest assessment…"
+                  : plan
+                    ? `${planStale ? "Remediation plan out of date" : "Remediation plan ready"} (${plan.plan.createdAt.slice(0, 16).replace("T", " ")} UTC) · ${autoFixChecks.size} validated auto-fix${autoFixChecks.size === 1 ? "" : "es"}${
+                        planInputs && planInputs.missingCount > 0 ? ` · ${planInputs.missingCount} waiting on inputs` : ""
+                      }${
+                        planHasNewlyScriptedChecks
+                          ? " · new remediation scripts available"
+                          : planBehindLatestRun
+                            ? " · newer assessment available"
+                            : ""
+                      }`
+                    : "No remediation plan loaded yet"}
               </span>
+              {canCreateRun && (
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    fontSize: "12px",
+                    color: "var(--text-soft)",
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoReassess}
+                    onChange={(event) => setAutoReassess(event.target.checked)}
+                    data-testid="cis-auto-reassess-toggle"
+                  />
+                  Auto re-assess after fixes
+                </label>
+              )}
               {canPlan && (
                 <button
                   type="button"
-                  style={plan ? buttonStyle : primaryButtonStyle}
-                  disabled={planGenerating}
+                  style={(!plan || planStale) && !activeReassess && !planGenerating ? primaryButtonStyle : buttonStyle}
+                  disabled={planGenerating || activeReassess !== null}
                   onClick={() => void handleGeneratePlan()}
                   data-testid="cis-refresh-plan-button"
                 >
-                  {planGenerating ? "Preparing plan…" : plan ? "Refresh remediation plan" : "Prepare remediation plan"}
+                  {planGenerating ? "Syncing plan…" : plan ? "Refresh remediation plan" : "Prepare remediation plan"}
                 </button>
               )}
             </div>
@@ -1498,6 +2113,62 @@ export function CisWorksheet({
           </div>
         )}
       </section>
+
+      {remediationEnabled && canCreateRun && pendingReassess && pendingReassess.sections.length > 0 && !activeReassess && (
+        <div
+          role="region"
+          aria-label="Pending re-assessment"
+          data-testid="cis-pending-reassess-banner"
+          style={{
+            ...cardStyle,
+            position: "sticky",
+            top: "8px",
+            zIndex: 20,
+            padding: "12px 16px",
+            border: "1px solid var(--accent)",
+            background: "var(--bg-elev)",
+            display: "flex",
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+          }}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: "220px", flex: "1 1 280px" }}>
+            <strong style={{ fontSize: "14px", color: "var(--text)" }}>
+              {pendingReassess.trackedChecks.length > 0
+                ? `${pendingReassess.trackedChecks.length} fix${pendingReassess.trackedChecks.length === 1 ? "" : "es"} applied — ready to re-assess ${pendingReassess.sections.join(", ")}`
+                : `Ready to re-assess ${pendingReassess.sections.join(", ")}`}
+            </strong>
+            <span style={mutedStyle}>
+              Keep applying fixes, then run one combined re-assessment{canPlan ? " and remediation plan sync" : ""} when ready.
+              {pendingReassess.trackedChecks.length > 0 && pendingReassess.trackedChecks.length <= 5
+                ? ` (${pendingReassess.trackedChecks.map((item) => item.checkId).join(", ")})`
+                : ""}
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              style={primaryButtonStyle}
+              disabled={pendingJobs.some((job) => job.mode === "apply")}
+              onClick={() => void handleReassessPending()}
+              data-testid="cis-reassess-pending-button"
+            >
+              Re-assess {pendingReassess.sections.join(", ")} now
+            </button>
+            <button
+              type="button"
+              style={buttonStyle}
+              onClick={() => setPendingReassess(null)}
+              data-testid="cis-reassess-pending-dismiss"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <section aria-labelledby="cis-recommendations-heading" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
         <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "flex-end" }}>
@@ -1629,6 +2300,245 @@ export function CisWorksheet({
           </div>
         )}
 
+        {viewMode === "list" && shown.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }} data-testid="cis-select-toolbar">
+              <button
+                type="button"
+                style={{ ...buttonStyle, fontSize: "12px", padding: "4px 10px" }}
+                onClick={() => {
+                  setBulkMessage(null);
+                  setSelectedIds(new Set(shown.map((item) => item.recommendation.id)));
+                }}
+                data-testid="bulk-select-all"
+              >
+                Select all shown ({shown.length})
+              </button>
+              {shownOpenIds.length > 0 && (
+                <button
+                  type="button"
+                  style={{ ...buttonStyle, fontSize: "12px", padding: "4px 10px" }}
+                  onClick={() => {
+                    setBulkMessage(null);
+                    setSelectedIds(new Set(shownOpenIds));
+                  }}
+                  data-testid="bulk-select-open"
+                >
+                  Select open ({shownOpenIds.length})
+                </button>
+              )}
+              {remediationEnabled && shownAutoFixIds.length > 0 && (
+                <button
+                  type="button"
+                  style={{ ...buttonStyle, fontSize: "12px", padding: "4px 10px" }}
+                  onClick={() => {
+                    setBulkMessage(null);
+                    setSelectedIds(new Set(shownAutoFixIds));
+                  }}
+                  data-testid="bulk-select-autofix"
+                >
+                  Select auto-fixable ({shownAutoFixIds.length})
+                </button>
+              )}
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  style={{ ...buttonStyle, fontSize: "12px", padding: "4px 10px" }}
+                  onClick={() => setSelectedIds(new Set())}
+                  data-testid="bulk-clear-selection"
+                >
+                  Clear selection ({selectedIds.size})
+                </button>
+              )}
+              <span style={mutedStyle}>Tip: tick boxes (or Shift-click) to update multiple controls at once.</span>
+            </div>
+
+            {selectedIds.size > 0 && (
+              <div
+                style={{
+                  ...cardStyle,
+                  border: "1px solid var(--accent)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
+                }}
+                data-testid="cis-bulk-bar"
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "14px" }}>
+                    Bulk decision for {selectedIds.size} selected control{selectedIds.size === 1 ? "" : "s"}
+                  </strong>
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      style={
+                        bulkDecision === "not-applicable"
+                          ? { ...buttonStyle, fontSize: "12px", padding: "4px 10px", border: "1px solid var(--accent)", background: "var(--accent-soft)", color: "var(--accent-text)" }
+                          : { ...buttonStyle, fontSize: "12px", padding: "4px 10px" }
+                      }
+                      onClick={() => setBulkDecision("not-applicable")}
+                      data-testid="bulk-quick-exclude"
+                    >
+                      Exclude (Not applicable)
+                    </button>
+                    <button
+                      type="button"
+                      style={
+                        bulkDecision === "accepted-risk"
+                          ? { ...buttonStyle, fontSize: "12px", padding: "4px 10px", border: "1px solid var(--accent)", background: "var(--accent-soft)", color: "var(--accent-text)" }
+                          : { ...buttonStyle, fontSize: "12px", padding: "4px 10px" }
+                      }
+                      onClick={() => setBulkDecision("accepted-risk")}
+                      data-testid="bulk-quick-accept-risk"
+                    >
+                      Accept risk
+                    </button>
+                  </div>
+                </div>
+
+                <div style={gridStyle}>
+                  <label style={labelStyle}>
+                    Action
+                    <select
+                      style={inputStyle}
+                      value={bulkDecision}
+                      onChange={(event) => setBulkDecision(event.target.value as CisDecision | "clear")}
+                      data-testid="bulk-decision-select"
+                    >
+                      {CIS_DECISIONS.map((decision) => (
+                        <option key={decision} value={decision}>
+                          {CIS_DECISION_LABELS[decision]}
+                        </option>
+                      ))}
+                      <option value="clear">Clear recorded decisions</option>
+                    </select>
+                  </label>
+                  {bulkDecision !== "clear" && (
+                    <label style={{ ...labelStyle, gridColumn: "span 2" }}>
+                      {bulkNeedsReason ? "Reason (required)" : "Notes (optional)"}
+                      <input
+                        type="text"
+                        style={inputStyle}
+                        placeholder={
+                          bulkDecision === "not-applicable"
+                            ? "e.g. Level 2 out of scope for this customer engagement"
+                            : bulkDecision === "accepted-risk"
+                              ? "Why the customer is accepting risk on these controls"
+                              : "Optional note applied to selected controls"
+                        }
+                        value={bulkReason}
+                        onChange={(event) => setBulkReason(event.target.value)}
+                        data-testid="bulk-reason-input"
+                      />
+                    </label>
+                  )}
+                  {bulkDecision === "accepted-risk" && (
+                    <>
+                      <label style={labelStyle}>
+                        Accepted by (optional)
+                        <input
+                          type="text"
+                          style={inputStyle}
+                          placeholder="e.g. IT Manager"
+                          value={bulkOwner}
+                          onChange={(event) => setBulkOwner(event.target.value)}
+                        />
+                      </label>
+                      <label style={labelStyle}>
+                        Revisit on (optional)
+                        <input
+                          type="date"
+                          style={inputStyle}
+                          value={bulkReviewDate}
+                          onChange={(event) => setBulkReviewDate(event.target.value)}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={bulkSaving || bulkMissingReason ? { ...primaryButtonStyle, opacity: 0.45, cursor: "not-allowed" } : primaryButtonStyle}
+                    disabled={bulkSaving || bulkMissingReason}
+                    onClick={() => void applyBulkDecision()}
+                    data-testid="bulk-apply-button"
+                  >
+                    {bulkSaving
+                      ? `Applying to ${selectedIds.size}…`
+                      : bulkDecision === "clear"
+                        ? `Clear decisions on ${selectedIds.size} control${selectedIds.size === 1 ? "" : "s"}`
+                        : `Apply to ${selectedIds.size} control${selectedIds.size === 1 ? "" : "s"}`}
+                  </button>
+                  {bulkMissingReason && <span style={mutedStyle}>Enter a reason to apply this decision.</span>}
+                </div>
+
+                {remediationEnabled && canApply && plan?.plan?.id && (selectedAutoActions.length > 0 || selectedMissingInputCount > 0) && (
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: "10px",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      paddingTop: "10px",
+                      borderTop: "1px solid var(--border)",
+                    }}
+                    data-testid="cis-bulk-remediation-row"
+                  >
+                    <span style={{ fontSize: "13px", fontWeight: 600 }}>
+                      Automated fixes ({selectedAutoActions.length} ready)
+                    </span>
+                    {selectedAutoActions.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          style={buttonStyle}
+                          onClick={() => setApplyModal({ actions: selectedAutoActions, dryRun: true })}
+                          data-testid="bulk-dryrun-fixes"
+                        >
+                          Dry run fixes ({selectedAutoActions.length})
+                        </button>
+                        <button
+                          type="button"
+                          style={primaryButtonStyle}
+                          onClick={() => setApplyModal({ actions: selectedAutoActions, dryRun: false })}
+                          data-testid="bulk-apply-fixes"
+                        >
+                          Apply fixes ({selectedAutoActions.length})
+                        </button>
+                      </>
+                    )}
+                    {selectedMissingInputCount > 0 && (
+                      <span style={mutedStyle}>
+                        {selectedMissingInputCount} selected control{selectedMissingInputCount === 1 ? "" : "s"} still need required tenant inputs before applying.
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {bulkMessage && (
+              <div
+                role="status"
+                style={{
+                  ...cardStyle,
+                  padding: "10px 14px",
+                  border: "1px solid var(--success)",
+                  background: "var(--success-soft)",
+                  color: "var(--success-text)",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                }}
+                data-testid="cis-bulk-status"
+              >
+                {bulkMessage}
+              </div>
+            )}
+          </div>
+        )}
+
         {viewMode === "list" &&
           shown.map((item) => (
             <RecommendationCard
@@ -1637,6 +2547,8 @@ export function CisWorksheet({
               view={item}
               fetcher={fetcher}
               onSaved={() => void load()}
+              selected={selectedIds.has(item.recommendation.id)}
+              onToggleSelect={toggleSelectRec}
               onOpenFindingDetail={setDetailDrawer}
               remediation={remediationBridge}
             />
@@ -1664,13 +2576,20 @@ export function CisWorksheet({
           actions={applyModal.actions}
           initialDryRun={applyModal.dryRun}
           fetcher={fetcher}
+          onBeforeSubmit={async (actions) => {
+            await ensureChecksAllowed(actions.map((a) => registryCheckOf(a.check)));
+          }}
           onApplied={(result) => {
+            const count = applyModal.actions.length;
             setRemediationNotice(
               result.dryRun
-                ? "Dry run queued — connecting to tenant to preview changes (usually 15–45s). Preview will appear on the card automatically."
-                : "Remediation apply queued — applying and verifying on tenant. Results will appear automatically.",
+                ? `Dry run queued for ${count} fix${count === 1 ? "" : "es"} — connecting to tenant to preview changes. Previews will appear on each card automatically.`
+                : autoReassessRef.current
+                  ? `Remediation apply queued for ${count} fix${count === 1 ? "" : "es"} — running sequentially on tenant and will automatically run one combined re-assessment when all queued fixes finish.`
+                  : `Remediation apply queued for ${count} fix${count === 1 ? "" : "es"} — running sequentially on tenant. Re-assess changed sections together from the banner when ready.`,
             );
             watchActions(result.planId, applyModal.actions, result.dryRun ? "dryrun" : "apply");
+            if (count > 1) setSelectedIds(new Set());
           }}
           onClose={() => setApplyModal(null)}
         />

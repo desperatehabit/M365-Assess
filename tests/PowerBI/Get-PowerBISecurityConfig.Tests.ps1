@@ -549,6 +549,50 @@ Describe 'Get-PowerBISecurityConfig - Edge Cases' {
         }
     }
 
+    Context 'when invoked with -NotLicensed for a tenant without Power BI or Fabric licenses' {
+        BeforeAll {
+            Remove-Item -Path Function:\Get-PowerBIAccessToken -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Invoke-PowerBIRestMethod -ErrorAction SilentlyContinue
+            function global:Update-CheckProgress { param($CheckId, $Status) }
+            function global:Import-Module { }
+            $script:tokenCalled = $false
+            $script:apiCalled = $false
+            function global:Get-PowerBIAccessToken { $script:tokenCalled = $true; throw 'Should not connect when NotLicensed' }
+            function global:Invoke-PowerBIRestMethod { $script:apiCalled = $true; throw 'Should not call API when NotLicensed' }
+
+            $script:unlicensedCsv = Join-Path -Path $TestDrive -ChildPath '22-PowerBI-NotLicensed.csv'
+            . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+            $script:unlicensedOutput = @(. $PSScriptRoot/../../src/M365-Assess/PowerBI/Get-PowerBISecurityConfig.ps1 -OutputPath $script:unlicensedCsv -NotLicensed)
+            $script:unlicensedRows = @(Import-Csv -Path $script:unlicensedCsv)
+        }
+
+        It 'does not attempt Power BI authentication or call the Fabric API' {
+            $script:tokenCalled | Should -Be $false
+            $script:apiCalled | Should -Be $false
+        }
+
+        It 'emits all 12 CIS 9.1.x checks as NotLicensed without a sentinel warning' {
+            $script:unlicensedRows.Count | Should -Be 12
+            @($script:unlicensedRows | Where-Object { $_.CheckId -like 'POWERBI-COLLECTOR-000*' }).Count | Should -Be 0
+            @($script:unlicensedRows | Where-Object { $_.Status -ne 'NotLicensed' }).Count | Should -Be 0
+            $script:unlicensedRows[0].CurrentValue | Should -Match 'No Power BI or Microsoft Fabric license'
+        }
+
+        It 'does not emit a Failed collector outcome sidecar' {
+            "$script:unlicensedCsv.status.json" | Should -Not -Exist
+            @($script:unlicensedOutput | Where-Object {
+                $_.PSObject.TypeNames -contains 'M365Assess.CollectorOutcome'
+            }).Count | Should -Be 0
+        }
+
+        AfterAll {
+            Remove-Item -Path Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Import-Module -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Get-PowerBIAccessToken -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Invoke-PowerBIRestMethod -ErrorAction SilentlyContinue
+        }
+    }
+
     AfterAll {
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
     }

@@ -204,6 +204,15 @@ Describe 'Connect-WorkerTenant (T-0826)' {
             @($session.Services) | Should -Be @('Graph', 'Teams', 'ExchangeOnline')
         }
 
+        It 'connects SharePoint before Exchange Online whatever order they are asked for' {
+            # Microsoft.Online.SharePoint.PowerShell requires MSAL 4.82.0.0 and conflicts if
+            # ExchangeOnlineManagement loads MSAL 4.66.1.0 first.
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service Graph, ExchangeOnline, SharePoint `
+                -ConnectScript $script:connectScript -SharePointConnect { param($params) } `
+                -SharePointRootSiteUrl 'https://contoso.sharepoint.com' -SharePointCertificateLookup { param($t) [pscustomobject]@{ Thumbprint = $t } }
+            @($session.Services) | Should -Be @('Graph', 'SharePoint', 'ExchangeOnline')
+        }
+
         It 'reports the real connection error under strict mode for a certificate credential (T-0983)' {
             # The job's credential has no client secret. Reading it with dot access threw
             # under strict mode and replaced the service's own error.

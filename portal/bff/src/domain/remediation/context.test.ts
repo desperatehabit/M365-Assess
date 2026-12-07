@@ -61,6 +61,7 @@ describe("remediation context catalog (T-0992)", () => {
     expect(pickerKindForParameter("SiteUrl")).toBe("site-url");
     expect(pickerKindForParameter("DomainName")).toBe("domain");
     expect(pickerKindForParameter("RecipientDomain")).toBe("domain");
+    expect(pickerKindForParameter("SensitiveInformationType")).toBe("sensitive-info-type");
     // External partner domains and free-text enum params stay without a tenant picker
     expect(pickerKindForParameter("AllowedDomain")).toBeNull();
     expect(pickerKindForParameter("BlockedDomain")).toBeNull();

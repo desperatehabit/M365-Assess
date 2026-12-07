@@ -747,7 +747,7 @@ else {
         $needles = @($breakGlassMembers | ForEach-Object { $_.UserPrincipalName; $_.Id } | Where-Object { $_ })
         $matching = @($rules | Where-Object {
             $rule = $_
-            $enabled = $rule['isEnabled'] -ne $false
+            $enabled = ($rule['isEnabled'] -ne $false) -and ([string]$rule['status'] -ne 'disabled')
             $query = if ($rule['queryCondition']) { [string]$rule['queryCondition']['queryText'] } else { '' }
             $enabled -and @($needles | Where-Object { $query.IndexOf([string]$_, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
         })

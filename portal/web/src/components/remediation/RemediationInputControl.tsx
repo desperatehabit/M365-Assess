@@ -86,11 +86,12 @@ const pickerRowStyle: CSSProperties = {
   cursor: "pointer",
 };
 
-function parseIdsFromText(text: string): string[] {
+function parseIdsFromText(text: string, picker?: RemediationInputPicker): string[] {
+  const splitter = picker === "sensitive-info-type" ? /\r?\n/ : /[\n,;]/;
   return Array.from(
     new Set(
       text
-        .split(/[\n,;]/)
+        .split(splitter)
         .map((item) => item.trim())
         .filter((item) => item !== ""),
     ),
@@ -125,6 +126,12 @@ const PICKER_META: Readonly<Record<RemediationInputPicker, PickerMeta>> = {
   "group-mail": { plural: "Entra groups", singular: "group", valueKind: "addresses", searchHint: "name or address" },
   "site-url": { plural: "SharePoint sites", singular: "site", valueKind: "URLs", searchHint: "name or URL" },
   domain: { plural: "tenant domains", singular: "domain", valueKind: "domains", searchHint: "domain name" },
+  "sensitive-info-type": {
+    plural: "sensitive information types",
+    singular: "sensitive information type",
+    valueKind: "names",
+    searchHint: "name, type, or confidence",
+  },
 };
 
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -147,7 +154,7 @@ export function DirectoryPicker({
   const [search, setSearch] = useState("");
   const [manualMode, setManualMode] = useState(false);
 
-  const selectedIds = useMemo(() => parseIdsFromText(text), [text]);
+  const selectedIds = useMemo(() => parseIdsFromText(text, picker), [text, picker]);
   const selectedLowerSet = useMemo(() => new Set(selectedIds.map((v) => v.toLowerCase())), [selectedIds]);
   const optionByLowerId = useMemo(() => {
     const map = new Map<string, TenantDirectoryOption>();

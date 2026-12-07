@@ -46,8 +46,10 @@ Describe 'Get-ExoSecurityConfig' {
 
         Mock Get-OwaMailboxPolicy {
             return @([PSCustomObject]@{
-                Name                             = 'OwaMailboxPolicy-Default'
+                Name                                = 'OwaMailboxPolicy-Default'
+                IsDefault                           = $true
                 AdditionalStorageProvidersAvailable = $false
+                BookingsMailboxCreationEnabled      = $false
             })
         }
 
@@ -177,12 +179,64 @@ Describe 'Get-ExoSecurityConfig' {
         }
     }
 
-    It 'All CheckIds use the EXO- prefix' {
+    It 'All CheckIds use an expected prefix (EXO- or ENTRA-ORGSETTING-004)' {
         $withCheckId = $settings | Where-Object { $_.CheckId -and $_.CheckId.Trim() -ne '' }
         foreach ($s in $withCheckId) {
-            $s.CheckId | Should -Match '^EXO-' `
-                -Because "CheckId '$($s.CheckId)' should start with EXO-"
+            $s.CheckId | Should -Match '^(EXO-|ENTRA-ORGSETTING-004(\.\d+)?$)' `
+                -Because "CheckId '$($s.CheckId)' should start with EXO- (or be ENTRA-ORGSETTING-004)"
         }
+    }
+
+    It 'Shared Bookings Pages Restricted (CIS 1.3.9) passes when default OWA policy disables Bookings creation' {
+        $check = $settings | Where-Object { $_.Setting -eq 'Shared Bookings Pages Restricted' }
+        $check | Should -Not -BeNullOrEmpty
+        $check.CheckId | Should -BeLike 'ENTRA-ORGSETTING-004*'
+        $check.Status | Should -Be 'Pass'
+        $check.CurrentValue | Should -Match 'BookingsMailboxCreationEnabled = False'
+    }
+
+    It 'Shared Bookings Pages Restricted (CIS 1.3.9) fails when default OWA policy allows Bookings creation' {
+        Mock Get-OwaMailboxPolicy {
+            return @([PSCustomObject]@{
+                Name                                = 'OwaMailboxPolicy-Default'
+                IsDefault                           = $true
+                AdditionalStorageProvidersAvailable = $false
+                BookingsMailboxCreationEnabled      = $true
+            })
+        }
+        $failSettings = & "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-ExoSecurityConfig.ps1"
+        $check = $failSettings | Where-Object { $_.Setting -eq 'Shared Bookings Pages Restricted' }
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'Fail'
+        $check.CurrentValue | Should -Match 'BookingsMailboxCreationEnabled = True'
+    }
+
+    It 'Shared Bookings Pages Restricted (CIS 1.3.9) passes when Bookings is disabled organization-wide' {
+        Mock Get-OrganizationConfig {
+            return [PSCustomObject]@{
+                OAuth2ClientProfileEnabled            = $true
+                AuditDisabled                         = $false
+                CustomerLockBoxEnabled                = $true
+                MailTipsAllTipsEnabled                = $true
+                MailTipsExternalRecipientsTipsEnabled = $true
+                MailTipsGroupMetricsEnabled           = $true
+                MailTipsLargeAudienceThreshold        = 25
+                BookingsEnabled                       = $false
+            }
+        }
+        Mock Get-OwaMailboxPolicy {
+            return @([PSCustomObject]@{
+                Name                                = 'OwaMailboxPolicy-Default'
+                IsDefault                           = $true
+                AdditionalStorageProvidersAvailable = $false
+                BookingsMailboxCreationEnabled      = $true
+            })
+        }
+        $orgDisabledSettings = & "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-ExoSecurityConfig.ps1"
+        $check = $orgDisabledSettings | Where-Object { $_.Setting -eq 'Shared Bookings Pages Restricted' }
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'Pass'
+        $check.CurrentValue | Should -Match 'BookingsEnabled = False'
     }
 
     It 'Modern authentication check passes' {

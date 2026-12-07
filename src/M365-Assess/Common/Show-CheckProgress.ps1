@@ -201,10 +201,14 @@ function Initialize-CheckProgress {
         # Friendly names for common service plan IDs
         $planFriendlyNames = @{
             'AAD_PREMIUM_P2'                    = 'Entra ID P2 (Azure AD Premium P2)'
-            'ATP_ENTERPRISE'                    = 'Microsoft Defender for Office 365'
-            'LOCKBOX_ENTERPRISE'                = 'Customer Lockbox'
+            'ADALLOM_S_O365'                    = 'Office 365 Cloud App Security'
+            'ADALLOM_S_STANDALONE'              = 'Microsoft Defender for Cloud Apps'
+            'ATP_ENTERPRISE'                    = 'Microsoft Defender for Office 365 (Plan 1)'
+            'INFORMATION_PROTECTION_COMPLIANCE' = 'Microsoft 365 E5 Compliance (Teams DLP)'
             'INTUNE_A'                          = 'Microsoft Intune'
-            'INFORMATION_PROTECTION_COMPLIANCE' = 'Microsoft 365 compliance (requires Teams license)'
+            'LOCKBOX_ENTERPRISE'                = 'Customer Lockbox'
+            'THREAT_INTELLIGENCE'               = 'Microsoft Defender for Office 365 (Plan 2)'
+            'WINDEFATP'                         = 'Microsoft Defender for Endpoint (Plan 2)'
         }
         Write-Host "  $($licenseSkipped.Count) checks not licensed (excluded from the pass rate):" -ForegroundColor DarkYellow
         foreach ($skipEntry in $licenseSkipped.GetEnumerator()) {

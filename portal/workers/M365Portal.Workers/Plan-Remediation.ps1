@@ -241,9 +241,11 @@ function New-RemediationPlan {
         # Whether the fix has been validated against a real tenant (EPIC-006 SPEC 4.5).
         # Apply refuses one that has not, whatever the tenant's allowlist says; the plan
         # says so up front so the portal can show which fixes can be allowed (T-0987).
+        $isValidated = $false
         if ($isAutomated -and (Get-Command -Name Test-RemediationApplyEligibility -ErrorAction SilentlyContinue)) {
             $eligibility = Test-RemediationApplyEligibility -CheckId $checkId
-            $resultInfo['validated'] = [bool]$eligibility.Eligible
+            $isValidated = [bool]$eligibility.Eligible
+            $resultInfo['validated'] = $isValidated
         }
         if ($null -ne $resolved.PSObject.Properties['BindingKind']) {
             $resultInfo['bindingKind'] = [string]$resolved.BindingKind
@@ -281,7 +283,16 @@ function New-RemediationPlan {
         else { $undeterminedCount++ }
         if ($state -eq 'skipped') { $skippedCount++ }
 
-        if ($mode -eq 'manual') {
+        # Materialize manual instructions for manual checks AND for automated checks
+        # whose script is not yet approved/validated (the UI renders those as manual).
+        $needsManualInstruction = ($mode -eq 'manual') -or (
+            $isAutomated -and -not $isValidated -and (
+                -not [string]::IsNullOrWhiteSpace([string]$resolved.PortalPath) -or
+                @($resolved.PortalSteps).Count -gt 0 -or
+                -not [string]::IsNullOrWhiteSpace([string]$resolved.Notes)
+            )
+        )
+        if ($needsManualInstruction) {
             $instructionKey = [string]$resolved.RegistryKey
             if (-not $instructionKeys.ContainsKey($instructionKey)) {
                 $instructionKeys[$instructionKey] = $true

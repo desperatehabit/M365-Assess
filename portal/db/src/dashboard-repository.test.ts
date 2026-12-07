@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -32,8 +32,10 @@ function seedTenantsAndRuns(
     runs?: readonly {
       id: string;
       tenantId: string;
+      parentRunId?: string | null;
       status: string;
       finishedAt?: string;
+      artifactPath?: string | null;
       summaryCounts?: Record<string, unknown>;
       provenance?: Record<string, unknown>;
     }[];
@@ -59,15 +61,17 @@ function seedTenantsAndRuns(
     }
 
     const insertRun = raw.prepare(
-      `INSERT OR IGNORE INTO runs (id, tenantId, trigger, status, finishedAt, summaryCounts, provenance, createdAt, updatedAt)
-       VALUES (?, ?, 'manual', ?, ?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO runs (id, tenantId, parentRunId, trigger, status, finishedAt, artifactPath, summaryCounts, provenance, createdAt, updatedAt)
+       VALUES (?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const r of data.runs || []) {
       insertRun.run(
         r.id,
         r.tenantId,
+        r.parentRunId ?? null,
         r.status,
         r.finishedAt || NOW,
+        r.artifactPath ?? null,
         r.summaryCounts ? JSON.stringify(r.summaryCounts) : null,
         r.provenance ? JSON.stringify(r.provenance) : null,
         NOW,
@@ -318,5 +322,193 @@ describe("DashboardRepository", () => {
     expect(newItem.findingCounts).toBeNull();
 
     repo.close();
+  });
+
+  it("excludes parent orchestrator runs from fleet and tenant dashboards even when parent id sorts after child id", async () => {
+    const dbFile = tempDbPath();
+    const repo = await openSqliteDashboardRepository({ filename: dbFile });
+
+    // Parent run has NULL summaryCounts and 0 findings, shares exact finishedAt with child,
+    // and has an id ('zzz-parent') that would win ORDER BY id DESC if not filtered out.
+    seedTenantsAndRuns(dbFile, {
+      tenants: [
+        { id: "tenant-contoso", displayName: "Contoso Ltd" },
+        { id: "tenant-fabrikam", displayName: "Fabrikam Inc" },
+      ],
+      runs: [
+        {
+          id: "zzz-parent-contoso",
+          tenantId: "tenant-contoso",
+          parentRunId: null,
+          status: "succeeded",
+          finishedAt: "2026-12-03T14:09:43.143Z",
+        },
+        {
+          id: "000-child-contoso",
+          tenantId: "tenant-contoso",
+          parentRunId: "zzz-parent-contoso",
+          status: "succeeded",
+          finishedAt: "2026-12-03T14:09:43.143Z",
+          summaryCounts: { pass: 35, fail: 38, warning: 18, total: 91 },
+        },
+        {
+          id: "fff-parent-fabrikam",
+          tenantId: "tenant-fabrikam",
+          parentRunId: null,
+          status: "partial",
+          finishedAt: "2026-11-30T15:01:56.345Z",
+        },
+        {
+          id: "111-child-fabrikam",
+          tenantId: "tenant-fabrikam",
+          parentRunId: "fff-parent-fabrikam",
+          status: "partial",
+          finishedAt: "2026-11-30T15:01:56.345Z",
+          summaryCounts: { pass: 173, fail: 43, warning: 19, total: 235 },
+        },
+      ],
+      findings: [
+        { id: "fd-1", runId: "000-child-contoso", tenantId: "tenant-contoso", checkId: "ID-01", status: "Fail", severity: "Critical" },
+        { id: "fd-2", runId: "000-child-contoso", tenantId: "tenant-contoso", checkId: "ID-02", status: "Fail", severity: "High" },
+        { id: "ft-1", runId: "111-child-fabrikam", tenantId: "tenant-fabrikam", checkId: "ID-01", status: "Fail", severity: "High" },
+      ],
+    });
+
+    try {
+      const fleet = await repo.getFleetDashboard();
+      const contoso = fleet.items.find((i) => i.tenantId === "tenant-contoso")!;
+      expect(contoso.lastRunId).toBe("000-child-contoso");
+      expect(contoso.score).toBe(38);
+      expect(contoso.openAlerts.critical).toBe(1);
+      expect(contoso.openAlerts.high).toBe(1);
+      expect(contoso.openAlerts.total).toBe(2);
+
+      const fabrikam = fleet.items.find((i) => i.tenantId === "tenant-fabrikam")!;
+      expect(fabrikam.lastRunId).toBe("111-child-fabrikam");
+      expect(fabrikam.score).toBe(74);
+      expect(fabrikam.openAlerts.high).toBe(1);
+      expect(fabrikam.openAlerts.total).toBe(1);
+
+      const contosoDash = await repo.getTenantDashboard("tenant-contoso");
+      expect(contosoDash.assessment?.runId).toBe("000-child-contoso");
+      expect(contosoDash.score?.percentage).toBe(38);
+      expect(contosoDash.alerts?.total).toBe(2);
+    } finally {
+      repo.close();
+    }
+  });
+
+  it("loads distinct per-tenant license and user telemetry from run artifacts instead of hardcoded placeholders", async () => {
+    const dbFile = tempDbPath();
+    const artifactRoot = mkdtempSync(join(tmpdir(), "m365-dashboard-artifacts-"));
+    tempDirs.push(artifactRoot);
+
+    // Tenant A: earlier run has license CSV, latest narrow run has user CSV
+    const aFullDir = join(artifactRoot, "runs", "tenant-a", "run-a-full", "Assessment_a");
+    mkdirSync(aFullDir, { recursive: true });
+    writeFileSync(
+      join(aFullDir, "08-License-Summary.csv"),
+      [
+        '"License","SkuPartNumber","Total","Assigned","Available","Suspended","Warning"',
+        '"Microsoft 365 Business Premium","SPB","31","30","1","0","0"',
+        '"Microsoft 365 Business Basic","O365_BUSINESS_ESSENTIALS","14","10","4","0","0"',
+      ].join("\n"),
+      "utf8"
+    );
+    const aLatestDir = join(artifactRoot, "runs", "tenant-a", "run-a-latest", "Assessment_a2");
+    mkdirSync(aLatestDir, { recursive: true });
+    writeFileSync(
+      join(aLatestDir, "02-User-Summary.csv"),
+      [
+        '"TotalUsers","Licensed","GuestUsers","DisabledUsers","SyncedFromOnPrem","CloudOnly","WithMFA","NeverSignedIn","StaleMember"',
+        '"273","42","199","1","60","213","135","138","36"',
+      ].join("\n"),
+      "utf8"
+    );
+
+    // Tenant B: different licenses and user counts
+    const bDir = join(artifactRoot, "runs", "tenant-b", "run-b-1", "Assessment_b");
+    mkdirSync(bDir, { recursive: true });
+    writeFileSync(
+      join(bDir, "08-License-Summary.csv"),
+      [
+        '"License","SkuPartNumber","Total","Assigned","Available","Suspended","Warning"',
+        '"Exchange Online (Plan 1)","EXCHANGESTANDARD","2","2","0","0","0"',
+        '"Microsoft 365 Business Basic","O365_BUSINESS_ESSENTIALS","1","1","0","0","0"',
+      ].join("\n"),
+      "utf8"
+    );
+    writeFileSync(
+      join(bDir, "02-User-Summary.csv"),
+      [
+        '"TotalUsers","Licensed","GuestUsers","DisabledUsers","SyncedFromOnPrem","CloudOnly","WithMFA","NeverSignedIn","StaleMember"',
+        '"7","3","0","1","0","7","0","",""',
+      ].join("\n"),
+      "utf8"
+    );
+
+    const repo = await openSqliteDashboardRepository({ filename: dbFile, artifactRoot });
+    seedTenantsAndRuns(dbFile, {
+      tenants: [
+        { id: "tenant-a", displayName: "Tenant A" },
+        { id: "tenant-b", displayName: "Tenant B" },
+        { id: "tenant-c", displayName: "Tenant C (no CSV)" },
+      ],
+      runs: [
+        {
+          id: "run-a-full",
+          tenantId: "tenant-a",
+          status: "succeeded",
+          finishedAt: "2026-12-01T10:00:00.000Z",
+          artifactPath: "runs/tenant-a/run-a-full",
+          summaryCounts: { pass: 10, fail: 2, warning: 0, total: 12 },
+        },
+        {
+          id: "run-a-latest",
+          tenantId: "tenant-a",
+          status: "succeeded",
+          finishedAt: "2026-12-03T10:00:00.000Z",
+          artifactPath: "runs/tenant-a/run-a-latest",
+          summaryCounts: { pass: 8, fail: 2, warning: 0, total: 10 },
+        },
+        {
+          id: "run-b-1",
+          tenantId: "tenant-b",
+          status: "succeeded",
+          finishedAt: "2026-12-02T10:00:00.000Z",
+          artifactPath: "runs/tenant-b/run-b-1",
+          summaryCounts: { pass: 5, fail: 5, warning: 0, total: 10 },
+        },
+        {
+          id: "run-c-1",
+          tenantId: "tenant-c",
+          status: "succeeded",
+          finishedAt: "2026-12-02T10:00:00.000Z",
+          summaryCounts: { pass: 5, fail: 0, warning: 0, total: 5 },
+        },
+      ],
+    });
+
+    try {
+      const dashA = await repo.getTenantDashboard("tenant-a");
+      expect(dashA.licenses?.totalAssigned).toBe(40);
+      expect(dashA.licenses?.totalPurchased).toBe(45);
+      expect(dashA.licenses?.topSkus[0]).toEqual({ name: "Microsoft 365 Business Premium", assigned: 30, total: 31 });
+      expect(dashA.mfa?.totalUsers).toBe(273);
+      expect(dashA.mfa?.registeredCount).toBe(135);
+
+      const dashB = await repo.getTenantDashboard("tenant-b");
+      expect(dashB.licenses?.totalAssigned).toBe(3);
+      expect(dashB.licenses?.totalPurchased).toBe(3);
+      expect(dashB.licenses?.topSkus[0]).toEqual({ name: "Exchange Online (Plan 1)", assigned: 2, total: 2 });
+      expect(dashB.mfa?.totalUsers).toBe(7);
+      expect(dashB.mfa?.registeredCount).toBe(0);
+
+      // Tenant C has no license artifact -> null (never fabricated placeholder data)
+      const dashC = await repo.getTenantDashboard("tenant-c");
+      expect(dashC.licenses).toBeNull();
+    } finally {
+      repo.close();
+    }
   });
 });

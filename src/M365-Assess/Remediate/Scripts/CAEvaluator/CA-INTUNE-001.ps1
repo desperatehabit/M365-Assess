@@ -11,14 +11,8 @@
     New policies are created in report-only mode by default. Review the sign-in impact
     (Entra admin center > Conditional Access > Insights and reporting), then re-run with
     -PolicyState enabled.
-    The assessment check reads signInFrequency.type = 'everyTime'; Graph stores this as
-    frequencyInterval = 'everyTime', so the check may not recognize the policy until the collector
-    is updated.
 
     Triage bucket: Needs decision (Policy template (CA)).
-    Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
-    and not registered in Remediate/Get-RemediationCommand.ps1. Run with
-    -WhatIf first, then re-run the assessment to confirm the check passes.
 .PARAMETER BreakGlassAccountId
     Object IDs of emergency-access (break-glass) accounts to exclude, so a misconfiguration
     cannot lock every administrator out.

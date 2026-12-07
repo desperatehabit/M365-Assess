@@ -20,6 +20,7 @@ import { MFACard } from "../../../components/dashboard/MFACard";
 import { LicenseCard } from "../../../components/dashboard/LicenseCard";
 import { IdentityDevicesTabs } from "../../../components/dashboard/IdentityDevicesTabs";
 import { EmptyState } from "../../../components/dashboard/EmptyState";
+import { setCurrentTenantId } from "../../../lib/tenant-preference";
 
 export interface TenantDashboardPageProps {
   readonly params: Promise<{ tenantId: string }> | { tenantId: string };
@@ -81,28 +82,38 @@ export default function TenantDashboardPage(props: TenantDashboardPageProps): Re
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchDashboard = async (): Promise<void> => {
-    if (!tenantId) return;
+  useEffect(() => {
+    if (demo || !tenantId) return;
+    setCurrentTenantId(tenantId);
+    let cancelled = false;
     setLoading(true);
     setError(null);
+    setPayload(null);
 
-    try {
-      const res = await fetch(`/v1/dashboard/${encodeURIComponent(tenantId)}`);
-      if (!res.ok) {
-        throw new Error(`Failed to load tenant dashboard: ${res.statusText}`);
+    void (async () => {
+      try {
+        const res = await fetch(`/v1/dashboard/${encodeURIComponent(tenantId)}`);
+        if (!res.ok) {
+          throw new Error(`Failed to load tenant dashboard: ${res.statusText}`);
+        }
+        const data: DashboardPayloadData = await res.json();
+        if (!cancelled) {
+          setPayload(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-      const data: DashboardPayloadData = await res.json();
-      setPayload(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+    })();
 
-  useEffect(() => {
-    if (demo) return;
-    void fetchDashboard();
+    return () => {
+      cancelled = true;
+    };
   }, [tenantId, demo]);
 
   if (demo) {

@@ -31,14 +31,22 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath '../Common/RemediationScriptHelper.ps1')
 Assert-RemediationConnection -Service 'Graph' -GraphScope 'Domain.ReadWrite.All'
 
+$script:DomainNotificationWindow = @{}
+
 $step = @{
     CheckId   = 'ENTRA-PASSWORD-001'
     Target    = 'Managed domains with password expiration'
     Desired   = 'Never expire'
     GetState  = {
+        $script:DomainNotificationWindow = @{}
         @(@((Invoke-MgGraphRequest -Method GET -Uri '/v1.0/domains' -OutputType HashTable)['value']) | Where-Object {
             $null -ne $_ -and $_['isVerified'] -eq $true -and $_['authenticationType'] -eq 'Managed' -and $_['passwordValidityPeriodInDays'] -ne 2147483647
-        } | ForEach-Object { $_['id'] })
+        } | ForEach-Object {
+            $id = [string]$_['id']
+            $window = $_['passwordNotificationWindowInDays']
+            $script:DomainNotificationWindow[$id] = if ($null -ne $window -and [int]$window -ge 1 -and [int]$window -le 30) { [int]$window } else { 14 }
+            $id
+        })
     }
     TestState = {
         param($State)
@@ -47,7 +55,14 @@ $step = @{
     SetState  = {
         param($State)
         foreach ($domain in $State) {
-            Set-RemediationGraphObject -Uri "/v1.0/domains/$domain" -Body @{ passwordValidityPeriodInDays = 2147483647 }
+            # Microsoft Graph DomainPasswordPolicy requires both passwordValidityPeriodInDays and
+            # passwordNotificationWindowInDays to be supplied together when updating a domain whose
+            # policy has not been set yet (otherwise Graph returns Request_BadRequest).
+            $notificationDays = if ($script:DomainNotificationWindow.ContainsKey($domain)) { $script:DomainNotificationWindow[$domain] } else { 14 }
+            Set-RemediationGraphObject -Uri "/v1.0/domains/$domain" -Body @{
+                passwordValidityPeriodInDays     = 2147483647
+                passwordNotificationWindowInDays = $notificationDays
+            }
         }
     }
 }

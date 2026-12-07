@@ -8,7 +8,7 @@
 // shown once in a dismissible banner and never persisted. Strictly uses
 // report theme tokens with zero colour literals.
 
-import React, { useEffect, useCallback, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useEffect, useCallback, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { UsersTable, type UserRowAction } from "../../components/users/UsersTable";
 import { useCurrentTenantId } from "../../lib/useCurrentTenant";
 import { TenantHeaderControl } from "../../components/shared";
@@ -99,14 +99,6 @@ const CONFIRM_ACTIONS: ReadonlySet<string> = new Set(["revokeSessions", "disable
 
 export default function UsersPage(): ReactElement {
   const [tenantId, setTenantId] = useState("");
-  // Follow the tenant chosen in the shell; the box still accepts another id.
-  const currentTenant = useCurrentTenantId();
-  useEffect(() => {
-    if (currentTenant) {
-      setTenantId(currentTenant);
-      void fetchUsers(currentTenant);
-    }
-  }, [currentTenant]);
   const [users, setUsers] = useState<TenantUser[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,23 +111,53 @@ export default function UsersPage(): ReactElement {
   const [formUsageLocation, setFormUsageLocation] = useState("");
   const [bulkCsv, setBulkCsv] = useState("");
   const [bulkResult, setBulkResult] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const fetchUsers = useCallback(async (tenant: string): Promise<void> => {
     if (!tenant.trim()) {
       setError("Enter a tenant id to list its users.");
       return;
     }
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
+    setUsers([]);
     try {
       const page = await listTenantUsers(tenant.trim(), { limit: 100 });
-      setUsers([...page.items]);
+      if (requestSeqRef.current === seq) {
+        setUsers([...page.items]);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (requestSeqRef.current === seq) {
+        setUsers([]);
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, []);
+
+  // Follow the tenant chosen in the shell; the box still accepts another id.
+  const currentTenant = useCurrentTenantId();
+  useEffect(() => {
+    setNotice(null);
+    setOneTimePassword(null);
+    if (currentTenant) {
+      setTenantId(currentTenant);
+      void fetchUsers(currentTenant);
+    } else {
+      requestSeqRef.current += 1;
+      setTenantId("");
+      setUsers([]);
+      setError(null);
+      setLoading(false);
+    }
+    return () => {
+      requestSeqRef.current += 1;
+    };
+  }, [currentTenant, fetchUsers]);
 
   async function handleAction(action: UserRowAction, user: TenantUser): Promise<void> {
     if (action === "becCheck") {

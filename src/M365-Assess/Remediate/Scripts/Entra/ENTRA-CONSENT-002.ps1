@@ -18,12 +18,11 @@
 .PARAMETER ReviewerId
     Object IDs of users who review admin consent requests. Use Application or Cloud
     Application Administrators, not Global Administrators.
-    Omit to keep the current reviewers.
 .EXAMPLE
-    PS> ./Remediate/Scripts/Entra/ENTRA-CONSENT-002.ps1 -WhatIf
+    PS> ./Remediate/Scripts/Entra/ENTRA-CONSENT-002.ps1 -ReviewerId '00000000-0000-0000-0000-000000000001' -WhatIf
     Shows what would change without changing anything.
 .EXAMPLE
-    PS> ./Remediate/Scripts/Entra/ENTRA-CONSENT-002.ps1
+    PS> ./Remediate/Scripts/Entra/ENTRA-CONSENT-002.ps1 -ReviewerId '00000000-0000-0000-0000-000000000001'
     Applies the change after a confirmation prompt and verifies it.
 .OUTPUTS
     PSCustomObject per step: CheckId, Target, Status, Desired, Before, After, Message.
@@ -31,7 +30,8 @@
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 [OutputType([PSCustomObject])]
 param(
-    [Parameter()]
+    [Parameter(Mandatory)]
+    [ValidateNotNullOrEmpty()]
     [string[]]$ReviewerId
 )
 

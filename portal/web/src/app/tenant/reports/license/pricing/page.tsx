@@ -6,7 +6,7 @@
 // and currency; a save writes the tenant override (global seed otherwise). The
 // page entry is gated on the CIPP.Admin.* scope. Theme tokens only.
 
-import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { useSearchParams } from "next/navigation";
 import { PermissionGate } from "../../../../../components/PermissionGate";
 import { RequireTenant } from "../../../../../components/shell/RequireTenant";
@@ -54,21 +54,34 @@ function PricingView({ tenantId }: { readonly tenantId: string }): ReactElement 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (): Promise<void> => {
+  useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setError(null);
-    try {
-      setRows(await listLicensePricing(tenantId));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [tenantId]);
+    setRows([]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+    void (async () => {
+      try {
+        const nextRows = await listLicensePricing(tenantId);
+        if (!cancelled) {
+          setRows(nextRows);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setRows([]);
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId]);
 
   return (
     <div style={pageStyle} data-testid="license-pricing-page">
@@ -103,7 +116,7 @@ export default function LicensePricingPage(): ReactElement {
           </p>
         }
       >
-        <PricingView tenantId={tenantId} />
+        <PricingView key={tenantId} tenantId={tenantId} />
       </PermissionGate>
     </RequireTenant>
   );

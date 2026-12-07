@@ -46,6 +46,7 @@ function Connect-RequiredService {
         if ($progressRegistry) { $Context.Registry.ControlRegistry = $progressRegistry }
         $Context.Services.PermissionsChecked = [bool]$script:graphPermissionsChecked
         $Context.Services.LicensesResolved = [bool]$script:tenantLicensesResolved
+        if ($script:tenantLicenses) { $Context.Services.TenantLicenses = $script:tenantLicenses }
         if ($script:resolvedTenantDomain) { $Context.Tenant.InitialDomain = [string]$script:resolvedTenantDomain }
         if ($script:resolvedTenantDisplayName) { $Context.Tenant.DisplayName = [string]$script:resolvedTenantDisplayName }
         foreach ($s in @($legacyConnected)) { if ($null -ne $s) { [void]$Context.Services.Connected.Add([string]$s) } }
@@ -174,6 +175,11 @@ function Connect-RequiredService {
                     if (Test-Path -Path $licenseHelper) {
                         . $licenseHelper
                         $tenantLicenses = Resolve-TenantLicenses
+                        $ctx.Services.TenantLicenses = $tenantLicenses
+                        if ($tenantLicenses -and $tenantLicenses['UnassignedSkus'] -and $tenantLicenses['UnassignedSkus'].Count -gt 0) {
+                            $unassignedList = (@($tenantLicenses['UnassignedSkus']) | Sort-Object) -join ', '
+                            Write-AssessmentLog -Level INFO -Message "Ignoring unassigned license SKU(s) with 0 assigned seats for license gating: $unassignedList" -Section $SectionName
+                        }
                         if ($tenantLicenses -and $tenantLicenses.ActiveServicePlans.Count -gt 0) {
                             # Re-initialize progress with license data for accurate check gating
                             if (Get-Command -Name Initialize-CheckProgress -ErrorAction SilentlyContinue) {
@@ -312,6 +318,7 @@ function Connect-RequiredService {
         # existing orchestrator and its consumers stay unchanged.
         $script:graphPermissionsChecked = $ctx.Services.PermissionsChecked
         $script:tenantLicensesResolved = $ctx.Services.LicensesResolved
+        if ($ctx.Services.TenantLicenses) { $script:tenantLicenses = $ctx.Services.TenantLicenses }
         $script:domainPrefix = $ctx.Output.DomainPrefix
         $script:logFilePath = $ctx.Output.LogFilePath
         $script:logFileName = $ctx.Output.LogFileName

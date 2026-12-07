@@ -91,13 +91,13 @@ Describe 'Get-DefenderSecurityConfig' {
             })
         }
 
-        # 5. Safe Attachments Policies
+        # 5. Safe Attachments Policies (Built-In Protection Policy has Redirect=$false in real tenants)
         Mock Get-SafeAttachmentPolicy {
             return @([PSCustomObject]@{
                 Name     = 'Built-In Protection Policy'
                 Enable   = $true
                 Action   = 'Block'
-                Redirect = $true
+                Redirect = $false
             })
         }
 
@@ -197,6 +197,16 @@ Describe 'Get-DefenderSecurityConfig' {
         $check = $settings | Where-Object { $_.Setting -like 'Common Attachment Filter*' }
         $check | Should -Not -BeNullOrEmpty
         $check.Status | Should -Be 'Pass'
+    }
+
+    It 'Safe Attachments Redirect to Admin reports Info when disabled so enabled Block policies pass CIS 2.1.4' {
+        $redirect = $settings | Where-Object { $_.Setting -like 'Redirect to Admin*' }
+        $redirect | Should -Not -BeNullOrEmpty
+        $redirect.Status | Should -Be 'Info'
+        $enabled = $settings | Where-Object { $_.Setting -like 'Policy Enabled*' }
+        $enabled.Status | Should -Be 'Pass'
+        $action = $settings | Where-Object { $_.Setting -like 'Action (*' }
+        $action.Status | Should -Be 'Pass'
     }
 
     It 'Safe Attachments for SPO/OneDrive/Teams check passes' {

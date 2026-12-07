@@ -25,7 +25,8 @@ export type RemediationInputPicker =
   | "mailbox-upn"
   | "group-mail"
   | "site-url"
-  | "domain";
+  | "domain"
+  | "sensitive-info-type";
 
 export interface RemediationCheckContext {
   readonly checkId: string;
@@ -111,6 +112,10 @@ const TENANT_DOMAIN_PARAMETERS = new Set([
   "RecipientDomain",
 ]);
 
+const SENSITIVE_INFO_TYPE_PARAMETERS = new Set([
+  "SensitiveInformationType",
+]);
+
 /** Returns which tenant object picker an input parameter can use, if any. */
 export function pickerKindForParameter(name: string): RemediationInputPicker | null {
   if (GROUP_OBJECT_ID_PARAMETERS.has(name)) return "group";
@@ -121,6 +126,7 @@ export function pickerKindForParameter(name: string): RemediationInputPicker | n
   if (GROUP_MAIL_PARAMETERS.has(name)) return "group-mail";
   if (SITE_URL_PARAMETERS.has(name)) return "site-url";
   if (TENANT_DOMAIN_PARAMETERS.has(name)) return "domain";
+  if (SENSITIVE_INFO_TYPE_PARAMETERS.has(name)) return "sensitive-info-type";
   return null;
 }
 

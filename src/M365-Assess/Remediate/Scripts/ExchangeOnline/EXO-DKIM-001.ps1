@@ -69,18 +69,33 @@ $step = @{
     }
     SetState  = {
         param($State)
+        $pendingDns = [System.Collections.Generic.List[string]]::new()
         foreach ($domain in @($State | Where-Object { $null -ne $_ -and -not $_.Enabled })) {
             if (-not $domain.Exists) {
-                $created = New-DkimSigningConfig -DomainName $domain.Domain -Enabled $false
-                Write-Warning "Publish for $($domain.Domain): selector1._domainkey CNAME $($created.Selector1CNAME); selector2._domainkey CNAME $($created.Selector2CNAME). Re-run after DNS propagates."
+                $created = New-DkimSigningConfig -DomainName $domain.Domain -Enabled $false -ErrorAction Stop
+                $msg = "$($domain.Domain): DKIM config created (disabled); publish selector1._domainkey CNAME $($created.Selector1CNAME) and selector2._domainkey CNAME $($created.Selector2CNAME) in public DNS, then re-run."
+                Write-Warning $msg
+                $pendingDns.Add($msg)
                 continue
             }
             try {
-                Set-DkimSigningConfig -Identity $domain.Domain -Enabled $true
+                Set-DkimSigningConfig -Identity $domain.Domain -Enabled $true -ErrorAction Stop
             }
             catch {
-                Write-Warning "Could not enable DKIM for $($domain.Domain) (publish selector1._domainkey CNAME $($domain.Selector1CNAME) and selector2._domainkey CNAME $($domain.Selector2CNAME)): $($_.Exception.Message)"
+                $reason = Get-RemediationErrorText -ErrorRecord $_
+                $cnames = if ($domain.Selector1CNAME -or $domain.Selector2CNAME) {
+                    "publish selector1._domainkey CNAME $($domain.Selector1CNAME) and selector2._domainkey CNAME $($domain.Selector2CNAME) in public DNS"
+                }
+                else {
+                    'publish the selector1._domainkey and selector2._domainkey CNAME records in public DNS'
+                }
+                $msg = "$($domain.Domain): $cnames ($reason)"
+                Write-Warning $msg
+                $pendingDns.Add($msg)
             }
+        }
+        if ($pendingDns.Count -gt 0) {
+            throw "Public DNS CNAME records required before DKIM can be enabled -- $($pendingDns -join ' | ')"
         }
     }
 }

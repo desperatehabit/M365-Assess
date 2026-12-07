@@ -170,11 +170,13 @@ $script:OperatorWriteGroups = [ordered]@{
         DirectoryRoles     = @()
     }
     security   = @{
-        Description        = 'Defender alerts, incidents, and threat submissions.'
+        Description        = 'Defender alerts, incidents, custom detection rules, and threat submissions.'
         GraphPermissions   = @(
             'SecurityAlert.ReadWrite.All'
             'SecurityIncident.ReadWrite.All'
             'ThreatSubmission.ReadWrite.All'
+            'CustomDetection.ReadWrite.All'
+            'CustomDetection.Read.All'
         )
         ExchangeAppRoles   = @()
         SharePointAppRoles = @()

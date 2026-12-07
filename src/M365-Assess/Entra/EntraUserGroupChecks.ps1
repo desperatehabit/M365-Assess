@@ -1,4 +1,4 @@
-# -------------------------------------------------------------------
+﻿# -------------------------------------------------------------------
 # Entra ID -- User, Group, App & Organization Checks
 # Extracted from Get-EntraSecurityConfig.ps1 (#256)
 # Runs in shared scope: $settings, $checkIdCounter, Add-Setting,
@@ -857,16 +857,10 @@ $settingParams = @{
 }
 Add-Setting @settingParams
 
-$settingParams = @{
-    Category         = 'Organization Settings'
-    Setting          = 'Shared Bookings Pages Restricted'
-    CurrentValue     = 'Cannot be checked via API'
-    RecommendedValue = 'Restricted to selected users'
-    Status           = 'Review'
-    CheckId          = 'ENTRA-ORGSETTING-004'
-    Remediation      = 'M365 admin center > Settings > Org settings > Bookings > restrict shared booking pages to selected staff members.'
-}
-Add-Setting @settingParams
+# Note: ENTRA-ORGSETTING-004 (CIS 1.3.9, Shared Bookings Pages Restricted) is
+# enforced via Exchange Online (Get-OwaMailboxPolicy BookingsMailboxCreationEnabled
+# / Get-OrganizationConfig BookingsEnabled) and is collected by
+# Exchange-Online/Get-ExoSecurityConfig.ps1.
 
 # ------------------------------------------------------------------
 # Disabled Member Account Count

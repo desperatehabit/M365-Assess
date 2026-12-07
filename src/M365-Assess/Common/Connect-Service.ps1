@@ -339,9 +339,16 @@ try {
             }
 
             # Suppress Graph SDK welcome banner (available in v2.x+)
-            if ((Get-Command Connect-MgGraph -ErrorAction SilentlyContinue) -and
-                (Get-Command Connect-MgGraph).Parameters.ContainsKey('NoWelcome')) {
+            $mgConnectCmd = Get-Command Connect-MgGraph -ErrorAction SilentlyContinue
+            if ($mgConnectCmd -and $mgConnectCmd.Parameters.ContainsKey('NoWelcome')) {
                 $connectParams['NoWelcome'] = $true
+            }
+
+            # Isolate app-only / managed-identity Graph contexts to the current process so
+            # concurrent multi-tenant worker hosts never share or overwrite CurrentUser context.
+            $isAppOnlyGraph = $ManagedIdentity -or ($ClientId -and ($appOnlyCertificate -or $CertificateThumbprint -or $ClientSecret))
+            if ($isAppOnlyGraph -and $mgConnectCmd -and $mgConnectCmd.Parameters.ContainsKey('ContextScope')) {
+                $connectParams['ContextScope'] = 'Process'
             }
 
             Connect-MgGraph @connectParams

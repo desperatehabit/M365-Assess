@@ -7,6 +7,7 @@ import "./portal.css";
 import { AppNav } from "../components/shell/AppNav";
 import { DemoBanner } from "../components/shell/DemoBanner";
 import { DemoProvider } from "../components/shell/DemoProvider";
+import { JobQueueTray } from "../components/shell/JobQueueTray";
 import { TenantBar } from "../components/shell/TenantBar";
 import { DEFAULT_MODE, DEFAULT_THEME, THEME_BOOT_SCRIPT } from "../lib/theme";
 
@@ -32,6 +33,7 @@ export default function RootLayout({ children }: { children: ReactNode }): React
               <Suspense fallback={null}>{children}</Suspense>
             </div>
           </div>
+          <JobQueueTray />
         </DemoProvider>
       </body>
     </html>

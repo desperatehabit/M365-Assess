@@ -20,7 +20,8 @@ export type RemediationInputPicker =
   | "mailbox-upn"
   | "group-mail"
   | "site-url"
-  | "domain";
+  | "domain"
+  | "sensitive-info-type";
 
 export interface RemediationCheckContext {
   readonly checkId: string;
@@ -511,10 +512,15 @@ export function inputValueToText(value: RemediationInputValue | null): string {
 }
 
 /** Reads an editor's text back into the value to store. Empty text clears the input. */
-export function textToInputValue(text: string, kind: RemediationInputKind): RemediationInputValue | null {
+export function textToInputValue(
+  text: string,
+  kind: RemediationInputKind,
+  picker?: RemediationInputPicker | null,
+): RemediationInputValue | null {
   if (kind === "list") {
+    const splitter = picker === "sensitive-info-type" ? /\r?\n/ : /[\n,;]/;
     const items = text
-      .split(/[\n,;]/)
+      .split(splitter)
       .map((item) => item.trim())
       .filter((item) => item !== "");
     return items.length === 0 ? null : Array.from(new Set(items));
@@ -773,6 +779,56 @@ export async function fetchTenantDomainOptions(
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/** Loads Purview DLP sensitive information types live via Get-DlpSensitiveInformationType, keyed by exact SIT name. */
+export async function fetchTenantSensitiveInfoTypeOptions(
+  tenantId: string,
+  fetcher?: Fetcher,
+): Promise<readonly TenantDirectoryOption[]> {
+  const seen = new Set<string>();
+  const collected: TenantDirectoryOption[] = [];
+  let cursor: string | null = null;
+  for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
+    const query = new URLSearchParams({ limit: "1000" });
+    if (cursor) query.set("cursor", cursor);
+    const response = await asFetcher(fetcher)(
+      `/v1/tenants/${encodeURIComponent(tenantId)}/purview/sits?${query.toString()}`,
+    );
+    const body = (await expectOk(response, "Loading sensitive information types")) as {
+      items?: ReadonlyArray<{
+        id?: string;
+        name?: string;
+        type?: string;
+        patternConfidence?: string | null;
+        basedOn?: string | null;
+      }>;
+      nextCursor?: string | null;
+    };
+    const items = Array.isArray(body?.items) ? body.items : [];
+    for (const item of items) {
+      const name = typeof item?.name === "string" ? item.name.trim() : "";
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const details: string[] = [];
+      if (item.basedOn && item.basedOn.trim() !== "") details.push(`Based on ${item.basedOn.trim()}`);
+      if (item.patternConfidence && item.patternConfidence.trim() !== "") {
+        details.push(`Recommended confidence: ${item.patternConfidence.trim()}`);
+      }
+      collected.push({
+        id: name,
+        label: name,
+        sublabel: details.length > 0 ? details.join(" · ") : null,
+        badge: item.type === "custom" ? "Custom" : "Built-in",
+      });
+    }
+    const next = typeof body?.nextCursor === "string" && body.nextCursor.trim() !== "" ? body.nextCursor : null;
+    if (!next) break;
+    cursor = next;
+  }
+  return collected.sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /** Dispatches to the right tenant lookup endpoint for any RemediationInputPicker kind. */
 export function fetchDirectoryOptionsForPicker(
   tenantId: string,
@@ -796,6 +852,8 @@ export function fetchDirectoryOptionsForPicker(
       return fetchTenantSiteOptions(tenantId, fetcher);
     case "domain":
       return fetchTenantDomainOptions(tenantId, fetcher);
+    case "sensitive-info-type":
+      return fetchTenantSensitiveInfoTypeOptions(tenantId, fetcher);
   }
 }
 

@@ -202,16 +202,17 @@ try {
                 }
                 Add-Setting @settingParams
 
-                # Redirect
+                # Redirect (optional monitoring convenience — not required by CIS 2.1.4;
+                # Built-In Protection Policy is Microsoft-managed and cannot enable Redirect)
                 $redirect = $policy.Redirect
                 $settingParams = @{
                     Category         = 'Safe Attachments'
                     Setting          = "Redirect to Admin ($policyLabel)"
                     CurrentValue     = "$redirect"
-                    RecommendedValue = 'True'
-                    Status           = if ($redirect) { 'Pass' } else { 'Warning' }
+                    RecommendedValue = 'True (optional)'
+                    Status           = if ($redirect) { 'Pass' } else { 'Info' }
                     CheckId          = 'DEFENDER-SAFEATTACH-001'
-                    Remediation      = 'Run: Set-SafeAttachmentPolicy -Identity <PolicyName> -Redirect $true -RedirectAddress admin@domain.com. Security admin center > Safe Attachments policy > Enable redirect and specify an admin email.'
+                    Remediation      = 'Optional: Set-SafeAttachmentPolicy -Identity <PolicyName> -Redirect $true -RedirectAddress admin@domain.com. Security admin center > Safe Attachments policy > Enable redirect and specify an admin email.'
                 }
                 Add-Setting @settingParams
             }

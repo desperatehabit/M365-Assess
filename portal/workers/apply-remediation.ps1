@@ -222,6 +222,22 @@ try {
         $finishedAt = [DateTime]::UtcNow.ToString('o')
         $status = if ($applyResult.Summary.failed -gt 0) { 'failed' } else { 'succeeded' }
         $exitCode = if ($status -eq 'succeeded') { 0 } else { 1 }
+        $applyErrorMessage = ''
+        if ($status -eq 'failed') {
+            $failedParts = @(
+                $applyResult.Results |
+                    Where-Object { $_.state -eq 'failed' } |
+                    ForEach-Object {
+                        $baseId = ([string]$_.checkId) -replace '\.\d+$', ''
+                        $errText = [string]$_.error
+                        if ($baseId -and $errText) { "${baseId}: $errText" }
+                        elseif ($errText) { $errText }
+                        elseif ($baseId) { "${baseId}: failed" }
+                    } |
+                    Where-Object { $_ }
+            )
+            $applyErrorMessage = if ($failedParts.Count -gt 0) { $failedParts -join ' | ' } else { 'one or more remediation actions failed' }
+        }
         $null = Write-WorkerResult `
             -OutputFolder $OutputFolder `
             -JobId ([string]$job['jobId']) `
@@ -236,7 +252,7 @@ try {
             -StartedAt $startedAt `
             -FinishedAt $finishedAt `
             -ErrorCode $(if ($status -eq 'failed') { 'remediation.apply_failed' } else { '' }) `
-            -ErrorMessage $(if ($status -eq 'failed') { 'one or more remediation actions failed' } else { '' })
+            -ErrorMessage $applyErrorMessage
     }
     catch {
         $finishedAt = [DateTime]::UtcNow.ToString('o')

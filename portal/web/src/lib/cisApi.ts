@@ -45,6 +45,32 @@ export async function clearCisDecision(tenantId: string, recommendationId: strin
   await expectOk(response, `Clear the decision for ${recommendationId}`);
 }
 
+export interface BulkCisDecisionInput {
+  readonly recommendationIds: readonly string[];
+  readonly decision: CisDecisionInput["decision"] | null;
+  readonly justification?: string;
+  readonly owner?: string | null;
+  readonly reviewDate?: string | null;
+  readonly evidence?: readonly string[];
+}
+
+export async function saveCisDecisionsBulk(
+  tenantId: string,
+  input: BulkCisDecisionInput,
+  fetcher: Fetcher = fetch,
+): Promise<{ count: number; cleared?: number; decisions: readonly CisDecisionRecord[] }> {
+  const response = await fetcher(`${base(tenantId)}/recommendations`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return (await expectOk(response, `Update ${input.recommendationIds.length} CIS decisions`)) as {
+    count: number;
+    cleared?: number;
+    decisions: readonly CisDecisionRecord[];
+  };
+}
+
 /** Chooses the run the worksheet compares against; null goes back to the oldest run. */
 export async function saveCisBaseline(tenantId: string, runId: string | null, fetcher: Fetcher = fetch): Promise<void> {
   const response = await fetcher(`${base(tenantId)}/baseline`, {

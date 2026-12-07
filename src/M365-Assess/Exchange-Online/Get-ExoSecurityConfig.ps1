@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Collects Exchange Online security configuration settings for M365 assessment.
 .DESCRIPTION
@@ -36,6 +36,7 @@ $_scriptDir = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocati
 
 $ctx = Initialize-SecurityConfig
 $settings = $ctx.Settings
+$orgConfig = $null
 
 
 # ------------------------------------------------------------------
@@ -261,6 +262,42 @@ try {
         }
         Add-Setting @settingParams
     }
+
+    # Shared Bookings Pages Restricted (CIS 1.3.9 / ENTRA-ORGSETTING-004)
+    $bookingsStatus = 'Review'
+    $bookingsValue  = 'BookingsMailboxCreationEnabled not returned by Exchange Online -- verify manually'
+    $defaultOwaPolicy = $owaPolicies | Where-Object { $_.IsDefault -eq $true -or $_.Name -eq 'OwaMailboxPolicy-Default' } | Select-Object -First 1
+    if (-not $defaultOwaPolicy) {
+        $defaultOwaPolicy = $owaPolicies | Select-Object -First 1
+    }
+    if ($null -ne $orgConfig -and $null -ne $orgConfig.PSObject.Properties['BookingsEnabled'] -and $orgConfig.BookingsEnabled -eq $false) {
+        $bookingsStatus = 'Pass'
+        $bookingsValue  = 'Bookings disabled organization-wide (BookingsEnabled = False)'
+    }
+    elseif ($null -ne $defaultOwaPolicy -and $null -ne $defaultOwaPolicy.PSObject.Properties['BookingsMailboxCreationEnabled'] -and $null -ne $defaultOwaPolicy.BookingsMailboxCreationEnabled) {
+        $bookingsAllowed = [bool]$defaultOwaPolicy.BookingsMailboxCreationEnabled
+        if (-not $bookingsAllowed) {
+            $bookingsStatus = 'Pass'
+            $bookingsValue  = "Restricted ($($defaultOwaPolicy.Name): BookingsMailboxCreationEnabled = False)"
+        }
+        else {
+            $bookingsStatus = 'Fail'
+            $bookingsValue  = "Unrestricted ($($defaultOwaPolicy.Name): BookingsMailboxCreationEnabled = True)"
+        }
+    }
+    $settingParams = @{
+        Category           = 'Organization Settings'
+        Setting            = 'Shared Bookings Pages Restricted'
+        CurrentValue       = $bookingsValue
+        RecommendedValue   = 'Restricted to selected users (BookingsMailboxCreationEnabled = False)'
+        Status             = $bookingsStatus
+        CheckId            = 'ENTRA-ORGSETTING-004'
+        Remediation        = 'Run: Set-OwaMailboxPolicy -Identity OwaMailboxPolicy-Default -BookingsMailboxCreationEnabled $false (or restrict shared booking pages in M365 admin center > Settings > Org settings > Bookings).'
+        EvidenceSource     = 'Get-OwaMailboxPolicy'
+        CollectionMethod   = 'Direct'
+        PermissionRequired = 'Exchange Online: View-Only Configuration'
+    }
+    Add-Setting @settingParams
 }
 catch {
     Write-Warning "Could not check OWA policies: $_"

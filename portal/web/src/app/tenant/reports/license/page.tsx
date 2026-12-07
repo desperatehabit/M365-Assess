@@ -7,7 +7,7 @@
 // assignment dialogs (T-0648) once that surface lands. Strictly uses report
 // theme tokens with zero colour literals.
 
-import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { useSearchParams } from "next/navigation";
 import { RequireTenant } from "../../../../components/shell/RequireTenant";
 import { resolveTenantId, useCurrentTenantId } from "../../../../lib/useCurrentTenant";
@@ -48,22 +48,34 @@ function LicenseView({ tenantId }: { readonly tenantId: string }): ReactElement 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (): Promise<void> => {
+  useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setError(null);
-    try {
-      const report = await getLicenseReport(tenantId);
-      setItems([...report.items]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [tenantId]);
+    setItems([]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+    void (async () => {
+      try {
+        const report = await getLicenseReport(tenantId);
+        if (!cancelled) {
+          setItems([...report.items]);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setItems([]);
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId]);
 
   return (
     <div style={pageStyle} data-testid="license-page">
@@ -84,7 +96,7 @@ export default function LicensePage(): ReactElement {
   const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
   return (
     <RequireTenant tenantId={tenantId}>
-      <LicenseView tenantId={tenantId} />
+      <LicenseView key={tenantId} tenantId={tenantId} />
     </RequireTenant>
   );
 }

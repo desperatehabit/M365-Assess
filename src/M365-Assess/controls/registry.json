@@ -14985,7 +14985,7 @@
       "checkId": "ENTRA-ORGSETTING-004",
       "name": "Ensure shared bookings pages are restricted to select users",
       "category": "ORGSETTING",
-      "collector": "Entra",
+      "collector": "ExchangeOnline",
       "hasAutomatedCheck": true,
       "licensing": {
         "minimum": "E3"
@@ -47124,15 +47124,16 @@
       },
       "remediation": {
         "portal": {
-          "path": "Defender portal > Settings > Cloud apps > verify connection",
+          "path": "Microsoft Defender portal (security.microsoft.com) > System > Settings > Cloud apps > Connected apps > App connectors",
           "steps": [
-            "Defender portal",
-            "Settings",
-            "Cloud apps",
-            "verify connection"
+            "Sign in to the Microsoft Defender portal (https://security.microsoft.com). Requires a Microsoft Defender for Cloud Apps license (Microsoft 365 E5, M365 E5 Security, EMS E5, Defender Suite, or standalone) — Cloud apps is hidden in the portal if unlicensed.",
+            "In the left navigation pane, expand System > Settings > Cloud apps (direct link: https://security.microsoft.com/cloudapps/settings).",
+            "Under Connected apps > App connectors, select Connect an app > Microsoft 365 (and Microsoft Azure if applicable) and confirm the connector status is Connected.",
+            "Under Cloud Discovery > Microsoft Defender for Endpoint, check Enforce app access (requires Defender for Endpoint) and save.",
+            "Under Information Protection > Files, check Enable file monitoring and save."
           ]
         },
-        "notes": "Enable and configure Microsoft Defender for Cloud Apps. . Enable app connectors for Microsoft 365 and configure session policies via Conditional Access app control for sensitive applications"
+        "notes": "Requires a Microsoft Defender for Cloud Apps license (E5 / E5 Security / EMS E5 / Defender Suite / standalone); if the tenant is not licensed, the Cloud apps menu will not appear in security.microsoft.com. Once licensed, connect the Microsoft 365 app connector and configure Conditional Access App Control session policies for sensitive apps."
       },
       "impact": "Risky OAuth apps, anomalous mass download activity, and shadow IT cloud services are invisible to security teams. Insider threats and compromised accounts operating within sanctioned cloud tools go undetected.",
       "rationale": "Defender for Cloud Apps provides visibility into OAuth app risk, shadow IT discovery, and anomalous user behavior across cloud services. Without it, risky third-party apps and abnormal access patterns are not surfaced for review.",

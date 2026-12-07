@@ -73,6 +73,67 @@ interface WaitingEntry {
 interface ActiveEntry {
   readonly envelope: JobEnvelope;
   readonly controller: AbortController;
+  readonly startedAt: string;
+}
+
+export interface JobQueueItemSnapshot {
+  readonly jobId: string;
+  readonly jobType: string;
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly state: QueuedJobState;
+  readonly createdAt: string;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+  readonly operation: string | null;
+  readonly dryRun: boolean;
+  readonly sections: readonly string[];
+  readonly planId: string | null;
+  readonly actionIds: readonly string[];
+  readonly check: string | null;
+  readonly reason: string | null;
+  readonly error: string | null;
+}
+
+export interface JobQueueSnapshot {
+  readonly poolSize: number;
+  readonly active: readonly JobQueueItemSnapshot[];
+  readonly queued: readonly JobQueueItemSnapshot[];
+  readonly recent: readonly JobQueueItemSnapshot[];
+}
+
+const MAX_RECENT_JOBS = 25;
+
+function snapshotFromEnvelope(
+  envelope: JobEnvelope,
+  state: QueuedJobState,
+  timing: { startedAt: string | null; finishedAt: string | null; error?: string | null },
+): JobQueueItemSnapshot {
+  const payload = envelope.payload as Record<string, unknown>;
+  const sections = Array.isArray(payload["sectionRefs"])
+    ? payload["sectionRefs"].filter((item): item is string => typeof item === "string" && item.length > 0)
+    : [];
+  const actionIds = Array.isArray(payload["actionIds"])
+    ? payload["actionIds"].filter((item): item is string => typeof item === "string" && item.length > 0)
+    : [];
+  return {
+    jobId: envelope.jobId,
+    jobType: envelope.jobType,
+    tenantId: envelope.tenantId,
+    runId: envelope.runId,
+    state,
+    createdAt: envelope.createdAt,
+    startedAt: timing.startedAt,
+    finishedAt: timing.finishedAt,
+    operation: typeof payload["operation"] === "string" ? payload["operation"] : null,
+    dryRun: payload["dryRun"] === true,
+    sections,
+    planId: typeof payload["planId"] === "string" ? payload["planId"] : null,
+    actionIds,
+    check: typeof payload["check"] === "string" ? payload["check"] : null,
+    reason: typeof payload["reason"] === "string" ? payload["reason"] : null,
+    error: timing.error ?? null,
+  };
 }
 
 const TERMINAL_COLUMN: Record<PersistedJobState, QueuedJobState | null> = {
@@ -129,6 +190,20 @@ export function normalizePoolSize(value: number | undefined): number {
   return value;
 }
 
+/**
+ * True for jobs that mutate live tenant configuration and must not run
+ * concurrently against the same tenant (prevents EXO/SPO/Graph write races
+ * and EXO remote session cap exhaustion).
+ */
+export function isTenantWriteJob(envelope: JobEnvelope): boolean {
+  const payload = envelope.payload as Record<string, unknown>;
+  return (
+    envelope.jobType === "remediation" &&
+    payload["operation"] === "apply" &&
+    payload["dryRun"] !== true
+  );
+}
+
 function errorCodeOf(error: unknown): string {
   if (error instanceof JobCancelledError) {
     return error.code;
@@ -166,6 +241,10 @@ export class JobQueue {
   // Jobs cancelled after dequeue but before the worker started. startJob
   // honors this instead of clobbering the cancelled marker with running.
   private readonly preempted = new Set<string>();
+  // Tenants that currently have a live write job starting or running.
+  private readonly activeWriteTenants = new Set<string>();
+  // Bounded newest-first ring buffer of recently finished jobs for the live queue tray.
+  private readonly recent: JobQueueItemSnapshot[] = [];
 
   constructor(options: JobQueueOptions) {
     this.persistence = options.persistence;
@@ -184,6 +263,38 @@ export class JobQueue {
 
   get activeCount(): number {
     return this.active.size;
+  }
+
+  /** Point-in-time snapshot of running, waiting, and recently finished jobs. */
+  snapshot(): JobQueueSnapshot {
+    const active: JobQueueItemSnapshot[] = [];
+    for (const entry of this.active.values()) {
+      active.push(
+        snapshotFromEnvelope(entry.envelope, "running", {
+          startedAt: entry.startedAt,
+          finishedAt: null,
+        }),
+      );
+    }
+    const queued: JobQueueItemSnapshot[] = this.waiting.map((entry) =>
+      snapshotFromEnvelope(entry.envelope, "queued", {
+        startedAt: null,
+        finishedAt: null,
+      }),
+    );
+    return {
+      poolSize: this.poolSizeValue,
+      active,
+      queued,
+      recent: [...this.recent],
+    };
+  }
+
+  private recordRecent(item: JobQueueItemSnapshot): void {
+    this.recent.unshift(item);
+    if (this.recent.length > MAX_RECENT_JOBS) {
+      this.recent.length = MAX_RECENT_JOBS;
+    }
   }
 
   // Validates before persisting: a schema mismatch rejects without touching
@@ -225,6 +336,13 @@ export class JobQueue {
         await this.persistState(entry.envelope, "cancelled", {
           reason: "cancelled while queued",
         });
+        this.recordRecent(
+          snapshotFromEnvelope(entry.envelope, "cancelled", {
+            startedAt: null,
+            finishedAt: new Date().toISOString(),
+            error: "Cancelled while queued",
+          }),
+        );
         this.emitLifecycle(entry.envelope, "cancelled");
       }
       return true;
@@ -256,6 +374,17 @@ export class JobQueue {
     }
   }
 
+  private nextEligibleIndex(): number {
+    for (let i = 0; i < this.waiting.length; i += 1) {
+      const candidate = this.waiting[i]!;
+      if (isTenantWriteJob(candidate.envelope) && this.activeWriteTenants.has(candidate.envelope.tenantId)) {
+        continue;
+      }
+      return i;
+    }
+    return -1;
+  }
+
   private schedulePump(): void {
     if (this.pumpScheduled) {
       return;
@@ -263,31 +392,39 @@ export class JobQueue {
     this.pumpScheduled = true;
     void this.pumpLoop().finally(() => {
       this.pumpScheduled = false;
-      if (this.waiting.length > 0 && this.active.size < this.poolSizeValue) {
+      if (this.active.size < this.poolSizeValue && this.nextEligibleIndex() >= 0) {
         this.schedulePump();
       }
     });
   }
 
   private async pumpLoop(): Promise<void> {
-    while (
-      this.active.size < this.poolSizeValue &&
-      this.waiting.length > 0
-    ) {
-      const next = this.waiting.shift();
+    while (this.active.size < this.poolSizeValue) {
+      const idx = this.nextEligibleIndex();
+      if (idx < 0) {
+        return;
+      }
+      const [next] = this.waiting.splice(idx, 1);
       if (next === undefined) {
         return;
       }
+      const holdsTenantWriteLock = isTenantWriteJob(next.envelope);
+      if (holdsTenantWriteLock) {
+        this.activeWriteTenants.add(next.envelope.tenantId);
+      }
       this.unfinished += 1;
       try {
-        await this.startJob(next);
+        await this.startJob(next, holdsTenantWriteLock);
       } catch {
+        if (holdsTenantWriteLock) {
+          this.activeWriteTenants.delete(next.envelope.tenantId);
+        }
         this.unfinished -= 1;
       }
     }
   }
 
-  private async startJob(entry: WaitingEntry): Promise<void> {
+  private async startJob(entry: WaitingEntry, holdsTenantWriteLock: boolean): Promise<void> {
     const { envelope } = entry;
     await this.persistState(envelope, "running", { attempts: 1 });
     if (this.preempted.has(envelope.jobId)) {
@@ -296,6 +433,9 @@ export class JobQueue {
         reason: "cancelled while starting",
       });
       this.emitLifecycle(envelope, "cancelled");
+      if (holdsTenantWriteLock) {
+        this.activeWriteTenants.delete(envelope.tenantId);
+      }
       this.unfinished -= 1;
       return;
     }
@@ -303,7 +443,8 @@ export class JobQueue {
     // No await is allowed between registering active and invoking runWorker:
     // otherwise cancel() could abort before the worker observes the signal.
     const controller = new AbortController();
-    this.active.set(envelope.jobId, { envelope, controller });
+    const startedAt = new Date().toISOString();
+    this.active.set(envelope.jobId, { envelope, controller, startedAt });
 
     const outcome = this.runWorker(envelope, controller.signal).then(
       async (result) => {
@@ -313,19 +454,40 @@ export class JobQueue {
             : result.status === "cancelled"
               ? "cancelled"
               : "failed";
+        const errorText =
+          result.error && typeof result.error.message === "string"
+            ? result.error.message
+            : terminal === "failed"
+              ? `Worker exited with code ${result.exitCode ?? 1}`
+              : null;
         await this.persistState(envelope, terminal, {
           exitCode: result.exitCode,
           artifactRefs: result.artifactRefs,
         });
+        this.recordRecent(
+          snapshotFromEnvelope(envelope, terminal, {
+            startedAt,
+            finishedAt: result.finishedAt ?? new Date().toISOString(),
+            error: errorText,
+          }),
+        );
         this.emitLifecycle(envelope, terminal);
       },
       async (error: unknown) => {
         const terminal =
           error instanceof JobCancelledError ? "cancelled" : "failed";
+        const message = errorMessageOf(error);
         await this.persistState(envelope, terminal, {
           code: errorCodeOf(error),
-          error: errorMessageOf(error),
+          error: message,
         });
+        this.recordRecent(
+          snapshotFromEnvelope(envelope, terminal, {
+            startedAt,
+            finishedAt: new Date().toISOString(),
+            error: message,
+          }),
+        );
         this.emitLifecycle(envelope, terminal);
       },
     );
@@ -334,6 +496,9 @@ export class JobQueue {
       .catch(() => undefined)
       .finally(() => {
         this.active.delete(envelope.jobId);
+        if (holdsTenantWriteLock) {
+          this.activeWriteTenants.delete(envelope.tenantId);
+        }
         this.unfinished -= 1;
         this.schedulePump();
       });

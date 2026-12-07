@@ -91,10 +91,14 @@ function Export-ComplianceOverview {
         $skipCount = $global:CheckProgressState.LicenseSkipped.Count
         $planFriendlyNames = @{
             'AAD_PREMIUM_P2'                    = 'Entra ID P2'
-            'ATP_ENTERPRISE'                    = 'Defender for Office 365'
-            'LOCKBOX_ENTERPRISE'                = 'Customer Lockbox'
+            'ADALLOM_S_O365'                    = 'Office 365 Cloud App Security'
+            'ADALLOM_S_STANDALONE'              = 'Defender for Cloud Apps'
+            'ATP_ENTERPRISE'                    = 'Defender for Office 365 (Plan 1)'
+            'INFORMATION_PROTECTION_COMPLIANCE' = 'Microsoft 365 E5 Compliance (Teams DLP)'
             'INTUNE_A'                          = 'Microsoft Intune'
-            'INFORMATION_PROTECTION_COMPLIANCE' = 'Microsoft 365 compliance (requires Teams license)'
+            'LOCKBOX_ENTERPRISE'                = 'Customer Lockbox'
+            'THREAT_INTELLIGENCE'               = 'Defender for Office 365 (Plan 2)'
+            'WINDEFATP'                         = 'Defender for Endpoint (Plan 2)'
         }
         $skipListHtml = '<ul style="margin:6px 0 0;padding-left:20px;font-size:9pt;">'
         foreach ($entry in $global:CheckProgressState.LicenseSkipped.GetEnumerator()) {
