@@ -62,8 +62,8 @@ Distinct SCuBA policy IDs mapped, by product prefix (`MS.<PRODUCT>.*`). Products
 | Defender | 19 | 19 | 0 |
 | DNS | 4 | 4 | 0 |
 | EntApp | 24 | 24 | 6 |
-| Entra | 79 | 79 | 10 |
-| ExchangeOnline | 23 | 23 | 2 |
+| Entra | 78 | 78 | 10 |
+| ExchangeOnline | 24 | 24 | 2 |
 | Forms | 6 | 6 | 0 |
 | Intune | 18 | 18 | 0 |
 | PowerBI | 26 | 26 | 3 |
