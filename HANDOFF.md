@@ -1,86 +1,71 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-07 (CIS guided remediation UX, license gating, Purview SIT picker, batch error visibility, and SharePoint MSAL ordering)._
+_Last updated: 2026-12-08 (PRs #78–#81 merged to `main`: structured CIS finding evidence & JSON export, CMMC `/ssp` guided remediation & shared compliance-worksheet primitives, `/remediation` UX alignment, and `MASTER_PLAN.md` multi-surface roadmap update)._
 
-## Completed & Merged Batch (2026-12-07)
+## Completed & Merged Batch (2026-12-08)
 
-All changes below are verified and merged to `main` (remember to restart `node scripts/dev.mjs` after pulling `main` so the BFF loads the rebuilt `portal/bff/dist`). Nothing in this batch bumps the module version.
+All changes below are verified by CI and merged to `main` (remember to rebuild `portal` and restart `node scripts/dev.mjs` after pulling `main` so the BFF loads the rebuilt `portal/bff/dist`). Nothing in this batch bumps the module version.
 
-### 1. Accurate License Gating & Unassigned SKU Handling
-- **Unassigned / inactive SKU filtering (`src/M365-Assess/Common/Resolve-TenantLicenses.ps1`):** `Resolve-TenantLicenses` now skips inactive SKUs (`CapabilityStatus` not in `Enabled`/`Warning`) and user-assigned SKUs with `ConsumedUnits <= 0`, recording them in `UnassignedSkus`. Added `Test-PowerBILicensed` (checks `BI_AZURE_*`, `POWER_BI_*`, `PBI_*`, `FABRIC_*`; fails open if licenses were not resolved).
-- **Power BI / Fabric gating (`src/M365-Assess/PowerBI/Get-PowerBISecurityConfig.ps1`, `Invoke-M365Assessment.ps1`, `RunContext.ps1`, `Connect-RequiredService.ps1`):** Resolved `$TenantLicenses` is stored on `$ctx.Services.TenantLicenses`. When the tenant lacks an assigned Power BI / Fabric license, `Get-PowerBISecurityConfig -NotLicensed` emits all 12 CIS 9.1.x checks as `NotLicensed` in-process without attempting Fabric admin auth or emitting a `POWERBI-COLLECTOR-000` error.
-- **E5 / Purview / Defender licensing overlay (`src/M365-Assess/controls/licensing-overlay.json`, `Show-CheckProgress.ps1`, `Export-ComplianceOverview.ps1`):** Added missing E5-gated checks (`ENTRA-PIM-006/008/009/010`, `DEFENDER-VULNSCAN-001`, `DEFENDER-CFGDETECT-001`, `DEFENDER-CLOUDAPPS-001`) and friendly plan display names.
-- **PIM & Access Reviews reliability (`src/M365-Assess/Entra/EntraAdminRoleChecks.ps1`):** Ignores unassigned `AAD_PREMIUM_P2` SKUs (`consumedUnits <= 0`) with explicit `0 assigned seats` messaging, and decouples Access Reviews `403` errors from `$pimAvailable` so `ENTRA-PIM-002`/`003` always populate `CurrentValue` and `ENTRA-PIM-004`/`005` still evaluate when PIM is licensed.
+### 1. Structured Finding Evidence, JSON Export & Collector Fixes (PR #78)
+- **Structured finding provenance (`Export-AssessmentBridgeJson.ps1`, `portal/db/src/findings-import.ts`, `portal/contracts/src/cis.ts`, `portal/bff/src/domain/cis-benchmark/{merge,report}.ts`, `portal/bff/src/routes/cis.ts`, `CisFindingDetailDrawer.tsx`):** Captures observed/expected values, API/cmdlet source, timestamp, collection method, permissions, confidence, and raw snapshot; exposes `GET /v1/tenants/:tenantId/cis/report?format=json` evidence bundle export; expands `CisFindingDetailDrawer` with audit provenance, copyable summaries, and JSON download.
+- **Licensing & audit log accuracy (`portal/bff/src/adapters/standards.ts`, `src/M365-Assess/controls/licensing-overlay.json`, `Get-AuditCoverage.ps1`, `Get-ComplianceSecurityConfig.ps1`):** Expanded E5 Defender/Purview service plan mappings (`THREAT_INTELLIGENCE`, `WINDEFATP`, `MTP`, `ADALLOM_S_*`, `M365_E5_SECURITY`, `IDENTITY_THREAT_PROTECTION`), gated `ENTRA-BREAKGLASS-002` on `MTP`, and fixed unified audit log detection (`COMPLIANCE-AUDIT-001` / `PURVIEW-AUDIT-001`) by querying via Exchange Online instead of IPPSSession.
+- **Collector & remediation hardening:** Hardened `DEFENDER-ANTIMALWARE-001/002.ps1` (added `tests/Remediate/Scripts/AntiMalware.Tests.ps1`), `EntraPasswordAuthChecks.ps1`, `Get-StrykerIncidentReadiness.ps1` (also fixed T-0950 `IfAssignmentUnroll` + unused variable), `Get-HybridSyncReport.ps1`, and `Test-RemediationGate.ps1`.
 
-### 2. Guided Remediation UX, Live Tenant Pickers & Batched Re-Assessment
-- **Live Purview Sensitive Information Types checkbox picker (`portal/bff/src/domain/remediation/context.ts`, `portal/web/src/lib/remediationApi.ts`, `RemediationInputControl.tsx`, `RemediationInputsPanel.tsx`, `CisInlineRemediation.tsx`, `CisFindingDetailDrawer.tsx`):** Added `"sensitive-info-type"` picker backed by `GET /v1/tenants/:tenantId/purview/sits?limit=1000` (with cursor paging) for `COMPLIANCE-DLP-001/002/003` and `COMPLIANCE-LABELS-002`. Uses newline-only splitting so SIT names containing commas stay intact.
-- **Purview worker GUID sign-in (`portal/workers/M365Portal.Workers/Get-PurviewLabels.ps1`):** `Connect-WorkerPurview` connects Graph first when `TenantId` is a GUID so `Connect-IPPSSession` can resolve the tenant's `*.onmicrosoft.com` domain, then cleans up Graph on disconnect.
-- **Batched post-fix re-assessment banner + opt-in auto toggle (`portal/web/src/components/cis-benchmark/CisWorksheet.tsx`, `CisInlineRemediation.tsx`):** Defaults to manual batching so applying multiple fixes does not re-assess twice per fix. Shows a sticky `cis-pending-reassess-banner` listing affected sections with `Re-assess ... now` and `Dismiss`, plus an opt-in `Auto re-assess after fixes` toggle (`cis-auto-reassess-toggle`).
-- **CIS Worksheet enhancements (`CisWorksheet.tsx`, `portal/bff/src/routes/cis.ts`, `portal/bff/src/domain/cis-benchmark/merge.ts`):** Bulk decision updates (`POST /v1/tenants/:tenantId/cis/recommendations`), walkthrough mode, inline remediation guidance, and expanded remediation script bindings (`ENTRA-BREAKGLASS-002`, `DNS-DKIM-001`, `EXO-DKIM-001`, `ENTRA-PASSWORD-001`, `ENTRA-PIM-001`, `CA-INTUNE-001`).
+### 2. Shared Compliance-Worksheet Primitives & CMMC `/ssp` Guided Remediation (PR #79)
+- **Shared primitives (`portal/web/src/components/compliance-worksheet/`):** Extracted `types.ts`, `InlineRemediationPanel.tsx`, `FindingDetailDrawer.tsx`, `PendingReassessBanner.tsx`, and `useWorksheetRemediation.ts`. Refactored `CisInlineRemediation.tsx`, `CisFindingDetailDrawer.tsx`, and `CisWorksheet.tsx` to wrap these primitives with zero CIS regressions.
+- **SSP backend & contracts (`portal/contracts/src/ssp.ts`, `portal/bff/src/domain/ssp/merge.ts`, `portal/bff/src/routes/ssp.ts`, `portal/bff/src/app.ts`, `portal/contracts/openapi/portal.v1.yaml`):** Added multi-run newest-result-per-check merging (so single-section re-assessments never blank other CMMC practices), enriched finding provenance, `NotLicensed` / `NotApplicable` outcomes (without falsely crediting SPRS), `checkContexts`, `assessmentSections`, and bulk practice update/clear (`PUT /v1/tenants/:tenantId/ssp/practices`).
+- **CMMC `/ssp` UI (`portal/web/src/app/ssp/page.tsx`, `portal/web/src/components/ssp/SspQuestionnaire.tsx`, `portal/web/src/lib/sspApi.ts`):** Added inline guided remediation (live tenant pickers including Purview SITs, inline per-check allowlist toggle, dry-run/apply/verify, manual steps), sticky batched post-fix re-assessment banner + opt-in `Auto re-assess after fixes` toggle, readiness KPI tiles & progress bar, collapsible System Profile, rich filter bar, **Walkthrough mode**, **bulk selection & bulk status/responsibility/remediation bar**, and **Finding Detail Drawer** — preserving SPRS weights/scoring, Level 1 badges, responsibility, narrative, evidence, owner, POA&M target date, and Word/HTML export.
 
-### 3. Job Queue Visibility, Error Reporting & Worker Reliability
-- **Global Job Queue Tray (`portal/bff/src/jobs/queue.ts`, `portal/bff/src/routes/jobs.ts`, `portal/web/src/components/shell/JobQueueTray.tsx`, `TenantBar.tsx`):** Live job queue drawer with `/v1/jobs` listing and `/v1/jobs/:jobId/cancel` cancellation, plus OpenAPI contract sync (`portal/contracts/openapi/portal.v1.yaml`).
-- **Per-check remediation error reporting (`portal/bff/src/routes/jobs.ts`, `portal/workers/apply-remediation.ps1`):** Replaces generic `"one or more remediation actions failed"` job errors with concise `CHECK-ID: <reason>` per-action summaries in both worker `result.json` and the `/v1/jobs` response.
-- **SharePoint MSAL assembly conflict fix (`portal/workers/M365Portal.Workers/Connect-WorkerTenant.ps1`):** Connects `Graph -> SharePoint -> Teams` before `ExchangeOnline`/`Purview` in mixed-workload remediation batches so `Microsoft.Identity.Client 4.82.0.0` binds before EXO's `4.66.1.0`.
-- **Mandatory `-ReviewerId` (`src/M365-Assess/Remediate/Scripts/Entra/ENTRA-CONSENT-002.ps1`):** Marked `-ReviewerId` `[Parameter(Mandatory)]` + `[ValidateNotNullOrEmpty()]` so the remediation input panel always prompts for a reviewer before apply.
-- **Dashboard & tenant switching fixes (`portal/db/src/dashboard-repository.ts`, `portal/web/src/app/dashboard/[tenantId]/page.tsx`, `portal/web/src/app/tenant/reports/license/**`):** Excludes parent orchestrator runs from fleet/tenant rollups, loads distinct per-tenant artifact telemetry, and guards against stale cross-tenant responses when switching tenants.
+### 3. `/remediation` Page UX Alignment & Batched Re-Assessment (PR #80)
+- **Unified workspace (`portal/web/src/app/remediation/page.tsx`, `RemediationView.tsx`, `RemediationPlanTable.tsx`, `ApplyActionDialog.tsx`, `RemediationHistoryTable.tsx`):** Auto-loads the tenant's latest remediation plan when `?planId=` is omitted; wires single & bulk Dry run / Apply through `ApplyActionDialog` with automatic check allowlisting; polls active jobs and surfaces concise `CHECK-ID: <reason>` error callouts inline on table rows, history rows, status banners, and the detail drawer; adds the shared sticky `PendingReassessBanner` + opt-in `Auto re-assess after fixes` toggle; adds search, bulk selection, Applied/Failed KPI tiles, disruption warnings, and inline `ManualSteps` in the detail drawer.
 
-### Verification Snapshot (2026-12-07)
-- `portal/` typecheck (`npm run typecheck`): **clean** across `contracts`, `db`, `bff`, `web`.
-- `portal/db`: `dashboard-repository.test.ts` **7/7 passed**.
-- `portal/bff`: `guard`, `jobs`, `queue`, `cis`, `context`, `remediation-inputs`, `openapi`, `purview`, `purview-labels` — **all passed**.
-- `portal/web`: `JobQueueTray`, `shell`, `LicensingReport`, `RemediationInputsPanel`, `CisWorksheet`, `remediation/page` — **6 files / 89 tests passed**.
-- Pester: `Resolve-TenantLicenses`, `Import-ControlRegistry`, `RunContext`, `Get-PowerBISecurityConfig`, `EntraAdminRoleChecks`, `registry-integrity`, `Get-LicenseGates`, `Get-DefenderSecureMonConfig`, `tests/Orchestrator`, `Get-PurviewLabels`, `Connect-WorkerTenant`, `ScriptBinding`, `Get-ExoSecurityConfig`, `Get-DefenderSecurityConfig`, `BreakGlassMonitor`, `DkimSigning` — **all passed**.
-- PSScriptAnalyzer: **0 warnings** on modified PowerShell files.
+### 4. Multi-Surface MSP Roadmap Recorded in `MASTER_PLAN.md` (PR #81)
+- Settled and documented the five-surface MSP model (M365, Windows/Linux Workstations & Servers, VMware/Hyper-V Hypervisors, Network & Wireless, Documentation), per-client **Environment Profile**, unified `manual` → `automated` control catalog anchored on **CIS Controls v8 (IG1/IG2)**, validating the 15 existing Intune scripts, and promoting the first-party Windows/Linux collector agent (`EPIC-048`) to a co-equal track alongside Phase 7 RMM integrations (`EPIC-045`).
 
 ---
 
-## Next Session Priority Plan
+## Next Session Priority Plan (`MASTER_PLAN.md` Phase 4A → 4B)
 
-Start fresh with these three tracks in order (track 1 and track 2 establish the reusable components/patterns that track 3 generalizes across all frameworks):
+Start fresh in order below. Reference `MASTER_PLAN.md` (Phases 3, 4A, 4B, and the `2026-12-08` Decisions table) for full rationale.
 
-### Track 1: Bring CIS Guided Remediation & Worksheet UX to CMMC (`/ssp`)
-**Goal:** Give the CMMC 2.0 System Security Plan worksheet the same guided assessment + remediation polish that `CisWorksheet.tsx` now has, while keeping every CMMC-specific field intact.
+### Priority 1: Per-Client Environment Profile (DB + BFF + Tenant Settings UI)
+**Goal:** Let every customer tenant record its active infrastructure surfaces and vendor stack once so compliance worksheets automatically scope irrelevant controls to `not-applicable` (with explainable reason) and render vendor-tailored manual remediation playbooks.
+- **Schema (`portal/db/` — add a new forward-only numbered migration):** Per-tenant `tenant_environment_profile` table storing:
+  - Active surfaces: `m365`, `endpoint-windows`, `endpoint-macos`, `server-windows`, `server-linux`, `hypervisor`, `network`, `wireless`, `documentation` (every client has at least one office, so `network` & `wireless` default enabled).
+  - Vendor & management stack:
+    - `endpointManagement`: `intune-only` | `hybrid` | `rmm-only`
+    - `hasOnPremServers`: boolean; `serverOs`: `windows` | `linux` | `both` | `none`
+    - `hypervisor`: `vmware` (vCenter/vSphere/vSAN) | `hyper-v` | `both` | `none`
+    - `firewallVendor`: `sonicwall` | `sonicwall-fips` | `fortigate` | `cisco` | `other`
+    - `networkWirelessVendor`: `unifi` | `aruba` | `cisco` | `dell` | `other`
+    - Optional notes (office count, regulated flags like HIPAA/CMMC L2/STIG-on-servers).
+- **Contracts, BFF & OpenAPI:** `portal/contracts/src/environment-profile.ts`, `GET`/`PUT /v1/tenants/:tenantId/environment-profile`, and sync `portal/contracts/openapi/portal.v1.yaml`.
+- **UI:** Clean editor in Tenant Settings / Profile (and quick summary chip + edit link inside compliance worksheets).
 
-- **Reference implementation (CIS):**
-  - UI: `portal/web/src/components/cis-benchmark/CisWorksheet.tsx`, `CisInlineRemediation.tsx`, `CisFindingDetailDrawer.tsx`
-  - BFF: `portal/bff/src/routes/cis.ts`, `portal/bff/src/domain/cis-benchmark/{catalog,merge,report}.ts`
-- **Target (CMMC / SSP):**
-  - UI: `portal/web/src/app/ssp/page.tsx`, `portal/web/src/components/ssp/SspQuestionnaire.tsx`, `portal/web/src/lib/sspApi.ts`
-  - BFF: `portal/bff/src/routes/ssp.ts`, `portal/bff/src/domain/ssp/{practice-map,merge,document-content,document-docx,document-html}.ts`
-- **Key capabilities to bring over (ideally by extracting shared components rather than copy-pasting):**
-  1. **Inline guided remediation** per mapped check inside each CMMC practice card (live tenant input pickers including SITs, users, groups, domains, policies; allowlist toggle; dry-run / apply / verify; remediation guidance drawer).
-  2. **Sticky batched post-fix re-assessment banner** (`pendingReassessSections` + opt-in `Auto re-assess after fixes` toggle) so operators can remediate several CMMC practices and re-assess affected sections once.
-  3. **Walkthrough / guided review mode & bulk actions** for triaging practices and updating status/responsibility/decisions in batches.
-  4. **Finding detail drawer** showing check current/recommended values, licensing state (`NotLicensed`), manual remediation steps, and live remediation history.
-  5. **Preserve CMMC-specific fields:** Practice family & SPRS weight, implementation status (`Implemented` / `Partially Implemented` / `Planned` / `Not Applicable`), responsibility (`Customer` / `Shared` / `Inherited`), implementation narrative, evidence references, owner, POA&M target date, and DOCX/HTML SSP export.
+### Priority 2: Unified Multi-Surface Manual-First Control Catalog + Shared Framework Rollup Engine
+**Goal:** Build the shared backend rollup engine (`portal/bff/src/domain/frameworks/`) and extend the control model so M365 automated checks, Intune checks, and manual Endpoint / Windows & Linux Server / Hypervisor / Network / Wireless checks all roll up into one consistent model.
+- **Unified control shape (`surface`, `collectionMode: automated | manual`, `remediationMode: auto | manual`):**
+  - Keep existing `src/M365-Assess/controls/registry.json` intact and add a structured multi-surface manual control catalog (e.g., `src/M365-Assess/controls/manual-controls.json` or modular per-surface JSON files) with stable check IDs (`WIN-*`, `LNX-*`, `HYP-*`, `NET-*`, `WIFI-*`) that map across **CIS Controls v8 (IG1/IG2)** first and cross-map to CMMC 2.0, HIPAA, PCI DSS, NIST 800-53/CSF, SOC 2, ISO 27001, and STIG.
+  - Each manual control carries: `surface`, `applicabilityRule` (evaluated against the tenant's Environment Profile), `verificationSteps`, `evidencePrompt` (config export / screenshot / ticket), and `vendorPlaybooks` keyed by vendor (e.g., `sonicwall`, `sonicwall-fips`, `fortigate`, `unifi`, `aruba`, `cisco`, `dell`, `vmware`, `hyper-v`, `linux`, `windows`).
+  - Future Intune, RMM, Auvik, or first-party Windows/Linux agent collectors will emit findings for these **same control IDs**, flipping them seamlessly from `manual` → `automated` without losing customer history or attestations.
+- **Persistence (new forward-only SQLite migration):** Generic `framework_control_decisions` (keyed by `tenant_id`, `framework_id`, `control_id`) storing decision/status, justification, evidence refs, owner, review/expiry date, and optional framework-specific metadata JSON.
+- **BFF API:** `GET /v1/tenants/:tenantId/frameworks`, `GET /v1/tenants/:tenantId/frameworks/:frameworkId`, `PUT/DELETE /v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId`, and bulk `PUT /v1/tenants/:tenantId/frameworks/:frameworkId/controls`.
 
-### Track 2: Bring the Remediation Page (`/remediation`) Up to Speed Style- & UX-Wise
-**Goal:** Unify visual language and workflow between `/remediation`, `/cis-benchmark`, and `/ssp` so operators have one consistent remediation experience everywhere.
+### Priority 3: CIS Controls v8 (IG1/IG2) Multi-Surface Worksheet & Unified `/frameworks` Hub
+**Goal:** Light up **CIS Controls v8 (IG1/IG2)** first as the anchor standard MSP baseline, plus the `/frameworks` Hub and tailored worksheets for the remaining 12 shipped frameworks using `portal/web/src/components/compliance-worksheet/`.
+- **CIS Controls v8 worksheet (`/frameworks/cis-controls-v8`):**
+  - Filter by Implementation Group (`IG1`, `IG2`, `IG3`), `Surface` (M365, Endpoints, Windows Servers, Linux Servers, Hypervisors, Network, Wireless, Docs), `Automated vs Manual`, `Open / Gaps`, `Auto-fixable`, `Needs inputs`.
+  - Renders vendor-tailored manual playbooks based on the tenant's Environment Profile, auto-scoped `Not applicable (from Environment Profile)` badges (overridable if needed), inline guided remediation (`InlineRemediationPanel`), `FindingDetailDrawer`, sticky `PendingReassessBanner`, Walkthrough mode, and Bulk actions.
+- **Unified `/frameworks` Hub + remaining 12 frameworks (Phase 4B):**
+  - Card grid with per-framework readiness progress bars, surface coverage breakdown (`automated` vs `manual` vs `unanswered`), drilling into `/frameworks/[frameworkId]` (keeping `/cis-benchmark` and `/ssp` as first-class views).
+  - Tailored framework slot adapters: HIPAA (Required/Addressable + safeguards), PCI DSS v4 (12 reqs + Compensating Control), NIST 800-53 (baselines), NIST CSF 2.0 (Functions/Categories), SOC 2 TSC, ISO 27001/27002 (SoA rationale), CISA SCuBA (Shall/Should), FedRAMP, Essential Eight (ML1–3), DISA STIG (CAT I–III), MITRE ATT&CK.
 
-- **Target files:**
-  - `portal/web/src/app/remediation/page.tsx`
-  - `portal/web/src/components/remediation/RemediationView.tsx`
-  - `portal/web/src/components/remediation/RemediationPlanTable.tsx`
-  - `portal/web/src/components/remediation/ApplyActionDialog.tsx`
-  - `portal/web/src/components/remediation/RemediationInputsPanel.tsx`
-  - `portal/web/src/components/remediation/RemediationAllowlistPanel.tsx`
-  - `portal/web/src/components/remediation/RemediationHistoryTable.tsx`
-- **Improvements to make:**
-  1. Align card/table typography, status pills, theme tokens, inline expandable remediation drawers, and live input pickers with `CisInlineRemediation.tsx`.
-  2. Surface per-check failure messages cleanly (leveraging the new `/v1/jobs` per-check error summary) instead of opaque failures.
-  3. Add the same batched post-fix re-assessment banner + opt-in auto toggle on `/remediation` after applying single or bulk actions.
-  4. Keep bulk apply and plan-sync controls clear, fast, and aligned with the job queue tray.
-
-### Track 3: Generalized Multi-Framework Rollup, Client Environment Profile & Manual-First Multi-Surface Controls (aligned with `MASTER_PLAN.md` Phase 4A/4B)
-**Goal:** Anchor standard MSP multi-surface compliance on **CIS Controls v8 (IG1/IG2)** while lighting up the remaining 13 shipped compliance frameworks in `src/M365-Assess/controls/frameworks/`, adding a per-client **Environment Profile** (surfaces + vendor stack), manual-first Endpoint / Windows & Linux Server / Hypervisor (VMware & Hyper-V) / Network (SonicWall/FortiGate) / Wireless (UniFi/Aruba/Cisco/Dell) controls with vendor playbooks, and validating the 15 existing Intune remediation scripts.
-
-- **Key design decisions settled on 2026-12-08 (see `MASTER_PLAN.md`):**
-  1. **Per-client Environment Profile:** captures active surfaces (`m365`, `endpoint-windows`, `endpoint-macos`, `server-windows`, `server-linux`, `hypervisor`, `network`, `wireless`, `documentation`) and vendor stack (SonicWall/SonicWall FIPS/FortiGate/Cisco; UniFi/HP Aruba/Cisco/Dell; VMware vSphere-vSAN/Hyper-V; Intune-only vs hybrid) to auto-scope N/A controls and select vendor-tailored manual playbooks.
-  2. **Unified cross-surface control model:** single control catalog where non-M365 checks start `manual` with guided verification/remediation steps and evidence prompts, and seamlessly flip to `automated` as Intune, RMM, Auvik, or first-party Windows/Linux agent collectors come online.
-  3. **Intune quick wins:** validate and enable the 15 existing `INTUNE-*` scripts in `src/M365-Assess/Remediate/Scripts/Intune/` (plus add `INTUNE-FIREWALL-001`) alongside CIS Controls v8 (IG1/IG2) as the first cross-surface worksheet.
-  4. **Shared backend framework rollup engine (`portal/bff/src/domain/frameworks/`):** Auto-discover the 15 framework JSONs, merge M365 + Intune + manual non-M365 findings + Environment Profile applicability + persisted per-framework decisions/notes, and expose `GET /v1/tenants/:tenantId/frameworks` and `GET /v1/tenants/:tenantId/frameworks/:frameworkId` (plus decision/note PATCH & bulk endpoints).
-  5. **Navigation & UI:** Unified `/frameworks` Hub drilling into `/frameworks/[frameworkId]` (starting with CIS Controls v8 IG1/IG2, then HIPAA, PCI DSS, NIST 800-53/CSF, SOC 2, ISO 27001/27002, SCuBA, FedRAMP, Essential Eight, STIG, MITRE ATT&CK), backed by the shared `portal/web/src/components/compliance-worksheet/` primitives built in Track 1 & Track 2.
+### Priority 4: Validate & Enable the 15 Existing Intune Remediation Scripts (Live Tenant Track)
+**Goal:** Unlock automated endpoint remediation immediately for Intune-managed workstation fleets (supporting the Intune-first migration strategy).
+- **15 scripts already on disk (`src/M365-Assess/Remediate/Scripts/Intune/`), currently `not-started` in `docs/portal-specs/02-controls/remediation-matrix.csv`:**
+  - `INTUNE-APPCONTROL-001`, `INTUNE-AUTODISC-001`, `INTUNE-ENCRYPTION-001`, `INTUNE-ENROLL-001`, `INTUNE-ENROLLMENT-001`, `INTUNE-FIPS-001`, `INTUNE-INVENTORY-001`, `INTUNE-MOBILECODE-001`, `INTUNE-MOBILEENCRYPT-001`, `INTUNE-PORTSTORAGE-001`, `INTUNE-REMOTEVPN-001`, `INTUNE-REMOVABLEMEDIA-001`, `INTUNE-UPDATE-001`, `INTUNE-VPNCONFIG-001`, `INTUNE-WIFI-001`.
+  - Plus write a new remediation script for `INTUNE-FIREWALL-001` (currently check-only).
+- Validate each script safely via `scripts/Invoke-RemediationValidation.ps1` against the test tenant (pilot device group where applicable) and record `approved` in `remediation-matrix.csv`.
 
 ---
 
@@ -89,7 +74,7 @@ Start fresh with these three tracks in order (track 1 and track 2 establish the 
 Still open from earlier smoke testing in `portal/bff/src/jobs/worker-pool.ts`:
 - The pool keeps one PowerShell host per `(tenant, credential purpose)` running jobs FIFO, and HTTP disconnects do not cancel queued reads.
 - Heavy report pages can queue behind one another and hit timeouts during rapid navigation.
-- Options to revisit when needed: allow 2-3 hosts per tenant (pick least busy), propagate HTTP abort signals to drop abandoned reads, or isolate slow report workers into their own lane.
+- Options to revisit when needed: allow 2–3 hosts per tenant (pick least busy), propagate HTTP abort signals to drop abandoned reads, or isolate slow report workers into their own lane.
 
 ---
 
@@ -97,9 +82,10 @@ Still open from earlier smoke testing in `portal/bff/src/jobs/worker-pool.ts`:
 
 ```powershell
 cd portal
-npm run typecheck
+npm run build --workspace @m365-assess/contracts
 npm run build --workspace @m365-assess/db
 npm run build --workspace @m365-assess/bff
+npm run typecheck
 npm test --workspace @m365-assess/db
 npm test --workspace @m365-assess/bff
 npm test --workspace @m365-assess/web
@@ -107,22 +93,23 @@ npm test --workspace @m365-assess/web
 
 Targeted Pester (always use `pwsh`, never `powershell.exe`):
 ```powershell
-pwsh -NoProfile -Command "Invoke-Pester -Path './tests/Portal/Workers/<Name>.Tests.ps1' -Output Detailed"
+pwsh -NoProfile -Command "Invoke-Pester -Path './tests/Common/IfAssignmentUnroll.Tests.ps1' -Output Detailed"
 ```
 
-PSScriptAnalyzer lint:
+PSScriptAnalyzer lint (always include `-Settings './PSScriptAnalyzerSettings.psd1'`):
 ```powershell
-pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recurse -Severity Warning"
+pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recurse -Settings './PSScriptAnalyzerSettings.psd1' -Severity Warning"
 ```
 
 ---
 
 ## Environment Caveats
 
-- **OpenAPI contract drift:** `portal/contracts/openapi/portal.v1.yaml` is enforced by `portal/bff/src/routes/openapi.test.ts`. Whenever routes change in `portal/bff/src/routes/openapi.ts`, rebuild `@m365-assess/bff` and regenerate `portal.v1.yaml` via `renderOpenApiYaml()` from `portal/bff/dist/routes/openapi.js`.
-- **Workspace builds:** After editing `portal/db/src`, run `npm run build --workspace @m365-assess/db` so `@m365-assess/bff` typechecks against updated declarations.
+- **OpenAPI contract drift:** `portal/contracts/openapi/portal.v1.yaml` is enforced by `portal/bff/src/routes/openapi.test.ts`. Whenever routes change in `portal/bff/src/routes/openapi.ts`, rebuild `@m365-assess/bff` and regenerate `portal.v1.yaml` via `await renderOpenApiYaml()` from `portal/bff/dist/routes/openapi.js`.
+- **Workspace builds:** After editing `portal/contracts/src` or `portal/db/src`, rebuild those workspaces so `@m365-assess/bff` and `@m365-assess/web` typecheck against updated declarations.
 - **BFF guard test:** `portal/bff/src/guard.test.ts` bans collector constructs (`securityconfighelper`, `Initialize-SecurityConfig`, `Add-Setting`, raw PowerShell cmdlet calls) inside `portal/bff/src`.
+- **T-0950 if-assignment unroll guard:** `tests/Common/IfAssignmentUnroll.Tests.ps1` fails CI if module PowerShell code assigns `$x = if (...) { @(...) }` and later counts/indexes `$x`; always wrap the whole statement as `$x = @(if (...) { ... })`.
 - **Pester 6.2.0 / 3.4.0 locally:** Prefer targeted file/folder Pester runs; full-suite local runs can trip over legacy Pester 5 mocks or `Get-LicenseReport.Tests.ps1` global `Test-Path` mock leakage.
-- **Web Vitest flake:** `src/components/settings/Settings.test.tsx` occasionally flakes under full-suite jsdom load; rerun the file before treating it as a regression.
+- **Web Vitest flake:** `src/components/settings/Settings.test.tsx` occasionally flakes under heavy jsdom load (both locally and in CI); rerun the file or failed CI job before treating it as a regression.
 - **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one.
 - **Git & privacy rules:** Never commit tenant names, domains, or UPNs; never bump module version without explicit user approval; never force-push `main` (always use a feature branch + PR).
