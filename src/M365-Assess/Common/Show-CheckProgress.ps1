@@ -207,6 +207,7 @@ function Initialize-CheckProgress {
             'INFORMATION_PROTECTION_COMPLIANCE' = 'Microsoft 365 E5 Compliance (Teams DLP)'
             'INTUNE_A'                          = 'Microsoft Intune'
             'LOCKBOX_ENTERPRISE'                = 'Customer Lockbox'
+            'MTP'                               = 'Microsoft Defender XDR (Microsoft 365 E5 / Defender Suite)'
             'THREAT_INTELLIGENCE'               = 'Microsoft Defender for Office 365 (Plan 2)'
             'WINDEFATP'                         = 'Microsoft Defender for Endpoint (Plan 2)'
         }

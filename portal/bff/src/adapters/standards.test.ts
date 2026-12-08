@@ -309,6 +309,7 @@ describe("licensing overlay and tenant license resolver (T-0877)", () => {
   it("loads licensing-overlay.json from the controls root and falls back when absent", async () => {
     const overlay = await loadLicensingOverlay();
     expect(overlay.checks["CA-SIGNINRISK-001"]).toEqual(["AAD_PREMIUM_P2"]);
+    expect(overlay.checks["ENTRA-BREAKGLASS-002"]).toEqual(["MTP"]);
     expect(overlay.checks["DEFENDER-ANTIPHISH-001"]).toEqual(["ATP_ENTERPRISE"]);
     expect(loadLicensingOverlaySync().checks["EXO-LOCKBOX-001"]).toEqual(["LOCKBOX_ENTERPRISE"]);
 

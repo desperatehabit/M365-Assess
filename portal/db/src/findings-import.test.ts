@@ -72,6 +72,45 @@ describe("findings from the assessment export (T-0833)", () => {
     expect(findingsFromAssessmentExport('{"findings": []}', target).findings).toEqual([]);
   });
 
+  it("preserves structured provenance and raw evidence payloads from assessment exports", () => {
+    const json = JSON.stringify({
+      findings: [
+        {
+          checkId: "ENTRA-ADMIN-001.1",
+          status: "Pass",
+          setting: "Global Administrator Count",
+          currentValue: "2 (excluding 2 break-glass)",
+          recommendedValue: "2-4",
+          section: "Identity",
+          remediation: "Maintain 2-4 global admins.",
+          evidence: {
+            observedValue: "2",
+            expectedValue: "2-4",
+            evidenceSource: "/v1.0/directoryRoles/members",
+            evidenceTimestamp: "2026-12-07T20:00:00Z",
+            collectionMethod: "Direct",
+            permissionRequired: "RoleManagement.Read.Directory",
+            confidence: 1,
+            raw: { TotalCount: 4 },
+          },
+        },
+      ],
+    });
+    const { findings } = findingsFromAssessmentExport(json, target);
+    expect(findings[0]?.evidence).toEqual({
+      remediation: "Maintain 2-4 global admins.",
+      section: "Identity",
+      observedValue: "2",
+      expectedValue: "2-4",
+      evidenceSource: "/v1.0/directoryRoles/members",
+      evidenceTimestamp: "2026-12-07T20:00:00Z",
+      collectionMethod: "Direct",
+      permissionRequired: "RoleManagement.Read.Directory",
+      confidence: 1,
+      raw: { TotalCount: 4 },
+    });
+  });
+
   it("refuses output that is not a complete export", () => {
     expect(() => findingsFromAssessmentExport("<html>", target)).toThrow(AssessmentExportError);
     expect(() => findingsFromAssessmentExport('{"tenantId": "t"}', target)).toThrow(/no findings list/);

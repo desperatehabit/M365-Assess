@@ -151,6 +151,25 @@ function Connect-RequiredService {
             $ctx.Services.Connected.Add($svc) | Out-Null
             Write-AssessmentLog -Level INFO -Message "Connected to $svc successfully." -Section $SectionName
 
+            # Capture UnifiedAuditLogIngestionEnabled while connected to Exchange Online.
+            # Get-AdminAuditLogConfig always returns UnifiedAuditLogIngestionEnabled = False
+            # in a Purview / Security & Compliance (Connect-IPPSSession) session even when
+            # auditing is enabled, so Compliance collectors receive this cached EXO value.
+            if ($svc -eq 'ExchangeOnline' -and $null -eq $ctx.Services.UnifiedAuditLogEnabled) {
+                if (Get-Command -Name Get-AdminAuditLogConfig -ErrorAction SilentlyContinue) {
+                    try {
+                        $exoAuditConfig = Get-AdminAuditLogConfig -ErrorAction Stop
+                        if ($null -ne $exoAuditConfig -and $null -ne $exoAuditConfig.UnifiedAuditLogIngestionEnabled) {
+                            $ctx.Services.UnifiedAuditLogEnabled = [bool]$exoAuditConfig.UnifiedAuditLogIngestionEnabled
+                            Write-AssessmentLog -Level INFO -Message "Cached UnifiedAuditLogIngestionEnabled=$($ctx.Services.UnifiedAuditLogEnabled) from Exchange Online." -Section $SectionName
+                        }
+                    }
+                    catch {
+                        Write-AssessmentLog -Level WARN -Message "Could not pre-read UnifiedAuditLogIngestionEnabled from Exchange Online: $($_.Exception.Message)" -Section $SectionName
+                    }
+                }
+            }
+
             # Warn device code users about token lifetime risk
             if ($svc -eq 'Graph' -and $ctx.Auth.UseDeviceCode) {
                 Write-Warning "Device code tokens have a limited lifetime. For multi-section assessments, use Interactive or Certificate auth to avoid mid-run token expiry."

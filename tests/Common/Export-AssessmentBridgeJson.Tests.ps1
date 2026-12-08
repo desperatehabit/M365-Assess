@@ -103,4 +103,52 @@ Describe 'Export-AssessmentBridgeJson' {
         $fixture = Get-Content -Path $script:portalFixture -Raw | ConvertFrom-Json -DateKind String
         ($fixture | ConvertTo-Json -Depth 8) | Should -Be ($expected | ConvertTo-Json -Depth 8)
     }
+
+    It 'exports structured evidence fields and parses JSON raw snapshots while redacting sensitive checks' {
+        $rows = @(
+            [PSCustomObject]@{
+                CheckId            = 'ENTRA-ADMIN-001.1'
+                Status             = 'Pass'
+                CurrentValue       = '2 (excluding 2 break-glass)'
+                RecommendedValue   = '2-4'
+                Remediation        = 'Keep 2-4 Global Admins.'
+                Category           = 'Admin Accounts'
+                Setting            = 'Global Administrator Count'
+                Section            = 'Identity'
+                Source             = 'Entra'
+                ObservedValue      = '2'
+                ExpectedValue      = '2-4'
+                EvidenceSource     = '/v1.0/directoryRoles/members'
+                EvidenceTimestamp  = '2026-12-07T20:00:00Z'
+                CollectionMethod   = 'Direct'
+                PermissionRequired = 'RoleManagement.Read.Directory'
+                Confidence         = 1.0
+                Evidence           = '{"OperationalAdmins":[{"UserPrincipalName":"admin1@contoso.com"}],"TotalCount":4}'
+            }
+            [PSCustomObject]@{
+                CheckId       = 'EXO-SECRET-001.1'
+                Status        = 'Pass'
+                CurrentValue  = 'secret-value'
+                Remediation   = ''
+                ObservedValue = 'secret-observed'
+                Evidence      = '{"token":"abc"}'
+            }
+        )
+        $path = Join-Path -Path $TestDrive -ChildPath 'evidence.json'
+        Export-AssessmentBridgeJson -AllFindings $rows -TenantId 't' -OutputPath $path -SensitiveCheckIds @('EXO-*') | Out-Null
+        $out = Get-Content -Path $path -Raw | ConvertFrom-Json
+
+        $entra = $out.findings | Where-Object { $_.checkId -eq 'ENTRA-ADMIN-001.1' }
+        $entra.evidence | Should -Not -BeNullOrEmpty
+        $entra.evidence.evidenceSource | Should -Be '/v1.0/directoryRoles/members'
+        $entra.evidence.collectionMethod | Should -Be 'Direct'
+        $entra.evidence.permissionRequired | Should -Be 'RoleManagement.Read.Directory'
+        $entra.evidence.confidence | Should -Be 1
+        $entra.evidence.raw.TotalCount | Should -Be 4
+
+        $exo = $out.findings | Where-Object { $_.checkId -eq 'EXO-SECRET-001.1' }
+        $exo.currentValue | Should -Be '[REDACTED]'
+        $exo.evidence.observedValue | Should -Be '[REDACTED]'
+        $exo.evidence.raw | Should -Be '[REDACTED]'
+    }
 }

@@ -5,7 +5,7 @@
 // Zero colour literals: report theme tokens only.
 
 import React, { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
-import type { CisFinding } from "@m365-assess/contracts/cis";
+import { CIS_DECISION_LABELS, type CisDecisionRecord, type CisFinding, type CisRunRef } from "@m365-assess/contracts/cis";
 import { registryCheckOf, type RemediationInputPicker } from "../../lib/remediationApi";
 import { EMPTY_DIR } from "../remediation/RemediationInputControl";
 import type { DirectoryMap } from "./CisInlineRemediation";
@@ -92,11 +92,76 @@ export interface CisFindingDetailDrawerProps {
   readonly recommendationTitle: string;
   readonly finding: CisFinding;
   readonly baselineFinding?: CisFinding | null;
+  readonly allFindings?: readonly CisFinding[];
+  readonly beforeFindings?: readonly CisFinding[];
+  readonly runs?: readonly CisRunRef[];
+  readonly decision?: CisDecisionRecord | null;
   readonly canLoadLive: boolean;
   readonly directories: DirectoryMap;
   readonly onEnsureDirectory: (picker: RemediationInputPicker) => void;
   readonly onRetryDirectory: (picker: RemediationInputPicker) => void;
   readonly onClose: () => void;
+}
+
+function formatUtcTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return trimmed;
+  return `${new Date(parsed).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
+function formatRawEvidence(raw: unknown): string {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        return JSON.stringify(JSON.parse(trimmed), null, 2);
+      } catch {
+        return raw;
+      }
+    }
+    return raw;
+  }
+  try {
+    return JSON.stringify(raw, null, 2);
+  } catch {
+    return String(raw);
+  }
+}
+
+function buildEvidenceSummaryText(input: {
+  recommendationId: string;
+  recommendationTitle: string;
+  finding: CisFinding;
+  collectedAt: string | null;
+  baselineFinding: CisFinding | null;
+  decision: CisDecisionRecord | null;
+}): string {
+  const { recommendationId, recommendationTitle, finding, collectedAt, baselineFinding, decision } = input;
+  const lines: string[] = [
+    `CIS ${recommendationId} — ${recommendationTitle}`,
+    `Check: ${finding.checkId}${finding.setting ? ` (${finding.setting})` : ""}`,
+    `Status: ${finding.status}`,
+  ];
+  if (collectedAt) lines.push(`Collected: ${collectedAt}`);
+  if (finding.runId) lines.push(`Assessment Run: ${finding.runId}`);
+  if (finding.collector) lines.push(`Collector: ${finding.collector}${finding.evidence?.section ? ` (${finding.evidence.section})` : ""}`);
+  if (finding.evidence?.source) lines.push(`API / Cmdlet Source: ${finding.evidence.source}`);
+  if (finding.evidence?.collectionMethod) lines.push(`Collection Method: ${finding.evidence.collectionMethod}`);
+  if (finding.evidence?.permissionRequired) lines.push(`Permission Used: ${finding.evidence.permissionRequired}`);
+  if (finding.currentValue) lines.push(`Observed Value: ${finding.currentValue}`);
+  if (finding.recommendedValue) lines.push(`Recommended Target: ${finding.recommendedValue}`);
+  if (baselineFinding) {
+    lines.push(`Baseline (${baselineFinding.status}): ${baselineFinding.currentValue ?? "—"}`);
+  }
+  if (decision) {
+    lines.push(`Manual Decision: ${CIS_DECISION_LABELS[decision.decision]} (by ${decision.updatedBy} on ${decision.updatedAt.slice(0, 10)})`);
+    if (decision.justification) lines.push(`Justification: ${decision.justification}`);
+    if (decision.evidence.length > 0) lines.push(`Manual Proof: ${decision.evidence.join("; ")}`);
+  }
+  return lines.join("\n");
 }
 
 const backdropStyle: CSSProperties = {
@@ -211,25 +276,111 @@ const LIVE_PICKER_LABEL: Readonly<Record<RemediationInputPicker, string>> = {
   "sensitive-info-type": "sensitive information types",
 };
 
+const metaGridStyle: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "minmax(120px, 145px) 1fr",
+  gap: "6px 12px",
+  padding: "10px 12px",
+  borderRadius: "6px",
+  border: "1px solid var(--border)",
+  background: "var(--surface)",
+  fontSize: "12px",
+};
+
+const metaLabelStyle: CSSProperties = {
+  color: "var(--text-soft)",
+  fontWeight: 600,
+};
+
+const metaValueStyle: CSSProperties = {
+  color: "var(--text)",
+  wordBreak: "break-word",
+};
+
+const rawPreStyle: CSSProperties = {
+  margin: 0,
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  borderRadius: "6px",
+  padding: "10px 12px",
+  fontSize: "12px",
+  fontFamily: "var(--font-mono, monospace)",
+  whiteSpace: "pre-wrap",
+  wordBreak: "break-word",
+  maxHeight: "280px",
+  overflowY: "auto",
+};
+
 export function CisFindingDetailDrawer({
   recommendationId,
   recommendationTitle,
   finding,
   baselineFinding,
+  allFindings,
+  beforeFindings,
+  runs,
+  decision = null,
   canLoadLive,
   directories,
   onEnsureDirectory,
   onRetryDirectory,
   onClose,
 }: CisFindingDetailDrawerProps): ReactElement {
+  const [selectedCheckKey, setSelectedCheckKey] = useState(`${finding.runId}:${finding.checkId}`);
   const [search, setSearch] = useState("");
   const [liveSearch, setLiveSearch] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
   const [showLive, setShowLive] = useState(false);
 
-  const parsed = useMemo(() => parseFindingCurrentValue(finding.currentValue), [finding.currentValue]);
-  const livePicker = useMemo(() => livePickerForFindingCheck(finding.checkId), [finding.checkId]);
+  useEffect(() => {
+    setSelectedCheckKey(`${finding.runId}:${finding.checkId}`);
+    setSearch("");
+    setLiveSearch("");
+    setShowLive(false);
+  }, [finding.runId, finding.checkId]);
+
+  const findingsList = useMemo(
+    () => (allFindings && allFindings.length > 0 ? allFindings : [finding]),
+    [allFindings, finding],
+  );
+
+  const activeFinding = useMemo(
+    () => findingsList.find((item) => `${item.runId}:${item.checkId}` === selectedCheckKey) ?? finding,
+    [findingsList, selectedCheckKey, finding],
+  );
+
+  const activeBaseline = useMemo(() => {
+    if (activeFinding.checkId === finding.checkId && baselineFinding !== undefined) {
+      return baselineFinding;
+    }
+    const list = beforeFindings ?? [];
+    return (
+      list.find((bf) => bf.checkId === activeFinding.checkId) ??
+      list.find((bf) => registryCheckOf(bf.checkId) === registryCheckOf(activeFinding.checkId)) ??
+      null
+    );
+  }, [activeFinding, finding.checkId, baselineFinding, beforeFindings]);
+
+  const runById = useMemo(() => new Map((runs ?? []).map((r) => [r.id, r])), [runs]);
+  const activeRun = runById.get(activeFinding.runId) ?? null;
+  const baselineRun = activeBaseline ? (runById.get(activeBaseline.runId) ?? null) : null;
+  const collectedAtIso = activeFinding.evidence?.timestamp ?? activeFinding.collectedAt ?? activeRun?.finishedAt ?? null;
+  const collectedAtLabel = formatUtcTimestamp(collectedAtIso);
+  const baselineCollectedLabel = formatUtcTimestamp(
+    activeBaseline?.evidence?.timestamp ?? activeBaseline?.collectedAt ?? baselineRun?.finishedAt ?? null,
+  );
+  const remediatedFromBaseline =
+    activeBaseline !== null &&
+    activeBaseline.status.toLowerCase() !== "pass" &&
+    activeFinding.status.toLowerCase() === "pass";
+
+  const parsed = useMemo(() => parseFindingCurrentValue(activeFinding.currentValue), [activeFinding.currentValue]);
+  const livePicker = useMemo(() => livePickerForFindingCheck(activeFinding.checkId), [activeFinding.checkId]);
   const liveDir = livePicker ? (directories[livePicker] ?? EMPTY_DIR) : EMPTY_DIR;
+  const formattedRaw = useMemo(
+    () => (activeFinding.evidence?.raw !== undefined && activeFinding.evidence?.raw !== null ? formatRawEvidence(activeFinding.evidence.raw) : null),
+    [activeFinding.evidence?.raw],
+  );
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -274,6 +425,41 @@ export function CisFindingDetailDrawer({
     onEnsureDirectory(livePicker);
   };
 
+  const handleDownloadJson = (): void => {
+    const payload = {
+      recommendationId,
+      recommendationTitle,
+      checkId: activeFinding.checkId,
+      setting: activeFinding.setting,
+      status: activeFinding.status,
+      collectedAt: collectedAtIso,
+      runId: activeFinding.runId,
+      collector: activeFinding.collector ?? null,
+      category: activeFinding.category ?? null,
+      currentValue: activeFinding.currentValue,
+      recommendedValue: activeFinding.recommendedValue ?? null,
+      evidence: activeFinding.evidence ?? null,
+      baseline: activeBaseline
+        ? {
+            runId: activeBaseline.runId,
+            collectedAt: activeBaseline.evidence?.timestamp ?? activeBaseline.collectedAt ?? baselineRun?.finishedAt ?? null,
+            status: activeBaseline.status,
+            currentValue: activeBaseline.currentValue,
+          }
+        : null,
+      decision: decision ?? null,
+    };
+    const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `evidence-CIS-${recommendationId}-${activeFinding.checkId}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div
       style={backdropStyle}
@@ -286,14 +472,14 @@ export function CisFindingDetailDrawer({
         style={drawerStyle}
         role="dialog"
         aria-modal="true"
-        aria-label={`Details for ${finding.checkId}`}
+        aria-label={`Control evidence for ${activeFinding.checkId}`}
         data-testid="cis-finding-drawer"
       >
         <div style={headerStyle}>
           <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 }}>
             <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
               <code style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, fontSize: "13px" }}>
-                {finding.checkId}
+                {activeFinding.checkId}
               </code>
               <span
                 style={{
@@ -305,13 +491,59 @@ export function CisFindingDetailDrawer({
                   background: "var(--surface)",
                 }}
               >
-                {finding.status}
+                {activeFinding.status}
               </span>
+              {remediatedFromBaseline && activeBaseline && (
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    padding: "2px 8px",
+                    borderRadius: "999px",
+                    border: "1px solid var(--success, var(--border))",
+                    background: "var(--success-soft, var(--surface))",
+                    color: "var(--success-text, var(--text))",
+                  }}
+                >
+                  Remediated from {activeBaseline.status}
+                </span>
+              )}
               <span style={{ fontSize: "12px", color: "var(--text-soft)" }}>CIS {recommendationId}</span>
             </div>
             <h2 style={{ margin: 0, fontSize: "16px", fontWeight: 700 }}>
-              {finding.setting || recommendationTitle}
+              {activeFinding.setting || recommendationTitle}
             </h2>
+            <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" }}>
+              <button
+                type="button"
+                style={buttonStyle}
+                onClick={() =>
+                  void copyText(
+                    buildEvidenceSummaryText({
+                      recommendationId,
+                      recommendationTitle,
+                      finding: activeFinding,
+                      collectedAt: collectedAtLabel,
+                      baselineFinding: activeBaseline,
+                      decision,
+                    }),
+                    "Copied evidence summary",
+                  )
+                }
+                data-testid="cis-finding-drawer-copy-summary"
+              >
+                Copy evidence summary
+              </button>
+              <button
+                type="button"
+                style={buttonStyle}
+                onClick={handleDownloadJson}
+                data-testid="cis-finding-drawer-download-json"
+              >
+                Download JSON
+              </button>
+              {copied && <span style={{ fontSize: "11px", color: "var(--text-soft)" }}>{copied}</span>}
+            </div>
           </div>
           <button
             type="button"
@@ -325,13 +557,112 @@ export function CisFindingDetailDrawer({
         </div>
 
         <div style={bodyStyle}>
+          {findingsList.length > 1 && (
+            <section>
+              <h3 style={sectionTitleStyle}>Mapped checks ({findingsList.length})</h3>
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }} data-testid="cis-finding-drawer-check-tabs">
+                {findingsList.map((item) => {
+                  const key = `${item.runId}:${item.checkId}`;
+                  const isActive = key === `${activeFinding.runId}:${activeFinding.checkId}`;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      style={{
+                        ...buttonStyle,
+                        fontFamily: "var(--font-mono, monospace)",
+                        fontSize: "11px",
+                        ...(isActive
+                          ? { background: "var(--accent)", color: "var(--accent-contrast, #fff)", border: "1px solid var(--accent)" }
+                          : {}),
+                      }}
+                      onClick={() => {
+                        setSelectedCheckKey(key);
+                        setSearch("");
+                        setLiveSearch("");
+                        setShowLive(false);
+                      }}
+                    >
+                      {item.checkId} ({item.status})
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          <section data-testid="cis-finding-drawer-provenance">
+            <h3 style={sectionTitleStyle}>Audit provenance</h3>
+            <div style={metaGridStyle}>
+              <span style={metaLabelStyle}>Collected</span>
+              <span style={metaValueStyle}>{collectedAtLabel ?? "Unknown"}</span>
+
+              <span style={metaLabelStyle}>Assessment run</span>
+              <span style={{ ...metaValueStyle, fontFamily: "var(--font-mono, monospace)" }}>{activeFinding.runId}</span>
+
+              {(activeFinding.collector || activeFinding.evidence?.section) && (
+                <>
+                  <span style={metaLabelStyle}>Collector / section</span>
+                  <span style={metaValueStyle}>
+                    {[activeFinding.collector, activeFinding.evidence?.section].filter(Boolean).join(" · ")}
+                  </span>
+                </>
+              )}
+
+              {activeFinding.evidence?.source && (
+                <>
+                  <span style={metaLabelStyle}>API / cmdlet source</span>
+                  <span style={{ ...metaValueStyle, fontFamily: "var(--font-mono, monospace)" }}>
+                    {activeFinding.evidence.source}
+                  </span>
+                </>
+              )}
+
+              {activeFinding.evidence?.collectionMethod && (
+                <>
+                  <span style={metaLabelStyle}>Collection method</span>
+                  <span style={metaValueStyle}>
+                    {activeFinding.evidence.collectionMethod}
+                    {typeof activeFinding.evidence.confidence === "number"
+                      ? ` (confidence ${Math.round(activeFinding.evidence.confidence * 100)}%)`
+                      : ""}
+                  </span>
+                </>
+              )}
+
+              {activeFinding.evidence?.permissionRequired && (
+                <>
+                  <span style={metaLabelStyle}>Permission used</span>
+                  <span style={{ ...metaValueStyle, fontFamily: "var(--font-mono, monospace)" }}>
+                    {activeFinding.evidence.permissionRequired}
+                  </span>
+                </>
+              )}
+
+              {activeFinding.evidence?.sourceFile && (
+                <>
+                  <span style={metaLabelStyle}>Collector artifact</span>
+                  <span style={{ ...metaValueStyle, fontFamily: "var(--font-mono, monospace)" }}>
+                    {activeFinding.evidence.sourceFile}
+                  </span>
+                </>
+              )}
+
+              {activeFinding.evidence?.limitations && (
+                <>
+                  <span style={metaLabelStyle}>Limitations</span>
+                  <span style={metaValueStyle}>{activeFinding.evidence.limitations}</span>
+                </>
+              )}
+            </div>
+          </section>
+
           <section>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px", flexWrap: "wrap" }}>
               <h3 style={{ ...sectionTitleStyle, margin: 0 }}>
-                Current value{parsed.items.length > 0 ? ` (${parsed.items.length} shown)` : ""}
+                Observed value{parsed.items.length > 0 ? ` (${parsed.items.length} shown)` : ""}
               </h3>
               <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                {copied && <span style={{ fontSize: "11px", color: "var(--text-soft)" }}>{copied}</span>}
                 <button
                   type="button"
                   style={buttonStyle}
@@ -529,17 +860,90 @@ export function CisFindingDetailDrawer({
             </section>
           )}
 
-          {finding.recommendedValue && (
+          {activeFinding.evidence?.observedValue && activeFinding.evidence.observedValue !== activeFinding.currentValue && (
             <section>
-              <h3 style={sectionTitleStyle}>Recommended value</h3>
-              <div style={codeWrapStyle}>{finding.recommendedValue}</div>
+              <h3 style={sectionTitleStyle}>Raw observed value</h3>
+              <div style={{ ...codeWrapStyle, fontFamily: "var(--font-mono, monospace)", fontSize: "12px" }}>
+                {activeFinding.evidence.observedValue}
+              </div>
             </section>
           )}
 
-          {baselineFinding?.currentValue && baselineFinding.currentValue !== finding.currentValue && (
+          {(activeFinding.recommendedValue || activeFinding.evidence?.expectedValue) && (
             <section>
-              <h3 style={sectionTitleStyle}>Baseline value ({baselineFinding.status})</h3>
-              <div style={codeWrapStyle}>{baselineFinding.currentValue}</div>
+              <h3 style={sectionTitleStyle}>Recommended target</h3>
+              <div style={codeWrapStyle}>
+                {activeFinding.recommendedValue || activeFinding.evidence?.expectedValue}
+              </div>
+              {activeFinding.evidence?.expectedValue &&
+                activeFinding.recommendedValue &&
+                activeFinding.evidence.expectedValue !== activeFinding.recommendedValue && (
+                  <div style={{ marginTop: "4px", fontSize: "12px", color: "var(--text-soft)" }}>
+                    Expected machine value: <code>{activeFinding.evidence.expectedValue}</code>
+                  </div>
+                )}
+            </section>
+          )}
+
+          {activeBaseline && (
+            <section data-testid="cis-finding-drawer-baseline">
+              <h3 style={sectionTitleStyle}>
+                Baseline comparison ({activeBaseline.status}
+                {baselineCollectedLabel ? ` · ${baselineCollectedLabel}` : ""})
+              </h3>
+              <div style={codeWrapStyle}>
+                {activeBaseline.currentValue && activeBaseline.currentValue !== activeFinding.currentValue
+                  ? activeBaseline.currentValue
+                  : `${activeBaseline.currentValue || "—"} (unchanged since baseline)`}
+              </div>
+            </section>
+          )}
+
+          {formattedRaw && (
+            <section data-testid="cis-finding-drawer-raw-evidence">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+                <h3 style={{ ...sectionTitleStyle, margin: 0 }}>Captured tenant evidence snapshot</h3>
+                <button
+                  type="button"
+                  style={buttonStyle}
+                  onClick={() => void copyText(formattedRaw, "Copied raw JSON")}
+                >
+                  Copy JSON
+                </button>
+              </div>
+              <pre style={rawPreStyle}>{formattedRaw}</pre>
+            </section>
+          )}
+
+          {decision && (
+            <section data-testid="cis-finding-drawer-decision">
+              <h3 style={sectionTitleStyle}>Manual decision &amp; proof</h3>
+              <div style={metaGridStyle}>
+                <span style={metaLabelStyle}>Decision</span>
+                <span style={metaValueStyle}>{CIS_DECISION_LABELS[decision.decision]}</span>
+                <span style={metaLabelStyle}>Recorded by</span>
+                <span style={metaValueStyle}>
+                  {decision.updatedBy} ({formatUtcTimestamp(decision.updatedAt) ?? decision.updatedAt})
+                </span>
+                {decision.justification && (
+                  <>
+                    <span style={metaLabelStyle}>Justification</span>
+                    <span style={metaValueStyle}>{decision.justification}</span>
+                  </>
+                )}
+                {decision.evidence.length > 0 && (
+                  <>
+                    <span style={metaLabelStyle}>Evidence refs</span>
+                    <span style={metaValueStyle}>{decision.evidence.join("; ")}</span>
+                  </>
+                )}
+                {decision.owner && (
+                  <>
+                    <span style={metaLabelStyle}>Owner</span>
+                    <span style={metaValueStyle}>{decision.owner}</span>
+                  </>
+                )}
+              </div>
             </section>
           )}
         </div>

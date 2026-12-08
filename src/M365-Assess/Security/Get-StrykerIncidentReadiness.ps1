@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Collects Stryker Incident Readiness checks for the M365 Security Assessment.
 .DESCRIPTION
@@ -39,39 +39,12 @@ Import-Module -Name Microsoft.Graph.Identity.SignIns -ErrorAction SilentlyContin
 # runs resolve it without the module loader.
 . (Join-Path -Path $PSScriptRoot -ChildPath '..\Common\Invoke-SafeGraphRequest.ps1')
 
-# ── Output collection ────────────────────────────────────────────────
-$settings = [System.Collections.Generic.List[PSCustomObject]]::new()
-$checkIdCounter = @{}
+# Shared security-config helpers (provides license-gated Add-Setting)
+. (Join-Path -Path $PSScriptRoot -ChildPath '..\Common\SecurityConfigHelper.ps1')
 
-function Add-Setting {
-    param(
-        [string]$Category,
-        [string]$Setting,
-        [string]$CurrentValue,
-        [string]$RecommendedValue,
-        [string]$Status,
-        [string]$CheckId = '',
-        [string]$Remediation = ''
-    )
-    $subCheckId = $CheckId
-    if ($CheckId) {
-        if (-not $checkIdCounter.ContainsKey($CheckId)) { $checkIdCounter[$CheckId] = 0 }
-        $checkIdCounter[$CheckId]++
-        $subCheckId = "$CheckId.$($checkIdCounter[$CheckId])"
-    }
-    $settings.Add([PSCustomObject]@{
-        Category         = $Category
-        Setting          = $Setting
-        CurrentValue     = $CurrentValue
-        RecommendedValue = $RecommendedValue
-        Status           = $Status
-        CheckId          = $subCheckId
-        Remediation      = $Remediation
-    })
-    if ($CheckId -and (Get-Command -Name Update-CheckProgress -ErrorAction SilentlyContinue)) {
-        Update-CheckProgress -CheckId $subCheckId -Setting $Setting -Status $Status
-    }
-}
+# ── Output collection ────────────────────────────────────────────────
+$ctx = Initialize-SecurityConfig
+$settings = $ctx.Settings
 
 # ── Shared: privileged role template IDs ─────────────────────────────
 $coreRoleTemplateIds = @(
@@ -725,16 +698,75 @@ Add-Setting @bgAdmin003
 # CHECK 8c: ENTRA-BREAKGLASS-002 — Emergency account activity monitored (CIS 2.2.1)
 # =====================================================================
 # Looks for an enabled Defender XDR custom detection rule whose query names a
-# detected break-glass account (UPN or object id). Alerts built in Azure Monitor
-# or Sentinel are not visible to this tool, so "none found" is Review, not Fail.
+# detected break-glass account (UPN or object id). Defender XDR custom
+# detections require the MTP (Microsoft Defender XDR) service plan (M365 E5 /
+# Defender Suite); tenants without it are reported as NotLicensed rather than
+# Review or an API failure. Alerts built in Azure Monitor or Sentinel are not
+# visible to this tool, so "none found" on a licensed tenant is Review, not Fail.
 $bgMonitor = @{
     Category         = 'Emergency Access'
     Setting          = 'Emergency access account sign-ins monitored'
     RecommendedValue = 'An alert fires on every sign-in by an emergency access account'
     CheckId          = 'ENTRA-BREAKGLASS-002'
 }
-$bgMonitorRemediation = 'Create an alert on every sign-in by each emergency access account: a Defender XDR custom detection on IdentityLogonEvents/AADSignInEventsBeta, or an Azure Monitor/Sentinel rule on SigninLogs filtered to the accounts'' object ids.'
-if ($breakGlassDetectionError -or $bgCount -eq 0) {
+$bgMonitorRemediation = 'Create an alert on every sign-in by each emergency access account: a Defender XDR custom detection on EntraIdSignInEvents, or an Azure Monitor/Sentinel rule on SigninLogs filtered to the accounts'' object ids.'
+
+$bgMonitorLicenseGate = Get-CheckLicensingGate -CheckId 'ENTRA-BREAKGLASS-002'
+$bgMonitorLicensed = $null -eq $bgMonitorLicenseGate
+$bgMonitorUnlicensedReason = if ($bgMonitorLicenseGate) {
+    "Requires $($bgMonitorLicenseGate.RequiredPlans -join ' or '), not licensed — Microsoft Defender XDR (M365 E5 / Defender Suite) is required for custom detection rules."
+}
+else { '' }
+
+# Standalone or Security-only runs may not have Entra checks in LicenseSkipped;
+# verify the active MTP service plan directly when subscribedSkus are readable.
+if ($bgMonitorLicensed) {
+    try {
+        $skuResp = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/subscribedSkus' -ErrorAction Stop
+        $skuList = @(if ($skuResp -and $skuResp['value']) { $skuResp['value'] })
+        if ($skuList.Count -gt 0) {
+            $hasMtp = $false
+            $hasUnassignedMtp = $false
+            $mtpPlanId = 'bf28f719-7844-4079-9c78-c1307898e192'
+            foreach ($sku in $skuList) {
+                if ($null -eq $sku) { continue }
+                $capStatus = if ($sku -is [System.Collections.IDictionary] -and $sku.Contains('capabilityStatus')) { [string]$sku['capabilityStatus'] } else { '' }
+                if (-not [string]::IsNullOrWhiteSpace($capStatus) -and $capStatus -notin @('Enabled', 'Warning')) { continue }
+                $appliesTo = if ($sku -is [System.Collections.IDictionary] -and $sku.Contains('appliesTo')) { [string]$sku['appliesTo'] } else { '' }
+                $isUnassigned = ($sku -is [System.Collections.IDictionary] -and $sku.Contains('consumedUnits') -and $null -ne $sku['consumedUnits'] -and [int]$sku['consumedUnits'] -le 0 -and $appliesTo -ne 'Company')
+                foreach ($sp in @($sku['servicePlans'])) {
+                    if ($null -eq $sp) { continue }
+                    $isMtp = ([string]$sp['servicePlanName'] -eq 'MTP' -or [string]$sp['servicePlanId'] -eq $mtpPlanId)
+                    if ($isMtp -and [string]$sp['provisioningStatus'] -eq 'Success') {
+                        if ($isUnassigned) { $hasUnassignedMtp = $true } else { $hasMtp = $true }
+                        break
+                    }
+                }
+                if ($hasMtp) { break }
+            }
+            if (-not $hasMtp) {
+                $bgMonitorLicensed = $false
+                $bgMonitorUnlicensedReason = if ($hasUnassignedMtp) {
+                    'Requires MTP, not actively licensed (Microsoft Defender XDR SKU has 0 assigned seats) — custom detection rules are not available.'
+                }
+                else {
+                    'Requires MTP, not licensed — Microsoft Defender XDR (M365 E5 / Defender Suite) is required for custom detection rules.'
+                }
+            }
+        }
+    }
+    catch {
+        Write-Verbose "Could not verify Defender XDR license via subscribedSkus: $_"
+    }
+}
+
+if (-not $bgMonitorLicensed) {
+    $bgMonitor.CurrentValue = $bgMonitorUnlicensedReason
+    $bgMonitor.Status       = 'NotLicensed'
+    $bgMonitor.Remediation  = $bgMonitorRemediation
+    Add-Setting @bgMonitor
+}
+elseif ($breakGlassDetectionError -or $bgCount -eq 0) {
     $bgMonitor.CurrentValue = if ($breakGlassDetectionError) { "Error: $breakGlassDetectionError" } else { 'No emergency access account detected, so monitoring cannot be verified (see ENTRA-BREAKGLASS-001)' }
     $bgMonitor.Status       = 'Review'
     $bgMonitor.Remediation  = $bgMonitorRemediation

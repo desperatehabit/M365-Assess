@@ -365,7 +365,16 @@ describe("CIS worksheet routes (T-0990)", () => {
     expect(csv.contentType).toBe("text/csv; charset=utf-8");
     expect(csv.headers?.["Content-Disposition"]).toContain(".csv");
     expect(String(csv.raw).split("\r\n")).toHaveLength(CATALOG.length + 2);
-    expect(value.seenPermissions).toEqual([CIS_PERMISSIONS.read, CIS_PERMISSIONS.read, CIS_PERMISSIONS.read]);
+
+    const evidenceJson = await invoke(value.routes, "GET", CIS_REPORT_PATH, { params: A, query: new URLSearchParams({ format: "json" }) });
+    expect(evidenceJson.status).toBe(200);
+    expect(evidenceJson.contentType).toBe("application/json; charset=utf-8");
+    expect(evidenceJson.headers?.["Content-Disposition"]).toBe(`attachment; filename="CIS-Evidence-${TENANT_A}-2026-11-29.json"`);
+    const parsedBundle = JSON.parse(String(evidenceJson.raw)) as { schemaVersion: string; controls: Array<{ id: string }> };
+    expect(parsedBundle.schemaVersion).toBe("1.0");
+    expect(parsedBundle.controls).toHaveLength(CATALOG.length);
+
+    expect(value.seenPermissions).toEqual([CIS_PERMISSIONS.read, CIS_PERMISSIONS.read, CIS_PERMISSIONS.read, CIS_PERMISSIONS.read]);
   });
 
   it("refuses an unknown report format", async () => {

@@ -369,3 +369,36 @@ param($Service, $TenantId, $ClientId, $Scopes)
         $capture.ClientId | Should -Be 'legacy-client'
     }
 }
+
+Describe 'Connect-RequiredService - ExchangeOnline UnifiedAuditLogEnabled caching' {
+    BeforeAll {
+        function Disconnect-ExchangeOnline { }
+        function Update-ProgressStatus { }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Common/RunContext.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/Connect-RequiredService.ps1"
+
+        Mock Write-Host { }
+        Mock Write-AssessmentLog { }
+
+        $script:exoConnectPath = Join-Path $TestDrive 'exo-ual-connect.ps1'
+        Set-Content -Path $script:exoConnectPath -Value 'param($Service, $TenantId)'
+    }
+
+    AfterEach {
+        Remove-Item -Path 'Function:\Get-AdminAuditLogConfig' -ErrorAction SilentlyContinue
+    }
+
+    It 'caches UnifiedAuditLogIngestionEnabled on RunContextServices when ExchangeOnline connects' {
+        function global:Get-AdminAuditLogConfig {
+            return [PSCustomObject]@{ UnifiedAuditLogIngestionEnabled = $true }
+        }
+
+        $ctx = New-RunContext -TenantId 'contoso.onmicrosoft.com' -ConnectServicePath $script:exoConnectPath
+        Connect-RequiredService -Services @('ExchangeOnline') -SectionName 'Security' -Context $ctx
+
+        $ctx.Services.Connected.Contains('ExchangeOnline') | Should -BeTrue
+        $ctx.Services.UnifiedAuditLogEnabled | Should -BeTrue
+    }
+}

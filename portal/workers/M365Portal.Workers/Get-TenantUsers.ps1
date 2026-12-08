@@ -1,4 +1,4 @@
-# Get-TenantUsers.ps1 — EPIC-011 user directory read (SPEC §3.1, §3.2, §4.1, §6, §11.2).
+﻿# Get-TenantUsers.ps1 — EPIC-011 user directory read (SPEC §3.1, §3.2, §4.1, §6, §11.2).
 #
 # Live Graph reads only: user objects are never mirrored, so every call pages
 # /users directly and shapes rows to the §3.1 columns (display name, UPN, type,

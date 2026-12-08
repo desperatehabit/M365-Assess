@@ -393,6 +393,9 @@ function Add-SecuritySetting {
         $recordedCurrentValue = if ([string]::IsNullOrWhiteSpace($CurrentValue)) {
             $reason
         }
+        elseif ($Status -eq 'NotLicensed') {
+            $CurrentValue
+        }
         else {
             "$reason (collector reported: $CurrentValue)"
         }
@@ -472,7 +475,18 @@ function Export-SecurityConfigReport {
     Write-Verbose "Collected $($report.Count) $ServiceLabel security configuration settings"
 
     if ($OutputPath) {
-        $report | Export-Csv -Path $OutputPath -NoTypeInformation -Encoding UTF8
+        $csvRows = foreach ($item in $report) {
+            if ($null -ne $item -and $item.PSObject.Properties['Evidence'] -and
+                $null -ne $item.Evidence -and $item.Evidence -isnot [string]) {
+                $copy = $item.PSObject.Copy()
+                $copy.Evidence = $item.Evidence | ConvertTo-Json -Depth 6 -Compress
+                $copy
+            }
+            else {
+                $item
+            }
+        }
+        $csvRows | Export-Csv -Path $OutputPath -NoTypeInformation -Encoding UTF8
         Write-Output "Exported $ServiceLabel security config ($($report.Count) settings) to $OutputPath"
     }
     else {

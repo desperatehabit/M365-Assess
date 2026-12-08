@@ -21,7 +21,7 @@ import {
   type CisWorksheetView,
 } from "@m365-assess/contracts/cis";
 import { baseCheckId, buildCisWorksheet, type CisFindingInput, type CisRunFindings } from "../domain/cis-benchmark/merge.js";
-import { buildCisReportBlocks, cisReportTitle, renderCisCsv } from "../domain/cis-benchmark/report.js";
+import { buildCisReportBlocks, cisReportTitle, renderCisCsv, renderCisEvidenceJson } from "../domain/cis-benchmark/report.js";
 import { renderBlocksDocx } from "../domain/ssp/document-docx.js";
 import { renderBlocksHtml } from "../domain/ssp/document-html.js";
 import { AppError, ErrorCodes } from "../errors.js";
@@ -355,11 +355,20 @@ export function createCisRoutes(options: CisRouteOptions): Route[] {
       handler: async (ctx): Promise<RouteResponse> => {
         const { tenantId } = await scopedTenant(ctx, CIS_PERMISSIONS.read);
         const format = ctx.query.get("format") ?? "docx";
-        if (format !== "docx" && format !== "html" && format !== "csv") {
-          throw invalid("format", "format must be docx, html or csv");
+        if (format !== "docx" && format !== "html" && format !== "csv" && format !== "json") {
+          throw invalid("format", "format must be docx, html, csv or json");
         }
         const view = await loadView(tenantId);
         const name = `CIS-Report-${tenantId}-${view.generatedAt.slice(0, 10)}`;
+        if (format === "json") {
+          const evidenceName = `CIS-Evidence-${tenantId}-${view.generatedAt.slice(0, 10)}`;
+          return {
+            status: 200,
+            raw: renderCisEvidenceJson(view),
+            contentType: "application/json; charset=utf-8",
+            headers: { "Content-Disposition": `attachment; filename="${evidenceName}.json"` },
+          };
+        }
         if (format === "csv") {
           return {
             status: 200,
@@ -455,10 +464,10 @@ export const CIS_OPENAPI = {
     get: {
       tags: ["CIS"],
       operationId: "getCisReport",
-      summary: "Generate the CIS report as a Word document (format=docx, default), HTML (format=html) or CSV (format=csv).",
+      summary: "Generate the CIS report as a Word document (format=docx, default), HTML (format=html), CSV (format=csv), or structured evidence bundle (format=json).",
       permission: CIS_PERMISSIONS.read,
       security: [{ bearerAuth: [] }],
-      parameters: [tenantParam, { name: "format", in: "query", required: false, schema: { type: "string", enum: ["docx", "html", "csv"] } }],
+      parameters: [tenantParam, { name: "format", in: "query", required: false, schema: { type: "string", enum: ["docx", "html", "csv", "json"] } }],
       responses: { "200": { description: "The report." }, "400": { description: "Unknown format.", ...errorResponse } },
     },
   },

@@ -64,6 +64,7 @@ Describe 'Test-RemediationGate (T-0104)' {
 
         It 'reads the required plans from the overlay when the caller names none (T-0976)' {
             (Get-RemediationRequiredServicePlan -CheckId 'ENTRA-PIM-001.2') | Should -Be @('AAD_PREMIUM_P2')
+            (Get-RemediationRequiredServicePlan -CheckId 'ENTRA-BREAKGLASS-002.1') | Should -Be @('MTP')
             (Get-RemediationRequiredServicePlan -CheckId 'EXO-MAILTIPS-001') | Should -HaveCount 0
 
             $missing = Test-RemediationGate -CheckId 'ENTRA-PIM-001.1' -TenantId 'tenant-a' `
@@ -75,6 +76,17 @@ Describe 'Test-RemediationGate (T-0104)' {
                 -CallerContext (New-TestCaller) -LicenseMinimum 'E5' `
                 -TenantServicePlans @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM_P2') -AllowlistCheckIds @('ENTRA-PIM-001')
             $licensed.Decision | Should -Be 'planned'
+
+            $bgMissing = Test-RemediationGate -CheckId 'ENTRA-BREAKGLASS-002.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -LicenseMinimum 'E5' `
+                -TenantServicePlans @('EXCHANGE_S_ENTERPRISE', 'ATP_ENTERPRISE') -AllowlistCheckIds @('ENTRA-BREAKGLASS-002')
+            $bgMissing.Decision | Should -Be 'skipped'
+            $bgMissing.Reason | Should -Be 'license-missing'
+
+            $bgLicensed = Test-RemediationGate -CheckId 'ENTRA-BREAKGLASS-002.1' -TenantId 'tenant-a' `
+                -CallerContext (New-TestCaller) -LicenseMinimum 'E5' `
+                -TenantServicePlans @('EXCHANGE_S_ENTERPRISE', 'MTP') -AllowlistCheckIds @('ENTRA-BREAKGLASS-002')
+            $bgLicensed.Decision | Should -Be 'planned'
         }
 
         It 'does not block when the tenant plans are unknown (T-0976)' {

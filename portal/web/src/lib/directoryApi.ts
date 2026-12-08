@@ -456,19 +456,35 @@ export async function fetchDirectoryUsers(
 
   const fn = options.fetcher ?? fetch;
   const load = (async (): Promise<readonly DirectoryOption[]> => {
-    const res = await fn(`/v1/tenants/${encodeURIComponent(tenantId)}/users?limit=500`, {
-      headers: { Accept: "application/json" },
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { message?: string };
-      throw new Error(body.message || `Failed to load tenant users (HTTP ${res.status})`);
+    const allRows: RawUserRow[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const qs = new URLSearchParams({ limit: "999" });
+      if (cursor) qs.set("cursor", cursor);
+      const res = await fn(`/v1/tenants/${encodeURIComponent(tenantId)}/users?${qs.toString()}`, {
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(body.message || `Failed to load tenant users (HTTP ${res.status})`);
+      }
+      const data = (await res.json()) as { items?: readonly RawUserRow[]; nextCursor?: string | null };
+      if (Array.isArray(data.items)) allRows.push(...data.items);
+      const next = typeof data.nextCursor === "string" && data.nextCursor.trim() !== "" ? data.nextCursor.trim() : null;
+      if (!next || seenCursors.has(next)) break;
+      seenCursors.add(next);
+      cursor = next;
     }
-    const data = (await res.json()) as { items?: readonly RawUserRow[] };
+    const seenIds = new Set<string>();
     const optionsList: DirectoryOption[] = [];
-    for (const row of data.items ?? []) {
+    for (const row of allRows) {
       const id = String(row.id ?? "").trim();
       const upn = row.userPrincipalName ? String(row.userPrincipalName).trim() : null;
       if (!id && !upn) continue;
+      const dedupeKey = (id || upn!).toLowerCase();
+      if (seenIds.has(dedupeKey)) continue;
+      seenIds.add(dedupeKey);
       const label = (row.displayName && String(row.displayName).trim()) || upn || id;
       const item: DirectoryOption = {
         id: id || upn!,

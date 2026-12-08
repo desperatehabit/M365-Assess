@@ -542,44 +542,73 @@ export interface TenantDirectoryOption {
   readonly badge: string | null;
 }
 
+const DIRECTORY_PAGE_LIMIT = 999;
+const MAX_DIRECTORY_PAGES = 20;
+
+/** Walks cursor-paginated tenant directory endpoints so pickers never drop items past page 1. */
+async function fetchAllCursorPages<T>(
+  basePath: string,
+  extraParams: Record<string, string>,
+  label: string,
+  fetcher?: Fetcher,
+): Promise<readonly T[]> {
+  const collected: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+  for (let pageIndex = 0; pageIndex < MAX_DIRECTORY_PAGES; pageIndex++) {
+    const query = new URLSearchParams({ ...extraParams, limit: String(DIRECTORY_PAGE_LIMIT) });
+    if (cursor) query.set("cursor", cursor);
+    const response = await asFetcher(fetcher)(`${basePath}?${query.toString()}`);
+    const body = (await expectOk(response, label)) as {
+      items?: ReadonlyArray<T>;
+      nextCursor?: string | null;
+    };
+    const items = Array.isArray(body?.items) ? body.items : [];
+    collected.push(...items);
+    const next = typeof body?.nextCursor === "string" && body.nextCursor.trim() !== "" ? body.nextCursor.trim() : null;
+    if (!next || seenCursors.has(next)) break;
+    seenCursors.add(next);
+    cursor = next;
+  }
+  return collected;
+}
+
 /** Loads Entra groups from the live tenant directory endpoint for group input pickers. */
 export async function fetchTenantGroupOptions(
   tenantId: string,
   fetcher?: Fetcher,
 ): Promise<readonly TenantDirectoryOption[]> {
-  const response = await asFetcher(fetcher)(
-    `/v1/tenants/${encodeURIComponent(tenantId)}/groups?limit=200`,
-  );
-  const body = (await expectOk(response, "Loading tenant groups")) as {
-    items?: ReadonlyArray<{
-      id?: string;
-      displayName?: string;
-      name?: string;
-      description?: string;
-      type?: string;
-      groupType?: string;
-      membershipCount?: number;
-      mail?: string;
-    }>;
-  };
-  const items = Array.isArray(body?.items) ? body.items : [];
-  return items
-    .filter((item): item is typeof item & { id: string } => typeof item?.id === "string" && item.id.trim() !== "")
-    .map((item) => {
-      const groupType = item.type ?? item.groupType ?? "";
-      const members =
-        typeof item.membershipCount === "number"
-          ? `${item.membershipCount} ${item.membershipCount === 1 ? "member" : "members"}`
-          : "";
-      const badge = [groupType, members].filter(Boolean).join(" · ") || null;
-      return {
-        id: item.id,
-        label: item.displayName || item.name || item.id,
-        sublabel: item.description || item.mail || null,
-        badge,
-      };
-    })
-    .sort((a, b) => a.label.localeCompare(b.label));
+  const items = await fetchAllCursorPages<{
+    id?: string;
+    displayName?: string;
+    name?: string;
+    description?: string;
+    type?: string;
+    groupType?: string;
+    membershipCount?: number;
+    mail?: string;
+  }>(`/v1/tenants/${encodeURIComponent(tenantId)}/groups`, {}, "Loading tenant groups", fetcher);
+  const seen = new Set<string>();
+  const result: TenantDirectoryOption[] = [];
+  for (const item of items) {
+    if (typeof item?.id !== "string" || item.id.trim() === "") continue;
+    const key = item.id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const groupType = item.type ?? item.groupType ?? "";
+    const members =
+      typeof item.membershipCount === "number"
+        ? `${item.membershipCount} ${item.membershipCount === 1 ? "member" : "members"}`
+        : "";
+    const badge = [groupType, members].filter(Boolean).join(" · ") || null;
+    result.push({
+      id: item.id,
+      label: item.displayName || item.name || item.id,
+      sublabel: item.description || item.mail || null,
+      badge,
+    });
+  }
+  return result.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Loads Entra users from the live tenant directory endpoint for user input pickers. */
@@ -587,28 +616,28 @@ export async function fetchTenantUserOptions(
   tenantId: string,
   fetcher?: Fetcher,
 ): Promise<readonly TenantDirectoryOption[]> {
-  const response = await asFetcher(fetcher)(
-    `/v1/tenants/${encodeURIComponent(tenantId)}/users?limit=200`,
-  );
-  const body = (await expectOk(response, "Loading tenant users")) as {
-    items?: ReadonlyArray<{
-      id?: string;
-      displayName?: string | null;
-      userPrincipalName?: string;
-      status?: string;
-      userType?: string;
-    }>;
-  };
-  const items = Array.isArray(body?.items) ? body.items : [];
-  return items
-    .filter((item): item is typeof item & { id: string } => typeof item?.id === "string" && item.id.trim() !== "")
-    .map((item) => ({
+  const items = await fetchAllCursorPages<{
+    id?: string;
+    displayName?: string | null;
+    userPrincipalName?: string;
+    status?: string;
+    userType?: string;
+  }>(`/v1/tenants/${encodeURIComponent(tenantId)}/users`, {}, "Loading tenant users", fetcher);
+  const seen = new Set<string>();
+  const result: TenantDirectoryOption[] = [];
+  for (const item of items) {
+    if (typeof item?.id !== "string" || item.id.trim() === "") continue;
+    const key = item.id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
       id: item.id,
       label: item.displayName || item.userPrincipalName || item.id,
       sublabel: item.userPrincipalName || null,
       badge: item.status || null,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    });
+  }
+  return result.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Loads Entra users keyed by userPrincipalName for UPN-based user pickers. */
@@ -616,31 +645,28 @@ export async function fetchTenantUserUpnOptions(
   tenantId: string,
   fetcher?: Fetcher,
 ): Promise<readonly TenantDirectoryOption[]> {
-  const response = await asFetcher(fetcher)(
-    `/v1/tenants/${encodeURIComponent(tenantId)}/users?limit=200`,
-  );
-  const body = (await expectOk(response, "Loading tenant users")) as {
-    items?: ReadonlyArray<{
-      id?: string;
-      displayName?: string | null;
-      userPrincipalName?: string;
-      status?: string;
-      userType?: string;
-    }>;
-  };
-  const items = Array.isArray(body?.items) ? body.items : [];
-  return items
-    .filter(
-      (item): item is typeof item & { userPrincipalName: string } =>
-        typeof item?.userPrincipalName === "string" && item.userPrincipalName.trim() !== "",
-    )
-    .map((item) => ({
+  const items = await fetchAllCursorPages<{
+    id?: string;
+    displayName?: string | null;
+    userPrincipalName?: string;
+    status?: string;
+    userType?: string;
+  }>(`/v1/tenants/${encodeURIComponent(tenantId)}/users`, {}, "Loading tenant users", fetcher);
+  const seen = new Set<string>();
+  const result: TenantDirectoryOption[] = [];
+  for (const item of items) {
+    if (typeof item?.userPrincipalName !== "string" || item.userPrincipalName.trim() === "") continue;
+    const key = item.userPrincipalName.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
       id: item.userPrincipalName,
       label: item.displayName || item.userPrincipalName,
       sublabel: item.displayName ? item.userPrincipalName : null,
       badge: item.status || null,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    });
+  }
+  return result.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Loads Exchange Online mailboxes (all or shared-only) keyed by primary SMTP / UPN. */
@@ -649,21 +675,18 @@ export async function fetchTenantMailboxOptions(
   options: { sharedOnly?: boolean } = {},
   fetcher?: Fetcher,
 ): Promise<readonly TenantDirectoryOption[]> {
-  const query = new URLSearchParams({ limit: "200" });
-  if (options.sharedOnly) query.set("type", "shared");
-  const response = await asFetcher(fetcher)(
-    `/v1/tenants/${encodeURIComponent(tenantId)}/mailboxes?${query.toString()}`,
+  const items = await fetchAllCursorPages<{
+    id?: string;
+    displayName?: string | null;
+    primarySmtpAddress?: string;
+    userPrincipalName?: string;
+    type?: string;
+  }>(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/mailboxes`,
+    options.sharedOnly ? { type: "shared" } : {},
+    options.sharedOnly ? "Loading shared mailboxes" : "Loading tenant mailboxes",
+    fetcher,
   );
-  const body = (await expectOk(response, options.sharedOnly ? "Loading shared mailboxes" : "Loading tenant mailboxes")) as {
-    items?: ReadonlyArray<{
-      id?: string;
-      displayName?: string | null;
-      primarySmtpAddress?: string;
-      userPrincipalName?: string;
-      type?: string;
-    }>;
-  };
-  const items = Array.isArray(body?.items) ? body.items : [];
   const seen = new Set<string>();
   const result: TenantDirectoryOption[] = [];
   for (const item of items) {
@@ -687,20 +710,14 @@ export async function fetchTenantGroupMailOptions(
   tenantId: string,
   fetcher?: Fetcher,
 ): Promise<readonly TenantDirectoryOption[]> {
-  const response = await asFetcher(fetcher)(
-    `/v1/tenants/${encodeURIComponent(tenantId)}/groups?limit=200`,
-  );
-  const body = (await expectOk(response, "Loading tenant groups")) as {
-    items?: ReadonlyArray<{
-      id?: string;
-      displayName?: string;
-      name?: string;
-      mail?: string;
-      type?: string;
-      groupType?: string;
-    }>;
-  };
-  const items = Array.isArray(body?.items) ? body.items : [];
+  const items = await fetchAllCursorPages<{
+    id?: string;
+    displayName?: string;
+    name?: string;
+    mail?: string;
+    type?: string;
+    groupType?: string;
+  }>(`/v1/tenants/${encodeURIComponent(tenantId)}/groups`, {}, "Loading tenant groups", fetcher);
   const seen = new Set<string>();
   const result: TenantDirectoryOption[] = [];
   for (const item of items) {
@@ -725,28 +742,28 @@ export async function fetchTenantSiteOptions(
   tenantId: string,
   fetcher?: Fetcher,
 ): Promise<readonly TenantDirectoryOption[]> {
-  const response = await asFetcher(fetcher)(
-    `/v1/tenants/${encodeURIComponent(tenantId)}/sharepoint/sites?limit=200`,
-  );
-  const body = (await expectOk(response, "Loading SharePoint sites")) as {
-    items?: ReadonlyArray<{
-      id?: string;
-      name?: string;
-      url?: string;
-      type?: string;
-      sharing?: string;
-    }>;
-  };
-  const items = Array.isArray(body?.items) ? body.items : [];
-  return items
-    .filter((item): item is typeof item & { url: string } => typeof item?.url === "string" && item.url.trim() !== "")
-    .map((item) => ({
+  const items = await fetchAllCursorPages<{
+    id?: string;
+    name?: string;
+    url?: string;
+    type?: string;
+    sharing?: string;
+  }>(`/v1/tenants/${encodeURIComponent(tenantId)}/sharepoint/sites`, {}, "Loading SharePoint sites", fetcher);
+  const seen = new Set<string>();
+  const result: TenantDirectoryOption[] = [];
+  for (const item of items) {
+    if (typeof item?.url !== "string" || item.url.trim() === "") continue;
+    const key = item.url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
       id: item.url,
       label: item.name?.trim() || item.url,
       sublabel: item.name?.trim() ? item.url : null,
       badge: item.type || null,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    });
+  }
+  return result.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Loads tenant accepted domains keyed by domain name. */
@@ -754,29 +771,26 @@ export async function fetchTenantDomainOptions(
   tenantId: string,
   fetcher?: Fetcher,
 ): Promise<readonly TenantDirectoryOption[]> {
-  const response = await asFetcher(fetcher)(
-    `/v1/tenants/${encodeURIComponent(tenantId)}/domains?limit=200`,
-  );
-  const body = (await expectOk(response, "Loading tenant domains")) as {
-    items?: ReadonlyArray<{
-      domain?: string;
-      type?: string;
-      verification?: string;
-    }>;
-  };
-  const items = Array.isArray(body?.items) ? body.items : [];
-  return items
-    .filter(
-      (item): item is typeof item & { domain: string } =>
-        typeof item?.domain === "string" && item.domain.trim() !== "",
-    )
-    .map((item) => ({
+  const items = await fetchAllCursorPages<{
+    domain?: string;
+    type?: string;
+    verification?: string;
+  }>(`/v1/tenants/${encodeURIComponent(tenantId)}/domains`, {}, "Loading tenant domains", fetcher);
+  const seen = new Set<string>();
+  const result: TenantDirectoryOption[] = [];
+  for (const item of items) {
+    if (typeof item?.domain !== "string" || item.domain.trim() === "") continue;
+    const key = item.domain.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
       id: item.domain,
       label: item.domain,
       sublabel: item.verification || null,
       badge: item.type || null,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    });
+  }
+  return result.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Loads Purview DLP sensitive information types live via Get-DlpSensitiveInformationType, keyed by exact SIT name. */

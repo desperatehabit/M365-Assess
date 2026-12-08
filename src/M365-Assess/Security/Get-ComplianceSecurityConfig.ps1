@@ -10,6 +10,11 @@
     Requires an active Security & Compliance (Purview) connection.
 .PARAMETER OutputPath
     Optional path to export results as CSV. If not specified, results are returned to the pipeline.
+.PARAMETER UnifiedAuditLogEnabled
+    Optional pre-read value of UnifiedAuditLogIngestionEnabled captured from an Exchange Online
+    PowerShell session. Get-AdminAuditLogConfig always returns False in Security & Compliance
+    PowerShell (Connect-IPPSSession) even when auditing is enabled, so the orchestrator passes
+    the authoritative Exchange Online value here.
 .EXAMPLE
     PS> . .\Common\Connect-Service.ps1
     PS> Connect-Service -Service Purview
@@ -28,7 +33,10 @@
 param(
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$OutputPath
+    [string]$OutputPath,
+
+    [Parameter()]
+    [Nullable[bool]]$UnifiedAuditLogEnabled = $null
 )
 
 # Stop on errors: API failures should halt this collector rather than produce partial results.
@@ -47,11 +55,9 @@ $settings = $ctx.Settings
 # ------------------------------------------------------------------
 try {
     Write-Verbose "Checking unified audit log configuration..."
-    $auditLogAvailable = Get-Command -Name Get-AdminAuditLogConfig -ErrorAction SilentlyContinue
-    if ($auditLogAvailable) {
-        $auditConfig = Get-AdminAuditLogConfig -ErrorAction Stop
-        $auditEnabled = $auditConfig.UnifiedAuditLogIngestionEnabled
-
+    $auditRemediation = "Run in Exchange Online PowerShell: Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled `$true. Or open Microsoft Purview (https://purview.microsoft.com) > Solutions > Audit and select 'Start recording user and admin activity' (the banner only appears when auditing is disabled)."
+    if ($null -ne $UnifiedAuditLogEnabled) {
+        $auditEnabled = [bool]$UnifiedAuditLogEnabled
         $settingParams = @{
             Category         = 'Audit'
             Setting          = 'Unified Audit Log (UAL) Ingestion'
@@ -59,21 +65,72 @@ try {
             RecommendedValue = 'True'
             Status           = if ($auditEnabled) { 'Pass' } else { 'Fail' }
             CheckId          = 'COMPLIANCE-AUDIT-001'
-            Remediation      = 'Run: Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true. Microsoft Purview > Audit > Start recording user and admin activity.'
+            Remediation      = $auditRemediation
         }
         Add-Setting @settingParams
     }
     else {
-        $settingParams = @{
-            Category         = 'Audit'
-            Setting          = 'Unified Audit Log (UAL) Ingestion'
-            CurrentValue     = 'Cmdlet not available'
-            RecommendedValue = 'True'
-            Status           = 'Review'
-            CheckId          = 'COMPLIANCE-AUDIT-001'
-            Remediation      = 'Connect to Security & Compliance PowerShell to check audit log configuration.'
+        $auditLogAvailable = Get-Command -Name Get-AdminAuditLogConfig -ErrorAction SilentlyContinue
+        if ($auditLogAvailable) {
+            $auditConfig = Get-AdminAuditLogConfig -ErrorAction Stop
+            $auditEnabled = $auditConfig.UnifiedAuditLogIngestionEnabled
+
+            # Get-AdminAuditLogConfig exists in Security & Compliance PowerShell (Connect-IPPSSession)
+            # but always reports UnifiedAuditLogIngestionEnabled = False there even when auditing is on.
+            $isPurviewOnlySession = $false
+            if (-not $auditEnabled -and (Get-Command -Name Get-ConnectionInformation -ErrorAction SilentlyContinue)) {
+                try {
+                    $connections = @(Get-ConnectionInformation -ErrorAction Stop | Where-Object { $_.State -eq 'Connected' })
+                    $hasIpps = @($connections | Where-Object {
+                        $_.IsEopSession -eq $true -or [string]$_.ConnectionUri -like '*compliance.protection*'
+                    }).Count -gt 0
+                    $hasExo = @($connections | Where-Object {
+                        $_.IsEopSession -ne $true -and [string]$_.ConnectionUri -notlike '*compliance.protection*'
+                    }).Count -gt 0
+                    $isPurviewOnlySession = $hasIpps -and (-not $hasExo)
+                }
+                catch {
+                    Write-Verbose "Could not inspect Exchange/Purview connection state: $_"
+                }
+            }
+
+            if ($isPurviewOnlySession) {
+                $settingParams = @{
+                    Category         = 'Audit'
+                    Setting          = 'Unified Audit Log (UAL) Ingestion'
+                    CurrentValue     = 'False (unreliable in Purview IPPS session)'
+                    RecommendedValue = 'True'
+                    Status           = 'Review'
+                    CheckId          = 'COMPLIANCE-AUDIT-001'
+                    Remediation      = "Verify in Exchange Online PowerShell (Connect-ExchangeOnline; Get-AdminAuditLogConfig | Format-List UnifiedAuditLogIngestionEnabled) — Security & Compliance PowerShell always returns False. $auditRemediation"
+                }
+                Add-Setting @settingParams
+            }
+            else {
+                $settingParams = @{
+                    Category         = 'Audit'
+                    Setting          = 'Unified Audit Log (UAL) Ingestion'
+                    CurrentValue     = "$auditEnabled"
+                    RecommendedValue = 'True'
+                    Status           = if ($auditEnabled) { 'Pass' } else { 'Fail' }
+                    CheckId          = 'COMPLIANCE-AUDIT-001'
+                    Remediation      = $auditRemediation
+                }
+                Add-Setting @settingParams
+            }
         }
-        Add-Setting @settingParams
+        else {
+            $settingParams = @{
+                Category         = 'Audit'
+                Setting          = 'Unified Audit Log (UAL) Ingestion'
+                CurrentValue     = 'Cmdlet not available'
+                RecommendedValue = 'True'
+                Status           = 'Review'
+                CheckId          = 'COMPLIANCE-AUDIT-001'
+                Remediation      = 'Connect to Exchange Online PowerShell (Connect-ExchangeOnline) to check unified audit log configuration.'
+            }
+            Add-Setting @settingParams
+        }
     }
 }
 catch {

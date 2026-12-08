@@ -5,6 +5,7 @@
     "CA-SIGNINRISK-001":       ["AAD_PREMIUM_P2"],
     "CA-SIGNINRISK-002":       ["AAD_PREMIUM_P2"],
     "CA-USERRISK-001":         ["AAD_PREMIUM_P2"],
+    "ENTRA-BREAKGLASS-002":    ["MTP"],
     "ENTRA-PIM-001":           ["AAD_PREMIUM_P2"],
     "ENTRA-PIM-002":           ["AAD_PREMIUM_P2"],
     "ENTRA-PIM-003":           ["AAD_PREMIUM_P2"],

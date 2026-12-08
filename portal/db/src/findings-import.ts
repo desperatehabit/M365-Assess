@@ -120,6 +120,30 @@ export function findingsFromAssessmentExport(
     if (effort) evidence["effort"] = effort;
     if (section) evidence["section"] = section;
 
+    const rawEvidence = r["evidence"];
+    if (typeof rawEvidence === "object" && rawEvidence !== null && !Array.isArray(rawEvidence)) {
+      const ev = rawEvidence as Record<string, unknown>;
+      for (const key of [
+        "observedValue",
+        "expectedValue",
+        "evidenceSource",
+        "evidenceTimestamp",
+        "collectionMethod",
+        "permissionRequired",
+        "limitations",
+        "sourceFile",
+      ] as const) {
+        const val = text(ev[key]);
+        if (val) evidence[key] = val;
+      }
+      if (typeof ev["confidence"] === "number" && Number.isFinite(ev["confidence"])) {
+        evidence["confidence"] = ev["confidence"];
+      }
+      if (ev["raw"] !== undefined && ev["raw"] !== null) {
+        evidence["raw"] = ev["raw"];
+      }
+    }
+
     return {
       id: `${target.runId}:${index}`,
       runId: target.runId,

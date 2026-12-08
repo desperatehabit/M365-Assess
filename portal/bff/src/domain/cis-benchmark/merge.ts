@@ -20,6 +20,7 @@ import {
   type CisCheckContext,
   type CisDecisionRecord,
   type CisFinding,
+  type CisFindingEvidence,
   type CisRecommendation,
   type CisRecommendationView,
   type CisRunRef,
@@ -39,6 +40,7 @@ export interface CisFindingInput {
   readonly severity?: string | null;
   readonly category?: string | null;
   readonly remediationMode?: string | null;
+  readonly evidence?: Record<string, unknown> | null;
 }
 
 /** One finished run with its findings. */
@@ -112,11 +114,50 @@ export function cisOutcome(findings: readonly { readonly status: string }[]): Ci
   return "review";
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+function extractFindingEvidence(raw: Record<string, unknown> | null | undefined): CisFindingEvidence | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const observedValue = nonEmptyString(raw["observedValue"]);
+  const expectedValue = nonEmptyString(raw["expectedValue"]);
+  const source = nonEmptyString(raw["evidenceSource"]) ?? nonEmptyString(raw["source"]);
+  const timestamp = nonEmptyString(raw["evidenceTimestamp"]) ?? nonEmptyString(raw["timestamp"]);
+  const collectionMethod = nonEmptyString(raw["collectionMethod"]);
+  const permissionRequired = nonEmptyString(raw["permissionRequired"]);
+  const confidence = typeof raw["confidence"] === "number" && Number.isFinite(raw["confidence"]) ? raw["confidence"] : undefined;
+  const limitations = nonEmptyString(raw["limitations"]);
+  const sourceFile = nonEmptyString(raw["sourceFile"]);
+  const section = nonEmptyString(raw["section"]);
+  const remediation = nonEmptyString(raw["remediation"]);
+  const rawPayload = raw["raw"] !== undefined && raw["raw"] !== null ? raw["raw"] : undefined;
+
+  const out: Record<string, unknown> = {};
+  if (observedValue !== undefined) out["observedValue"] = observedValue;
+  if (expectedValue !== undefined) out["expectedValue"] = expectedValue;
+  if (source !== undefined) out["source"] = source;
+  if (timestamp !== undefined) out["timestamp"] = timestamp;
+  if (collectionMethod !== undefined) out["collectionMethod"] = collectionMethod;
+  if (permissionRequired !== undefined) out["permissionRequired"] = permissionRequired;
+  if (confidence !== undefined) out["confidence"] = confidence;
+  if (limitations !== undefined) out["limitations"] = limitations;
+  if (sourceFile !== undefined) out["sourceFile"] = sourceFile;
+  if (section !== undefined) out["section"] = section;
+  if (remediation !== undefined) out["remediation"] = remediation;
+  if (rawPayload !== undefined) out["raw"] = rawPayload;
+  return Object.keys(out).length > 0 ? (out as CisFindingEvidence) : undefined;
+}
+
 function groupByCheck(run: CisRunFindings): Map<string, CisFinding[]> {
   const byCheck = new Map<string, CisFinding[]>();
   for (const finding of run.findings) {
     const key = baseCheckId(finding.checkId);
     const list = byCheck.get(key) ?? [];
+    const evidence = extractFindingEvidence(finding.evidence);
+    const collectedAt = evidence?.timestamp ?? run.run.finishedAt ?? null;
     list.push({
       checkId: finding.checkId,
       status: finding.status,
@@ -128,6 +169,8 @@ function groupByCheck(run: CisRunFindings): Map<string, CisFinding[]> {
       ...(finding.category !== undefined ? { category: finding.category } : {}),
       ...(finding.remediationMode !== undefined ? { remediationMode: finding.remediationMode } : {}),
       runId: run.run.id,
+      ...(collectedAt ? { collectedAt } : {}),
+      ...(evidence ? { evidence } : {}),
     });
     byCheck.set(key, list);
   }

@@ -89,9 +89,57 @@ function Export-AssessmentBridgeJson {
         $isSensitive = $SensitiveCheckIds.Count -gt 0 -and
             ($SensitiveCheckIds | Where-Object { $f.CheckId -like $_ }).Count -gt 0
 
-        # category through collector are additive: M365-Remediate ignores them, and the
-        # portal needs them to store complete findings from a run.
-        [PSCustomObject]@{
+        # Build structured evidence object when the collector recorded any
+        # provenance or raw snapshot fields (D1 #785). Redact observed/raw
+        # payloads for sensitive checks just like currentValue.
+        $evidenceObj = [ordered]@{}
+        foreach ($evField in @('ObservedValue', 'ExpectedValue', 'EvidenceSource', 'EvidenceTimestamp', 'CollectionMethod', 'PermissionRequired', 'Confidence', 'Limitations', 'SourceFile')) {
+            if ($f.PSObject.Properties[$evField]) {
+                $evVal = $f.$evField
+                $isEmpty = ($null -eq $evVal) -or ($evVal -is [string] -and [string]::IsNullOrWhiteSpace($evVal))
+                if (-not $isEmpty) {
+                    $camelKey = ([char]::ToLower($evField[0])) + $evField.Substring(1)
+                    if ($isSensitive -and $evField -eq 'ObservedValue') {
+                        $evidenceObj[$camelKey] = '[REDACTED]'
+                    }
+                    elseif ($evField -eq 'Confidence') {
+                        $parsedNum = 0.0
+                        if ([double]::TryParse([string]$evVal, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedNum)) {
+                            $evidenceObj[$camelKey] = $parsedNum
+                        }
+                    }
+                    else {
+                        $evidenceObj[$camelKey] = $evVal
+                    }
+                }
+            }
+        }
+        if ($f.PSObject.Properties['Evidence'] -and $null -ne $f.Evidence) {
+            $rawEv = $f.Evidence
+            $isEmptyRaw = ($rawEv -is [string] -and [string]::IsNullOrWhiteSpace($rawEv))
+            if (-not $isEmptyRaw) {
+                if ($isSensitive) {
+                    $evidenceObj['raw'] = '[REDACTED]'
+                }
+                elseif ($rawEv -is [string]) {
+                    $trimmedRaw = $rawEv.Trim()
+                    if (($trimmedRaw.StartsWith('{') -and $trimmedRaw.EndsWith('}')) -or ($trimmedRaw.StartsWith('[') -and $trimmedRaw.EndsWith(']'))) {
+                        try { $evidenceObj['raw'] = $trimmedRaw | ConvertFrom-Json -ErrorAction Stop }
+                        catch { $evidenceObj['raw'] = $rawEv }
+                    }
+                    else {
+                        $evidenceObj['raw'] = $rawEv
+                    }
+                }
+                else {
+                    $evidenceObj['raw'] = $rawEv
+                }
+            }
+        }
+
+        # category through collector (and optional evidence) are additive:
+        # M365-Remediate ignores them, and the portal stores complete findings.
+        $bridgeRow = [ordered]@{
             checkId          = $f.CheckId
             status           = $f.Status
             severity         = $severity
@@ -107,6 +155,10 @@ function Export-AssessmentBridgeJson {
             section          = Get-BridgeText -Row $f -Name 'Section'
             collector        = Get-BridgeText -Row $f -Name 'Source'
         }
+        if ($evidenceObj.Count -gt 0) {
+            $bridgeRow['evidence'] = [PSCustomObject]$evidenceObj
+        }
+        [PSCustomObject]$bridgeRow
     }
 
     $domainSummary = [ordered]@{}
@@ -157,7 +209,7 @@ function Export-AssessmentBridgeJson {
         domainSummary     = $domainSummary
     }
 
-    $json = $bridge | ConvertTo-Json -Depth 6
+    $json = $bridge | ConvertTo-Json -Depth 10
     $json = $json -replace '"frameworks":\s*null', '"frameworks": []'
     Set-Content -Path $OutputPath -Value $json -Encoding UTF8
     return $OutputPath

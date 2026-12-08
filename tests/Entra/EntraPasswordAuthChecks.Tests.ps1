@@ -748,3 +748,79 @@ Describe 'EntraPasswordAuthChecks - ENTRA-PASSWORD-005 without directory setting
         Remove-Item Function:\Invoke-PasswordChecks -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'ENTRA-HYBRID-001 (CIS 5.1.8.1 Password Hash Sync via /beta/organization)' {
+    BeforeAll {
+        . "$PSScriptRoot/../../src/M365-Assess/Common/SecurityConfigHelper.ps1"
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function global:Get-MgContext { return @{ TenantId = 'test-tenant-id' } }
+        Mock Import-Module { }
+
+        function Invoke-HybridPhsCheck {
+            param(
+                [bool]$OnPremSync = $true,
+                $BetaPhsTimestamp = '2026-12-07T20:45:00Z'
+            )
+            Mock Invoke-MgGraphRequest {
+                param($Method, $Uri)
+                switch -Wildcard ($Uri) {
+                    '*/beta/organization' {
+                        return @{ value = @(
+                            @{
+                                onPremisesSyncEnabled              = $OnPremSync
+                                onPremisesLastSyncDateTime         = '2026-12-07T21:00:00Z'
+                                onPremisesLastPasswordSyncDateTime = $BetaPhsTimestamp
+                            }
+                        )}
+                    }
+                    '*/v1.0/organization' {
+                        # Real Graph v1.0 omits onPremisesLastPasswordSyncDateTime
+                        return @{ value = @(
+                            @{
+                                onPremisesSyncEnabled      = $OnPremSync
+                                onPremisesLastSyncDateTime = '2026-12-07T21:00:00Z'
+                            }
+                        )}
+                    }
+                    default { return @{ value = @() } }
+                }
+            }
+            $ctx = Initialize-SecurityConfig
+            $settings = $ctx.Settings
+            $checkIdCounter = $ctx.CheckIdCounter
+            $sspr = $null
+            $orgSettings = $null
+            $pwSettings = $null
+            . "$PSScriptRoot/../../src/M365-Assess/Entra/EntraPasswordAuthChecks.ps1" -WarningAction SilentlyContinue
+            return ($settings | Where-Object { $_.CheckId -like 'ENTRA-HYBRID-001*' } | Select-Object -First 1)
+        }
+    }
+
+    It 'passes on a hybrid tenant when /beta/organization returns onPremisesLastPasswordSyncDateTime even though /v1.0 omits it' {
+        $check = Invoke-HybridPhsCheck -OnPremSync $true -BetaPhsTimestamp '2026-12-07T20:45:00Z'
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'Pass'
+        $check.CurrentValue | Should -Match 'Enabled \(last sync: 2026-12-07T20:45:00Z\)'
+        $check.EvidenceSource | Should -Be '/beta/organization'
+        $check.Evidence.onPremisesLastPasswordSyncDateTime | Should -Be '2026-12-07T20:45:00Z'
+    }
+
+    It 'warns on a hybrid tenant when /beta/organization has no onPremisesLastPasswordSyncDateTime' {
+        $check = Invoke-HybridPhsCheck -OnPremSync $true -BetaPhsTimestamp $null
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'Warning'
+        $check.CurrentValue | Should -Match 'no PHS timestamp found'
+    }
+
+    It 'reports NotApplicable on a cloud-only tenant' {
+        $check = Invoke-HybridPhsCheck -OnPremSync $false -BetaPhsTimestamp $null
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'NotApplicable'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-MgContext -ErrorAction SilentlyContinue
+        Remove-Item Function:\Invoke-HybridPhsCheck -ErrorAction SilentlyContinue
+    }
+}

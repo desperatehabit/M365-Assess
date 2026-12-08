@@ -17,6 +17,7 @@ import {
   cisDecisionNeedsJustification,
   type CisDecision,
   type CisDecisionInput,
+  type CisDecisionRecord,
   type CisFinding,
   type CisRecommendationView,
   type CisRunRef,
@@ -53,7 +54,7 @@ import {
 } from "../../lib/remediationApi";
 import { ApplyActionDialog } from "../remediation/ApplyActionDialog";
 import { type DirectoryState } from "../remediation/RemediationInputControl";
-import { CisFindingDetailDrawer, shouldOfferDetailDrawer } from "./CisFindingDetailDrawer";
+import { CisFindingDetailDrawer } from "./CisFindingDetailDrawer";
 import { CisInlineRemediation, type CisRemediationFeedback, type DirectoryMap } from "./CisInlineRemediation";
 
 export type RecommendationFilter =
@@ -385,6 +386,9 @@ interface FindingDetailSelection {
   readonly recommendationTitle: string;
   readonly finding: CisFinding;
   readonly baselineFinding: CisFinding | null;
+  readonly allFindings: readonly CisFinding[];
+  readonly beforeFindings: readonly CisFinding[];
+  readonly decision: CisDecisionRecord | null;
 }
 
 function RecommendationCard({
@@ -641,6 +645,32 @@ function RecommendationCard({
             )}
           </span>
         </button>
+        {current.findings.length > 0 && (
+          <button
+            type="button"
+            style={{ ...buttonStyle, fontSize: "12px", padding: "3px 10px", flexShrink: 0 }}
+            onClick={(event) => {
+              event.stopPropagation();
+              const primary = current.findings[0]!;
+              const beforePrimary =
+                beforeByFindingKey.get(primary.checkId) ??
+                beforeByFindingKey.get(registryCheckOf(primary.checkId)) ??
+                null;
+              onOpenFindingDetail({
+                recommendationId: recommendation.id,
+                recommendationTitle: recommendation.title,
+                finding: primary,
+                baselineFinding: beforePrimary,
+                allFindings: current.findings,
+                beforeFindings: view.beforeFindings ?? [],
+                decision: view.decision,
+              });
+            }}
+            data-testid={`open-evidence-${recommendation.id}`}
+          >
+            Evidence{current.findings.length > 1 ? ` (${current.findings.length})` : ""}
+          </button>
+        )}
       </div>
 
       {isExpanded && (
@@ -689,6 +719,18 @@ function RecommendationCard({
                               {finding.checkId}
                             </div>
                             {finding.setting && <div style={{ marginTop: "2px" }}>{finding.setting}</div>}
+                            {(finding.collectedAt || finding.evidence?.source) && (
+                              <div style={{ marginTop: "2px", fontSize: "11px", color: "var(--text-soft)" }}>
+                                {[
+                                  finding.collectedAt
+                                    ? `Collected ${finding.collectedAt.slice(0, 16).replace("T", " ")} UTC`
+                                    : null,
+                                  finding.evidence?.source ? `Source: ${finding.evidence.source}` : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </div>
+                            )}
                           </td>
                           <td style={checkTdStyle}>
                             <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
@@ -703,28 +745,28 @@ function RecommendationCard({
                           <td style={checkTdStyle}>
                             {(() => {
                               const raw = finding.currentValue || "";
-                              const offerDrawer = shouldOfferDetailDrawer(raw);
                               const preview = raw.length > 130 ? `${raw.slice(0, 125).trimEnd()}…` : raw;
                               return (
                                 <div style={{ display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" }}>
                                   <div>{preview || "—"}</div>
-                                  {offerDrawer && (
-                                    <button
-                                      type="button"
-                                      style={{ ...buttonStyle, fontSize: "11px", padding: "2px 8px" }}
-                                      onClick={() =>
-                                        onOpenFindingDetail({
-                                          recommendationId: recommendation.id,
-                                          recommendationTitle: recommendation.title,
-                                          finding,
-                                          baselineFinding: beforeFinding ?? null,
-                                        })
-                                      }
-                                      data-testid={`finding-detail-open-${finding.checkId}`}
-                                    >
-                                      View full details →
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    style={{ ...buttonStyle, fontSize: "11px", padding: "2px 8px" }}
+                                    onClick={() =>
+                                      onOpenFindingDetail({
+                                        recommendationId: recommendation.id,
+                                        recommendationTitle: recommendation.title,
+                                        finding,
+                                        baselineFinding: beforeFinding ?? null,
+                                        allFindings: current.findings,
+                                        beforeFindings: view.beforeFindings ?? [],
+                                        decision: view.decision,
+                                      })
+                                    }
+                                    data-testid={`finding-detail-open-${finding.checkId}`}
+                                  >
+                                    {finding.evidence?.raw !== undefined ? "Inspect evidence →" : "View evidence →"}
+                                  </button>
                                   {valueChanged && beforeFinding?.currentValue && (
                                     <div style={{ fontSize: "11px", color: "var(--text-soft)", marginTop: "2px" }}>
                                       Baseline:{" "}
@@ -1963,6 +2005,14 @@ export function CisWorksheet({
           <a style={linkButtonStyle} href={cisReportHref(tenantId, "csv")} download>
             Download CSV
           </a>
+          <a
+            style={linkButtonStyle}
+            href={cisReportHref(tenantId, "json")}
+            download
+            data-testid="cis-download-evidence-json"
+          >
+            Download evidence (JSON)
+          </a>
         </div>
       </header>
 
@@ -2561,6 +2611,10 @@ export function CisWorksheet({
           recommendationTitle={detailDrawer.recommendationTitle}
           finding={detailDrawer.finding}
           baselineFinding={detailDrawer.baselineFinding}
+          allFindings={detailDrawer.allFindings}
+          beforeFindings={detailDrawer.beforeFindings}
+          runs={view.runs}
+          decision={detailDrawer.decision}
           canLoadLive={remediationEnabled}
           directories={directories}
           onEnsureDirectory={ensureDirectory}
