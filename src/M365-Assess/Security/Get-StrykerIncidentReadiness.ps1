@@ -723,7 +723,7 @@ else { '' }
 if ($bgMonitorLicensed) {
     try {
         $skuResp = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/subscribedSkus' -ErrorAction Stop
-        $skuList = if ($skuResp -and $skuResp['value']) { @($skuResp['value']) } else { @() }
+        $skuList = @(if ($skuResp -and $skuResp['value']) { $skuResp['value'] })
         if ($skuList.Count -gt 0) {
             $hasMtp = $false
             $hasUnassignedMtp = $false
