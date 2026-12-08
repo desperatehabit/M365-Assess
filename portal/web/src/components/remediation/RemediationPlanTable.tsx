@@ -1,31 +1,44 @@
 "use client";
 
 // Remediation plan table (EPIC-006 SPEC.md §3.2, T-0112).
-// Renders the KPI strip, the plan DataTable (Check ID, Finding, Severity, Mode,
-// Action state, License, Target), filters (mode/severity/collector/state/
-// eligible-only), row actions (View plan, View instructions, Apply, Skip), and a
-// row detail drawer with command, before/after, and result.
+// Renders the KPI strip, filters (search/mode/severity/collector/state/eligible-only),
+// bulk selection & batch dry-run/apply controls, action table with inline per-check
+// error summaries and live job status, and a pinned side detail drawer with check
+// context, dry-run preview, before/after diff, manual steps, and quick actions.
 // Zero colour literals: report theme tokens only.
 
 import React, { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import {
   computeKpis,
   deriveCollector,
+  fetchRemediationInstruction,
+  formatTransition,
   isActionEligible,
+  registryCheckOf,
+  type Fetcher,
   type RemediationActionItem,
+  type RemediationInstruction,
   type RemediationPlanResponse,
 } from "../../lib/remediationApi";
 import { CheckContextDetails, cisBadgeStyle, disruptionBadgeStyle } from "./CheckContextDetails";
+import { ManualSteps } from "./ManualSteps";
 
 export interface RemediationPlanTableProps {
   readonly plan?: RemediationPlanResponse | null;
   readonly loading?: boolean;
   readonly error?: string | null;
-  /** True when the caller holds `remediation.apply`. */
+  /** True when the caller holds `Remediation.Apply`. */
   readonly canApply?: boolean;
+  /** Active dry-run, apply, or verify jobs keyed by actionId. */
+  readonly pendingActions?: ReadonlyMap<string, "dryrun" | "apply" | "verify">;
+  /** Base check ids that still need required tenant inputs before applying. */
+  readonly missingInputChecks?: ReadonlySet<string>;
   readonly onViewInstructions?: (action: RemediationActionItem) => void;
+  readonly onDryRun?: (action: RemediationActionItem) => void;
   readonly onApply?: (action: RemediationActionItem) => void;
+  readonly onBulkApply?: (actions: readonly RemediationActionItem[], dryRun: boolean) => void;
   readonly onSkip?: (action: RemediationActionItem) => void;
+  readonly fetcher?: Fetcher;
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
@@ -41,32 +54,34 @@ const containerStyle: CSSProperties = {
 
 const kpiStripStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-  gap: "12px",
+  gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+  gap: "10px",
 };
 
 const kpiCardStyle: CSSProperties = {
-  padding: "16px",
+  padding: "12px 16px",
   background: "var(--bg-elev)",
   border: "1px solid var(--border)",
   borderRadius: "var(--radius, 10px)",
   boxShadow: "var(--shadow-card)",
   display: "flex",
   flexDirection: "column",
-  gap: "4px",
+  gap: "2px",
 };
 
 const kpiValueStyle: CSSProperties = {
-  fontSize: "24px",
+  fontSize: "22px",
   fontWeight: 700,
+  fontVariantNumeric: "tabular-nums",
   fontFamily: "var(--font-display, var(--font-sans))",
 };
 
 const kpiLabelStyle: CSSProperties = {
-  fontSize: "12px",
+  fontSize: "11px",
   color: "var(--text-soft)",
   textTransform: "uppercase",
   letterSpacing: "0.05em",
+  fontWeight: 600,
 };
 
 const filterBarStyle: CSSProperties = {
@@ -81,26 +96,15 @@ const filterBarStyle: CSSProperties = {
 };
 
 const inputStyle: CSSProperties = {
-  padding: "8px 12px",
-  background: "var(--input-bg, var(--bg))",
-  border: "1px solid var(--border)",
-  borderRadius: "6px",
-  color: "var(--text)",
-  fontSize: "14px",
-};
-
-const selectStyle: CSSProperties = { ...inputStyle, cursor: "pointer" };
-
-const buttonStyle: CSSProperties = {
-  padding: "8px 14px",
+  padding: "6px 10px",
   background: "var(--surface)",
   border: "1px solid var(--border)",
   borderRadius: "6px",
   color: "var(--text)",
-  fontSize: "14px",
-  fontWeight: 500,
-  cursor: "pointer",
+  fontSize: "13px",
 };
+
+const selectStyle: CSSProperties = { ...inputStyle, cursor: "pointer" };
 
 const tableWrapperStyle: CSSProperties = {
   overflowX: "auto",
@@ -113,48 +117,56 @@ const tableWrapperStyle: CSSProperties = {
 const tableStyle: CSSProperties = {
   width: "100%",
   borderCollapse: "collapse",
-  fontSize: "14px",
+  fontSize: "13px",
   textAlign: "left",
 };
 
 const thStyle: CSSProperties = {
-  padding: "12px 16px",
+  padding: "10px 14px",
   borderBottom: "1px solid var(--border)",
   background: "var(--surface)",
   color: "var(--text-soft)",
   fontWeight: 600,
-  fontSize: "12px",
+  fontSize: "11px",
   textTransform: "uppercase",
   letterSpacing: "0.05em",
   whiteSpace: "nowrap",
 };
 
 const tdStyle: CSSProperties = {
-  padding: "12px 16px",
+  padding: "10px 14px",
   borderBottom: "1px solid var(--border)",
   color: "var(--text)",
-  verticalAlign: "middle",
+  verticalAlign: "top",
 };
 
 const monoStyle: CSSProperties = {
   fontFamily: "var(--font-mono, monospace)",
-  fontSize: "13px",
+  fontSize: "12px",
 };
 
 const actionBtnStyle: CSSProperties = {
-  padding: "4px 8px",
+  padding: "5px 10px",
   background: "var(--surface)",
   border: "1px solid var(--border)",
-  borderRadius: "4px",
+  borderRadius: "6px",
   color: "var(--text)",
   fontSize: "12px",
+  fontWeight: 600,
   cursor: "pointer",
   whiteSpace: "nowrap",
 };
 
+const primaryActionBtnStyle: CSSProperties = {
+  ...actionBtnStyle,
+  background: "var(--accent)",
+  color: "var(--on-accent)",
+  border: "1px solid var(--accent)",
+};
+
 const disabledActionBtnStyle: CSSProperties = {
   ...actionBtnStyle,
-  opacity: 0.4,
+  opacity: 0.45,
   cursor: "not-allowed",
 };
 
@@ -163,9 +175,10 @@ const badgeBaseStyle: CSSProperties = {
   alignItems: "center",
   padding: "2px 8px",
   borderRadius: "999px",
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: 600,
   textTransform: "capitalize",
+  whiteSpace: "nowrap",
 };
 
 export function statusBadgeStyle(state: string): CSSProperties {
@@ -176,6 +189,8 @@ export function statusBadgeStyle(state: string): CSSProperties {
       return { ...badgeBaseStyle, background: "var(--danger-soft)", color: "var(--danger-text)", border: "1px solid var(--danger)" };
     case "planned":
     case "approved":
+    case "dryrun":
+    case "queued":
       return { ...badgeBaseStyle, background: "var(--accent-soft)", color: "var(--accent-text)", border: "1px solid var(--accent)" };
     case "skipped":
     default:
@@ -205,15 +220,16 @@ const drawerStyle: CSSProperties = {
   top: 0,
   right: 0,
   bottom: 0,
-  width: "min(560px, 100vw)",
+  width: "min(580px, 100vw)",
   zIndex: 50,
   overflowY: "auto",
   padding: "20px",
   background: "var(--bg-elev)",
   borderLeft: "1px solid var(--border)",
+  boxShadow: "var(--shadow-card)",
   display: "flex",
   flexDirection: "column",
-  gap: "12px",
+  gap: "14px",
 };
 
 const drawerGridStyle: CSSProperties = {
@@ -228,7 +244,7 @@ const codeBlockStyle: CSSProperties = {
   background: "var(--surface)",
   border: "1px solid var(--border)",
   borderRadius: "6px",
-  padding: "8px",
+  padding: "8px 10px",
   whiteSpace: "pre-wrap",
   wordBreak: "break-word",
   margin: 0,
@@ -241,24 +257,71 @@ function JsonBlock({ value }: { readonly value: unknown }): ReactElement {
   return <pre style={codeBlockStyle}>{JSON.stringify(value, null, 2)}</pre>;
 }
 
+function DrawerManualSteps({ checkId, fallbackTarget, fetcher }: { readonly checkId: string; readonly fallbackTarget: string | null; readonly fetcher?: Fetcher }): ReactElement {
+  const [instruction, setInstruction] = useState<RemediationInstruction | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void (async () => {
+      try {
+        const res = await fetchRemediationInstruction(checkId, fetcher);
+        if (active) setInstruction(res);
+      } catch {
+        if (active) setInstruction(null);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [checkId, fetcher]);
+
+  if (loading) {
+    return <p style={{ margin: 0, fontSize: "12px", color: "var(--text-soft)" }}>Loading manual steps…</p>;
+  }
+  return (
+    <ManualSteps
+      portalPath={instruction?.portalPath ?? fallbackTarget ?? null}
+      steps={instruction?.steps ?? []}
+      notes={instruction?.notes ?? null}
+    />
+  );
+}
+
 export function RemediationPlanTable({
   plan = null,
   loading = false,
   error = null,
   canApply = false,
+  pendingActions,
+  missingInputChecks,
   onViewInstructions,
+  onDryRun,
   onApply,
+  onBulkApply,
   onSkip,
+  fetcher,
 }: RemediationPlanTableProps): ReactElement {
+  const [search, setSearch] = useState("");
   const [modeFilter, setModeFilter] = useState<string>("all");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [collectorFilter, setCollectorFilter] = useState<string>("all");
   const [stateFilter, setStateFilter] = useState<string>("all");
   const [eligibleOnly, setEligibleOnly] = useState<boolean>(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(new Set());
 
   const actions = plan?.actions ?? [];
   const kpis = useMemo(() => computeKpis(actions), [actions]);
+  const failedCount = useMemo(() => actions.filter((a) => a.state === "failed").length, [actions]);
+  const appliedCount = useMemo(() => actions.filter((a) => a.state === "applied").length, [actions]);
+
+  useEffect(() => {
+    setCheckedIds(new Set());
+  }, [plan?.plan?.id]);
 
   const collectors = useMemo(() => {
     const set = new Set<string>();
@@ -267,15 +330,45 @@ export function RemediationPlanTable({
   }, [actions]);
 
   const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
     return actions.filter((action) => {
       if (modeFilter !== "all" && action.mode !== modeFilter) return false;
       if (severityFilter !== "all" && (action.severity ?? "").toLowerCase() !== severityFilter) return false;
       if (collectorFilter !== "all" && deriveCollector(action) !== collectorFilter) return false;
       if (stateFilter !== "all" && action.state !== stateFilter) return false;
       if (eligibleOnly && !isActionEligible(action)) return false;
+      if (query) {
+        const hay = [
+          action.check,
+          action.finding ?? "",
+          action.target ?? "",
+          action.checkInfo?.name ?? "",
+          action.checkInfo?.cisControlId ?? "",
+          action.error ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
       return true;
     });
-  }, [actions, modeFilter, severityFilter, collectorFilter, stateFilter, eligibleOnly]);
+  }, [actions, search, modeFilter, severityFilter, collectorFilter, stateFilter, eligibleOnly]);
+
+  const eligibleFiltered = useMemo(
+    () =>
+      filtered.filter((a) => {
+        if (!isActionEligible(a)) return false;
+        if (pendingActions?.has(a.id)) return false;
+        if (missingInputChecks?.has(registryCheckOf(a.check))) return false;
+        return true;
+      }),
+    [filtered, pendingActions, missingInputChecks],
+  );
+
+  const selectedBatchActions = useMemo(
+    () => actions.filter((a) => checkedIds.has(a.id) && isActionEligible(a) && !pendingActions?.has(a.id)),
+    [actions, checkedIds, pendingActions],
+  );
 
   const selectedAction = actions.find((a) => a.id === selected) ?? null;
 
@@ -287,6 +380,17 @@ export function RemediationPlanTable({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selected]);
+
+  const toggleChecked = (actionId: string): void => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(actionId)) next.delete(actionId);
+      else next.add(actionId);
+      return next;
+    });
+  };
+
+  const showCheckboxes = Boolean(onBulkApply && canApply);
 
   return (
     <div style={containerStyle} data-testid="remediation-plan-table">
@@ -308,10 +412,32 @@ export function RemediationPlanTable({
           <span style={kpiValueStyle} data-testid="kpi-gated">{kpis.gated}</span>
           <span style={kpiLabelStyle}>Gated / skipped</span>
         </div>
+        {appliedCount > 0 && (
+          <div style={kpiCardStyle}>
+            <span style={kpiValueStyle} data-testid="kpi-applied">{appliedCount}</span>
+            <span style={kpiLabelStyle}>Applied</span>
+          </div>
+        )}
+        {failedCount > 0 && (
+          <div style={{ ...kpiCardStyle, border: "1px solid var(--danger)" }}>
+            <span style={{ ...kpiValueStyle, color: "var(--danger-text)" }} data-testid="kpi-failed">{failedCount}</span>
+            <span style={kpiLabelStyle}>Failed</span>
+          </div>
+        )}
       </div>
 
       {/* Filters */}
       <div style={filterBarStyle}>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search check, finding, CIS ID, error…"
+          aria-label="Search remediation actions"
+          style={{ ...inputStyle, minWidth: "200px", flex: "1 1 200px" }}
+          data-testid="filter-search"
+        />
+
         <select
           value={modeFilter}
           onChange={(e) => setModeFilter(e.target.value)}
@@ -366,7 +492,7 @@ export function RemediationPlanTable({
           <option value="skipped">Skipped</option>
         </select>
 
-        <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "14px" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px" }}>
           <input
             type="checkbox"
             checked={eligibleOnly}
@@ -378,6 +504,72 @@ export function RemediationPlanTable({
         </label>
       </div>
 
+      {/* Bulk action toolbar */}
+      {showCheckboxes && actions.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            gap: "8px",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            padding: "10px 14px",
+            background: "var(--bg-elev)",
+            border: selectedBatchActions.length > 0 ? "1px solid var(--accent)" : "1px solid var(--border)",
+            borderRadius: "var(--radius, 10px)",
+          }}
+          data-testid="remediation-bulk-bar"
+        >
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              style={actionBtnStyle}
+              disabled={eligibleFiltered.length === 0}
+              onClick={() => setCheckedIds(new Set(eligibleFiltered.map((a) => a.id)))}
+              data-testid="remediation-select-eligible"
+            >
+              Select ready automated ({eligibleFiltered.length})
+            </button>
+            {checkedIds.size > 0 && (
+              <button
+                type="button"
+                style={actionBtnStyle}
+                onClick={() => setCheckedIds(new Set())}
+                data-testid="remediation-clear-selection"
+              >
+                Clear selection ({checkedIds.size})
+              </button>
+            )}
+          </div>
+          {selectedBatchActions.length > 0 && onBulkApply && (
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                style={actionBtnStyle}
+                onClick={() => {
+                  onBulkApply(selectedBatchActions, true);
+                  setCheckedIds(new Set());
+                }}
+                data-testid="remediation-bulk-dryrun"
+              >
+                Dry run selected ({selectedBatchActions.length})
+              </button>
+              <button
+                type="button"
+                style={primaryActionBtnStyle}
+                onClick={() => {
+                  onBulkApply(selectedBatchActions, false);
+                  setCheckedIds(new Set());
+                }}
+                data-testid="remediation-bulk-apply"
+              >
+                Apply selected ({selectedBatchActions.length})
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {loading && (
         <div style={{ padding: "32px", textAlign: "center", color: "var(--text-soft)" }}>
           Loading remediation plan...
@@ -387,7 +579,7 @@ export function RemediationPlanTable({
       {error && (
         <div
           style={{
-            padding: "16px",
+            padding: "14px 16px",
             borderRadius: "6px",
             background: "var(--danger-soft)",
             border: "1px solid var(--danger)",
@@ -404,6 +596,7 @@ export function RemediationPlanTable({
           <table style={tableStyle} aria-label="Remediation plan actions">
             <thead>
               <tr>
+                {showCheckboxes && <th style={{ ...thStyle, width: "32px" }} aria-label="Select" />}
                 <th style={thStyle}>Check ID</th>
                 <th style={thStyle}>Finding</th>
                 <th style={thStyle}>Severity</th>
@@ -417,19 +610,82 @@ export function RemediationPlanTable({
             <tbody>
               {filtered.length === 0 && (
                 <tr>
-                  <td style={{ ...tdStyle, textAlign: "center", color: "var(--text-soft)" }} colSpan={8} data-testid="empty-plan-state">
+                  <td
+                    style={{ ...tdStyle, textAlign: "center", color: "var(--text-soft)" }}
+                    colSpan={showCheckboxes ? 9 : 8}
+                    data-testid="empty-plan-state"
+                  >
                     No remediation actions match the current filters.
                   </td>
                 </tr>
               )}
               {filtered.map((action) => {
-                const applicable = action.state === "planned" && canApply;
+                const baseCheck = registryCheckOf(action.check);
+                const missingInputs = missingInputChecks?.has(baseCheck) ?? false;
+                const pendingKind = pendingActions?.get(action.id) ?? null;
+                const applicable = action.state === "planned" && canApply && !pendingKind && !missingInputs;
+                const batchEligible = isActionEligible(action) && !pendingKind && !missingInputs;
+                const hasRealError = Boolean(action.error && action.error !== "not-allowlisted");
+                const verifiedStatus =
+                  action.result && typeof action.result["verifiedStatus"] === "string"
+                    ? String(action.result["verifiedStatus"])
+                    : null;
+
                 return (
                   <tr key={action.id} data-testid={`plan-row-${action.id}`}>
+                    {showCheckboxes && (
+                      <td style={tdStyle}>
+                        <input
+                          type="checkbox"
+                          checked={checkedIds.has(action.id)}
+                          disabled={!batchEligible}
+                          aria-label={`Select ${action.check}`}
+                          data-testid={`select-action-${action.id}`}
+                          onChange={() => toggleChecked(action.id)}
+                        />
+                      </td>
+                    )}
                     <td style={tdStyle}>
-                      <span style={monoStyle} data-testid={`check-${action.id}`}>{action.check}</span>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <span style={{ ...monoStyle, fontWeight: 700 }} data-testid={`check-${action.id}`}>
+                          {action.check}
+                        </span>
+                        <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                          {action.checkInfo?.cisControlId && (
+                            <span style={cisBadgeStyle}>CIS {action.checkInfo.cisControlId}</span>
+                          )}
+                          {action.checkInfo?.disruptionRisk && (
+                            <span style={disruptionBadgeStyle}>User-impacting</span>
+                          )}
+                        </div>
+                      </div>
                     </td>
-                    <td style={tdStyle}>{action.finding ?? "—"}</td>
+                    <td style={tdStyle}>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <span>{action.finding ?? action.checkInfo?.name ?? "—"}</span>
+                        {missingInputs && action.mode === "auto" && action.state === "planned" && (
+                          <span style={{ fontSize: "12px", color: "var(--warning-text)" }} data-testid={`missing-input-${action.id}`}>
+                            Waiting on required tenant input(s)
+                          </span>
+                        )}
+                        {hasRealError && (
+                          <span
+                            style={{
+                              fontSize: "12px",
+                              color: "var(--danger-text)",
+                              background: "var(--danger-soft)",
+                              border: "1px solid var(--danger)",
+                              borderRadius: "4px",
+                              padding: "4px 8px",
+                              wordBreak: "break-word",
+                            }}
+                            data-testid={`action-error-${action.id}`}
+                          >
+                            {action.error}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td style={tdStyle}>
                       {action.severity ? (
                         <span className="sev-badge" style={severityBadgeStyle(action.severity)}>
@@ -441,14 +697,26 @@ export function RemediationPlanTable({
                     </td>
                     <td style={tdStyle} data-testid={`mode-${action.id}`}>{action.mode}</td>
                     <td style={tdStyle}>
-                      <span className="status-badge" style={statusBadgeStyle(action.state)} data-testid={`state-${action.id}`}>
-                        {action.state}
-                      </span>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" }}>
+                        <span className="status-badge" style={statusBadgeStyle(action.state)} data-testid={`state-${action.id}`}>
+                          {action.state}
+                        </span>
+                        {pendingKind && (
+                          <span style={{ fontSize: "11px", color: "var(--accent-text)", fontWeight: 600 }} data-testid={`pending-${action.id}`}>
+                            {pendingKind === "dryrun" ? "Dry running…" : pendingKind === "apply" ? "Applying…" : "Verifying…"}
+                          </span>
+                        )}
+                        {verifiedStatus && (
+                          <span style={{ fontSize: "11px", color: "var(--text-soft)" }}>
+                            Verified: {verifiedStatus}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td style={tdStyle}>{action.license ?? "—"}</td>
                     <td style={tdStyle}>{action.target ?? "—"}</td>
                     <td style={{ ...tdStyle, textAlign: "right" }}>
-                      <div style={{ display: "inline-flex", gap: "6px", justifyContent: "flex-end" }}>
+                      <div style={{ display: "inline-flex", gap: "6px", justifyContent: "flex-end", flexWrap: "wrap" }}>
                         <button
                           type="button"
                           style={actionBtnStyle}
@@ -467,13 +735,37 @@ export function RemediationPlanTable({
                             View instructions
                           </button>
                         )}
-                        {onApply && (
+                        {onDryRun && action.mode === "auto" && (
                           <button
                             type="button"
                             style={applicable ? actionBtnStyle : disabledActionBtnStyle}
                             disabled={!applicable}
+                            onClick={() => applicable && onDryRun(action)}
+                            title={
+                              !canApply
+                                ? "Requires remediation.apply"
+                                : missingInputs
+                                  ? "Fill in required tenant inputs first"
+                                  : undefined
+                            }
+                            data-testid={`action-dryrun-${action.id}`}
+                          >
+                            Dry run
+                          </button>
+                        )}
+                        {onApply && (
+                          <button
+                            type="button"
+                            style={applicable ? primaryActionBtnStyle : disabledActionBtnStyle}
+                            disabled={!applicable}
                             onClick={() => applicable && onApply(action)}
-                            title={canApply ? undefined : "Requires remediation.apply"}
+                            title={
+                              !canApply
+                                ? "Requires remediation.apply"
+                                : missingInputs
+                                  ? "Fill in required tenant inputs first"
+                                  : undefined
+                            }
                             data-testid={`action-apply-${action.id}`}
                           >
                             Apply
@@ -509,6 +801,9 @@ export function RemediationPlanTable({
                 <h3 style={{ margin: 0, fontSize: "16px" }}>
                   <span style={monoStyle}>{selectedAction.check}</span>
                 </h3>
+                <span className="status-badge" style={statusBadgeStyle(selectedAction.state)}>
+                  {selectedAction.state}
+                </span>
                 {selectedAction.checkInfo?.cisControlId && (
                   <span style={cisBadgeStyle}>CIS {selectedAction.checkInfo.cisControlId}</span>
                 )}
@@ -526,7 +821,52 @@ export function RemediationPlanTable({
               Close
             </button>
           </div>
+
+          {selectedAction.error && (
+            <div
+              role="alert"
+              style={{
+                padding: "10px 12px",
+                borderRadius: "6px",
+                border: "1px solid var(--danger)",
+                background: "var(--danger-soft)",
+                color: "var(--danger-text)",
+                fontSize: "12px",
+                wordBreak: "break-word",
+              }}
+              data-testid="drawer-error"
+            >
+              <strong>Remediation error:</strong> {selectedAction.error}
+            </div>
+          )}
+
+          {canApply && selectedAction.state === "planned" && selectedAction.mode === "auto" && (onDryRun || onApply) && (
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              {onDryRun && (
+                <button
+                  type="button"
+                  style={actionBtnStyle}
+                  disabled={missingInputChecks?.has(registryCheckOf(selectedAction.check)) || pendingActions?.has(selectedAction.id)}
+                  onClick={() => onDryRun(selectedAction)}
+                >
+                  Dry run
+                </button>
+              )}
+              {onApply && (
+                <button
+                  type="button"
+                  style={primaryActionBtnStyle}
+                  disabled={missingInputChecks?.has(registryCheckOf(selectedAction.check)) || pendingActions?.has(selectedAction.id)}
+                  onClick={() => onApply(selectedAction)}
+                >
+                  Apply fix
+                </button>
+              )}
+            </div>
+          )}
+
           <CheckContextDetails info={selectedAction.checkInfo} />
+
           <div style={drawerGridStyle}>
             <div>
               <div style={kpiLabelStyle}>Command</div>
@@ -537,6 +877,7 @@ export function RemediationPlanTable({
               <pre style={codeBlockStyle}>{selectedAction.target || "—"}</pre>
             </div>
           </div>
+
           {selectedAction.scriptPreview && (
             <div>
               <div style={kpiLabelStyle}>PowerShell executed</div>
@@ -545,6 +886,14 @@ export function RemediationPlanTable({
               </pre>
             </div>
           )}
+
+          {(selectedAction.before || selectedAction.after) && (
+            <div>
+              <div style={kpiLabelStyle}>Observed change (before → after)</div>
+              <pre style={codeBlockStyle}>{formatTransition(selectedAction.before ?? null, selectedAction.after ?? null)}</pre>
+            </div>
+          )}
+
           <div style={drawerGridStyle}>
             <div>
               <div style={kpiLabelStyle}>Before</div>
@@ -555,6 +904,18 @@ export function RemediationPlanTable({
               <JsonBlock value={selectedAction.after} />
             </div>
           </div>
+
+          {selectedAction.mode !== "auto" && (
+            <div>
+              <div style={kpiLabelStyle}>Manual remediation steps</div>
+              <DrawerManualSteps
+                checkId={registryCheckOf(selectedAction.check)}
+                fallbackTarget={selectedAction.target}
+                fetcher={fetcher}
+              />
+            </div>
+          )}
+
           <div>
             <div style={kpiLabelStyle}>Result / error</div>
             <JsonBlock value={selectedAction.error ?? selectedAction.result ?? null} />

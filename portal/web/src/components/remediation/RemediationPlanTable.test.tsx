@@ -173,6 +173,38 @@ describe("RemediationPlanTable", () => {
       expect(hexPattern.test(styleAttr), `Hex literal found in: ${styleAttr}`).toBe(false);
     }
   });
+
+  it("surfaces per-check error messages inline on rows, in the drawer, and supports search & bulk selection", () => {
+    const onBulkApply = vi.fn();
+    const withFailure = plan([
+      action({ id: "ok-1", check: "ENTRA-MFA-001", state: "planned", finding: "MFA missing" }),
+      action({
+        id: "err-1",
+        check: "EXO-DKIM-001",
+        state: "failed",
+        finding: "DKIM disabled",
+        error: "EXO-DKIM-001: CNAME records not published for example.com",
+      }),
+    ]);
+
+    render(<RemediationPlanTable plan={withFailure} canApply onBulkApply={onBulkApply} />);
+
+    expect(screen.getByTestId("kpi-failed").textContent).toBe("1");
+    expect(screen.getByTestId("action-error-err-1").textContent).toContain("CNAME records not published");
+
+    fireEvent.click(screen.getByTestId("action-view-err-1"));
+    expect(screen.getByTestId("drawer-error").textContent).toContain("CNAME records not published");
+    fireEvent.click(screen.getByTestId("drawer-close"));
+
+    fireEvent.change(screen.getByTestId("filter-search"), { target: { value: "CNAME" } });
+    expect(screen.queryByTestId("plan-row-ok-1")).toBeNull();
+    expect(screen.getByTestId("plan-row-err-1")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("filter-search"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("remediation-select-eligible"));
+    fireEvent.click(screen.getByTestId("remediation-bulk-apply"));
+    expect(onBulkApply).toHaveBeenCalledWith([expect.objectContaining({ id: "ok-1" })], false);
+  });
 });
 
 describe("remediationApi helpers", () => {
@@ -309,4 +341,81 @@ describe("RemediationPage", () => {
     expect(createObjectURL).toHaveBeenCalled();
     expect(clickSpy).toHaveBeenCalled();
   });
+
+  it("wires Apply dialog, auto-reassess toggle, and batched re-assessment banner after an apply completes", async () => {
+    let applied = false;
+    const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/v1/remediation/plans/plan-1/apply" && init?.method === "POST") {
+        applied = true;
+        return new Response(
+          JSON.stringify({ planId: "plan-1", jobId: "job-apply-1", dryRun: false, status: "queued" }),
+          { status: 202, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/remediation-allowlist")) {
+        return new Response(JSON.stringify({ checks: [{ check: "ENTRA-SECDEFAULT-001" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/v1/remediation/plans/plan-1/inputs") {
+        return new Response(JSON.stringify({ planId: "plan-1", missingCount: 0, actions: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/v1/remediation/plans/plan-1") {
+        return new Response(
+          JSON.stringify(
+            plan([
+              action({
+                id: "a1",
+                state: applied ? "applied" : "planned",
+                after: applied ? { enabled: true } : null,
+              }),
+            ]),
+          ),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "/v1/runs" && init?.method === "POST") {
+        return new Response(JSON.stringify({ run: { id: "run-reassess-1", status: "queued" } }), {
+          status: 202,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    render(
+      <RemediationPage
+        tenantId="t1"
+        planId="plan-1"
+        canApply
+        canPlan
+        canCreateRun
+        fetcher={mockFetch as unknown as typeof fetch}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("plan-row-a1")).toBeTruthy());
+    expect((screen.getByTestId("remediation-auto-reassess-toggle") as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.click(screen.getByTestId("action-apply-a1"));
+    expect(screen.getByTestId("apply-action-dialog")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("apply-reason"), { target: { value: "Hardening pass" } });
+    fireEvent.click(screen.getByTestId("apply-confirm"));
+    await waitFor(() => expect(screen.getByTestId("apply-results")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("apply-done-close"));
+
+    // Polling picks up applied state and shows the sticky batched re-assessment banner.
+    await waitFor(() => expect(screen.getByTestId("remediation-pending-reassess-banner")).toBeTruthy(), {
+      timeout: 5000,
+    });
+    expect(screen.getByTestId("remediation-pending-reassess-banner").textContent).toContain("Identity");
+    fireEvent.click(screen.getByTestId("remediation-reassess-pending-button"));
+    await waitFor(() =>
+      expect(mockFetch.mock.calls.some(([url, init]) => url === "/v1/runs" && (init as RequestInit)?.method === "POST")).toBe(true),
+    );
+  }, 10000);
 });

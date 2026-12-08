@@ -199,9 +199,26 @@ export function ApplyActionDialog({
             {actions.map((action) => (
               <li key={action.id} data-testid={`apply-check-${action.id}`}>
                 {action.check} · {action.mode} · {action.state}
+                {action.checkInfo?.disruptionRisk ? " · User-impacting" : ""}
               </li>
             ))}
           </ul>
+          {actions.some((a) => a.checkInfo?.disruptionRisk) && (
+            <div
+              style={{
+                marginTop: "8px",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--warn, var(--border))",
+                background: "var(--warn-soft, var(--surface))",
+                color: "var(--warn-text, var(--text))",
+                fontSize: "12px",
+              }}
+              data-testid="apply-disruption-warning"
+            >
+              <strong>Heads up:</strong> One or more selected fixes are marked user-impacting. Run a dry run first or schedule within a change window.
+            </div>
+          )}
         </div>
 
         <div>
@@ -248,7 +265,7 @@ export function ApplyActionDialog({
               </p>
             ) : (
               <p style={{ margin: "8px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
-                Applying fix to the tenant. Close this dialog to follow live progress and automatic re-assessment on the control card.
+                Applying fix to the tenant. Close this dialog to track live progress, review any per-check errors, and re-assess affected sections when ready.
               </p>
             )}
             <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "12px" }}>

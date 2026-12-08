@@ -156,6 +156,16 @@ describe("RemediationHistoryTable", () => {
     expect(formatTransition({ a: 1 }, { a: 2 })).toBe('a: 1 → a: 2');
     expect(formatTransition(null, null)).toBe("— → —");
   });
+
+  it("displays per-check failure reason inline on failed history rows", () => {
+    render(
+      <RemediationHistoryTable
+        rows={[{ ...rows[0]!, id: "h-fail", state: "failed", error: "EXO-DKIM-001: CNAME missing" }]}
+        tenantId="t1"
+      />,
+    );
+    expect(screen.getByTestId("history-error-h-fail").textContent).toContain("CNAME missing");
+  });
 });
 
 describe("RemediationHistoryPage", () => {

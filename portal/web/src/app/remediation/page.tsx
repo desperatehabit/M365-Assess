@@ -1,9 +1,8 @@
 "use client";
 
-// Remediation plan page (EPIC-006 SPEC.md §3.2, T-0112). Next gives a page no props, so this
-// resolves the tenant (?tenantId= wins over the shell's tenant selector), an optional plan and
-// run from the query string, and whether the caller may apply, then renders RemediationView.
-// Without this the view had no tenant, so Generate plan stayed disabled.
+// Remediation plan page (EPIC-006 SPEC.md §3.2, T-0112). Resolves the tenant
+// (?tenantId= wins over the shell's tenant selector), optional plan/run from the
+// query string, and caller permissions (plan, apply, re-assess), then renders RemediationView.
 
 import React, { type ReactElement } from "react";
 import { useSearchParams } from "next/navigation";
@@ -16,20 +15,28 @@ import { resolveTenantId, useCurrentTenantId } from "../../lib/useCurrentTenant"
 const REMEDIATION_APPLY_PERMISSION = "Remediation.Apply";
 /** The permission generating a plan and storing its inputs require. */
 const REMEDIATION_PLAN_PERMISSION = "Remediation.Plan";
+const RUNS_WRITE_PERMISSION = "Tenant.Runs.ReadWrite";
+const RUNS_CREATE_LEGACY_PERMISSION = "runs.create";
 
 export default function RemediationPage(): ReactElement {
   const searchParams = useSearchParams();
   const tenantId = resolveTenantId(searchParams?.get("tenantId"), useCurrentTenantId());
   const canApply = usePermission(REMEDIATION_APPLY_PERMISSION) === true;
   const canPlan = usePermission(REMEDIATION_PLAN_PERMISSION) === true;
+  const canWriteRuns = usePermission(RUNS_WRITE_PERMISSION) === true;
+  const canCreateLegacyRuns = usePermission(RUNS_CREATE_LEGACY_PERMISSION) === true;
+  const canCreateRun = canWriteRuns || canCreateLegacyRuns;
+
   return (
     <RequireTenant tenantId={tenantId}>
       <RemediationView
+        key={tenantId}
         tenantId={tenantId}
         planId={searchParams?.get("planId") ?? ""}
         runId={searchParams?.get("runId") ?? ""}
         canApply={canApply}
         canPlan={canPlan}
+        canCreateRun={canCreateRun}
       />
     </RequireTenant>
   );
