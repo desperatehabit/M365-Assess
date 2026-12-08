@@ -106,7 +106,13 @@ function detailedEvidence(view: CisRecommendationView): string {
     const observed = finding.currentValue ?? finding.status;
     const baselineVal = beforeByCheck.get(finding.checkId);
     const delta = baselineVal && baselineVal !== finding.currentValue ? ` [baseline: ${baselineVal}]` : "";
-    parts.push(`${label} [${finding.status}]: ${observed}${delta}`);
+    const provenance: string[] = [];
+    if (finding.evidence?.source) provenance.push(`source: ${finding.evidence.source}`);
+    if (finding.evidence?.collectionMethod) provenance.push(`method: ${finding.evidence.collectionMethod}`);
+    if (finding.collectedAt) provenance.push(`collected: ${finding.collectedAt.slice(0, 19).replace("T", " ")} UTC`);
+    if (finding.runId) provenance.push(`run: ${finding.runId}`);
+    const meta = provenance.length > 0 ? ` (${provenance.join(" · ")})` : "";
+    parts.push(`${label} [${finding.status}]: ${observed}${delta}${meta}`);
   }
   if (view.decision) {
     const decisionBits: string[] = [];
@@ -411,4 +417,73 @@ export function renderCisCsv(view: CisWorksheetView): string {
   ]);
   // The byte order mark makes Excel read the file as UTF-8.
   return `﻿${[CIS_CSV_HEADER, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(",")).join("\r\n")}\r\n`;
+}
+
+/** Structured JSON evidence pack for auditors covering every CIS control. */
+export function buildCisEvidenceBundle(view: CisWorksheetView): Record<string, unknown> {
+  const runById = new Map(view.runs.map((run) => [run.id, run]));
+  return {
+    schemaVersion: "1.0",
+    benchmark: view.benchmark,
+    benchmarkLabel: view.benchmarkLabel,
+    tenantId: view.tenantId,
+    tenantName: view.tenantName,
+    generatedAt: view.generatedAt,
+    baselineRunId: view.baselineRunId,
+    latestRunId: view.latestRunId,
+    runs: view.runs,
+    summary: view.summary,
+    controls: view.recommendations.map((item) => {
+      const beforeByCheck = new Map((item.beforeFindings ?? []).map((bf) => [bf.checkId, bf]));
+      return {
+        id: item.recommendation.id,
+        title: item.recommendation.title,
+        section: item.recommendation.section,
+        sectionTitle: CIS_SECTIONS[item.recommendation.section] ?? "Other",
+        level: item.recommendation.level,
+        licence: item.recommendation.licence,
+        profiles: item.recommendation.profiles,
+        status: item.status,
+        statusLabel: CIS_STATUS_LABELS[item.status],
+        statusSource: item.statusSource,
+        beforeOutcome: item.before,
+        conflict: item.conflict,
+        automatedEvidence: item.current.findings.map((finding) => {
+          const bf = beforeByCheck.get(finding.checkId);
+          const runRef = runById.get(finding.runId);
+          return {
+            checkId: finding.checkId,
+            setting: finding.setting,
+            status: finding.status,
+            currentValue: finding.currentValue,
+            recommendedValue: finding.recommendedValue ?? null,
+            baselineStatus: bf?.status ?? null,
+            baselineValue: bf?.currentValue ?? null,
+            collector: finding.collector ?? null,
+            category: finding.category ?? null,
+            runId: finding.runId,
+            collectedAt: finding.collectedAt ?? finding.evidence?.timestamp ?? runRef?.finishedAt ?? null,
+            evidence: finding.evidence ?? null,
+          };
+        }),
+        manualEvidence: item.decision
+          ? {
+              decision: item.decision.decision,
+              decisionLabel: CIS_DECISION_LABELS[item.decision.decision],
+              justification: item.decision.justification,
+              evidence: item.decision.evidence,
+              owner: item.decision.owner,
+              reviewDate: item.decision.reviewDate,
+              updatedBy: item.decision.updatedBy,
+              updatedAt: item.decision.updatedAt,
+            }
+          : null,
+      };
+    }),
+  };
+}
+
+/** Pretty-printed JSON representation of the CIS control evidence pack. */
+export function renderCisEvidenceJson(view: CisWorksheetView): string {
+  return `${JSON.stringify(buildCisEvidenceBundle(view), null, 2)}\n`;
 }

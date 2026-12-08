@@ -12,7 +12,7 @@ import {
   type CisFindingInput,
   type CisRunFindings,
 } from "./merge.js";
-import { CIS_CSV_HEADER, buildCisReportBlocks, cisReportTitle, renderCisCsv } from "./report.js";
+import { CIS_CSV_HEADER, buildCisEvidenceBundle, buildCisReportBlocks, cisReportTitle, renderCisCsv } from "./report.js";
 
 const NOW = "2026-11-29T12:00:00.000Z";
 
@@ -424,5 +424,66 @@ describe("renderCisCsv", () => {
     const csv = renderCisCsv(view);
     expect(csv).toContain(`"'=HYPERLINK(""http://x"",""click""), then more"`);
     expect(csv).toContain(",'-cmd,");
+  });
+});
+
+describe("control evidence propagation and JSON evidence bundle", () => {
+  it("carries structured provenance and raw snapshots into worksheet findings and the JSON evidence pack", () => {
+    const base = worksheet();
+    const view = buildCisWorksheet({
+      tenantId: "t-a",
+      tenantName: "Contoso",
+      catalog: base.recommendations.map((item) => item.recommendation),
+      runs: base.runs,
+      current: [
+        run("run-2", "2026-11-29T10:00:00.000Z", [
+          {
+            checkId: "A-001.1",
+            status: "Pass",
+            controlName: "Setting A-001.1",
+            currentValue: "0 synced admins",
+            recommendedValue: "0 synced admins",
+            collector: "Entra",
+            evidence: {
+              evidenceSource: "/v1.0/directoryRoles/members",
+              evidenceTimestamp: "2026-11-29T09:58:12.000Z",
+              collectionMethod: "Direct",
+              permissionRequired: "RoleManagement.Read.Directory",
+              raw: { syncedAdmins: [] },
+            },
+          },
+        ]),
+      ],
+      baseline: run("run-1", "2026-11-20T10:00:00.000Z", [finding("A-001.1", "Fail", "2 synced admins")]),
+      baselineIsDefault: true,
+      decisions: [],
+      now: () => NOW,
+    });
+
+    const first = view.recommendations.find((item) => item.recommendation.id === "1.1.1")!;
+    expect(first.current.findings[0]?.collectedAt).toBe("2026-11-29T09:58:12.000Z");
+    expect(first.current.findings[0]?.evidence).toMatchObject({
+      source: "/v1.0/directoryRoles/members",
+      collectionMethod: "Direct",
+      permissionRequired: "RoleManagement.Read.Directory",
+      raw: { syncedAdmins: [] },
+    });
+
+    const bundle = buildCisEvidenceBundle(view) as {
+      schemaVersion: string;
+      controls: Array<{
+        id: string;
+        automatedEvidence: Array<{
+          checkId: string;
+          baselineValue: string | null;
+          evidence: { source?: string; raw?: unknown } | null;
+        }>;
+      }>;
+    };
+    expect(bundle.schemaVersion).toBe("1.0");
+    const ctrl = bundle.controls.find((entry) => entry.id === "1.1.1")!;
+    expect(ctrl.automatedEvidence[0]?.baselineValue).toBe("2 synced admins");
+    expect(ctrl.automatedEvidence[0]?.evidence?.source).toBe("/v1.0/directoryRoles/members");
+    expect(ctrl.automatedEvidence[0]?.evidence?.raw).toEqual({ syncedAdmins: [] });
   });
 });

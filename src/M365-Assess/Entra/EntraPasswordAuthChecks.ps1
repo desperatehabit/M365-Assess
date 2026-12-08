@@ -1,4 +1,4 @@
-# -------------------------------------------------------------------
+﻿# -------------------------------------------------------------------
 # Entra ID -- Password & Authentication Checks
 # Extracted from Get-EntraSecurityConfig.ps1 (#256)
 # Runs in shared scope: $settings, $checkIdCounter, Add-Setting,
@@ -614,58 +614,88 @@ catch {
 # ------------------------------------------------------------------
 # 33. Password Hash Sync (CIS 5.1.8.1)
 # ------------------------------------------------------------------
+# onPremisesLastPasswordSyncDateTime is only returned by Graph /beta/organization
+# (/v1.0/organization omits it, which caused every hybrid tenant to appear without
+# a PHS timestamp). Query /beta/organization first and fall back to /v1.0.
 try {
     Write-Verbose "Checking password hash sync for hybrid deployments..."
-    $graphParams = @{
-        Method      = 'GET'
-        Uri         = '/v1.0/organization'
-        ErrorAction = 'Stop'
+    $orgSourceUri = '/beta/organization'
+    $orgInfo = $null
+    try {
+        $orgInfo = Invoke-MgGraphRequest -Method GET -Uri '/beta/organization' -ErrorAction Stop
     }
-    $orgInfo = Invoke-MgGraphRequest @graphParams
-
+    catch {
+        Write-Verbose "Could not query /beta/organization ($_); falling back to /v1.0/organization"
+    }
     $orgValue = @(if ($orgInfo -and $orgInfo['value']) { $orgInfo['value'] })
+    if ($orgValue.Count -eq 0) {
+        $orgSourceUri = '/v1.0/organization'
+        $orgInfo = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization' -ErrorAction Stop
+        $orgValue = @(if ($orgInfo -and $orgInfo['value']) { $orgInfo['value'] })
+    }
     $org = if ($orgValue.Count -gt 0) { $orgValue[0] } else { $null }
 
     if ($null -eq $org) {
         $settingParams = @{
-            Category         = 'Hybrid Identity'
-            Setting          = 'Password Hash Sync'
-            CurrentValue     = 'Organization data not available'
-            RecommendedValue = 'Enabled (if hybrid)'
-            Status           = 'Review'
-            CheckId          = 'ENTRA-HYBRID-001'
-            Remediation      = 'Verify Password Hash Sync status in Microsoft Entra Connect. Entra admin center > Identity > Hybrid management > Microsoft Entra Connect.'
+            Category           = 'Hybrid Identity'
+            Setting            = 'Password Hash Sync'
+            CurrentValue       = 'Organization data not available'
+            RecommendedValue   = 'Enabled (if hybrid)'
+            Status             = 'Review'
+            CheckId            = 'ENTRA-HYBRID-001'
+            Remediation        = 'Verify Password Hash Sync status in Microsoft Entra Connect. Entra admin center > Identity > Hybrid management > Microsoft Entra Connect.'
+            EvidenceSource     = $orgSourceUri
+            CollectionMethod   = 'Direct'
+            PermissionRequired = 'Organization.Read.All'
         }
         Add-Setting @settingParams
     }
     else {
         $onPremSync = $org['onPremisesSyncEnabled']
+        $lastDirSync = $org['onPremisesLastSyncDateTime']
+        $phsEnabled = $org['onPremisesLastPasswordSyncDateTime']
+        $orgEvidence = [PSCustomObject]@{
+            onPremisesSyncEnabled              = $onPremSync
+            onPremisesLastSyncDateTime         = $lastDirSync
+            onPremisesLastPasswordSyncDateTime = $phsEnabled
+        }
 
         if ($null -eq $onPremSync -or $onPremSync -eq $false) {
             # Cloud-only tenant, PHS not applicable
             $settingParams = @{
-                Category         = 'Hybrid Identity'
-                Setting          = 'Password Hash Sync'
-                CurrentValue     = 'Cloud-only tenant (no directory sync)'
-                RecommendedValue = 'Enabled (if hybrid)'
-                Status           = 'NotApplicable'
-                CheckId          = 'ENTRA-HYBRID-001'
-                Remediation      = 'Not applicable for cloud-only tenants. If you configure hybrid identity in the future, enable Password Hash Sync in Microsoft Entra Connect or Microsoft Entra Cloud Sync.'
+                Category           = 'Hybrid Identity'
+                Setting            = 'Password Hash Sync'
+                CurrentValue       = 'Cloud-only tenant (no directory sync)'
+                RecommendedValue   = 'Enabled (if hybrid)'
+                Status             = 'NotApplicable'
+                CheckId            = 'ENTRA-HYBRID-001'
+                Remediation        = 'Not applicable for cloud-only tenants. If you configure hybrid identity in the future, enable Password Hash Sync in Microsoft Entra Connect or Microsoft Entra Cloud Sync.'
+                ObservedValue      = 'onPremisesSyncEnabled=false'
+                ExpectedValue      = 'onPremisesLastPasswordSyncDateTime present when hybrid'
+                EvidenceSource     = $orgSourceUri
+                CollectionMethod   = 'Direct'
+                PermissionRequired = 'Organization.Read.All'
+                Evidence           = $orgEvidence
             }
             Add-Setting @settingParams
         }
         else {
-            # Hybrid tenant, check PHS via on-premises sync status
-            $phsEnabled = $org['onPremisesLastPasswordSyncDateTime']
+            # Hybrid tenant, check PHS via on-premises password sync timestamp
             if ($phsEnabled) {
                 $settingParams = @{
-                    Category         = 'Hybrid Identity'
-                    Setting          = 'Password Hash Sync'
-                    CurrentValue     = "Enabled (last sync: $phsEnabled)"
-                    RecommendedValue = 'Enabled'
-                    Status           = 'Pass'
-                    CheckId          = 'ENTRA-HYBRID-001'
-                    Remediation      = 'Password Hash Sync is enabled. Verify it remains active in Microsoft Entra Connect or Microsoft Entra Cloud Sync.'
+                    Category           = 'Hybrid Identity'
+                    Setting            = 'Password Hash Sync'
+                    CurrentValue       = "Enabled (last sync: $phsEnabled)"
+                    RecommendedValue   = 'Enabled'
+                    Status             = 'Pass'
+                    CheckId            = 'ENTRA-HYBRID-001'
+                    Remediation        = 'Password Hash Sync is enabled. Verify it remains active in Microsoft Entra Connect or Microsoft Entra Cloud Sync.'
+                    ObservedValue      = "$phsEnabled"
+                    ExpectedValue      = 'Enabled'
+                    EvidenceSource     = $orgSourceUri
+                    CollectionMethod   = 'Direct'
+                    PermissionRequired = 'Organization.Read.All'
+                    Evidence           = $orgEvidence
                 }
                 Add-Setting @settingParams
             }
@@ -674,13 +704,19 @@ try {
                 # syncing. This is Warning (not Fail) because: Cloud Sync may not populate this field,
                 # or PHS was recently enabled and no passwords have changed since.
                 $settingParams = @{
-                    Category         = 'Hybrid Identity'
-                    Setting          = 'Password Hash Sync'
-                    CurrentValue     = 'Directory sync active - no PHS timestamp found; verify in Microsoft Entra Connect or Entra Cloud Sync'
-                    RecommendedValue = 'Enabled'
-                    Status           = 'Warning'
-                    CheckId          = 'ENTRA-HYBRID-001'
-                    Remediation      = 'Verify Password Hash Sync is enabled in Microsoft Entra Connect (Optional Features) or Microsoft Entra Cloud Sync. PHS provides leaked credential detection and backup authentication.'
+                    Category           = 'Hybrid Identity'
+                    Setting            = 'Password Hash Sync'
+                    CurrentValue       = 'Directory sync active - no PHS timestamp found; verify in Microsoft Entra Connect or Entra Cloud Sync'
+                    RecommendedValue   = 'Enabled'
+                    Status             = 'Warning'
+                    CheckId            = 'ENTRA-HYBRID-001'
+                    Remediation        = 'Verify Password Hash Sync is enabled in Microsoft Entra Connect (Optional Features) or Microsoft Entra Cloud Sync. PHS provides leaked credential detection and backup authentication.'
+                    ObservedValue      = 'onPremisesLastPasswordSyncDateTime=null'
+                    ExpectedValue      = 'Enabled'
+                    EvidenceSource     = $orgSourceUri
+                    CollectionMethod   = 'Direct'
+                    PermissionRequired = 'Organization.Read.All'
+                    Evidence           = $orgEvidence
                 }
                 Add-Setting @settingParams
             }

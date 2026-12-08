@@ -114,7 +114,7 @@ function Get-AuditCoverage {
             checkId     = $script:AuditCoverageCheckId
             title       = 'Microsoft 365 audit log search is disabled'
             description = 'Unified audit log ingestion is disabled for this tenant, so audit events are not recorded and audit-log searches return nothing.'
-            remediation = 'Enable unified audit log ingestion (EPIC-006): run Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true, or in Microsoft Purview > Audit choose "Start recording user and admin activity".'
+            remediation = 'Enable unified audit log ingestion (EPIC-006): run Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true in Exchange Online PowerShell, or in Microsoft Purview (https://purview.microsoft.com) > Solutions > Audit select "Start recording user and admin activity" (banner only appears when disabled).'
             findingId   = $null
             runId       = $null
         }
@@ -176,34 +176,55 @@ function Connect-WorkerPurview {
     if ($CredentialStore) { $resolveParams['CredentialStore'] = $CredentialStore }
     $auth = Resolve-TenantCredential @resolveParams
 
+    $customConnectScript = $PSBoundParameters.ContainsKey('ConnectScript') -and -not [string]::IsNullOrWhiteSpace($ConnectScript)
     if (-not $ConnectScript) { $ConnectScript = Get-DefaultConnectServiceScript }
     if (-not (Test-Path -LiteralPath $ConnectScript -PathType Leaf)) {
         throw "Connect-Service script not found at '$ConnectScript' (code: worker.connect_failed)"
     }
 
-    $connectParams = @{ Service = 'Purview'; TenantId = $block.TenantId }
+    $connectedServices = [System.Collections.Generic.List[string]]::new()
+    $baseConnectParams = @{ TenantId = $block.TenantId }
     foreach ($key in @('ClientId', 'CertificateThumbprint', 'Certificate', 'CertificatePath', 'CertificatePassword', 'M365Environment')) {
-        if ($null -ne $auth[$key] -and [string]$auth[$key] -ne '') { $connectParams[$key] = $auth[$key] }
+        if ($null -ne $auth[$key] -and [string]$auth[$key] -ne '') { $baseConnectParams[$key] = $auth[$key] }
     }
+
+    # Get-AdminAuditLogConfig always returns UnifiedAuditLogIngestionEnabled = False on
+    # Security & Compliance PowerShell (Connect-IPPSSession), so query it via Exchange Online.
+    # Resolve the tenant's initial (*.onmicrosoft.*) domain through Graph when TenantId is a GUID.
+    $needsGraphForDomain = (-not $customConnectScript) -and ($block.TenantId -notmatch '\.')
     try {
+        if ($needsGraphForDomain) {
+            $graphParams = $baseConnectParams.Clone()
+            $graphParams['Service'] = 'Graph'
+            $graphConnected = & $ConnectScript @graphParams
+            if ($graphConnected -eq $false) { throw 'Connect-Service (Graph) returned false' }
+            $connectedServices.Add('Graph')
+        }
+
+        $connectParams = $baseConnectParams.Clone()
+        $connectParams['Service'] = 'ExchangeOnline'
         $connected = & $ConnectScript @connectParams
         if ($connected -eq $false) { throw "Connect-Service returned false" }
+        $connectedServices.Add('ExchangeOnline')
     }
     catch {
+        if ($connectedServices.Contains('Graph') -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
+            try { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } catch { Write-Verbose "Disconnect of Graph failed: $($_.Exception.Message)" }
+        }
         $message = Protect-WorkerSecret -Message $_.Exception.Message -Secrets @($auth.ClientSecret, $auth.CertificatePassword)
-        throw "Failed to connect Purview for tenant '$($block.TenantId)' (code: worker.connect_failed): $message"
+        throw "Failed to connect Exchange Online for audit coverage on tenant '$($block.TenantId)' (code: worker.connect_failed): $message"
     }
 
     return [pscustomobject]@{
         TenantId = $block.TenantId
-        Services = [System.Collections.Generic.List[string]]::new()
+        Services = $connectedServices
     }
 }
 
 function Disconnect-WorkerPurview {
     <#
     .SYNOPSIS
-        Closes the Purview session Connect-WorkerPurview opened. Safe to call with $null.
+        Closes the session Connect-WorkerPurview opened. Safe to call with $null.
     .PARAMETER Session
         The session Connect-WorkerPurview returned, or $null when no connection was made.
     #>
@@ -215,12 +236,18 @@ function Disconnect-WorkerPurview {
 
     if ($null -eq $Session) { return }
     try {
-        if (Get-Command -Name 'Disconnect-IPPSSession' -ErrorAction SilentlyContinue) {
+        if (Get-Command -Name 'Disconnect-ExchangeOnline' -ErrorAction SilentlyContinue) {
+            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
+        }
+        elseif (Get-Command -Name 'Disconnect-IPPSSession' -ErrorAction SilentlyContinue) {
             Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue
         }
     }
     catch {
-        Write-Verbose "Disconnect of Purview failed: $($_.Exception.Message)"
+        Write-Verbose "Disconnect of Exchange Online / Purview failed: $($_.Exception.Message)"
+    }
+    if ($Session.Services -and $Session.Services.Contains('Graph') -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
+        try { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } catch { Write-Verbose "Disconnect of Graph failed: $($_.Exception.Message)" }
     }
     $Session.Services.Clear()
 }

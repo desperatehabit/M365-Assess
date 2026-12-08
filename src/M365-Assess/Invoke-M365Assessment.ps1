@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Runs a comprehensive read-only Microsoft 365 environment assessment.
 .DESCRIPTION
@@ -1424,6 +1424,14 @@ foreach ($sectionName in $Section) {
             if ($collector.ContainsKey('PassProjectContext') -and $collector.PassProjectContext) {
                 $collectorParams['ProjectRoot'] = $projectRoot
                 $collectorParams['AssessmentFolder'] = $assessmentFolder
+            }
+
+            # Compliance Security Config runs under Purview (Connect-IPPSSession), where
+            # Get-AdminAuditLogConfig always returns UnifiedAuditLogIngestionEnabled = False.
+            # Pass the authoritative value captured while Exchange Online was connected.
+            if ($collector.ContainsKey('PassUnifiedAuditLogState') -and $collector.PassUnifiedAuditLogState -and
+                $ctx -and $ctx.Services -and $null -ne $ctx.Services.UnifiedAuditLogEnabled) {
+                $collectorParams['UnifiedAuditLogEnabled'] = [bool]$ctx.Services.UnifiedAuditLogEnabled
             }
 
             # Special handling for Secure Score (two outputs)

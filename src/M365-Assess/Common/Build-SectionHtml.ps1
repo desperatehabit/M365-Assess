@@ -114,21 +114,31 @@ foreach ($c in $summary) {
             }
         }
 
-        $allCisFindings.Add([PSCustomObject]@{
-            CheckId         = $row.CheckId
-            CisControl      = if ($fwHash[$cisFrameworkId]) { $fwHash[$cisFrameworkId].controlId } else { '' }
-            Category        = $row.Category
-            Setting         = $row.Setting
-            CurrentValue    = $row.CurrentValue
+        $findingObj = [ordered]@{
+            CheckId          = $row.CheckId
+            CisControl       = if ($fwHash[$cisFrameworkId]) { $fwHash[$cisFrameworkId].controlId } else { '' }
+            Category         = $row.Category
+            Setting          = $row.Setting
+            CurrentValue     = $row.CurrentValue
             RecommendedValue = $row.RecommendedValue
-            Status          = $row.Status
-            Remediation     = $row.Remediation
-            Section         = $c.Section
-            Source          = $c.Collector
-            RiskSeverity    = if ($entry) { $entry.riskSeverity } else { 'Medium' }
-            ImpactRationale = if ($entry -and $entry.impactRating -and $entry.impactRating.rationale) { $entry.impactRating.rationale } else { '' }
-            Frameworks      = $fwHash
-        })
+            Status           = $row.Status
+            Remediation      = $row.Remediation
+            Section          = $c.Section
+            Source           = $c.Collector
+            SourceFile       = $c.FileName
+            RiskSeverity     = if ($entry) { $entry.riskSeverity } else { 'Medium' }
+            ImpactRationale  = if ($entry -and $entry.impactRating -and $entry.impactRating.rationale) { $entry.impactRating.rationale } else { '' }
+            Frameworks       = $fwHash
+        }
+        foreach ($evField in @('Evidence', 'ObservedValue', 'ExpectedValue', 'EvidenceSource', 'EvidenceTimestamp', 'CollectionMethod', 'PermissionRequired', 'Confidence', 'Limitations')) {
+            if ($row.PSObject.Properties[$evField]) {
+                $evVal = $row.$evField
+                if ($null -ne $evVal -and -not ($evVal -is [string] -and [string]::IsNullOrWhiteSpace($evVal))) {
+                    $findingObj[$evField] = $evVal
+                }
+            }
+        }
+        $allCisFindings.Add([PSCustomObject]$findingObj)
     }
 }
 

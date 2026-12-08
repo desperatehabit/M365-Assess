@@ -47847,7 +47847,7 @@
         "overrideReason": "Enabling Unified Audit Logging is a single toggle in the Purview compliance portal. No user impact, no service disruption. Complexity 2 (requires E5 or add-on licensing verification before enabling). Derivation miscounted this as phased because complexity reached 4 due to SCF weighting adjustment."
       },
       "remediation": {
-        "notes": "Enable unified audit logging. Purview compliance portal > Audit > Search > Start recording user and admin activity. PowerShell: Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true"
+        "notes": "Enable unified audit logging in Exchange Online PowerShell: Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true (note: Get-AdminAuditLogConfig always returns False in Security & Compliance PowerShell / Connect-IPPSSession). In the Microsoft Purview portal (https://purview.microsoft.com) > Solutions > Audit, select 'Start recording user and admin activity' if the banner is shown (the banner only appears when auditing is disabled)."
       },
       "impact": "Security incidents cannot be investigated, breaches cannot be scoped, and compliance audits cannot be satisfied. Attackers can operate for extended periods without any log trail to detect or reconstruct their activities.",
       "rationale": "Unified audit logging is the foundation of incident response and forensic investigation in Microsoft 365. Without it, there is no record of who accessed what, when, or what configuration changes were made.",
@@ -48981,11 +48981,12 @@
           "command": "Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true"
         },
         "portal": {
-          "path": "Microsoft Purview > Audit > Start recording user and admin activity",
+          "path": "Microsoft Purview (purview.microsoft.com) > Solutions > Audit",
           "steps": [
-            "Microsoft Purview",
-            "Audit",
-            "Start recording user and admin activity"
+            "Open the Microsoft Purview portal (https://purview.microsoft.com) and sign in with the Audit Logs or Organization Management role",
+            "Go to Solutions > Audit (or open https://purview.microsoft.com/auditlogsearch directly)",
+            "If auditing is disabled, click the 'Start recording user and admin activity' banner at the top of the Audit page (no banner appears when auditing is already enabled)",
+            "Wait up to 60 minutes for auditing to take effect, or verify via Exchange Online PowerShell: Connect-ExchangeOnline; Get-AdminAuditLogConfig | Format-List UnifiedAuditLogIngestionEnabled"
           ]
         }
       },

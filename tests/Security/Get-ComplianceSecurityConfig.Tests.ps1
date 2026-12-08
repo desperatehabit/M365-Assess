@@ -281,3 +281,77 @@ Describe 'Get-ComplianceSecurityConfig - DLP policies only in simulation (T-0954
         Remove-Item -Path 'Function:\Update-CheckProgress', 'Function:\Get-DlpCompliancePolicy' -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'Get-ComplianceSecurityConfig - Unified Audit Log EXO vs Purview IPPS session' {
+    BeforeEach {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        Remove-Item -Path 'Function:\Get-AdminAuditLogConfig', 'Function:\Get-ConnectionInformation',
+            'Function:\Get-DlpCompliancePolicy', 'Function:\Get-LabelPolicy', 'Function:\Get-ProtectionAlert',
+            'Function:\Get-AutoSensitivityLabelPolicy', 'Function:\Get-SupervisoryReviewPolicyV2' -ErrorAction SilentlyContinue
+    }
+
+    AfterEach {
+        Remove-Item -Path 'Function:\Update-CheckProgress', 'Function:\Get-AdminAuditLogConfig',
+            'Function:\Get-ConnectionInformation' -ErrorAction SilentlyContinue
+    }
+
+    It 'uses pre-read UnifiedAuditLogEnabled True even when Purview IPPS Get-AdminAuditLogConfig returns False' {
+        function global:Get-AdminAuditLogConfig { return @{ UnifiedAuditLogIngestionEnabled = $false } }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-ComplianceSecurityConfig.ps1" -UnifiedAuditLogEnabled $true
+
+        $audit = $settings | Where-Object { $_.Setting -eq 'Unified Audit Log (UAL) Ingestion' }
+        $audit.Status | Should -Be 'Pass'
+        $audit.CurrentValue | Should -Be 'True'
+    }
+
+    It 'uses pre-read UnifiedAuditLogEnabled False and reports Fail' {
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-ComplianceSecurityConfig.ps1" -UnifiedAuditLogEnabled $false
+
+        $audit = $settings | Where-Object { $_.Setting -eq 'Unified Audit Log (UAL) Ingestion' }
+        $audit.Status | Should -Be 'Fail'
+        $audit.CurrentValue | Should -Be 'False'
+    }
+
+    It 'reports Review instead of false Fail when standalone Get-AdminAuditLogConfig returns False in a Purview-only IPPS session' {
+        function global:Get-AdminAuditLogConfig { return @{ UnifiedAuditLogIngestionEnabled = $false } }
+        function global:Get-ConnectionInformation {
+            return @(
+                [PSCustomObject]@{
+                    State         = 'Connected'
+                    IsEopSession  = $true
+                    ConnectionUri = 'https://ps.compliance.protection.outlook.com/PowerShell-LiveId'
+                }
+            )
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-ComplianceSecurityConfig.ps1"
+
+        $audit = $settings | Where-Object { $_.Setting -eq 'Unified Audit Log (UAL) Ingestion' }
+        $audit.Status | Should -Be 'Review'
+        $audit.CurrentValue | Should -BeLike '*unreliable in Purview IPPS session*'
+    }
+
+    It 'reports Fail when standalone Get-AdminAuditLogConfig returns False in an Exchange Online session' {
+        function global:Get-AdminAuditLogConfig { return @{ UnifiedAuditLogIngestionEnabled = $false } }
+        function global:Get-ConnectionInformation {
+            return @(
+                [PSCustomObject]@{
+                    State         = 'Connected'
+                    IsEopSession  = $false
+                    ConnectionUri = 'https://outlook.office365.com/powershell-liveid/'
+                }
+            )
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-ComplianceSecurityConfig.ps1"
+
+        $audit = $settings | Where-Object { $_.Setting -eq 'Unified Audit Log (UAL) Ingestion' }
+        $audit.Status | Should -Be 'Fail'
+        $audit.CurrentValue | Should -Be 'False'
+    }
+}

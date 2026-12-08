@@ -412,3 +412,129 @@ Describe 'CA-EXCLUSION-001 with no enabled Conditional Access policies (T-0956)'
         Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'ENTRA-BREAKGLASS-002 license gating (MTP / Defender XDR)' {
+    BeforeAll {
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        function Get-MgContext { return @{ TenantId = 'test-tenant-id'; AuthType = 'Delegated' } }
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+        function Get-MgDirectoryRole { param($Filter) }
+        function Get-MgDirectoryRoleMemberAsUser { param($DirectoryRoleId, [switch]$All) }
+        function Get-MgIdentityConditionalAccessPolicy { param([switch]$All) }
+        function Get-MgServicePrincipal { param($Filter, [switch]$All) }
+        function Invoke-MgGraphRequest { param($Method, $Uri, $Body, $ErrorAction) }
+    }
+
+    AfterEach {
+        Remove-Variable -Name CheckProgressState -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+        Remove-Variable -Name CheckProgressState -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'returns NotLicensed without querying detectionRules when CheckProgressState marks ENTRA-BREAKGLASS-002 as license-skipped' {
+        Mock Import-Module { }
+        Mock Get-MgDirectoryRole {
+            @([PSCustomObject]@{ Id = 'ga-role-id'; DisplayName = 'Global Administrator'; RoleTemplateId = '62e90394-69f5-4237-9190-012177145e10' })
+        }
+        Mock Get-MgDirectoryRoleMemberAsUser {
+            @([PSCustomObject]@{ Id = 'user-1'; DisplayName = 'Break Glass Admin 1'; UserPrincipalName = 'bgadmin1@contoso.onmicrosoft.com'; SignInActivity = @{ LastSignInDateTime = $null; LastNonInteractiveSignInDateTime = $null }; OnPremisesSyncEnabled = $false })
+        }
+        Mock Get-MgIdentityConditionalAccessPolicy { @() }
+        Mock Get-MgServicePrincipal { @() }
+        Mock Invoke-MgGraphRequest { @{ value = @() } }
+
+        $global:CheckProgressState = @{
+            LicenseSkipped = @{
+                'ENTRA-BREAKGLASS-002' = @{
+                    Name          = 'Ensure emergency access account activity is monitored'
+                    RequiredPlans = @('MTP')
+                }
+            }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-StrykerIncidentReadiness.ps1"
+        $check = $settings | Where-Object { $_.CheckId -like 'ENTRA-BREAKGLASS-002*' } | Select-Object -First 1
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'NotLicensed'
+        $check.CurrentValue | Should -Match 'Requires MTP, not licensed'
+        Should -Not -Invoke Invoke-MgGraphRequest -ParameterFilter { $Uri -like '*detectionRules*' }
+    }
+
+    It 'returns NotLicensed when tenant subscribedSkus lack MTP (e.g. Business Premium)' {
+        Mock Import-Module { }
+        Mock Get-MgDirectoryRole {
+            @([PSCustomObject]@{ Id = 'ga-role-id'; DisplayName = 'Global Administrator'; RoleTemplateId = '62e90394-69f5-4237-9190-012177145e10' })
+        }
+        Mock Get-MgDirectoryRoleMemberAsUser {
+            @([PSCustomObject]@{ Id = 'user-1'; DisplayName = 'Break Glass Admin 1'; UserPrincipalName = 'bgadmin1@contoso.onmicrosoft.com'; SignInActivity = @{ LastSignInDateTime = $null; LastNonInteractiveSignInDateTime = $null }; OnPremisesSyncEnabled = $false })
+        }
+        Mock Get-MgIdentityConditionalAccessPolicy { @() }
+        Mock Get-MgServicePrincipal { @() }
+        Mock Invoke-MgGraphRequest {
+            if ($Uri -like '*subscribedSkus*') {
+                return @{
+                    value = @(
+                        @{
+                            skuPartNumber    = 'SPB'
+                            capabilityStatus = 'Enabled'
+                            consumedUnits    = 10
+                            appliesTo        = 'User'
+                            servicePlans     = @(
+                                @{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }
+                                @{ servicePlanName = 'ATP_ENTERPRISE'; provisioningStatus = 'Success' }
+                            )
+                        }
+                    )
+                }
+            }
+            return @{ value = @() }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-StrykerIncidentReadiness.ps1"
+        $check = $settings | Where-Object { $_.CheckId -like 'ENTRA-BREAKGLASS-002*' } | Select-Object -First 1
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'NotLicensed'
+        $check.CurrentValue | Should -Match 'Requires MTP, not licensed'
+        Should -Not -Invoke Invoke-MgGraphRequest -ParameterFilter { $Uri -like '*detectionRules*' }
+    }
+
+    It 'returns NotLicensed when MTP exists only on an unassigned user SKU (0 consumed seats)' {
+        Mock Import-Module { }
+        Mock Get-MgDirectoryRole {
+            @([PSCustomObject]@{ Id = 'ga-role-id'; DisplayName = 'Global Administrator'; RoleTemplateId = '62e90394-69f5-4237-9190-012177145e10' })
+        }
+        Mock Get-MgDirectoryRoleMemberAsUser {
+            @([PSCustomObject]@{ Id = 'user-1'; DisplayName = 'Break Glass Admin 1'; UserPrincipalName = 'bgadmin1@contoso.onmicrosoft.com'; SignInActivity = @{ LastSignInDateTime = $null; LastNonInteractiveSignInDateTime = $null }; OnPremisesSyncEnabled = $false })
+        }
+        Mock Get-MgIdentityConditionalAccessPolicy { @() }
+        Mock Get-MgServicePrincipal { @() }
+        Mock Invoke-MgGraphRequest {
+            if ($Uri -like '*subscribedSkus*') {
+                return @{
+                    value = @(
+                        @{
+                            skuPartNumber    = 'SPE_E5'
+                            capabilityStatus = 'Enabled'
+                            consumedUnits    = 0
+                            appliesTo        = 'User'
+                            servicePlans     = @(
+                                @{ servicePlanName = 'MTP'; provisioningStatus = 'Success' }
+                            )
+                        }
+                    )
+                }
+            }
+            return @{ value = @() }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Security/Get-StrykerIncidentReadiness.ps1"
+        $check = $settings | Where-Object { $_.CheckId -like 'ENTRA-BREAKGLASS-002*' } | Select-Object -First 1
+        $check | Should -Not -BeNullOrEmpty
+        $check.Status | Should -Be 'NotLicensed'
+        $check.CurrentValue | Should -Match '0 assigned seats'
+        Should -Not -Invoke Invoke-MgGraphRequest -ParameterFilter { $Uri -like '*detectionRules*' }
+    }
+}

@@ -1848,4 +1848,55 @@ describe("CisWorksheet", () => {
       vi.useRealTimers();
     }
   });
+
+  it("opens full control evidence drawer directly from a passing row with provenance and raw snapshot", async () => {
+    const ws = worksheet({
+      recommendations: [
+        item("1.1.1", "Ensure Administrative accounts are cloud-only", {
+          status: "pass",
+          statusSource: "automated",
+          before: "fail",
+          beforeFindings: [
+            { checkId: "ENTRA-CLOUDADMIN-001.1", status: "Fail", setting: "Cloud-only admins", currentValue: "1 synced admin", runId: "run-1", collectedAt: "2026-11-20T10:00:00.000Z" },
+          ],
+          current: {
+            outcome: "pass",
+            findings: [
+              {
+                checkId: "ENTRA-CLOUDADMIN-001.1",
+                status: "Pass",
+                setting: "Cloud-only admins",
+                currentValue: "0 synced admins",
+                recommendedValue: "0 synced admins",
+                collector: "Entra",
+                runId: "run-2",
+                collectedAt: "2026-11-29T10:00:00.000Z",
+                evidence: {
+                  source: "/v1.0/directoryRoles/members",
+                  collectionMethod: "Direct",
+                  permissionRequired: "RoleManagement.Read.Directory",
+                  raw: { OperationalAdmins: [{ UserPrincipalName: "admin@contoso.onmicrosoft.com" }] },
+                },
+              },
+            ],
+          },
+        }),
+      ],
+    });
+    const fetcher = vi.fn(async () => jsonResponse(ws));
+    render(<CisWorksheet tenantId={TENANT} fetcher={fetcher} />);
+
+    // Toolbar exposes structured JSON evidence download alongside Word/HTML/CSV.
+    const evidenceDownload = await screen.findByTestId("cis-download-evidence-json");
+    expect(evidenceDownload.getAttribute("href")).toBe(`/v1/tenants/${TENANT}/cis/report?format=json`);
+
+    // Passing row exposes one-click Evidence button without needing to expand the card.
+    fireEvent.click(screen.getByTestId("open-evidence-1.1.1"));
+    const drawer = await screen.findByTestId("cis-finding-drawer");
+    expect(drawer.textContent).toContain("Remediated from Fail");
+    expect(screen.getByTestId("cis-finding-drawer-provenance").textContent).toContain("/v1.0/directoryRoles/members");
+    expect(screen.getByTestId("cis-finding-drawer-provenance").textContent).toContain("run-2");
+    expect(screen.getByTestId("cis-finding-drawer-raw-evidence").textContent).toContain("admin@contoso.onmicrosoft.com");
+    expect(screen.getByTestId("cis-finding-drawer-baseline").textContent).toContain("1 synced admin");
+  });
 });

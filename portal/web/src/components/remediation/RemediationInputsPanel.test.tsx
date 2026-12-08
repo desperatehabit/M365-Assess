@@ -448,10 +448,21 @@ describe("RemediationInputsPanel", () => {
     const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const target = String(url);
       if (target.startsWith(`/v1/tenants/${TENANT}/users`)) {
+        const params = new URL(target, "http://localhost").searchParams;
+        const cursor = params.get("cursor");
+        if (!cursor) {
+          return json({
+            items: [
+              { id: "usr-bg-1", displayName: "Break Glass Admin", userPrincipalName: "bg@contoso.example", userType: "Member" },
+            ],
+            nextCursor: "page-2",
+          });
+        }
         return json({
           items: [
-            { id: "usr-bg-1", displayName: "Break Glass Admin", userPrincipalName: "bg@contoso.example", userType: "Member" },
+            { id: "usr-paul-2", displayName: "Paul Smith", userPrincipalName: "paul@contoso.example", userType: "Member" },
           ],
+          nextCursor: null,
         });
       }
       if (init?.method === "PUT") {
@@ -467,6 +478,9 @@ describe("RemediationInputsPanel", () => {
     const listbox = await screen.findByRole("listbox", { name: /Entra users/i });
     expect(listbox.textContent).toContain("Break Glass Admin");
     expect(listbox.textContent).toContain("bg@contoso.example");
+    // Follows nextCursor so users beyond page 1 (e.g. Paul Smith) are included.
+    expect(listbox.textContent).toContain("Paul Smith");
+    expect(listbox.textContent).toContain("paul@contoso.example");
 
     fireEvent.click(listbox.querySelector("input[type='checkbox']") as HTMLInputElement);
     fireEvent.click(screen.getByTestId("input-save-BreakGlassAccountId"));

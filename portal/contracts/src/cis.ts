@@ -111,6 +111,22 @@ export const CIS_OUTCOMES: readonly CisAutomatedOutcome[] = [
   "not-assessed",
 ];
 
+/** Structured provenance and raw snapshot captured for one assessment finding. */
+export interface CisFindingEvidence {
+  readonly observedValue?: string | null;
+  readonly expectedValue?: string | null;
+  readonly source?: string | null;
+  readonly timestamp?: string | null;
+  readonly collectionMethod?: string | null;
+  readonly permissionRequired?: string | null;
+  readonly confidence?: number | null;
+  readonly limitations?: string | null;
+  readonly sourceFile?: string | null;
+  readonly section?: string | null;
+  readonly remediation?: string | null;
+  readonly raw?: unknown;
+}
+
 export interface CisFinding {
   readonly checkId: string;
   readonly status: string;
@@ -123,6 +139,10 @@ export interface CisFinding {
   readonly remediationMode?: string | null;
   /** The run this result was read from. */
   readonly runId: string;
+  /** UTC ISO-8601 timestamp when this finding was collected (evidenceTimestamp or run finishedAt). */
+  readonly collectedAt?: string | null;
+  /** Structured provenance, API/cmdlet source, and raw snapshot when captured. */
+  readonly evidence?: CisFindingEvidence | null;
 }
 
 /** Control and remediation context for one mapped check (rationale, impact, what the fix changes). */

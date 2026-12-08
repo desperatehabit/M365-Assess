@@ -99,10 +99,30 @@ if ($IncludeOnPremAD) {
 }
 
 # Build the report from organization properties
+# onPremisesLastPasswordSyncDateTime is only exposed on Graph /beta/organization
+# (Get-MgOrganization uses v1.0 and leaves it null).
+$betaPasswordSyncByOrgId = @{}
+if (Get-Command -Name Invoke-MgGraphRequest -ErrorAction SilentlyContinue) {
+    try {
+        $betaOrgResp = Invoke-MgGraphRequest -Method GET -Uri '/beta/organization' -ErrorAction Stop
+        foreach ($betaOrg in @(if ($betaOrgResp -and $betaOrgResp['value']) { $betaOrgResp['value'] })) {
+            if ($betaOrg -and $betaOrg['id'] -and $betaOrg['onPremisesLastPasswordSyncDateTime']) {
+                $betaPasswordSyncByOrgId[[string]$betaOrg['id']] = $betaOrg['onPremisesLastPasswordSyncDateTime']
+            }
+        }
+    }
+    catch {
+        Write-Verbose "Could not query /beta/organization for password hash sync timestamp: $_"
+    }
+}
+
 $report = foreach ($org in $organizations) {
     $onPremSyncEnabled = $org.OnPremisesSyncEnabled
     $lastDirSyncTime = $org.OnPremisesLastSyncDateTime
     $lastPasswordSyncTime = $org.OnPremisesLastPasswordSyncDateTime
+    if (-not $lastPasswordSyncTime -and $org.Id -and $betaPasswordSyncByOrgId.ContainsKey([string]$org.Id)) {
+        $lastPasswordSyncTime = $betaPasswordSyncByOrgId[[string]$org.Id]
+    }
 
     # Determine sync type based on available properties
     $syncType = if ($onPremSyncEnabled -eq $true) {

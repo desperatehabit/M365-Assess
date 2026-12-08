@@ -59,6 +59,7 @@ class RunContextServices {
     [bool]$PermissionsChecked = $false
     [bool]$LicensesResolved = $false
     [hashtable]$TenantLicenses = $null
+    [object]$UnifiedAuditLogEnabled = $null
 
     RunContextServices() {
         $this.Connected = [System.Collections.Generic.HashSet[string]]::new()

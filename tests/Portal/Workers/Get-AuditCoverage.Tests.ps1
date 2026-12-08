@@ -58,6 +58,10 @@ Describe 'Get-AuditCoverage worker (T-0624)' {
             $entrySource | Should -Match 'ConvertTo-Json'
             $entrySource | Should -Match 'Disconnect-WorkerPurview'
         }
+        It 'connects ExchangeOnline (not Purview IPPS) so Get-AdminAuditLogConfig returns authoritative UAL state' {
+            $source = Get-Content -LiteralPath $script:worker -Raw
+            $source | Should -Match "connectParams\['Service'\]\s*=\s*'ExchangeOnline'"
+        }
     }
 
     Context 'the job envelope reader' {

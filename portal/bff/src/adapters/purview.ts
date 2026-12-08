@@ -39,7 +39,12 @@ import type {
   SafeLinksPolicySettings,
   SafeLinksProvider,
 } from "../routes/safelinks.js";
-import { createTenantWorker, raiseWorkerError, type WorkerRunner } from "./workers.js";
+import {
+  createEnvelopeWorker,
+  createTenantWorker,
+  raiseWorkerError,
+  type WorkerRunner,
+} from "./workers.js";
 
 export interface PurviewProviders {
   readonly dlp: PurviewDlpProvider;
@@ -62,10 +67,11 @@ interface WorkerPage<T> {
 function asPage<T>(value: unknown): WorkerPage<T> {
   const record = (value ?? {}) as Record<string, unknown>;
   const items = Array.isArray(record["items"]) ? (record["items"] as T[]) : [];
+  const rawCursor = record["nextCursor"];
   return {
     tenantId: String(record["tenantId"] ?? ""),
     items,
-    nextCursor: typeof record["nextCursor"] === "string" ? record["nextCursor"] : null,
+    nextCursor: typeof rawCursor === "string" && rawCursor.trim() !== "" ? rawCursor : null,
     totalCount: typeof record["totalCount"] === "number" ? record["totalCount"] : items.length,
   };
 }
@@ -88,10 +94,13 @@ function toChangeResult(value: unknown): SafeLinksChangeResult {
 }
 
 export function createPurviewProviders(run: WorkerRunner, credentials: CredentialStoreRow): PurviewProviders {
+  // DLP, labels/SITs, and retention workers read the T-0007 envelope (`schemaVersion: "v1"` + `payload`),
+  // while get-safelinks.ps1 reads `schemaVersion: "v1"` with flat top-level action/filter fields.
+  const envelope = createEnvelopeWorker(run, credentials);
   const call = createTenantWorker(run, credentials);
 
   async function dlpList(tenantId: string, filter?: PurviewDlpFilter): Promise<PurviewDlpPage> {
-    const result = await call<unknown>("get-purview-dlp.ps1", tenantId, {
+    const result = await envelope<unknown>("get-purview-dlp.ps1", tenantId, {
       ...(filter?.search ? { search: filter.search } : {}),
       ...(filter?.state ? { state: filter.state } : {}),
       top: filter?.limit ?? MAX_PAGE_LIMIT,
@@ -102,7 +111,7 @@ export function createPurviewProviders(run: WorkerRunner, credentials: Credentia
   }
 
   async function labelList(tenantId: string, filter?: PurviewLabelFilter): Promise<PurviewLabelPage> {
-    const result = await call<unknown>("get-purview-labels.ps1", tenantId, {
+    const result = await envelope<unknown>("get-purview-labels.ps1", tenantId, {
       kind: "labels",
       ...(filter?.search ? { search: filter.search } : {}),
       ...(filter?.state ? { state: filter.state } : {}),
@@ -114,7 +123,7 @@ export function createPurviewProviders(run: WorkerRunner, credentials: Credentia
   }
 
   async function sitList(tenantId: string, filter?: PurviewSitFilter): Promise<PurviewSitPage> {
-    const result = await call<unknown>("get-purview-labels.ps1", tenantId, {
+    const result = await envelope<unknown>("get-purview-labels.ps1", tenantId, {
       kind: "sits",
       ...(filter?.search ? { search: filter.search } : {}),
       ...(filter?.type ? { type: filter.type } : {}),
@@ -126,7 +135,7 @@ export function createPurviewProviders(run: WorkerRunner, credentials: Credentia
   }
 
   async function retentionList(tenantId: string, filter?: PurviewRetentionFilter): Promise<PurviewRetentionPage> {
-    const result = await call<unknown>("get-purview-retention.ps1", tenantId, {
+    const result = await envelope<unknown>("get-purview-retention.ps1", tenantId, {
       ...(filter?.search ? { search: filter.search } : {}),
       ...(filter?.state ? { state: filter.state } : {}),
       top: filter?.limit ?? MAX_PAGE_LIMIT,
@@ -138,6 +147,7 @@ export function createPurviewProviders(run: WorkerRunner, credentials: Credentia
 
   async function safeLinksList(tenantId: string, filter: SafeLinksFilter): Promise<SafeLinksPage> {
     const result = await call<unknown>("get-safelinks.ps1", tenantId, {
+      schemaVersion: "v1",
       ...(filter.search ? { search: filter.search } : {}),
       ...(filter.state ? { state: filter.state } : {}),
       top: filter.limit,
@@ -156,6 +166,7 @@ export function createPurviewProviders(run: WorkerRunner, credentials: Credentia
       "get-safelinks.ps1",
       tenantId,
       {
+        schemaVersion: "v1",
         ...fields,
         dryRun: preview,
         confirmed: !preview,

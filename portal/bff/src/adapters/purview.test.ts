@@ -97,22 +97,16 @@ const SAFELINKS_PAGE = {
 
 function listRunner() {
   return recordingRunner((job) => {
-    switch (job["entrypoint"] ?? "") {
-      default:
-        break;
-    }
-    if (job["kind"] === "labels") return LABEL_PAGE;
-    if (job["kind"] === "sits") return SIT_PAGE;
+    const payload = (job["payload"] ?? job) as Record<string, unknown>;
+    if (payload["kind"] === "labels") return LABEL_PAGE;
+    if (payload["kind"] === "sits") return SIT_PAGE;
     if (job["action"] === "list") return SAFELINKS_PAGE;
-    if (job["area"] === "retention" || job["state"] !== undefined || job["search"] !== undefined) {
-      // get-purview-retention.ps1 and get-purview-dlp.ps1 share the field shape.
-    }
     return DLP_PAGE;
   });
 }
 
 describe("createPurviewProviders (T-0860)", () => {
-  it("calls get-purview-dlp.ps1 with the credential block and list filters", async () => {
+  it("calls get-purview-dlp.ps1 with the T-0007 envelope, credential block, and list filters", async () => {
     const { run, calls } = recordingRunner(() => DLP_PAGE);
     const providers = createPurviewProviders(run, credentials);
 
@@ -122,11 +116,14 @@ describe("createPurviewProviders (T-0860)", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.entrypoint).toBe("get-purview-dlp.ps1");
     expect(calls[0]!.job).toMatchObject({
+      schemaVersion: "v1",
       tenantId: TENANT,
-      search: "finance",
-      state: "enabled",
-      top: 25,
-      cursor: "opaque",
+      payload: {
+        search: "finance",
+        state: "enabled",
+        top: 25,
+        cursor: "opaque",
+      },
       credential: { credentialRef: `tenants/${TENANT}/credential` },
     });
   });
@@ -139,17 +136,23 @@ describe("createPurviewProviders (T-0860)", () => {
     expect(await providers.dlpWrite.getPolicy(TENANT, "missing")).toBeUndefined();
   });
 
-  it("calls get-purview-labels.ps1 for labels and SITs with the kind filter", async () => {
+  it("calls get-purview-labels.ps1 for labels and SITs with T-0007 envelope and kind filter", async () => {
     const { run, calls } = listRunner();
     const providers = createPurviewProviders(run, credentials);
 
     const labels = await providers.labels.listLabels(TENANT, { search: "conf", state: "enabled" });
     expect(labels.items[0]).toMatchObject({ id: "label-1", name: "Confidential" });
-    expect(calls.at(-1)!.job).toMatchObject({ kind: "labels", search: "conf", state: "enabled" });
+    expect(calls.at(-1)!.job).toMatchObject({
+      schemaVersion: "v1",
+      payload: { kind: "labels", search: "conf", state: "enabled" },
+    });
 
     const sits = await providers.labels.listSits(TENANT, { type: "builtin" });
     expect(sits.items[0]).toMatchObject({ id: "sit-1", type: "builtin" });
-    expect(calls.at(-1)!.job).toMatchObject({ kind: "sits", type: "builtin" });
+    expect(calls.at(-1)!.job).toMatchObject({
+      schemaVersion: "v1",
+      payload: { kind: "sits", type: "builtin" },
+    });
 
     const label = await providers.labels.getLabel(TENANT, "label-1");
     expect(label).toMatchObject({ id: "label-1", priority: 1 });
@@ -157,27 +160,32 @@ describe("createPurviewProviders (T-0860)", () => {
     expect(sit).toMatchObject({ id: "sit-1", patternConfidence: "High" });
   });
 
-  it("calls get-purview-retention.ps1 with the list filters", async () => {
+  it("calls get-purview-retention.ps1 with the T-0007 envelope and list filters", async () => {
     const { run, calls } = recordingRunner(() => RETENTION_PAGE);
     const providers = createPurviewProviders(run, credentials);
 
     const page = await providers.retention.listPolicies(TENANT, { state: "enabled" });
     expect(page.items[0]).toMatchObject({ id: "policy-1", retentionPeriod: "P7Y", disposition: "keep" });
     expect(calls[0]!.entrypoint).toBe("get-purview-retention.ps1");
-    expect(calls[0]!.job).toMatchObject({ tenantId: TENANT, state: "enabled", credential: { credentialRef: `tenants/${TENANT}/credential` } });
+    expect(calls[0]!.job).toMatchObject({
+      schemaVersion: "v1",
+      tenantId: TENANT,
+      payload: { state: "enabled" },
+      credential: { credentialRef: `tenants/${TENANT}/credential` },
+    });
 
     const policy = await providers.retention.getPolicy(TENANT, "policy-1");
     expect(policy).toMatchObject({ id: "policy-1", name: "Retain 7 years" });
   });
 
-  it("lists Safe Links policies through get-safelinks.ps1", async () => {
+  it("lists Safe Links policies through get-safelinks.ps1 with schemaVersion v1", async () => {
     const { run, calls } = recordingRunner(() => SAFELINKS_PAGE);
     const providers = createPurviewProviders(run, credentials);
 
     const page = await providers.safelinks.listPolicies(TENANT, { search: "exec", state: "enabled", cursor: null, limit: 50 });
     expect(page.items[0]).toMatchObject({ id: "policy-1", detonation: true });
     expect(calls[0]!.entrypoint).toBe("get-safelinks.ps1");
-    expect(calls[0]!.job).toMatchObject({ tenantId: TENANT, search: "exec", top: 50 });
+    expect(calls[0]!.job).toMatchObject({ schemaVersion: "v1", tenantId: TENANT, search: "exec", top: 50 });
   });
 
   it("previews a Safe Links create as a plan with no tenant write", async () => {

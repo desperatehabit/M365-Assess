@@ -81,6 +81,6 @@ export async function saveCisBaseline(tenantId: string, runId: string | null, fe
   await expectOk(response, "Save the baseline");
 }
 
-export function cisReportHref(tenantId: string, format: "docx" | "html" | "csv"): string {
+export function cisReportHref(tenantId: string, format: "docx" | "html" | "csv" | "json"): string {
   return `${base(tenantId)}/report?format=${format}`;
 }

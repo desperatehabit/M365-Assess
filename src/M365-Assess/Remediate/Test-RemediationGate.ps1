@@ -75,9 +75,14 @@ function Get-RemediationTenantServicePlan {
 
     try {
         $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        $uri = '/v1.0/subscribedSkus?$select=skuPartNumber,servicePlans'
+        $uri = '/v1.0/subscribedSkus?$select=skuPartNumber,capabilityStatus,consumedUnits,appliesTo,servicePlans'
         $response = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HashTable -ErrorAction Stop
         foreach ($sku in @($response['value'])) {
+            if ($null -eq $sku) { continue }
+            $capStatus = if ($sku -is [System.Collections.IDictionary] -and $sku.Contains('capabilityStatus')) { [string]$sku['capabilityStatus'] } else { '' }
+            if (-not [string]::IsNullOrWhiteSpace($capStatus) -and $capStatus -notin @('Enabled', 'Warning')) { continue }
+            $appliesTo = if ($sku -is [System.Collections.IDictionary] -and $sku.Contains('appliesTo')) { [string]$sku['appliesTo'] } else { '' }
+            if ($sku -is [System.Collections.IDictionary] -and $sku.Contains('consumedUnits') -and $null -ne $sku['consumedUnits'] -and [int]$sku['consumedUnits'] -le 0 -and $appliesTo -ne 'Company') { continue }
             foreach ($plan in @($sku['servicePlans'])) {
                 if ([string]$plan['provisioningStatus'] -eq 'Success') { $null = $names.Add([string]$plan['servicePlanName']) }
             }
