@@ -136,9 +136,19 @@ export function RemediationHistoryTable({
                   </td>
                   <td style={{ ...tdStyle, ...monoStyle }}>{formatTransition(row.before, row.after)}</td>
                   <td style={tdStyle}>
-                    <span className="status-badge" style={statusBadgeStyle(row.state)}>
-                      {row.error ? "failed" : row.state}
-                    </span>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" }}>
+                      <span className="status-badge" style={statusBadgeStyle(row.error ? "failed" : row.state)}>
+                        {row.error ? "failed" : row.state}
+                      </span>
+                      {row.error && (
+                        <span
+                          style={{ fontSize: "12px", color: "var(--danger-text)", maxWidth: "300px", wordBreak: "break-word" }}
+                          data-testid={`history-error-${row.id}`}
+                        >
+                          {row.error}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td style={{ ...tdStyle, ...monoStyle }}>{row.correlationId ?? "—"}</td>
                 </tr>
