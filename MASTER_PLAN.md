@@ -1,24 +1,35 @@
 # Master Plan — M365-Assess portal to compliance console
 
-_Written 2026-11-16. Update the checkboxes as work lands; do not reorder phases without
-recording why._
+_Written 2026-11-16; updated 2026-12-08 (multi-surface manual-first controls, per-client Environment Profile, CIS Controls v8 IG1/IG2 anchor, Linux & hypervisor coverage, 15 Intune scripts, and co-equal first-party agent track). Update the checkboxes as work lands; do not reorder phases without recording why._
 
 ## The finish line
 
 A single console where, for each client, an operator can see compliance posture by framework
-(CMMC, NIST, CIS, HIPAA, PCI DSS, STIG) across four surfaces:
+(CIS Controls v8, CIS M365, CMMC 2.0, NIST 800-53 / CSF, HIPAA, PCI DSS, SOC 2, ISO 27001/27002,
+Essential Eight, CISA SCuBA, FedRAMP, DISA STIG, MITRE ATT&CK) across five surfaces:
 
-1. **Microsoft 365** — assessed and managed by the existing portal and module.
-2. **Workstations and servers** — CIS baselines deployed through Intune; state read from Intune
-   and from the client's RMM (NinjaOne or ConnectWise Automate).
-3. **Network** — switches, access points, routers, and firewalls, read from Auvik or the
-   NinjaOne network collector.
-4. **Documentation** — the client's policies, System Security Plan, and POA&M.
+1. **Microsoft 365** — assessed and remediated by the existing portal and module.
+2. **Workstations & servers (Windows and Linux)** — strategic direction is Intune-first for
+   workstations (eliminating on-prem servers where possible); remaining Windows and Linux servers
+   managed under CIS baselines (and DoD STIG where CMMC L2 requires it). Starts with manual guided
+   steps + existing Intune automation, upgrading seamlessly to Intune CIS Build Kits, RMM
+   (NinjaOne / ConnectWise Automate), or a first-party cross-platform Windows/Linux agent.
+3. **Hypervisors & virtualization** — VMware (vCenter, vSphere, vSAN) and Hyper-V hosts where
+   on-premises workloads remain; manual-first hardening/attestation with vendor playbooks.
+4. **Network & wireless** — every client has at least one physical office even when remote-heavy:
+   firewalls (SonicWall / SonicWall FIPS mode, FortiGate, Cisco), switches, and wireless APs
+   (UniFi, HP Aruba, Cisco, Dell). Manual-first guided checks & vendor playbooks immediately,
+   upgrading to Auvik, NinjaOne network collector, or vendor APIs in Phase 8.
+5. **Documentation** — the client's policies, System Security Plan, and POA&M.
 
-Evidence is collected automatically, and remediation is automated where a safe path exists.
+Evidence is collected automatically where a collector exists, and guided manual checklists with
+vendor-tailored remediation steps fill every gap right now without waiting on third-party APIs.
+Controls use one unified control model so each check upgrades cleanly from `manual` to `automated`
+without losing customer history or attestations.
 
-Sources are chosen **per client**: one client may be NinjaOne for endpoints and network; another
-may be Automate for endpoints and Auvik for network.
+Surfaces, vendor stacks, and collection sources are chosen **per client** via a **Client
+Environment Profile**: e.g., one client may be pure Intune + SonicWall FIPS + UniFi + Hyper-V,
+while another is Hybrid AD + FortiGate + HP Aruba + VMware vSphere/vSAN + Linux & Windows servers.
 
 ## Priority track — CIS Microsoft 365 engagement (added 2026-11-28)
 
@@ -80,7 +91,11 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
       Sections 6 (Exchange, 12/12), 7 (SharePoint, 13/13) and 8 (Teams, 17/17) all pass 100%._
 - [x] CIS deliverable (T-0990): the report, as Word, HTML or CSV, with the tenant at the
       baseline run and now, and the reason for every accepted risk, manual check, not
-      applicable and not licensed item. _Not yet opened in Word._
+      applicable and not licensed item. _Extended 2026-12-07/08 (PRs #77–#80): added structured
+      finding provenance & `format=json` evidence bundle export, accurate unassigned-SKU license
+      gating, Purview SIT picker, batched post-fix re-assessment banner, global job queue tray,
+      reusable `compliance-worksheet` primitives, CMMC `/ssp` guided remediation parity, and
+      `/remediation` UX alignment._
 - [ ] Onboard the customer tenant and run it.
 
 ## How to read this plan
@@ -235,34 +250,107 @@ Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-
 
 No code. This phase can overlap Phases 1 and 2.
 
-- [ ] Review and approve **EPIC-042** first. Its data model (control, finding, source) is what
-      every later phase writes into.
-- [ ] Review and approve EPIC-043 to EPIC-047. Leave EPIC-048 parked.
-- [ ] Answer the open questions that shape the model:
+- [ ] Review and approve **EPIC-042** first. Its data model (control, finding, source, surface,
+      client environment profile) is what every later phase writes into.
+- [ ] Review and approve EPIC-043 to EPIC-048 (note: EPIC-048 first-party Windows/Linux agent is
+      promoted from parked to a co-equal option alongside EPIC-045 RMM integrations; see 2026-12-08
+      decisions).
+- [x] Settle multi-surface & standard MSP customer model (2026-12-08):
+  - [x] **Per-client Environment Profile** capturing active surfaces (`m365`, `endpoint-windows`,
+        `endpoint-macos`, `server-windows`, `server-linux`, `hypervisor`, `network`, `wireless`,
+        `documentation`) and vendor stack (firewall: SonicWall / SonicWall FIPS / FortiGate /
+        Cisco / other; switching & wireless: UniFi / HP Aruba / Cisco / Dell / other; hypervisor:
+        VMware vSphere-vSAN / Hyper-V / none; endpoint management: Intune-only / hybrid / RMM).
+        Auto-scopes irrelevant controls to `not-applicable` with explainable reason and selects
+        vendor-tailored manual remediation playbooks.
+  - [x] **Unified cross-surface control model:** every check (automated M365/Intune or manual
+        endpoint/server/hypervisor/network/wireless/docs) carries `surface`, `collectionMode`
+        (`automated` | `manual`), `remediationMode` (`auto` | `manual`), framework mappings,
+        evidence prompts, and vendor-specific manual playbooks so controls flip cleanly from
+        `manual` to `automated` when Intune, RMM, Auvik, or first-party agent collectors come
+        online without changing control IDs or losing customer history.
+  - [x] **Anchor cross-surface MSP baseline:** **CIS Controls v8 (IG1 / IG2)** first, with
+        regulated verticals (CMMC 2.0, HIPAA, PCI DSS, NIST, DoD STIG for servers) rolling up
+        against the same unified controls.
+  - [x] **Immediate endpoint automation:** validate and enable the 15 existing Intune remediation
+        scripts already on disk alongside manual-first endpoint/network/wireless controls.
+- [ ] Answer the remaining open questions that shape the model:
   - [ ] CMMC assessment objectives: control level, or objective level (800-171A)?
   - [ ] Inherited controls: a distinct `inherited` state?
   - [ ] Evidence retention period (proposed: 6 years).
   - [ ] Intune policy state versus on-device assessment: which will the assessor accept?
   - [ ] Policy template source: existing set, or write one? (Start this early; see Phase 9.)
   - [ ] Policy approval: recorded by the operator, or signed by the client in the portal?
-- [ ] Agree the shared `Device` and `DeviceSourceLink` model used by Phases 6, 7, and 8.
+- [ ] Agree the shared `Device` and `DeviceSourceLink` model (covering Windows workstations,
+      Windows & Linux servers, hypervisors, and network/wireless devices) used by Phases 6, 7, 8,
+      and 10.
 - [ ] Author child tickets for EPIC-042 (from T-0909) once it is approved.
 
 **Exit:** EPIC-042 approved with tickets; the others approved or explicitly deferred.
 
-## Phase 4 — Compliance foundation (EPIC-042)
+## Phase 4 — Compliance foundation, Manual-First Multi-Surface & Intune Quick Wins (EPIC-042)
 
-- [ ] Control and finding schema with a `source` discriminator; roll-up rule with tests that
-      include non-M365 findings.
-- [ ] Feed existing M365 findings into the model.
-- [ ] Framework enrolment per client.
-- [ ] Framework page and control detail.
-- [ ] Applicability (not applicable, with justification) and manual attestation with expiry.
-- [ ] Coverage view: controls with no source.
+Split into **4A** (immediate value for standard MSP clients across all surfaces using manual steps
++ existing Intune automation) and **4B** (full 15-framework worksheets & fleet views).
+
+### Phase 4A — Client Environment Profile, Unified Multi-Surface Catalog & CIS Controls v8 Anchor
+- [ ] **Client Environment Profile (DB + BFF + Tenant Settings UI):** persist per-client active
+      surfaces and vendor stack (firewall, switching/wireless, hypervisor, endpoint management,
+      Windows/Linux server presence, office count) and use it to auto-scope N/A controls and pick
+      vendor-specific manual remediation playbooks.
+- [ ] **Unified control & finding schema** with `surface` (`m365`, `endpoint-windows`,
+      `endpoint-macos`, `server-windows`, `server-linux`, `hypervisor`, `network`, `wireless`,
+      `documentation`), `source` discriminator, and `collectionMode` (`automated` | `manual`);
+      roll-up rule with tests that mix M365, Intune, and manual non-M365 findings.
+- [ ] **Manual-first Endpoint, Server (Windows & Linux), Hypervisor, Network & Wireless control
+      catalog:** author structured controls mapped first to **CIS Controls v8 (IG1/IG2)** — and
+      cross-mapped to CMMC 2.0, HIPAA, PCI DSS, NIST 800-53/CSF, SOC 2, ISO 27001, STIG — each
+      with verification steps, evidence prompts, and vendor-tailored manual remediation playbooks:
+  - [ ] **Endpoints (Windows/macOS workstations):** BitLocker/FileVault, local admin removal,
+        EDR/AV, OS & third-party patching, host firewall, USB/removable media, screen lock,
+        browser/DNS filtering, Intune enrollment & compliance.
+  - [ ] **Servers (Windows & Linux):** CIS Windows Server & CIS Linux (Ubuntu/RHEL/Debian)
+        hardening checklists (SSH key-only/root disable, unattended/managed patching, host
+        firewall `ufw`/`firewalld`, auditd/EventLog forwarding, service minimization, DoD STIG
+        overlay for CMMC L2 servers).
+  - [ ] **Hypervisors:** VMware (vCenter/vSphere/vSAN — ESXi lockdown mode, SSH disabled, patching,
+        management VLAN isolation, immutable backups, MFA/SSO) and Hyper-V (host isolation,
+        BitLocker/TPM, Shielded/vTPM VMs, patching, backup isolation).
+  - [ ] **Network & Firewalls:** SonicWall (including FIPS mode for HIPAA/CMMC), FortiGate, Cisco
+        — admin MFA, no WAN management, egress filtering, VLAN segmentation (corporate / guest /
+        IoT / management / server), IDS/IPS & SSL inspection, firmware cadence, syslog/SIEM
+        forwarding, backup configs.
+  - [ ] **Wireless:** UniFi, HP Aruba, Cisco, Dell — WPA2/WPA3-Enterprise (802.1X) for corporate
+        SSID, strict client & VLAN isolation on guest Wi-Fi, rogue AP detection, management plane
+        isolation, AP firmware cadence.
+- [ ] **Validate & enable the 15 existing Intune remediation scripts** (`src/M365-Assess/Remediate/Scripts/Intune/`
+      — `INTUNE-ENCRYPTION-001`, `INTUNE-UPDATE-001`, `INTUNE-APPCONTROL-001`,
+      `INTUNE-REMOVABLEMEDIA-001`, `INTUNE-PORTSTORAGE-001`, `INTUNE-WIFI-001`,
+      `INTUNE-VPNCONFIG-001`, `INTUNE-REMOTEVPN-001`, `INTUNE-FIPS-001`, `INTUNE-MOBILECODE-001`,
+      `INTUNE-MOBILEENCRYPT-001`, `INTUNE-ENROLL-001`, `INTUNE-ENROLLMENT-001`,
+      `INTUNE-AUTODISC-001`, `INTUNE-INVENTORY-001`) + add a script for `INTUNE-FIREWALL-001` so
+      Intune-managed workstation fleets get automated fixes right away.
+- [ ] **CIS Controls v8 (IG1/IG2) worksheet** built on the shared `compliance-worksheet`
+      primitives (filtering by Implementation Group IG1/IG2/IG3, surface, vendor playbook,
+      automated vs manual, inline remediation, finding detail drawer, batched re-assessment).
+
+### Phase 4B — Remaining Frameworks, Applicability & Fleet Rollups
+- [ ] Feed existing M365 & Intune findings into the unified control model.
+- [ ] Framework enrolment per client and unified `/frameworks` Hub across all 15 shipped
+      frameworks (CIS v8, CIS M365, CMMC 2.0, HIPAA, PCI DSS v4, NIST 800-53 r5, NIST CSF 2.0,
+      SOC 2, ISO 27001/27002, CISA SCuBA, FedRAMP, Essential Eight, DISA STIG, MITRE ATT&CK) with
+      framework-specific UI adapters (e.g. HIPAA Required/Addressable, PCI Compensating Control,
+      ISO 27001 SoA, Essential Eight ML1–3, STIG CAT I–III).
+- [ ] Applicability (manual + Environment Profile auto-scoped `not-applicable`, with justification)
+      and manual attestation with expiry / review cadence.
+- [ ] Coverage view: controls by surface (`automated` vs `manual` vs `no source`) so operators see
+      exact manual vs automated coverage per client.
 - [ ] Fleet compliance view across clients.
 
-**Exit:** a client enrolled in CMMC L2 shows every control with a derived status from M365
-data, and the gaps are visible.
+**Exit:** a standard MSP client configured with its Environment Profile and enrolled in CIS
+Controls v8 (plus CMMC L2 / HIPAA where needed) shows every M365, endpoint, server (Windows &
+Linux), hypervisor, network, and wireless control — automated for M365/Intune and guided manual
+with vendor-specific remediation steps for everything else — and the gaps are visible.
 
 ## Phase 5 — Evidence locker (EPIC-043)
 
@@ -278,53 +366,85 @@ package can be handed to an assessor.
 
 ## Phase 6 — Workstation CIS baselines via Intune (EPIC-044)
 
-Can start once Phase 4's schema has landed; _parallel_ with Phase 5.
+Can start once Phase 4's schema has landed; _parallel_ with Phase 5. Directly advances the MSP
+strategy of eliminating on-premises servers where possible and converting workstation fleets to
+Intune-first management. Builds on the 15+ Intune remediation scripts validated in Phase 4A.
 
 - [ ] Confirm the CIS Build Kit format from SecureSuite; build the importer. No CIS content is
       committed to this public repository.
 - [ ] Shared `Device` model migration (if Phase 7 has not already landed it).
 - [ ] Staged deployment (pilot ring, then wider) through the remediation engine, with rollback.
-- [ ] Per-device, per-setting readback from Intune into control findings.
+- [ ] Per-device, per-setting readback from Intune into control findings (upgrading Phase 4A
+      manual Windows workstation controls from `manual` to `automated`).
 - [ ] Map benchmark recommendations to `WIN-*` checks; widen `sync-scope.json` only when an
       endpoint source is enabled.
 - [ ] Exceptions with reason and expiry.
 - [ ] Drift detection and alerting.
-- [ ] STIG importer on the same model (second, after CIS).
+- [ ] STIG importer on the same model (second, after CIS — covering Windows Server & CMMC L2
+      environments where STIG baselines are required).
 
 **Exit:** a CIS Windows 11 baseline is deployed to a pilot group at a real client and its
 results change control status.
 
-## Phase 7 — RMM integrations (EPIC-045)
+## Phase 7 — Endpoint & server collectors: RMM integrations (EPIC-045) or First-Party Agent (EPIC-048)
 
+Third-party RMM vendors have inconsistent support and weaker Linux server coverage, so **EPIC-048
+(first-party lightweight Windows & Linux collector/remote-access agent)** is elevated from a
+late-stage fallback to a **co-equal path alongside RMM integrations**. Both write into the exact
+same unified `Device` and `Finding` schema and upgrade Phase 4A manual Windows/Linux server and
+endpoint controls from `manual` to `automated`.
+
+### Track 7A — RMM adapters (EPIC-045)
 - [ ] Gather access: NinjaOne region and API credentials; Automate version, hosting, and API
       credentials. A non-production instance for each if available.
 - [ ] RMM adapter interface and per-client source assignment (which connection supplies
-      endpoint data, which supplies network data).
+      endpoint/server data, which supplies network data).
 - [ ] **NinjaOne adapter, read-only:** connect, test, map organisations to tenants, sync
-      workstations, servers, and network devices.
-- [ ] Unified device list and posture facts (patch, encryption, AV, software) as findings.
+      workstations, Windows/Linux servers, and network devices.
+- [ ] Unified device list and posture facts (patch, encryption, AV/EDR, local admins, software)
+      as findings.
 - [ ] **ConnectWise Automate adapter, read-only:** workstation and server data only.
 - [ ] Device reconciliation across Intune, Entra, and the client's assigned RMM.
 - [ ] **Script dispatch**, after read-only sync is proven: allow-list, separate permission,
       off by default, audited, output captured as evidence. Security review before enabling
       at any client.
 
-**Exit:** for one NinjaOne client and one Automate client, endpoint state feeds control status
-and an approved script can be run on a test device.
+### Track 7B — First-party cross-platform Windows & Linux agent (EPIC-048, co-equal / parallel)
+- [ ] Architecture & ADR: hosting, mTLS/enrollment auth, least-privilege execution model,
+      signed binaries (Windows + Linux systemd), and independent security review before any client
+      deployment.
+- [ ] **Read-only posture collector first (Windows & Linux servers/workstations):** OS/patch
+      state, disk encryption, host firewall (`Windows Firewall` / `ufw` / `firewalld`), SSH config,
+      local admins/sudoers, AV/EDR status, CIS/STIG benchmark checks — writing straight into the
+      Phase 4 unified control findings.
+- [ ] **Gated remote remediation / script runner (second):** signed/allow-listed playbooks,
+      audited before/after evidence capture, separate permission, off by default per client.
 
-## Phase 8 — Network posture (EPIC-047)
+**Exit:** for pilot clients (Windows + Linux servers and workstations), live endpoint/server state
+feeds control status automatically via either the assigned RMM adapter or the first-party agent,
+and approved remediations can run on a test device with audited output.
 
-- [ ] Network source adapter interface.
+## Phase 8 — Network, wireless & hypervisor posture (EPIC-047)
+
+Upgrades the Phase 4A manual-first network (SonicWall / SonicWall FIPS, FortiGate, Cisco),
+wireless (UniFi, HP Aruba, Cisco, Dell), and hypervisor (VMware vSphere/vSAN, Hyper-V) controls
+to automated telemetry where supported while keeping manual attestation first-class for devices
+without APIs.
+
+- [ ] Network & infrastructure source adapter interface.
 - [ ] NinjaOne network collector data (rides on the Phase 7 adapter).
 - [ ] **Auvik adapter:** connect, map sites to tenants, sync switches, access points, routers,
       and firewalls.
+- [ ] Vendor-direct read-only collectors where high-value (e.g., UniFi Network controller,
+      SonicWall / FortiGate config/firmware checks, VMware vCenter / Hyper-V host posture).
 - [ ] Cross-source device matching: one device, both badges, conflicting facts shown.
 - [ ] Firmware and end-of-support posture as findings.
 - [ ] External exposure check, limited to operator-confirmed addresses.
-- [ ] Manual devices with attestation; boundary record and network diagram.
+- [ ] Manual devices with attestation (continuing Phase 4A vendor playbooks); boundary record and
+      network diagram.
 
-**Exit:** a NinjaOne-network client and an Auvik client both show network devices feeding
-control status.
+**Exit:** a NinjaOne-network client, an Auvik client, and a manual/vendor-direct client all show
+network, wireless, and hypervisor posture feeding control status cleanly.
 
 ## Phase 9 — Policies, SSP, and POA&M (EPIC-046)
 
@@ -341,13 +461,17 @@ during Phase 3. The 20-document set is listed in the EPIC-046 SPEC §11.
 **Exit:** a client's documentation controls are no longer `not-assessed`, and an SSP and POA&M
 can be produced on demand.
 
-## Phase 10 — Agent decision (EPIC-048)
+## Phase 10 — Agent expansion & coverage gap closure (EPIC-048)
 
-- [ ] With Phases 6 to 8 live, read the reconciliation and coverage views: which devices and
-      which checks does nothing reach?
-- [ ] Decide: build the agent, or close the epic. Record the decision as an ADR.
-- [ ] If building: settle hosting, endpoint privilege, runtime, and code signing before any
-      ticket is authored; independent security review before any client deployment.
+With Phase 7 (Track 7A RMM and/or Track 7B initial first-party Windows/Linux agent) and Phase 8
+live, review the reconciliation and coverage views to close remaining gaps:
+
+- [ ] Read the coverage view across clients: which surfaces, OSes (especially Linux servers), and
+      checks still rely on manual attestation?
+- [ ] Decide whether to expand first-party agent capabilities (e.g., remote access / deeper
+      benchmark automation / hypervisor probes) to replace remaining RMM dependencies, and record
+      the decision as an ADR.
+- [ ] Complete security review and code-signing audit before widening automated remediation scope.
 
 ## Phase 11 — Production readiness
 
@@ -388,4 +512,9 @@ Phase 3 (design, overlaps 1-2) ─► Phase 4 ─┬─► Phase 5 ────�
 | 2026-11-16 | Network sources: Auvik and the NinjaOne network collector, both supported |
 | 2026-11-16 | Sources are assigned per client |
 | 2026-11-16 | RMM script dispatch is wanted, after read-only sync |
-| 2026-11-16 | The agent is last, and built only if coverage data shows a need |
+| 2026-11-16 | The agent is last, and built only if coverage data shows a need _(superseded 2026-12-08)_ |
+| 2026-12-08 | **Standard MSP multi-surface model:** add **Linux servers** and **Hypervisors (VMware vSphere/vSAN, Hyper-V)** alongside Windows workstations/servers, M365, network/wireless (SonicWall/SonicWall FIPS, FortiGate, UniFi, HP Aruba, Cisco, Dell), and documentation. Every client has at least one physical office. |
+| 2026-12-08 | **Per-client Environment Profile:** each client configures its active surfaces and vendor stack; this auto-scopes irrelevant controls to `not-applicable` and selects vendor-tailored manual remediation playbooks. |
+| 2026-12-08 | **Unified manual-first control model:** endpoint, Windows/Linux server, hypervisor, network, and wireless checks live in the same control catalog with `surface` + `collectionMode` (`automated` \| `manual`) so future Intune/RMM/Auvik/agent collectors flip the same control ID from `manual` to `automated` without losing customer history. |
+| 2026-12-08 | **Anchor framework + Intune quick wins:** lead multi-surface manual + automated rollout with **CIS Controls v8 (IG1/IG2)** for standard MSP customers (with CMMC 2.0, HIPAA, DoD STIG layering on the same controls), and validate/enable the 15 existing Intune scripts alongside Intune-first workstation migration. |
+| 2026-12-08 | **First-party agent promoted:** elevate EPIC-048 (cross-platform Windows & Linux collector/remote-access agent) to a co-equal track alongside Phase 7 RMM integrations due to RMM vendor support issues and critical Linux server coverage. |
