@@ -72,32 +72,15 @@ Start fresh with these three tracks in order (track 1 and track 2 establish the 
   3. Add the same batched post-fix re-assessment banner + opt-in auto toggle on `/remediation` after applying single or bulk actions.
   4. Keep bulk apply and plan-sync controls clear, fast, and aligned with the job queue tray.
 
-### Track 3: Generalized Multi-Framework Rollup & Tailored Compliance Worksheets
-**Goal:** Extend the check-to-control rollup and guided remediation experience to the remaining 13 shipped compliance frameworks in `src/M365-Assess/controls/frameworks/`, with a shared core engine and framework-specific interface adapters where frameworks differ.
+### Track 3: Generalized Multi-Framework Rollup, Client Environment Profile & Manual-First Multi-Surface Controls (aligned with `MASTER_PLAN.md` Phase 4A/4B)
+**Goal:** Anchor standard MSP multi-surface compliance on **CIS Controls v8 (IG1/IG2)** while lighting up the remaining 13 shipped compliance frameworks in `src/M365-Assess/controls/frameworks/`, adding a per-client **Environment Profile** (surfaces + vendor stack), manual-first Endpoint / Windows & Linux Server / Hypervisor (VMware & Hyper-V) / Network (SonicWall/FortiGate) / Wireless (UniFi/Aruba/Cisco/Dell) controls with vendor playbooks, and validating the 15 existing Intune remediation scripts.
 
-- **All 15 shipped frameworks (`src/M365-Assess/controls/frameworks/`):**
-  - *Already have dedicated worksheets:* `cis-m365-v6.json` (CIS M365 v6.0.1), `cmmc.json` (CMMC 2.0)
-  - *Ready to light up:*
-    - `hipaa.json` — HIPAA Security Rule (Safeguard categories: Administrative / Physical / Technical, Required vs. Addressable implementation specs, risk analysis/documentation notes)
-    - `pci-dss-v4.json` — PCI DSS v4.0.1 (12 Requirement families, Compensating Control / Customized Approach notes, RoC evidence artifacts)
-    - `nist-800-53-r5.json` — NIST SP 800-53 Rev 5 (Control families AC/AU/IA/SC/SI/etc., baseline tags Low/Moderate/High)
-    - `nist-csf.json` — NIST CSF 2.0 (Functions GV/ID/PR/DE/RS/RC -> Categories -> Subcategories)
-    - `soc2-tsc.json` — SOC 2 Trust Services Criteria (Security/Availability/Confidentiality/Processing Integrity/Privacy criteria, observation period evidence)
-    - `iso-27001.json` & `iso-27002.json` — ISO/IEC 27001:2022 & 27002:2022 (Annex A themes: Organizational / People / Physical / Technological, Statement of Applicability rationale)
-    - `cisa-scuba.json` — CISA SCuBA (Product baselines: AAD/EXO/Defender/SPO/Teams, Shall vs. Should criticality)
-    - `fedramp.json` — FedRAMP Rev 5 (Baseline impact level + SSP/POA&M alignment)
-    - `essential-eight.json` — ASD Essential Eight (Maturity Levels ML1/ML2/ML3 per mitigation strategy)
-    - `cis-controls-v8.json` — CIS Controls v8.1 (Implementation Groups IG1/IG2/IG3)
-    - `stig.json` — DISA STIG (CAT I / CAT II / CAT III severity rollups)
-    - `mitre-attack.json` — MITRE ATT&CK (Tactic/Technique coverage matrix)
-- **Suggested architecture to design at the start of Track 3 (consider `/plan` or `/grill-me` with the user first):**
-  1. **Shared backend framework rollup engine (`portal/bff/src/domain/frameworks/`):** Auto-discover the 15 framework JSONs (mirroring how the PowerShell module loads `controls/frameworks/*.json`), merge the tenant's latest assessment findings + `NotLicensed` status + remediation plans + persisted per-framework control decisions/notes, and expose `GET /v1/tenants/:tenantId/frameworks` and `GET /v1/tenants/:tenantId/frameworks/:frameworkId` (plus decision/note PATCH & bulk endpoints).
-  2. **Shared React worksheet primitives (`portal/web/src/components/compliance-worksheet/`):** Extract the common pieces from `CisWorksheet` / `SspQuestionnaire` — summary header & rollup progress bar, search/status/auto-fixable filter bar, collapsible section/family rollup cards, shared `InlineRemediationPanel`, shared `FindingDetailDrawer`, sticky batched re-assessment banner, and walkthrough mode.
-  3. **Framework-specific profile/UI adapters (slot-based):** Let each framework type declare its own:
-     - Grouping hierarchy & badge metadata (e.g., CIS L1/L2 + E3/E5; CMMC Domain + SPRS; HIPAA Required/Addressable; PCI Req Family + Customized Approach; Essential Eight ML1-3; STIG CAT I-III).
-     - Tailored attestation/evidence form fields (e.g., CMMC SSP narrative + POA&M; HIPAA documentation/addressable rationale; PCI compensating control; ISO 27001 SoA justification; generic decision/notes for the rest).
-     - Export actions (e.g., CIS report, CMMC SSP DOCX/HTML, generic compliance workbook/evidence export).
-  4. **Navigation:** Add a unified Frameworks Hub (`/frameworks` or under Compliance) listing all enabled frameworks with rollup compliance bars, drilling into `/frameworks/[frameworkId]` (while keeping `/cis-benchmark` and `/ssp` working as first-class views or routes backed by the same shared primitives).
+- **Key design decisions settled on 2026-12-08 (see `MASTER_PLAN.md`):**
+  1. **Per-client Environment Profile:** captures active surfaces (`m365`, `endpoint-windows`, `endpoint-macos`, `server-windows`, `server-linux`, `hypervisor`, `network`, `wireless`, `documentation`) and vendor stack (SonicWall/SonicWall FIPS/FortiGate/Cisco; UniFi/HP Aruba/Cisco/Dell; VMware vSphere-vSAN/Hyper-V; Intune-only vs hybrid) to auto-scope N/A controls and select vendor-tailored manual playbooks.
+  2. **Unified cross-surface control model:** single control catalog where non-M365 checks start `manual` with guided verification/remediation steps and evidence prompts, and seamlessly flip to `automated` as Intune, RMM, Auvik, or first-party Windows/Linux agent collectors come online.
+  3. **Intune quick wins:** validate and enable the 15 existing `INTUNE-*` scripts in `src/M365-Assess/Remediate/Scripts/Intune/` (plus add `INTUNE-FIREWALL-001`) alongside CIS Controls v8 (IG1/IG2) as the first cross-surface worksheet.
+  4. **Shared backend framework rollup engine (`portal/bff/src/domain/frameworks/`):** Auto-discover the 15 framework JSONs, merge M365 + Intune + manual non-M365 findings + Environment Profile applicability + persisted per-framework decisions/notes, and expose `GET /v1/tenants/:tenantId/frameworks` and `GET /v1/tenants/:tenantId/frameworks/:frameworkId` (plus decision/note PATCH & bulk endpoints).
+  5. **Navigation & UI:** Unified `/frameworks` Hub drilling into `/frameworks/[frameworkId]` (starting with CIS Controls v8 IG1/IG2, then HIPAA, PCI DSS, NIST 800-53/CSF, SOC 2, ISO 27001/27002, SCuBA, FedRAMP, Essential Eight, STIG, MITRE ATT&CK), backed by the shared `portal/web/src/components/compliance-worksheet/` primitives built in Track 1 & Track 2.
 
 ---
 
