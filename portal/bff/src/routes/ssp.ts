@@ -3,6 +3,7 @@
 //
 //   GET    /v1/tenants/:tenantId/ssp                         questionnaire view
 //   PUT    /v1/tenants/:tenantId/ssp/profile                 save the system profile
+//   PUT    /v1/tenants/:tenantId/ssp/practices               bulk update or clear practice answers
 //   PUT    /v1/tenants/:tenantId/ssp/practices/:practiceId   save one practice answer
 //   DELETE /v1/tenants/:tenantId/ssp/practices/:practiceId   clear one practice answer
 //   GET    /v1/tenants/:tenantId/ssp/document?format=docx|html   the SSP document
@@ -11,6 +12,7 @@
 // intersected with the caller's tenant scope. The view merges the tenant's
 // latest assessment findings with the recorded answers (domain/ssp/merge.ts);
 // automated evidence is read live and never stored with the answers.
+import type { CisCheckContext, CisRunRef } from "@m365-assess/contracts/cis";
 import {
   getSspPractice,
   isSspImplementationStatus,
@@ -21,15 +23,19 @@ import {
 } from "@m365-assess/contracts/ssp";
 import { renderSspDocx } from "../domain/ssp/document-docx.js";
 import { renderSspHtml } from "../domain/ssp/document-html.js";
-import { buildSspView, type SspFindingInput } from "../domain/ssp/merge.js";
+import { baseCheckId, buildSspView, type SspFindingInput, type SspRunFindings } from "../domain/ssp/merge.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const SSP_PATH = "/v1/tenants/:tenantId/ssp";
 export const SSP_PROFILE_PATH = "/v1/tenants/:tenantId/ssp/profile";
+export const SSP_PRACTICES_BULK_PATH = "/v1/tenants/:tenantId/ssp/practices";
 export const SSP_PRACTICE_PATH = "/v1/tenants/:tenantId/ssp/practices/:practiceId";
 export const SSP_DOCUMENT_PATH = "/v1/tenants/:tenantId/ssp/document";
+
+export const SSP_MAX_RUNS_READ = 20;
+const MAX_BULK_PRACTICES = 200;
 
 export const SSP_PERMISSIONS = {
   read: "Compliance.Ssp.Read",
@@ -67,10 +73,20 @@ export interface SspFindingsSource {
   listFindings(tenantId: string, runId: string): Promise<readonly SspFindingInput[]>;
 }
 
+export interface SspRunSource {
+  /** Finished runs that hold results, newest first. */
+  listRuns(tenantId: string): Promise<readonly CisRunRef[]>;
+  listFindings(tenantId: string, runId: string): Promise<readonly SspFindingInput[]>;
+}
+
 export interface SspRouteOptions {
   readonly store: SspStore;
   readonly findings: SspFindingsSource;
+  /** Optional multi-run source so partial section re-assessments do not blank other practices. */
+  readonly runs?: SspRunSource;
   readonly practiceChecks: () => ReadonlyMap<string, readonly string[]>;
+  readonly checkContext?: (checkId: string) => CisCheckContext | undefined;
+  readonly tenantName?: (tenantId: string) => Promise<string | null>;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
   readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
   readonly now?: () => string;
@@ -169,19 +185,52 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
   }
 
   async function loadView(tenantId: string): Promise<SspDocumentView> {
-    const runId = await options.findings.latestRunId(tenantId);
-    const [findings, responses, profile] = await Promise.all([
-      runId ? options.findings.listFindings(tenantId, runId) : Promise.resolve([]),
+    const practiceChecks = options.practiceChecks();
+    const [responses, profile, tenantName] = await Promise.all([
       options.store.listPracticeResponses(tenantId),
       options.store.getProfile(tenantId),
+      options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
+
+    if (options.runs) {
+      const runs = await options.runs.listRuns(tenantId);
+      const waiting = new Set<string>();
+      for (const checks of practiceChecks.values()) {
+        for (const checkId of checks) waiting.add(checkId);
+      }
+      const current: SspRunFindings[] = [];
+      for (const run of runs.slice(0, SSP_MAX_RUNS_READ)) {
+        if (waiting.size === 0) break;
+        const runFindings = await options.runs.listFindings(tenantId, run.id);
+        current.push({ run, findings: runFindings });
+        for (const finding of runFindings) waiting.delete(baseCheckId(finding.checkId));
+      }
+      return buildSspView({
+        tenantId,
+        tenantName,
+        practiceChecks,
+        findings: [],
+        runId: runs[0]?.id ?? null,
+        current,
+        runs,
+        responses,
+        profile: profile ?? null,
+        ...(options.checkContext ? { checkContext: options.checkContext } : {}),
+        now,
+      });
+    }
+
+    const runId = await options.findings.latestRunId(tenantId);
+    const findings = runId ? await options.findings.listFindings(tenantId, runId) : [];
     return buildSspView({
       tenantId,
-      practiceChecks: options.practiceChecks(),
+      tenantName,
+      practiceChecks,
       findings,
       runId,
       responses,
       profile: profile ?? null,
+      ...(options.checkContext ? { checkContext: options.checkContext } : {}),
       now,
     });
   }
@@ -200,7 +249,85 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       path: SSP_PATH,
       handler: async (ctx): Promise<RouteResponse> => {
         const { tenantId } = await scopedTenant(ctx, SSP_PERMISSIONS.read);
-        return { status: 200, body: await loadView(tenantId) };
+        return { status: 200, body: await loadView(tenantId), headers: { "Cache-Control": "no-store" } };
+      },
+    },
+    {
+      method: "PUT",
+      path: SSP_PRACTICES_BULK_PATH,
+      handler: async (ctx): Promise<RouteResponse> => {
+        const { caller, tenantId } = await scopedTenant(ctx, SSP_PERMISSIONS.write);
+        const body = bodyRecord(ctx);
+        const rawIds = body["practiceIds"];
+        if (!Array.isArray(rawIds) || rawIds.length === 0) {
+          throw invalid("practiceIds", "practiceIds must be a non-empty array of practice ids");
+        }
+        if (rawIds.length > MAX_BULK_PRACTICES) {
+          throw invalid("practiceIds", `practiceIds holds at most ${MAX_BULK_PRACTICES} items`);
+        }
+        const practiceIds: string[] = [];
+        for (const [index, rawId] of rawIds.entries()) {
+          if (typeof rawId !== "string" || rawId.trim() === "") {
+            throw invalid(`practiceIds[${index}]`, "each practiceId must be a non-empty string");
+          }
+          const id = rawId.trim();
+          if (!getSspPractice(id)) {
+            throw new AppError(SSP_PRACTICE_NOT_FOUND, `practice ${id} is not a CMMC Level 2 practice`, 404);
+          }
+          if (!practiceIds.includes(id)) practiceIds.push(id);
+        }
+
+        const actor = actorOf(caller);
+        const rawStatus = body["implementationStatus"];
+        if (rawStatus === null) {
+          let cleared = 0;
+          for (const practiceId of practiceIds) {
+            if (await options.store.deletePracticeResponse(tenantId, practiceId, actor)) cleared += 1;
+          }
+          return { status: 200, body: { updated: 0, cleared } };
+        }
+
+        if (!isSspImplementationStatus(rawStatus)) {
+          throw invalid("implementationStatus", "implementationStatus must be a known status or null to clear");
+        }
+        const rawResp = body["responsibility"];
+        if (rawResp !== undefined && rawResp !== null && !isSspResponsibility(rawResp)) {
+          throw invalid("responsibility", "responsibility must be customer, shared, or inherited");
+        }
+        const hasNarrative = body["narrative"] !== undefined;
+        const narrativeInput = hasNarrative ? optionalText(body, "narrative") : undefined;
+        const hasEvidence = body["evidence"] !== undefined;
+        const evidenceInput = hasEvidence ? parseEvidence(body["evidence"]) : undefined;
+        const hasOwner = body["owner"] !== undefined;
+        const ownerInput = hasOwner ? nullableText(body, "owner") : undefined;
+        const hasPlanned = body["plannedCompletion"] !== undefined;
+        const plannedInput = hasPlanned ? parsePlannedCompletion(body["plannedCompletion"]) : undefined;
+
+        const existingMap = new Map(
+          (await options.store.listPracticeResponses(tenantId)).map((entry) => [entry.practiceId, entry]),
+        );
+        const updatedAt = now();
+        for (const practiceId of practiceIds) {
+          const existing = existingMap.get(practiceId);
+          const practice = getSspPractice(practiceId)!;
+          const responsibility =
+            rawResp !== undefined && rawResp !== null
+              ? rawResp
+              : existing?.responsibility ?? practice.defaultResponsibility ?? "customer";
+          await options.store.upsertPracticeResponse({
+            tenantId,
+            practiceId,
+            implementationStatus: rawStatus,
+            responsibility,
+            narrative: narrativeInput !== undefined ? narrativeInput : existing?.narrative ?? "",
+            evidence: evidenceInput !== undefined ? evidenceInput : existing ? [...existing.evidence] : [],
+            owner: ownerInput !== undefined ? ownerInput : existing?.owner ?? null,
+            plannedCompletion: plannedInput !== undefined ? plannedInput : existing?.plannedCompletion ?? null,
+            updatedBy: actor,
+            updatedAt,
+          });
+        }
+        return { status: 200, body: { updated: practiceIds.length, cleared: 0 } };
       },
     },
     {
@@ -314,6 +441,17 @@ export const SSP_OPENAPI = {
       security: [{ bearerAuth: [] }],
       parameters: [tenantParam],
       responses: { "200": { description: "Saved profile." }, "400": { description: "Invalid field.", ...errorResponse } },
+    },
+  },
+  "/v1/tenants/{tenantId}/ssp/practices": {
+    put: {
+      tags: ["SSP"],
+      operationId: "putSspPracticesBulk",
+      summary: "Bulk save or clear questionnaire answers for multiple CMMC practices.",
+      permission: SSP_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: { "200": { description: "Bulk result." }, "400": { description: "Invalid field.", ...errorResponse }, "404": { description: "Unknown practice.", ...errorResponse } },
     },
   },
   "/v1/tenants/{tenantId}/ssp/practices/{practiceId}": {

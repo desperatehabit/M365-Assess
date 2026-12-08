@@ -54,6 +54,7 @@ import {
 } from "../../lib/remediationApi";
 import { ApplyActionDialog } from "../remediation/ApplyActionDialog";
 import { type DirectoryState } from "../remediation/RemediationInputControl";
+import { PendingReassessBanner } from "../compliance-worksheet/PendingReassessBanner";
 import { CisFindingDetailDrawer } from "./CisFindingDetailDrawer";
 import { CisInlineRemediation, type CisRemediationFeedback, type DirectoryMap } from "./CisInlineRemediation";
 
@@ -2165,59 +2166,18 @@ export function CisWorksheet({
       </section>
 
       {remediationEnabled && canCreateRun && pendingReassess && pendingReassess.sections.length > 0 && !activeReassess && (
-        <div
-          role="region"
-          aria-label="Pending re-assessment"
-          data-testid="cis-pending-reassess-banner"
-          style={{
-            ...cardStyle,
-            position: "sticky",
-            top: "8px",
-            zIndex: 20,
-            padding: "12px 16px",
-            border: "1px solid var(--accent)",
-            background: "var(--bg-elev)",
-            display: "flex",
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "12px",
-          }}
-        >
-          <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: "220px", flex: "1 1 280px" }}>
-            <strong style={{ fontSize: "14px", color: "var(--text)" }}>
-              {pendingReassess.trackedChecks.length > 0
-                ? `${pendingReassess.trackedChecks.length} fix${pendingReassess.trackedChecks.length === 1 ? "" : "es"} applied — ready to re-assess ${pendingReassess.sections.join(", ")}`
-                : `Ready to re-assess ${pendingReassess.sections.join(", ")}`}
-            </strong>
-            <span style={mutedStyle}>
-              Keep applying fixes, then run one combined re-assessment{canPlan ? " and remediation plan sync" : ""} when ready.
-              {pendingReassess.trackedChecks.length > 0 && pendingReassess.trackedChecks.length <= 5
-                ? ` (${pendingReassess.trackedChecks.map((item) => item.checkId).join(", ")})`
-                : ""}
-            </span>
-          </div>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              style={primaryButtonStyle}
-              disabled={pendingJobs.some((job) => job.mode === "apply")}
-              onClick={() => void handleReassessPending()}
-              data-testid="cis-reassess-pending-button"
-            >
-              Re-assess {pendingReassess.sections.join(", ")} now
-            </button>
-            <button
-              type="button"
-              style={buttonStyle}
-              onClick={() => setPendingReassess(null)}
-              data-testid="cis-reassess-pending-dismiss"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
+        <PendingReassessBanner
+          sections={pendingReassess.sections}
+          trackedChecks={pendingReassess.trackedChecks.map((item) => ({
+            controlId: item.recommendationId,
+            checkId: item.checkId,
+          }))}
+          canPlan={canPlan}
+          disabled={pendingJobs.some((job) => job.mode === "apply")}
+          onReassessNow={() => void handleReassessPending()}
+          onDismiss={() => setPendingReassess(null)}
+          testIdPrefix="cis"
+        />
       )}
 
       <section aria-labelledby="cis-recommendations-heading" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>

@@ -2,6 +2,7 @@
 // A `fetcher` seam keeps it testable without a live BFF.
 import type {
   SspDocumentView,
+  SspPracticeBulkInput,
   SspPracticeResponse,
   SspPracticeResponseInput,
   SspSystemProfile,
@@ -57,6 +58,19 @@ export async function saveSspPractice(
     body: JSON.stringify(answer),
   });
   return ((await expectOk(response, `Save practice ${practiceId}`)) as { response: SspPracticeResponse }).response;
+}
+
+export async function saveSspPracticesBulk(
+  tenantId: string,
+  input: SspPracticeBulkInput,
+  fetcher: Fetcher = fetch,
+): Promise<{ updated: number; cleared: number }> {
+  const response = await fetcher(`${base(tenantId)}/practices`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return (await expectOk(response, "Bulk update practices")) as { updated: number; cleared: number };
 }
 
 export async function clearSspPractice(tenantId: string, practiceId: string, fetcher: Fetcher = fetch): Promise<void> {

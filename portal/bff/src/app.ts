@@ -1498,7 +1498,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       ...caller,
     }),
     // CMMC Level 2 SSP questionnaire and generated SSP (Word / HTML). Automated
-    // evidence is the tenant's latest run's findings; answers persist per tenant.
+    // evidence is merged newest-per-check across the tenant's finished runs; answers persist per tenant.
     ...createSspRoutes({
       store: {
         getProfile: (tenantId) => sspRepo.getProfile(tenantId),
@@ -1523,7 +1523,24 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         latestRunId: (tenantId) => reportRuns.latestRunId(tenantId),
         listFindings: (tenantId, runId) => repo.listFindings(tenantId, runId),
       },
+      runs: createCisRunSource(repo),
       practiceChecks: () => loadPracticeCheckMap(),
+      checkContext: (checkId) => {
+        const info = loadRemediationContextCatalog().get(checkId)?.checkInfo;
+        if (!info) return undefined;
+        return {
+          checkId: info.checkId,
+          name: info.name,
+          collector: info.collector,
+          severity: info.severity,
+          rationale: info.rationale,
+          impact: info.impact,
+          disruptionRisk: info.disruptionRisk,
+          disruptionNote: info.disruptionNote,
+          remediationSummary: info.remediationSummary,
+        };
+      },
+      tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
       ...caller,
     }),
     // CIS Microsoft 365 benchmark worksheet and report (T-0990). The assessment's

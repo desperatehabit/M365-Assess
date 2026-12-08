@@ -8,6 +8,7 @@ import {
   SSP_PATH,
   SSP_PERMISSIONS,
   SSP_PRACTICE_NOT_FOUND,
+  SSP_PRACTICES_BULK_PATH,
   SSP_PRACTICE_PATH,
   SSP_PROFILE_PATH,
   createSspRoutes,
@@ -178,5 +179,49 @@ describe("SSP routes", () => {
     await expect(
       invoke(value.routes, "GET", SSP_DOCUMENT_PATH, { params: { tenantId: TENANT_A }, query: new URLSearchParams({ format: "pdf" }) }),
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("bulk updates and clears multiple practices while preserving omitted fields", async () => {
+    const value = harness();
+    await invoke(value.routes, "PUT", SSP_PRACTICE_PATH, {
+      params: { tenantId: TENANT_A, practiceId: "3.10.1" },
+      body: answer,
+    });
+
+    const bulk = await invoke(value.routes, "PUT", SSP_PRACTICES_BULK_PATH, {
+      params: { tenantId: TENANT_A },
+      body: {
+        practiceIds: ["3.10.1", "3.10.2"],
+        implementationStatus: "planned",
+        owner: "Security Lead",
+      },
+    });
+    expect(bulk.status).toBe(200);
+    expect(bulk.body).toEqual({ updated: 2, cleared: 0 });
+    expect(value.store.responses.get(`${TENANT_A}:3.10.1`)).toMatchObject({
+      implementationStatus: "planned",
+      responsibility: "shared",
+      narrative: answer.narrative,
+      owner: "Security Lead",
+    });
+    expect(value.store.responses.get(`${TENANT_A}:3.10.2`)).toMatchObject({
+      implementationStatus: "planned",
+      owner: "Security Lead",
+    });
+
+    const cleared = await invoke(value.routes, "PUT", SSP_PRACTICES_BULK_PATH, {
+      params: { tenantId: TENANT_A },
+      body: { practiceIds: ["3.10.1", "3.10.2"], implementationStatus: null },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toEqual({ updated: 0, cleared: 2 });
+    expect(value.store.responses.size).toBe(0);
+
+    await expect(
+      invoke(value.routes, "PUT", SSP_PRACTICES_BULK_PATH, {
+        params: { tenantId: TENANT_A },
+        body: { practiceIds: ["3.99.9"], implementationStatus: "implemented" },
+      }),
+    ).rejects.toMatchObject({ status: 404, code: SSP_PRACTICE_NOT_FOUND });
   });
 });
