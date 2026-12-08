@@ -13,6 +13,7 @@
 //
 // The shape is shared by the BFF (storage, merge, document generation) and the
 // web questionnaire, so the catalog and status vocabulary cannot drift.
+import type { CisCheckContext, CisFindingEvidence, CisRunRef } from "./cis.js";
 
 export const SSP_IMPLEMENTATION_STATUSES = [
   "implemented",
@@ -105,19 +106,38 @@ export interface SspSystemProfile {
 
 export type SspSystemProfileInput = Omit<SspSystemProfile, "tenantId" | "updatedBy" | "updatedAt">;
 
-export type SspAutomatedOutcome = "pass" | "fail" | "partial" | "review" | "not-assessed" | "none";
+export type SspAutomatedOutcome =
+  | "pass"
+  | "fail"
+  | "partial"
+  | "review"
+  | "not-licensed"
+  | "not-applicable"
+  | "not-assessed"
+  | "none";
 
 export interface SspAutomatedFinding {
   readonly checkId: string;
   readonly status: string;
   readonly controlName: string | null;
   readonly currentValue: string | null;
+  readonly recommendedValue?: string | null;
+  readonly collector?: string | null;
+  readonly severity?: string | null;
+  readonly category?: string | null;
+  readonly remediationMode?: string | null;
+  /** The run this result was read from (when merged across runs). */
+  readonly runId?: string | null;
+  /** UTC ISO-8601 timestamp when this finding was collected. */
+  readonly collectedAt?: string | null;
+  /** Structured provenance, API/cmdlet source, and raw snapshot when captured. */
+  readonly evidence?: CisFindingEvidence | null;
 }
 
 export interface SspAutomatedEvidence {
   /** Registry check ids mapped to the practice. */
   readonly checkIds: readonly string[];
-  /** Findings from the tenant's latest run for those checks. */
+  /** Findings from the tenant's latest run(s) for those checks. */
   readonly findings: readonly SspAutomatedFinding[];
   readonly outcome: SspAutomatedOutcome;
   readonly runId: string | null;
@@ -133,6 +153,10 @@ export interface SspPracticeView {
   readonly effectiveStatus: SspImplementationStatus | "not-assessed";
   readonly effectiveResponsibility: SspResponsibility;
   readonly statusSource: SspStatusSource;
+  /** Control and remediation context for each mapped check (rationale, impact, what the fix changes). */
+  readonly checkContexts?: readonly CisCheckContext[];
+  /** Assessment sections (Identity, Exchange, ...) to re-run after remediating this practice. */
+  readonly assessmentSections?: readonly string[];
 }
 
 export interface SspSprsDeduction {
@@ -173,10 +197,24 @@ export interface SspSummary {
 
 export interface SspDocumentView {
   readonly tenantId: string;
+  readonly tenantName?: string | null;
+  readonly latestRunId?: string | null;
+  readonly runs?: readonly CisRunRef[];
   readonly profile: SspSystemProfile | null;
   readonly practices: readonly SspPracticeView[];
   readonly summary: SspSummary;
   readonly generatedAt: string;
+}
+
+export interface SspPracticeBulkInput {
+  readonly practiceIds: readonly string[];
+  /** Set null to clear recorded answers on the selected practices. */
+  readonly implementationStatus: SspImplementationStatus | null;
+  readonly responsibility?: SspResponsibility;
+  readonly narrative?: string;
+  readonly evidence?: readonly string[];
+  readonly owner?: string | null;
+  readonly plannedCompletion?: string | null;
 }
 
 const MS_INHERITED = "Microsoft 365 (FedRAMP High / GCC High where applicable) implements this; the customer documents the inheritance.";

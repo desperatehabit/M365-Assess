@@ -9430,6 +9430,16 @@ paths:
       x-permission: Compliance.Ssp.Read
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/ssp/practices:
+    put:
+      operationId: putTenantsTenantIdSspPractices
+      summary: PUT /tenants/{tenantId}/ssp/practices
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Ssp.ReadWrite
+      security:
+        - bearerAuth: []
   /tenants/{tenantId}/ssp/practices/{practiceId}:
     put:
       operationId: putTenantsTenantIdSspPracticesPracticeId

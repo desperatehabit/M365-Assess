@@ -125,4 +125,221 @@ describe("SspQuestionnaire", () => {
     render(<SspQuestionnaire tenantId={TENANT} fetcher={fetcher} />);
     expect((await screen.findByRole("alert")).textContent).toContain("tenant is outside the caller scope");
   });
+
+  it("supports walkthrough mode, bulk status updates, and the finding detail drawer with NotLicensed state", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const base = documentView();
+    const richView: SspDocumentView = {
+      ...base,
+      latestRunId: "run-1",
+      runs: [{ id: "run-1", finishedAt: "2026-12-08T10:00:00.000Z", sections: ["Identity"] }],
+      practices: [
+        ...base.practices,
+        practiceView("3.1.5", {
+          automated: {
+            checkIds: ["ENTRA-PIM-001"],
+            findings: [
+              {
+                checkId: "ENTRA-PIM-001.1",
+                status: "NotLicensed",
+                controlName: "PIM active roles",
+                currentValue: "0 assigned seats for AAD_PREMIUM_P2",
+                recommendedValue: "Use eligible PIM assignments",
+                collector: "Entra",
+                runId: "run-1",
+              },
+            ],
+            outcome: "not-licensed",
+            runId: "run-1",
+          },
+          effectiveStatus: "not-assessed",
+          statusSource: "none",
+          assessmentSections: ["Identity"],
+        }),
+      ],
+    };
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      calls.push({ url: target, init });
+      if (target.includes("/remediation/instructions/")) {
+        return jsonResponse({ portalPath: "Entra > PIM", steps: ["Assign Entra ID P2"], notes: null });
+      }
+      if (init?.method === "PUT" && target.endsWith("/ssp/practices")) {
+        return jsonResponse({ updated: 2, cleared: 0 });
+      }
+      return jsonResponse(richView);
+    }) as unknown as typeof fetch;
+
+    render(<SspQuestionnaire tenantId={TENANT} fetcher={fetcher} />);
+    await screen.findByText("CMMC Level 2 System Security Plan");
+
+    // Open finding detail drawer for NotLicensed practice
+    fireEvent.click(screen.getByText(/Employ the principle of least privilege/));
+    fireEvent.click(screen.getByTestId("ssp-finding-detail-ENTRA-PIM-001.1"));
+    expect(screen.getByTestId("ssp-finding-drawer")).toBeTruthy();
+    expect(screen.getByTestId("ssp-finding-drawer-not-licensed")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("ssp-finding-drawer-close"));
+    expect(screen.queryByTestId("ssp-finding-drawer")).toBeNull();
+
+    // Switch to Walkthrough mode
+    fireEvent.click(screen.getByTestId("mode-walkthrough"));
+    expect(screen.getByTestId("ssp-walkthrough-view")).toBeTruthy();
+    expect(screen.getByTestId("walkthrough-counter").textContent).toContain("of 3");
+
+    // Return to List view and perform bulk update
+    fireEvent.click(screen.getByTestId("mode-list"));
+    fireEvent.click(screen.getByTestId("ssp-bulk-select-gaps"));
+    expect(screen.getByTestId("ssp-bulk-bar")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("ssp-bulk-status-select"), { target: { value: "planned" } });
+    fireEvent.change(screen.getByTestId("ssp-bulk-owner-input"), { target: { value: "SecOps" } });
+    fireEvent.click(screen.getByTestId("ssp-bulk-apply-button"));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.init?.method === "PUT" && call.url.endsWith("/ssp/practices"))).toBe(true),
+    );
+    const bulkCall = calls.find((call) => call.init?.method === "PUT" && call.url.endsWith("/ssp/practices"))!;
+    expect(JSON.parse(String(bulkCall.init?.body))).toMatchObject({
+      practiceIds: ["3.10.1", "3.1.5"],
+      implementationStatus: "planned",
+      owner: "SecOps",
+    });
+  });
+
+  it("renders inline guided remediation, allowlist toggle, SIT picker, and opt-in auto re-assess toggle", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const dlpView: SspDocumentView = {
+      ...documentView(),
+      latestRunId: "run-1",
+      practices: [
+        practiceView("3.1.3", {
+          automated: {
+            checkIds: ["COMPLIANCE-DLP-001"],
+            findings: [
+              {
+                checkId: "COMPLIANCE-DLP-001.1",
+                status: "Fail",
+                controlName: "DLP policies enabled",
+                currentValue: "0 active DLP policies",
+                recommendedValue: "At least one enabled DLP policy",
+                collector: "Compliance",
+                runId: "run-1",
+              },
+            ],
+            outcome: "fail",
+            runId: "run-1",
+          },
+          effectiveStatus: "not-implemented",
+          statusSource: "automated",
+          assessmentSections: ["Security"],
+          checkContexts: [
+            {
+              checkId: "COMPLIANCE-DLP-001",
+              name: "Enable DLP policy",
+              collector: "Compliance",
+              severity: "High",
+              rationale: "Prevents CUI leakage.",
+              impact: "Creates DLP policy.",
+              disruptionRisk: false,
+              disruptionNote: null,
+              remediationSummary: "Creates a Purview DLP policy for selected SITs.",
+            },
+          ],
+        }),
+      ],
+    };
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      calls.push({ url: target, init });
+      if (target.endsWith("/ssp")) return jsonResponse(dlpView);
+      if (target.includes("/remediation/plans?tenantId=")) {
+        return jsonResponse({
+          items: [{ id: "plan-1", tenantId: TENANT, runId: "run-1", createdAt: "2026-12-08T10:00:00.000Z" }],
+        });
+      }
+      if (target.endsWith("/remediation/plans/plan-1")) {
+        return jsonResponse({
+          plan: { id: "plan-1", tenantId: TENANT, runId: "run-1", createdAt: "2026-12-08T10:00:00.000Z" },
+          actions: [
+            {
+              id: "act-1",
+              planId: "plan-1",
+              check: "COMPLIANCE-DLP-001",
+              mode: "auto",
+              classification: "safe",
+              state: "pending",
+              command: "Invoke-Remediation -Check COMPLIANCE-DLP-001",
+              target: "Purview DLP",
+              result: { validated: true },
+            },
+          ],
+        });
+      }
+      if (target.endsWith("/remediation/plans/plan-1/inputs")) {
+        return jsonResponse({
+          planId: "plan-1",
+          missingCount: 1,
+          actions: [
+            {
+              check: "COMPLIANCE-DLP-001",
+              missing: ["SensitiveInfoTypes"],
+              missingOneOf: [],
+              inputs: [
+                {
+                  name: "SensitiveInfoTypes",
+                  type: "string[]",
+                  mandatory: true,
+                  value: null,
+                  source: null,
+                  picker: "sensitive-info-type",
+                  description: "Select Purview SITs to protect CUI.",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (target.includes("/remediation-allowlist")) {
+        if (init?.method === "PUT") {
+          return jsonResponse({ checks: [{ check: "COMPLIANCE-DLP-001" }] });
+        }
+        return jsonResponse({ checks: [] });
+      }
+      if (target.includes("/purview/sits")) {
+        return jsonResponse({
+          items: [{ id: "U.S. Social Security Number (SSN)", name: "U.S. Social Security Number (SSN)", publisher: "Microsoft" }],
+        });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(
+      <SspQuestionnaire
+        tenantId={TENANT}
+        fetcher={fetcher}
+        canPlan
+        canApply
+        canCreateRun
+        enableRemediation
+      />,
+    );
+
+    await screen.findByTestId("ssp-plan-bar");
+    await waitFor(() => expect(screen.getByTestId("ssp-plan-bar").textContent).toContain("1 validated auto-fix"));
+    expect((screen.getByTestId("ssp-auto-reassess-toggle") as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.click(screen.getByText(/Control the flow of CUI/));
+    await screen.findByTestId("ssp-action-COMPLIANCE-DLP-001");
+    expect(screen.getByTestId("ssp-input-COMPLIANCE-DLP-001-SensitiveInfoTypes")).toBeTruthy();
+
+    // Toggle per-check allowlist inline
+    fireEvent.click(screen.getByTestId("ssp-allowlist-COMPLIANCE-DLP-001"));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url.includes("/remediation-allowlist") && call.init?.method === "PUT")).toBe(true),
+    );
+    await waitFor(() =>
+      expect((screen.getByTestId("ssp-allowlist-COMPLIANCE-DLP-001") as HTMLInputElement).checked).toBe(true),
+    );
+  });
 });

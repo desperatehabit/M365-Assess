@@ -83,6 +83,8 @@ describe("automated outcome", () => {
     expect(automatedOutcome(["X-001"], [finding("Fail"), finding("Pass")])).toBe("partial");
     expect(automatedOutcome(["X-001"], [finding("Warning")])).toBe("partial");
     expect(automatedOutcome(["X-001"], [finding("Review"), finding("Skipped")])).toBe("review");
+    expect(automatedOutcome(["X-001"], [finding("NotLicensed")])).toBe("not-licensed");
+    expect(automatedOutcome(["X-001"], [finding("NotApplicable")])).toBe("not-applicable");
   });
 });
 
@@ -163,6 +165,96 @@ describe("SSP view", () => {
     expect(documentXml).toContain("Contoso Defense &lt;LLC&gt;");
     expect(documentXml).toContain('w:val="Heading3"');
     expect(documentXml).not.toMatch(/&(?!amp;|lt;|gt;|quot;|#)/);
+  });
+
+  it("merges newest-per-check across runs, surfaces NotLicensed without overstating SPRS, and attaches check context", () => {
+    const multi = buildSspView({
+      tenantId: TENANT,
+      tenantName: "Contoso Defense",
+      practiceChecks: new Map<string, readonly string[]>([
+        ["3.1.1", ["CA-MFA-ALL-001"]],
+        ["3.1.5", ["ENTRA-PIM-001"]],
+      ]),
+      findings: [],
+      runId: "run-2",
+      runs: [
+        { id: "run-2", finishedAt: "2026-12-08T10:00:00.000Z", sections: ["Identity"] },
+        { id: "run-1", finishedAt: "2026-12-07T10:00:00.000Z", sections: ["Identity", "Exchange"] },
+      ],
+      current: [
+        {
+          run: { id: "run-2", finishedAt: "2026-12-08T10:00:00.000Z", sections: ["Identity"] },
+          findings: [
+            {
+              checkId: "CA-MFA-ALL-001.1",
+              status: "Pass",
+              controlName: "Require MFA for all users",
+              currentValue: "Enabled",
+              recommendedValue: "Enabled",
+              collector: "Entra",
+              evidence: { evidenceSource: "GET /v1.0/identity/conditionalAccess/policies" },
+            },
+          ],
+        },
+        {
+          run: { id: "run-1", finishedAt: "2026-12-07T10:00:00.000Z", sections: ["Identity", "Exchange"] },
+          findings: [
+            {
+              checkId: "CA-MFA-ALL-001.1",
+              status: "Fail",
+              controlName: "Require MFA for all users",
+              currentValue: "Disabled",
+              collector: "Entra",
+            },
+            {
+              checkId: "ENTRA-PIM-001.1",
+              status: "NotLicensed",
+              controlName: "PIM active roles",
+              currentValue: "0 assigned seats for AAD_PREMIUM_P2",
+              collector: "Entra",
+            },
+          ],
+        },
+      ],
+      responses: [],
+      profile: null,
+      checkContext: (checkId) =>
+        checkId === "CA-MFA-ALL-001"
+          ? {
+              checkId,
+              name: "Require MFA",
+              collector: "Entra",
+              severity: "High",
+              rationale: "Blocks password-only compromise.",
+              impact: "Users must register MFA.",
+              disruptionRisk: true,
+              disruptionNote: "May prompt users.",
+              remediationSummary: "Creates report-only CA policy.",
+            }
+          : undefined,
+      now: () => NOW,
+    });
+
+    const p311 = multi.practices.find((p) => p.practice.id === "3.1.1")!;
+    expect(p311.effectiveStatus).toBe("implemented");
+    expect(p311.automated.findings[0]).toMatchObject({
+      checkId: "CA-MFA-ALL-001.1",
+      status: "Pass",
+      recommendedValue: "Enabled",
+      runId: "run-2",
+      collectedAt: "2026-12-08T10:00:00.000Z",
+      evidence: { source: "GET /v1.0/identity/conditionalAccess/policies" },
+    });
+    expect(p311.checkContexts).toHaveLength(1);
+    expect(p311.assessmentSections).toEqual(["Identity"]);
+
+    const p315 = multi.practices.find((p) => p.practice.id === "3.1.5")!;
+    expect(p315.automated.outcome).toBe("not-licensed");
+    expect(p315.effectiveStatus).toBe("not-assessed");
+    expect(p315.statusSource).toBe("none");
+    expect(p315.automated.runId).toBe("run-1");
+    expect(multi.tenantName).toBe("Contoso Defense");
+    expect(multi.latestRunId).toBe("run-2");
   });
 });
 
