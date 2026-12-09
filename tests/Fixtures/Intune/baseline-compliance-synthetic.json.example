@@ -1,0 +1,29 @@
+{
+  "@odata.type": "#microsoft.graph.windows10CompliancePolicy",
+  "id": "55555555-5555-5555-5555-555555555555",
+  "displayName": "SYNTHETIC Example Baseline - Compliance",
+  "description": "Synthetic fixture. Not benchmark content.",
+  "createdDateTime": "2026-01-01T00:00:00Z",
+  "lastModifiedDateTime": "2026-02-02T00:00:00Z",
+  "version": 4,
+  "roleScopeTagIds": ["0"],
+  "passwordRequired": true,
+  "passwordMinimumLength": 14,
+  "osMinimumVersion": null,
+  "bitLockerEnabled": true,
+  "scheduledActionsForRule": [
+    {
+      "id": "66666666-6666-6666-6666-666666666666",
+      "ruleName": "PasswordRequired",
+      "scheduledActionConfigurations": [
+        {
+          "id": "77777777-7777-7777-7777-777777777777",
+          "gracePeriodHours": 0,
+          "actionType": "block",
+          "notificationTemplateId": "88888888-8888-8888-8888-888888888888",
+          "notificationMessageCCList": ["99999999-9999-9999-9999-999999999999"]
+        }
+      ]
+    }
+  ]
+}
