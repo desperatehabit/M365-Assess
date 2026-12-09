@@ -17,9 +17,17 @@
     settings, and stamped with provenance: sourceKind, benchmarkVersion, sha256, and
     importedAt.
 
+    Custom OMA-URI settings that are encrypted lose their value and secret reference,
+    and expanded status properties (device and user status rows) are dropped; each is
+    reported in the package warnings. A Group Policy report can hold extension content
+    this importer does not read; that is counted per extension in each policy's
+    provenance.unsupportedContent and sets partialImport on the policy and the package.
+
     The script is read-only against the package: a zip is read in memory and never
-    extracted, entries with unsafe paths are rejected, and file count and size are
-    capped. It makes no Graph calls. Benchmark content is licensed and is never part of
+    extracted, entries with unsafe paths are rejected, and archive size, file count,
+    file size, and XML nesting are capped. In a folder, symbolic links and junctions
+    are not followed; cloud-synced files (OneDrive) are read normally. It makes no
+    Graph calls. Benchmark content is licensed and is never part of
     this repository; it exists only in the package the operator points at and in the
     output this script returns.
 .PARAMETER Path
@@ -43,6 +51,8 @@
     Largest total content read from the package, in megabytes. The import stops beyond it.
 .PARAMETER MaxFileCount
     Largest number of files a package may contain. The import stops beyond it.
+.PARAMETER MaxArchiveSizeMB
+    Largest .zip file accepted, in megabytes. Checked before the archive is opened or hashed.
 .PARAMETER Strict
     Fail the import when any file is skipped, instead of reporting it in the output.
 .EXAMPLE
@@ -99,6 +109,10 @@ param(
     [int]$MaxFileCount = 2000,
 
     [Parameter()]
+    [ValidateRange(1, 8192)]
+    [int]$MaxArchiveSizeMB = 512,
+
+    [Parameter()]
     [switch]$Strict
 )
 
@@ -108,6 +122,7 @@ $ErrorActionPreference = 'Stop'
 
 $maxFileBytes = [long]$MaxFileSizeMB * 1MB
 $maxTotalBytes = [long]$MaxTotalSizeMB * 1MB
+$maxArchiveBytes = [long]$MaxArchiveSizeMB * 1MB
 $policyExtensions = @('.json', '.xml')
 
 function Read-IntuneBaselineStream {
@@ -198,6 +213,11 @@ $ignoredFileCount = 0
 $packageSha256 = $null
 
 if ($sourceType -eq 'zip') {
+    # Checked on the file's own size first: opening the archive reads its whole
+    # directory into memory, and hashing reads every byte.
+    if ($packageItem.Length -gt $maxArchiveBytes) {
+        throw "Baseline package '$($packageItem.Name)' is $([math]::Ceiling($packageItem.Length / 1MB)) MB; the limit is $MaxArchiveSizeMB MB (-MaxArchiveSizeMB)."
+    }
     $zipStream = [System.IO.File]::Open($packageItem.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
     try {
         $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -209,12 +229,21 @@ if ($sourceType -eq 'zip') {
         }
         $zipStream.Position = 0
 
-        $archive = [System.IO.Compression.ZipArchive]::new($zipStream, [System.IO.Compression.ZipArchiveMode]::Read, $true)
+        try {
+            $archive = [System.IO.Compression.ZipArchive]::new($zipStream, [System.IO.Compression.ZipArchiveMode]::Read, $true)
+        }
+        catch {
+            $cause = $_.Exception
+            if ($cause.InnerException) { $cause = $cause.InnerException }
+            throw "Baseline package '$($packageItem.Name)' is not a readable zip archive: $($cause.Message)"
+        }
         try {
             if ($archive.Entries.Count -gt $MaxFileCount) {
                 throw "Baseline package has $($archive.Entries.Count) entries; the limit is $MaxFileCount (-MaxFileCount)."
             }
-            foreach ($entry in @($archive.Entries | Sort-Object -Property FullName)) {
+            $zipEntries = @($archive.Entries)
+            $zipEntryNames = [string[]]@($zipEntries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            foreach ($entry in (Get-IntuneBaselineOrdinalSort -Items $zipEntries -Keys $zipEntryNames)) {
                 if (-not $entry.Name) { continue }   # directory entry
                 $relative = $entry.FullName.Replace('\', '/')
                 $extension = [System.IO.Path]::GetExtension($entry.Name).ToLowerInvariant()
@@ -226,12 +255,22 @@ if ($sourceType -eq 'zip') {
                     $skipped.Add([PSCustomObject]@{ file = $relative; reason = 'unsafe-entry-path' })
                     continue
                 }
-                $entryStream = $entry.Open()
+                # An encrypted or damaged entry, or a compression method .NET cannot
+                # read, fails here; that costs one entry, not the import.
                 try {
-                    $bytes = Read-IntuneBaselineStream -Stream $entryStream -Limit $maxFileBytes
+                    $entryStream = $entry.Open()
+                    try {
+                        $bytes = Read-IntuneBaselineStream -Stream $entryStream -Limit $maxFileBytes
+                    }
+                    finally {
+                        $entryStream.Dispose()
+                    }
                 }
-                finally {
-                    $entryStream.Dispose()
+                catch {
+                    $cause = $_.Exception
+                    if ($cause.InnerException) { $cause = $cause.InnerException }
+                    $skipped.Add([PSCustomObject]@{ file = $relative; reason = "unreadable-entry: $($cause.Message)" })
+                    continue
                 }
                 if ($null -eq $bytes) {
                     $skipped.Add([PSCustomObject]@{ file = $relative; reason = "file-too-large (limit $MaxFileSizeMB MB)" })
@@ -254,12 +293,16 @@ if ($sourceType -eq 'zip') {
 }
 else {
     # Wrap the whole statement: an `if` used as a value unrolls a one-item array (T-0950).
-    $files = @(if ($sourceType -eq 'file') { $packageItem }
-        else { Get-ChildItem -LiteralPath $packageItem.FullName -Recurse -File -Force | Sort-Object -Property FullName })
-    if ($files.Count -gt $MaxFileCount) {
-        throw "Baseline package has $($files.Count) files; the limit is $MaxFileCount (-MaxFileCount)."
+    $found = @(if ($sourceType -eq 'file') { $packageItem }
+        else { Get-ChildItem -LiteralPath $packageItem.FullName -Recurse -File -Force })
+    if ($found.Count -gt $MaxFileCount) {
+        throw "Baseline package has $($found.Count) files; the limit is $MaxFileCount (-MaxFileCount)."
     }
     $rootPath = if ($sourceType -eq 'file') { $packageItem.DirectoryName } else { $packageItem.FullName }
+    # Ordinal order of the package-relative path: the folder hash below is built from
+    # the files in this order, so it must not depend on the machine's culture.
+    $relativePaths = [string[]]@($found | ForEach-Object { [System.IO.Path]::GetRelativePath($rootPath, $_.FullName).Replace('\', '/') })
+    $files = Get-IntuneBaselineOrdinalSort -Items $found -Keys $relativePaths
     foreach ($file in $files) {
         $relative = [System.IO.Path]::GetRelativePath($rootPath, $file.FullName).Replace('\', '/')
         $extension = $file.Extension.ToLowerInvariant()
@@ -267,8 +310,9 @@ else {
             $ignoredFileCount++
             continue
         }
-        # A link could point outside the package folder; only real files are read.
-        if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        # A link could point outside the package folder; only real files are read. The
+        # reparse attribute alone is not a link: cloud-synced files carry it too.
+        if (Test-IntuneBaselineLinkFile -File $file) {
             $skipped.Add([PSCustomObject]@{ file = $relative; reason = 'link-not-followed' })
             continue
         }
@@ -303,6 +347,7 @@ $importedAt = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [culturein
 
 $policies = [System.Collections.Generic.List[object]]::new()
 $usedKeys = @{}
+$partialImport = $false
 $fileHashLines = [System.Collections.Generic.List[string]]::new()
 
 foreach ($source in $sources) {
@@ -315,18 +360,8 @@ foreach ($source in $sources) {
     try {
         if ($source.Extension -eq '.xml') {
             try {
-                $readerSettings = [System.Xml.XmlReaderSettings]::new()
-                $readerSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-                $readerSettings.XmlResolver = $null
-                $reader = [System.Xml.XmlReader]::Create($stream, $readerSettings)
-                try {
-                    $document = [System.Xml.XmlDocument]::new()
-                    $document.XmlResolver = $null
-                    $document.Load($reader)
-                }
-                finally {
-                    $reader.Dispose()
-                }
+                # DTDs off, no resolver, and nesting capped before anything walks the tree.
+                $document = Read-IntuneBaselineXmlDocument -Bytes $source.Bytes
             }
             catch {
                 $skipped.Add([PSCustomObject]@{ file = $source.RelativePath; reason = "invalid-xml: $($_.Exception.Message)" })
@@ -409,6 +444,14 @@ foreach ($source in $sources) {
         if ($policy['stripped'].secrets -gt 0) {
             $warnings.Add("'$($policy['name'])' holds $($policy['stripped'].secrets) secret setting(s); their values were not imported.")
         }
+        if ($policy['stripped'].tenantState -gt 0) {
+            $warnings.Add("'$($policy['name'])' carried $($policy['stripped'].tenantState) expanded status or assignment property(ies) with per-tenant data; they were dropped.")
+        }
+        foreach ($note in @($policy['warnings'])) {
+            if ($note) { $warnings.Add("'$($policy['name'])': $note") }
+        }
+        $unsupportedContent = @($policy['unsupported'])
+        if ($unsupportedContent.Count -gt 0) { $partialImport = $true }
 
         $policies.Add([PSCustomObject]@{
                 policyKey    = $policyKey
@@ -425,11 +468,14 @@ foreach ($source in $sources) {
                 stripped     = $policy['stripped']
                 contentHash  = $policy['contentHash']
                 provenance   = [PSCustomObject]@{
-                    sourceKind       = $SourceKind
-                    benchmarkVersion = $BenchmarkVersion
-                    sha256           = $fileSha256
-                    importedAt       = $importedAt
-                    sourceFile       = $source.RelativePath
+                    sourceKind         = $SourceKind
+                    benchmarkVersion   = $BenchmarkVersion
+                    sha256             = $fileSha256
+                    importedAt         = $importedAt
+                    sourceFile         = $source.RelativePath
+                    # True when the source held content this importer does not read.
+                    partialImport      = $unsupportedContent.Count -gt 0
+                    unsupportedContent = $unsupportedContent
                 }
             })
     }
@@ -468,6 +514,7 @@ $package = [PSCustomObject]@{
     policyCount      = $policies.Count
     settingCount     = $settingTotal
     ignoredFileCount = $ignoredFileCount
+    partialImport    = $partialImport
     policies         = @($policies)
     skipped          = @($skipped)
     warnings         = @($warnings)

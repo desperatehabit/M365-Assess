@@ -148,9 +148,15 @@ function ConvertTo-IntuneBaselineNode {
     .SYNOPSIS
         Normalises any PowerShell object graph into ordered dictionaries, arrays, and scalars.
     .DESCRIPTION
-        Live policies arrive as hashtables (Invoke-MgGraphRequest), PSCustomObjects
-        (ConvertFrom-Json), or SDK objects. This gives the rest of the helper one shape
-        to work with, the same shape ConvertFrom-IntuneBaselineJson produces.
+        Live policies arrive as hashtables (Invoke-MgGraphRequest) or PSCustomObjects
+        (ConvertFrom-Json). This gives the rest of the helper one shape to work with,
+        the same shape ConvertFrom-IntuneBaselineJson produces.
+
+        Both of those readers turn ISO date-time strings into DateTime objects; they are
+        rendered back as UTC text here (see ConvertTo-IntuneBaselineDateText).
+
+        Typed Graph SDK model objects (Get-MgBeta* cmdlets) are not supported: they keep
+        most of a setting under AdditionalProperties, which this function does not merge.
     .PARAMETER InputObject
         The object to normalise.
     .PARAMETER Depth
@@ -171,8 +177,9 @@ function ConvertTo-IntuneBaselineNode {
     if ($Depth -gt 64) { throw 'Object nesting exceeds 64 levels.' }
     if ($null -eq $InputObject) { return $null }
     if ($InputObject -is [string] -or $InputObject -is [bool]) { return $InputObject }
-    if ($InputObject -is [datetime]) { return $InputObject.ToUniversalTime().ToString('o') }
-    if ($InputObject -is [datetimeoffset]) { return $InputObject.UtcDateTime.ToString('o') }
+    if ($InputObject -is [datetime] -or $InputObject -is [datetimeoffset]) {
+        return ConvertTo-IntuneBaselineDateText -Value $InputObject
+    }
     if ($InputObject -is [guid]) { return $InputObject.ToString() }
     if ($InputObject -is [enum]) { return $InputObject.ToString() }
     if ($InputObject -is [char]) { return [string]$InputObject }
@@ -258,6 +265,226 @@ function ConvertTo-IntuneBaselineCanonicalJson {
     ConvertTo-Json -InputObject $sorted -Depth 100 -Compress
 }
 
+function Get-IntuneBaselineOrdinalSort {
+    <#
+    .SYNOPSIS
+        Returns a copy of an array sorted by ordinal string keys.
+    .DESCRIPTION
+        Sort-Object compares strings with the current culture and ignores case, so the
+        same values can sort differently on two machines, and two values that differ
+        only in case have no fixed order. Everything that feeds a comparison or a hash
+        is sorted with this function instead: ordinal, so the order is the same
+        everywhere and every distinct key has one position.
+    .PARAMETER Items
+        The items to sort.
+    .PARAMETER Keys
+        One sort key per item. Defaults to each item converted to a string.
+    .EXAMPLE
+        Get-IntuneBaselineOrdinalSort -Items @('b', 'A', 'a')
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [object[]]$Items,
+
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [string[]]$Keys
+    )
+
+    if ($null -eq $Items -or $Items.Count -eq 0) { return , @() }
+    $sortKeys = [string[]]::new($Items.Count)
+    for ($index = 0; $index -lt $Items.Count; $index++) {
+        $sortKeys[$index] = if ($null -ne $Keys -and $index -lt $Keys.Count) { [string]$Keys[$index] } else { [string]$Items[$index] }
+    }
+    $copy = [object[]]::new($Items.Count)
+    [array]::Copy($Items, $copy, $Items.Count)
+    [array]::Sort([array]$sortKeys, [array]$copy, [System.Collections.IComparer][System.StringComparer]::Ordinal)
+    return , $copy
+}
+
+function ConvertTo-IntuneBaselineDateText {
+    <#
+    .SYNOPSIS
+        Renders a DateTime or DateTimeOffset as one canonical UTC string.
+    .DESCRIPTION
+        The form is the one Graph uses: yyyy-MM-ddTHH:mm:ss, a fraction only when there
+        is one (trailing zeros removed), and Z. A DateTime with no kind is taken as UTC,
+        which is how ConvertTo-IntuneBaselineComparableNode reads a string without an offset.
+    .PARAMETER Value
+        The DateTime or DateTimeOffset.
+    .EXAMPLE
+        ConvertTo-IntuneBaselineDateText -Value ([datetime]::UtcNow)
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Value
+    )
+
+    if ($Value -is [datetimeoffset]) { $utc = $Value.UtcDateTime }
+    elseif ($Value -isnot [datetime]) { throw 'Value is not a DateTime or DateTimeOffset.' }
+    elseif ($Value.Kind -eq [System.DateTimeKind]::Local) { $utc = $Value.ToUniversalTime() }
+    else { $utc = $Value }
+    $text = $utc.ToString('yyyy-MM-ddTHH:mm:ss.fffffff', [cultureinfo]::InvariantCulture).TrimEnd('0').TrimEnd('.')
+    $text + 'Z'
+}
+
+function ConvertTo-IntuneBaselineComparableNode {
+    <#
+    .SYNOPSIS
+        Returns a copy of a value in the form used to decide whether two values are equal.
+    .DESCRIPTION
+        Invoke-MgGraphRequest and ConvertFrom-Json both turn an ISO 8601 date-time string
+        into a DateTime, while the importer keeps the string as written. So that the two
+        compare equal, a DateTime, a DateTimeOffset, and a string that is nothing but an
+        ISO 8601 date-time (yyyy-MM-ddTHH:mm:ss, optional fraction, optional Z or offset)
+        all become the same canonical UTC text. A string without an offset is read as UTC.
+
+        Any other string is returned untouched: text that merely starts with a date, or a
+        date with no time, stays the string it is. Stored values and hashes never go
+        through this function; it is used only at comparison time.
+    .PARAMETER Node
+        A scalar, array, or dictionary.
+    .EXAMPLE
+        ConvertTo-IntuneBaselineComparableNode -Node '2026-03-03T00:00:00.000+00:00'
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [object]$Node
+    )
+
+    if ($null -eq $Node) { return $null }
+    if ($Node -is [string]) {
+        $isoDateTime = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})?$'
+        if ($Node.Length -ge 19 -and $Node.Length -le 33 -and $Node -cmatch $isoDateTime) {
+            [datetimeoffset]$parsed = [datetimeoffset]::MinValue
+            $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal
+            if ([datetimeoffset]::TryParse($Node, [cultureinfo]::InvariantCulture, $styles, [ref]$parsed)) {
+                return ConvertTo-IntuneBaselineDateText -Value $parsed
+            }
+        }
+        return $Node
+    }
+    if ($Node -is [datetime] -or $Node -is [datetimeoffset]) { return ConvertTo-IntuneBaselineDateText -Value $Node }
+    if ($Node -is [System.Collections.IDictionary]) {
+        $map = [ordered]@{}
+        foreach ($key in @($Node.Keys)) {
+            $map[[string]$key] = ConvertTo-IntuneBaselineComparableNode -Node $Node[$key]
+        }
+        return $map
+    }
+    if ($Node -is [array]) {
+        $items = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $Node) {
+            $items.Add((ConvertTo-IntuneBaselineComparableNode -Node $item))
+        }
+        return , $items.ToArray()
+    }
+    return $Node
+}
+
+function Test-IntuneBaselineLinkFile {
+    <#
+    .SYNOPSIS
+        Returns $true when a file is a link that could point outside the package.
+    .DESCRIPTION
+        The reparse-point attribute alone does not mean "link": OneDrive and other cloud
+        providers set it on every synced file, including ones that are fully on disk, and
+        those must be read. Only a symbolic link, junction, or mount point is a link:
+        PowerShell reports those through LinkType and .NET through LinkTarget. A hard
+        link is an ordinary file with a second name and is read.
+
+        The reparse tag itself is not inspected (that needs a native call), so a
+        name-surrogate tag that neither PowerShell nor .NET recognises as a link is read
+        like a normal file.
+    .PARAMETER File
+        A FileInfo, or any object with Attributes, LinkType, and LinkTarget.
+    .EXAMPLE
+        Test-IntuneBaselineLinkFile -File (Get-Item -LiteralPath '.\policy.json')
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$File
+    )
+
+    if (-not ($File.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $false }
+    $linkType = [string]$File.LinkType
+    if ($linkType -and $linkType -ne 'HardLink') { return $true }
+    if ([string]$File.LinkTarget) { return $true }
+    return $false
+}
+
+function Read-IntuneBaselineXmlDocument {
+    <#
+    .SYNOPSIS
+        Loads XML from untrusted bytes with DTDs off, no resolver, and a nesting limit.
+    .DESCRIPTION
+        XmlDocument has no depth limit and its InnerText is recursive, so a small file of
+        deeply nested elements overflows the stack and ends the process; that cannot be
+        caught. The bytes are therefore streamed once through XmlReader first, and the
+        load is refused as soon as a node is deeper than the limit. Nothing walks the
+        tree before that pass has finished. Throws on malformed XML, a DTD, or nesting
+        beyond the limit.
+    .PARAMETER Bytes
+        The XML file content.
+    .PARAMETER MaxDepth
+        Deepest node allowed, counting the root element as 0. Group Policy reports stay
+        under 12; 64 matches the JSON parser's limit.
+    .EXAMPLE
+        Read-IntuneBaselineXmlDocument -Bytes ([System.IO.File]::ReadAllBytes($path))
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Xml.XmlDocument])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes,
+
+        [Parameter()]
+        [ValidateRange(1, 1024)]
+        [int]$MaxDepth = 64
+    )
+
+    $document = [System.Xml.XmlDocument]::new()
+    $document.XmlResolver = $null
+    foreach ($pass in 'measure', 'load') {
+        $readerSettings = [System.Xml.XmlReaderSettings]::new()
+        $readerSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+        $readerSettings.XmlResolver = $null
+        $stream = [System.IO.MemoryStream]::new($Bytes, $false)
+        try {
+            $reader = [System.Xml.XmlReader]::Create($stream, $readerSettings)
+            try {
+                if ($pass -eq 'measure') {
+                    while ($reader.Read()) {
+                        if ($reader.Depth -gt $MaxDepth) { throw "XML is nested deeper than $MaxDepth levels." }
+                    }
+                }
+                else {
+                    $document.Load($reader)
+                }
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
+        finally {
+            $stream.Dispose()
+        }
+    }
+    return , $document
+}
+
 function ConvertTo-IntuneBaselineDisplayValue {
     <#
     .SYNOPSIS
@@ -312,9 +539,17 @@ function Remove-IntuneBaselineTenantData {
     .DESCRIPTION
         A baseline has to be portable between tenants, so this drops everything Graph
         stamps on an object in one tenant: ids, timestamps, assignments, scope tags, and
-        OData annotations other than @odata.type. Values that only resolve inside the
-        source tenant (reusable-setting references, secrets, notification templates) are
-        blanked and counted so the caller can warn about them.
+        OData annotations other than @odata.type (so every name@odata.context,
+        @odata.navigationLink, @odata.associationLink, @odata.nextLink, and @odata.count
+        goes). Values that only resolve inside the source tenant (reusable-setting
+        references, secrets, notification templates) are blanked and counted so the
+        caller can warn about them.
+
+        Navigation properties that only appear when a caller expands them carry
+        per-tenant state (device and user status rows, with device names and UPNs) and
+        are removed from the policy object. A custom OMA-URI setting that is encrypted
+        loses its value and its secretReferenceValueId, which embeds tenant ids; the
+        setting's name is added to Stats['encryptedSettings'].
     .PARAMETER Node
         The policy body (or a nested part of it).
     .PARAMETER Stats
@@ -343,9 +578,26 @@ function Remove-IntuneBaselineTenantData {
         'assignments', 'roleScopeTagIds', 'settingCount', 'creationSource', 'isAssigned',
         'priorityMetaData', 'version', 'supportsScopeTags'
     )
+    # Expanded navigation properties: per-tenant state, never configuration.
+    $tenantState = @(
+        'groupAssignments', 'deviceStatuses', 'userStatuses', 'deviceStatusOverview',
+        'userStatusOverview', 'deviceSettingStateSummaries'
+    )
 
     if ($Node -is [System.Collections.IDictionary]) {
         $odataType = [string]$Node['@odata.type']
+        # Custom OMA-URI settings: an encrypted value only decrypts in the source tenant
+        # and secretReferenceValueId is built from tenant and policy ids.
+        $isEncrypted = [string]$Node['isEncrypted'] -eq 'True'
+        if ($isEncrypted -or [string]$Node['secretReferenceValueId']) {
+            $label = [string]$Node['displayName']
+            if (-not $label) { $label = [string]$Node['omaUri'] }
+            if (-not $label) { $label = 'unnamed setting' }
+            if ($Stats['encryptedSettings'] -isnot [System.Collections.IList]) {
+                $Stats['encryptedSettings'] = [System.Collections.Generic.List[string]]::new()
+            }
+            $Stats['encryptedSettings'].Add($label)
+        }
         $clean = [ordered]@{}
         foreach ($key in @($Node.Keys)) {
             $name = [string]$key
@@ -354,6 +606,12 @@ function Remove-IntuneBaselineTenantData {
             if ($name -match '@odata\.' -and $name -ne '@odata.type') { continue }
             if ($anyDepth -contains $name) {
                 $Stats['identifiers'] = [int]$Stats['identifiers'] + 1
+                continue
+            }
+            if ($name -eq 'secretReferenceValueId') { continue }
+            if ($name -eq 'value' -and $isEncrypted) { continue }
+            if ($TopLevel -and $tenantState -contains $name) {
+                $Stats['tenantState'] = [int]$Stats['tenantState'] + 1
                 continue
             }
             if ($TopLevel -and $topOnly -contains $name) {
@@ -533,90 +791,241 @@ function Add-IntuneBaselineSetting {
     }
 }
 
-function Add-IntuneBaselineSettingChild {
+function New-IntuneBaselineEntry {
+    <#
+    .SYNOPSIS
+        Builds one flattened Settings Catalog leaf, keyed relative to its parent.
+    .PARAMETER Key
+        The setting key, relative to the container being flattened.
+    .PARAMETER DefinitionId
+        The leaf settingDefinitionId.
+    .PARAMETER Path
+        The JSON path of the value inside the policy body.
+    .PARAMETER ValueType
+        choice, simple, simpleCollection, choiceCollection, groupCollection, group,
+        secret, or reference.
+    .PARAMETER Value
+        The setting value.
+    .EXAMPLE
+        New-IntuneBaselineEntry -Key 'a' -DefinitionId 'a' -Path 'p' -ValueType 'simple' -Value 1
+    #>
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Key,
+
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$DefinitionId,
+
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [string]$ValueType,
+
+        [Parameter()]
+        [AllowNull()]
+        [object]$Value
+    )
+
+    [PSCustomObject]@{
+        key                 = $Key
+        settingDefinitionId = $DefinitionId
+        path                = $Path
+        valueType           = $ValueType
+        value               = $Value
+    }
+}
+
+function Get-IntuneBaselineEntrySignature {
+    <#
+    .SYNOPSIS
+        Returns a short content hash of a set of flattened entries.
+    .DESCRIPTION
+        The hash covers each entry's relative key, value type, and comparable value, in
+        ordinal key order, so it does not depend on the order the settings were written
+        in. It names a group instance and orders duplicate settings; it is never used to
+        decide that two values are equal.
+    .PARAMETER Entries
+        Entries from Get-IntuneBaselineInstanceEntry or Get-IntuneBaselineChildEntry.
+    .EXAMPLE
+        Get-IntuneBaselineEntrySignature -Entries $entries
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [object[]]$Entries
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($null -ne $Entries) {
+        foreach ($entry in $Entries) {
+            if ($null -eq $entry) { continue }
+            $valueJson = ConvertTo-IntuneBaselineCanonicalJson -Node (ConvertTo-IntuneBaselineComparableNode -Node $entry.value)
+            $lines.Add(('{0}|{1}|{2}' -f $entry.key, $entry.valueType, $valueJson))
+        }
+    }
+    $sorted = [string[]]$lines.ToArray()
+    [array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    (Get-IntuneBaselineSha256 -Text ($sorted -join "`n")).Substring(0, 12)
+}
+
+function Get-IntuneBaselineSiblingEntry {
+    <#
+    .SYNOPSIS
+        Flattens settingInstances that share one parent into leaf entries.
+    .DESCRIPTION
+        Keys are the lowercase settingDefinitionId path. When the same definition id
+        appears more than once under one parent, the copies are told apart by a #2, #3
+        suffix handed out in order of their content, not their position, so the same
+        settings in a different order get the same keys. If one copy's value changes,
+        that order can shift, and the comparer then reports more than one Drifted row.
+    .PARAMETER Instance
+        The settingInstance nodes.
+    .PARAMETER Path
+        The JSON path of each instance, in the same order.
+    .EXAMPLE
+        Get-IntuneBaselineSiblingEntry -Instance $instances -Path $paths
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [object[]]$Instance,
+
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [string[]]$Path
+    )
+
+    $result = [System.Collections.Generic.List[object]]::new()
+    if ($null -eq $Instance -or $Instance.Count -eq 0) { return , $result.ToArray() }
+
+    $bySegment = [ordered]@{}
+    for ($index = 0; $index -lt $Instance.Count; $index++) {
+        $entries = Get-IntuneBaselineInstanceEntry -Instance $Instance[$index] -Path $Path[$index]
+        $segment = ([string]$Instance[$index]['settingDefinitionId']).ToLowerInvariant()
+        if (-not $bySegment.Contains($segment)) {
+            $bySegment[$segment] = [System.Collections.Generic.List[object]]::new()
+        }
+        $bySegment[$segment].Add($entries)
+    }
+
+    foreach ($segment in @($bySegment.get_Keys())) {
+        $family = $bySegment[$segment]
+        if ($family.Count -eq 1) {
+            foreach ($entry in $family[0]) { $result.Add($entry) }
+            continue
+        }
+        $signatures = [string[]]@(foreach ($entries in $family) { Get-IntuneBaselineEntrySignature -Entries $entries })
+        $ordered = Get-IntuneBaselineOrdinalSort -Items $family.ToArray() -Keys $signatures
+        for ($copy = 0; $copy -lt $ordered.Count; $copy++) {
+            foreach ($entry in $ordered[$copy]) {
+                if ($copy -gt 0) {
+                    $entry.key = '{0}#{1}{2}' -f $segment, ($copy + 1), $entry.key.Substring($segment.Length)
+                }
+                $result.Add($entry)
+            }
+        }
+    }
+    return , $result.ToArray()
+}
+
+function Get-IntuneBaselineChildEntry {
     <#
     .SYNOPSIS
         Flattens the child settingInstances of a Settings Catalog container value.
     .PARAMETER Children
         The children array of a choice or group value; may be null or empty.
-    .PARAMETER ParentKey
-        The setting key of the container.
     .PARAMETER Path
         The JSON path of the children array inside the policy body.
-    .PARAMETER Map
-        The ordered dictionary that collects the policy's settings.
     .EXAMPLE
-        Add-IntuneBaselineSettingChild -Children $choice['children'] -ParentKey $key -Path $path -Map $map
+        Get-IntuneBaselineChildEntry -Children $choice['children'] -Path $path
     #>
     [CmdletBinding()]
+    [OutputType([object[]])]
     param(
         [Parameter()]
         [AllowNull()]
         [object]$Children,
 
         [Parameter(Mandatory)]
-        [string]$ParentKey,
-
-        [Parameter(Mandatory)]
-        [string]$Path,
-
-        [Parameter(Mandatory)]
-        [System.Collections.Specialized.OrderedDictionary]$Map
+        [string]$Path
     )
 
-    foreach ($child in @($Children).Where({ $null -ne $_ })) {
+    $instances = [System.Collections.Generic.List[object]]::new()
+    $paths = [System.Collections.Generic.List[string]]::new()
+    foreach ($child in @($Children)) {
+        if ($null -eq $child) { continue }
         if ($child -isnot [System.Collections.IDictionary]) { throw "$Path holds a child that is not an object." }
-        $segment = '{0}[settingDefinitionId={1}]' -f $Path, [string]$child['settingDefinitionId']
-        Add-IntuneBaselineSettingInstance -Instance $child -ParentKey $ParentKey -Path $segment -Map $Map
+        $instances.Add($child)
+        $paths.Add(('{0}[settingDefinitionId={1}]' -f $Path, [string]$child['settingDefinitionId']))
     }
+    $entries = Get-IntuneBaselineSiblingEntry -Instance $instances.ToArray() -Path $paths.ToArray()
+    return , $entries
 }
 
-function Add-IntuneBaselineSettingInstance {
+function Get-IntuneBaselineInstanceEntry {
     <#
     .SYNOPSIS
-        Flattens one Settings Catalog settingInstance (and its children) into leaf settings.
+        Flattens one Settings Catalog settingInstance (and its children) into leaf entries.
+    .DESCRIPTION
+        Entry keys are relative to the instance's parent and start with the instance's
+        own lowercase settingDefinitionId.
+
+        A group collection's instances have no identity of their own, and Graph does not
+        keep their order, so each instance is named by a hash of its content:
+        parent[g:<signature>]/child. Two instances with the same content get .2, .3.
+        An unchanged instance therefore has the same keys on both sides of a
+        comparison; the comparer pairs changed instances (see
+        Resolve-IntuneBaselineGroupKey in Compare-IntuneBaselineDrift.ps1). The
+        collection itself and an instance with no children get a presence row whose
+        value is the marker [configured].
     .PARAMETER Instance
         The settingInstance node.
-    .PARAMETER ParentKey
-        The setting key of the parent instance, for child settings.
     .PARAMETER Path
         The JSON path of this instance inside the policy body.
-    .PARAMETER Map
-        The ordered dictionary that collects the policy's settings.
     .EXAMPLE
-        Add-IntuneBaselineSettingInstance -Instance $instance -Path 'settings[0].settingInstance' -Map $map
+        Get-IntuneBaselineInstanceEntry -Instance $instance -Path 'settings[0].settingInstance'
     #>
     [CmdletBinding()]
+    [OutputType([object[]])]
     param(
         [Parameter(Mandatory)]
         [System.Collections.IDictionary]$Instance,
 
-        [Parameter()]
-        [AllowEmptyString()]
-        [string]$ParentKey = '',
-
         [Parameter(Mandatory)]
-        [string]$Path,
-
-        [Parameter(Mandatory)]
-        [System.Collections.Specialized.OrderedDictionary]$Map
+        [string]$Path
     )
 
     $definitionId = [string]$Instance['settingDefinitionId']
     if (-not $definitionId) { throw "$Path has no settingDefinitionId." }
-    $key = if ($ParentKey) { "$ParentKey/$definitionId" } else { $definitionId }
+    $segment = $definitionId.ToLowerInvariant()
+    $entries = [System.Collections.Generic.List[object]]::new()
 
     if ($Instance['choiceSettingValue'] -is [System.Collections.IDictionary]) {
         $choice = $Instance['choiceSettingValue']
         $add = @{
-            Map = $Map; Key = $key; DefinitionId = $definitionId; ValueType = 'choice'
+            Key = $segment; DefinitionId = $definitionId; ValueType = 'choice'
             Path = "$Path.choiceSettingValue.value"; Value = [string]$choice['value']
         }
-        Add-IntuneBaselineSetting @add
-        Add-IntuneBaselineSettingChild -Children $choice['children'] -ParentKey $key -Path "$Path.choiceSettingValue.children" -Map $Map
-        return
+        $entries.Add((New-IntuneBaselineEntry @add))
+        $children = Get-IntuneBaselineChildEntry -Children $choice['children'] -Path "$Path.choiceSettingValue.children"
+        foreach ($child in $children) {
+            $child.key = '{0}/{1}' -f $segment, $child.key
+            $entries.Add($child)
+        }
     }
-    if ($Instance['simpleSettingValue'] -is [System.Collections.IDictionary]) {
+    elseif ($Instance['simpleSettingValue'] -is [System.Collections.IDictionary]) {
         $simple = $Instance['simpleSettingValue']
         # Secrets cannot be read back and references only resolve in one tenant, so
         # neither has a value that can be compared; only their presence is recorded.
@@ -632,60 +1041,107 @@ function Add-IntuneBaselineSettingInstance {
             $value = '[tenant-reference]'
         }
         $add = @{
-            Map = $Map; Key = $key; DefinitionId = $definitionId
+            Key = $segment; DefinitionId = $definitionId
             Path = "$Path.simpleSettingValue.value"; ValueType = $valueType; Value = $value
         }
-        Add-IntuneBaselineSetting @add
-        return
+        $entries.Add((New-IntuneBaselineEntry @add))
     }
-    if ($Instance['simpleSettingCollectionValue'] -is [array]) {
-        $values = @($Instance['simpleSettingCollectionValue'] | ForEach-Object {
-                if ($_ -is [System.Collections.IDictionary]) { $_['value'] } else { $_ }
-            } | Sort-Object -Property { [string]$_ })
-        $add = @{
-            Map = $Map; Key = $key; DefinitionId = $definitionId; ValueType = 'simpleCollection'
-            Path = "$Path.simpleSettingCollectionValue"; Value = $values
+    elseif ($Instance['simpleSettingCollectionValue'] -is [array]) {
+        # Order is not significant; the type marker keeps 1 and "1" in a fixed order.
+        $values = [System.Collections.Generic.List[object]]::new()
+        $sortKeys = [System.Collections.Generic.List[string]]::new()
+        foreach ($item in $Instance['simpleSettingCollectionValue']) {
+            $value = $item
+            if ($item -is [System.Collections.IDictionary]) { $value = $item['value'] }
+            $values.Add($value)
+            $marker = 'v'
+            if ($value -is [string]) { $marker = 's' }
+            $sortKeys.Add(('{0}|{1}' -f [string](ConvertTo-IntuneBaselineComparableNode -Node $value), $marker))
         }
-        Add-IntuneBaselineSetting @add
-        return
+        $sorted = Get-IntuneBaselineOrdinalSort -Items $values.ToArray() -Keys $sortKeys.ToArray()
+        $add = @{
+            Key = $segment; DefinitionId = $definitionId; ValueType = 'simpleCollection'
+            Path = "$Path.simpleSettingCollectionValue"; Value = $sorted
+        }
+        $entries.Add((New-IntuneBaselineEntry @add))
     }
-    if ($Instance['choiceSettingCollectionValue'] -is [array]) {
-        $choices = @($Instance['choiceSettingCollectionValue']).Where({ $_ -is [System.Collections.IDictionary] })
-        $values = @($choices | ForEach-Object { [string]$_['value'] } | Sort-Object)
-        $add = @{
-            Map = $Map; Key = $key; DefinitionId = $definitionId; ValueType = 'choiceCollection'
-            Path = "$Path.choiceSettingCollectionValue"; Value = $values
+    elseif ($Instance['choiceSettingCollectionValue'] -is [array]) {
+        $choices = [System.Collections.Generic.List[object]]::new()
+        $choiceValues = [System.Collections.Generic.List[string]]::new()
+        foreach ($item in $Instance['choiceSettingCollectionValue']) {
+            if ($item -isnot [System.Collections.IDictionary]) { continue }
+            $choices.Add($item)
+            $choiceValues.Add([string]$item['value'])
         }
-        Add-IntuneBaselineSetting @add
-        foreach ($choice in $choices) {
-            $choiceKey = '{0}[{1}]' -f $key, [string]$choice['value']
+        $orderedChoices = Get-IntuneBaselineOrdinalSort -Items $choices.ToArray() -Keys $choiceValues.ToArray()
+        $orderedValues = Get-IntuneBaselineOrdinalSort -Items $choiceValues.ToArray()
+        $add = @{
+            Key = $segment; DefinitionId = $definitionId; ValueType = 'choiceCollection'
+            Path = "$Path.choiceSettingCollectionValue"; Value = $orderedValues
+        }
+        $entries.Add((New-IntuneBaselineEntry @add))
+        foreach ($choice in $orderedChoices) {
+            $choiceKey = '{0}[{1}]' -f $segment, ([string]$choice['value']).ToLowerInvariant()
             $choicePath = '{0}.choiceSettingCollectionValue[value={1}].children' -f $Path, [string]$choice['value']
-            Add-IntuneBaselineSettingChild -Children $choice['children'] -ParentKey $choiceKey -Path $choicePath -Map $Map
+            $children = Get-IntuneBaselineChildEntry -Children $choice['children'] -Path $choicePath
+            foreach ($child in $children) {
+                $child.key = '{0}/{1}' -f $choiceKey, $child.key
+                $entries.Add($child)
+            }
         }
-        return
     }
-    if ($Instance['groupSettingCollectionValue'] -is [array]) {
-        # Order of group instances is not significant in Intune; sort by content so the
-        # same configuration always gets the same index.
-        $groups = @($Instance['groupSettingCollectionValue']).Where({ $_ -is [System.Collections.IDictionary] })
-        $groups = @($groups | Sort-Object -Property { ConvertTo-IntuneBaselineCanonicalJson -Node $_ })
+    elseif ($Instance['groupSettingCollectionValue'] -is [array]) {
         $add = @{
-            Map = $Map; Key = $key; DefinitionId = $definitionId; ValueType = 'groupCollection'
-            Path = "$Path.groupSettingCollectionValue"; Value = $groups.Count
+            Key = $segment; DefinitionId = $definitionId; ValueType = 'groupCollection'
+            Path = "$Path.groupSettingCollectionValue"; Value = '[configured]'
         }
-        Add-IntuneBaselineSetting @add
-        for ($index = 0; $index -lt $groups.Count; $index++) {
-            $groupKey = if ($groups.Count -gt 1) { '{0}[{1}]' -f $key, $index } else { $key }
-            $groupPath = '{0}.groupSettingCollectionValue[{1}].children' -f $Path, $index
-            Add-IntuneBaselineSettingChild -Children $groups[$index]['children'] -ParentKey $groupKey -Path $groupPath -Map $Map
+        $entries.Add((New-IntuneBaselineEntry @add))
+
+        $groups = [System.Collections.Generic.List[object]]::new()
+        $signatures = [System.Collections.Generic.List[string]]::new()
+        $index = 0
+        foreach ($item in $Instance['groupSettingCollectionValue']) {
+            if ($item -is [System.Collections.IDictionary]) {
+                $groupPath = '{0}.groupSettingCollectionValue[{1}]' -f $Path, $index
+                $children = Get-IntuneBaselineChildEntry -Children $item['children'] -Path "$groupPath.children"
+                $signature = Get-IntuneBaselineEntrySignature -Entries $children
+                $groups.Add([PSCustomObject]@{ Path = $groupPath; Signature = $signature; Entries = $children })
+                $signatures.Add($signature)
+            }
+            $index++
         }
-        return
+        $seen = @{}
+        foreach ($group in (Get-IntuneBaselineOrdinalSort -Items $groups.ToArray() -Keys $signatures.ToArray())) {
+            $seen[$group.Signature] = [int]$seen[$group.Signature] + 1
+            $token = $group.Signature
+            if ($seen[$group.Signature] -gt 1) { $token = '{0}.{1}' -f $group.Signature, $seen[$group.Signature] }
+            $groupKey = '{0}[g:{1}]' -f $segment, $token
+            if (@($group.Entries).Count -eq 0) {
+                # Without a row of its own an empty instance could go missing unnoticed.
+                $add = @{
+                    Key = $groupKey; DefinitionId = $definitionId; ValueType = 'group'
+                    Path = $group.Path; Value = '[configured]'
+                }
+                $entries.Add((New-IntuneBaselineEntry @add))
+                continue
+            }
+            foreach ($child in $group.Entries) {
+                $child.key = '{0}/{1}' -f $groupKey, $child.key
+                $entries.Add($child)
+            }
+        }
     }
-    if ($Instance['groupSettingValue'] -is [System.Collections.IDictionary]) {
-        Add-IntuneBaselineSettingChild -Children $Instance['groupSettingValue']['children'] -ParentKey $key -Path "$Path.groupSettingValue.children" -Map $Map
-        return
+    elseif ($Instance['groupSettingValue'] -is [System.Collections.IDictionary]) {
+        $children = Get-IntuneBaselineChildEntry -Children $Instance['groupSettingValue']['children'] -Path "$Path.groupSettingValue.children"
+        foreach ($child in $children) {
+            $child.key = '{0}/{1}' -f $segment, $child.key
+            $entries.Add($child)
+        }
     }
-    throw "$Path ($definitionId) has no recognised setting value."
+    else {
+        throw "$Path ($definitionId) has no recognised setting value."
+    }
+    return , $entries.ToArray()
 }
 
 function Get-IntuneBaselineSettingList {
@@ -713,6 +1169,8 @@ function Get-IntuneBaselineSettingList {
     $map = [ordered]@{}
 
     if ($Format -eq 'settingsCatalog') {
+        $instances = [System.Collections.Generic.List[object]]::new()
+        $paths = [System.Collections.Generic.List[string]]::new()
         $index = 0
         foreach ($setting in @($Policy['settings'])) {
             if ($setting -isnot [System.Collections.IDictionary] -or
@@ -720,9 +1178,17 @@ function Get-IntuneBaselineSettingList {
                 throw "settings[$index] has no settingInstance object."
             }
             $instance = $setting['settingInstance']
-            $path = 'settings[settingDefinitionId={0}].settingInstance' -f [string]$instance['settingDefinitionId']
-            Add-IntuneBaselineSettingInstance -Instance $instance -Path $path -Map $map
+            $instances.Add($instance)
+            $paths.Add(('settings[settingDefinitionId={0}].settingInstance' -f [string]$instance['settingDefinitionId']))
             $index++
+        }
+        $entries = Get-IntuneBaselineSiblingEntry -Instance $instances.ToArray() -Path $paths.ToArray()
+        foreach ($entry in $entries) {
+            $add = @{
+                Map = $map; Key = $entry.key; DefinitionId = $entry.settingDefinitionId
+                Path = $entry.path; ValueType = $entry.valueType; Value = $entry.value
+            }
+            Add-IntuneBaselineSetting @add
         }
     }
     elseif ($Format -eq 'endpointSecurityIntent') {
@@ -800,9 +1266,17 @@ function ConvertTo-IntuneBaselinePolicy {
     if (-not $name) { $name = $FallbackName }
     if (-not $name.Trim()) { throw 'Policy has no name or displayName.' }
 
-    $stats = @{ assignments = 0; identifiers = 0; scopeTags = 0; tenantReferences = 0; secrets = 0 }
+    $stats = @{
+        assignments = 0; identifiers = 0; scopeTags = 0; tenantReferences = 0; secrets = 0; tenantState = 0
+        encryptedSettings = [System.Collections.Generic.List[string]]::new()
+    }
     $clean = Remove-IntuneBaselineTenantData -Node $Policy -Stats $stats -TopLevel
     $settings = @(Get-IntuneBaselineSettingList -Policy $clean -Format $format)
+
+    $notes = [System.Collections.Generic.List[string]]::new()
+    foreach ($label in $stats['encryptedSettings']) {
+        $notes.Add("encrypted setting '$label' was imported without its value or secret reference; set the value again before deployment.")
+    }
 
     $policyType = if ($format -eq 'compliancePolicy') { 'compliance' } else { 'configuration' }
     [ordered]@{
@@ -822,7 +1296,11 @@ function ConvertTo-IntuneBaselinePolicy {
             scopeTags        = [int]$stats['scopeTags']
             tenantReferences = [int]$stats['tenantReferences']
             secrets          = [int]$stats['secrets']
+            encryptedValues  = $stats['encryptedSettings'].Count
+            tenantState      = [int]$stats['tenantState']
         }
+        warnings     = $notes.ToArray()
+        unsupported  = @()
         contentHash  = Get-IntuneBaselineSha256 -Text (ConvertTo-IntuneBaselineCanonicalJson -Node $clean)
     }
 }
@@ -886,6 +1364,11 @@ function ConvertFrom-IntuneBaselineGpoReport {
         and raw registry values. Only names, keys, states, and values are kept. The
         report's explanatory text, GPO GUID, domain, links, and timestamps are not.
 
+        Other extension content (firewall profiles, legacy audit policy, event log,
+        restricted groups, option types this parser does not know) is not read. It is
+        counted per extension in the result's 'unsupported' list and 'warnings', so a
+        partly imported report is visible.
+
         GPO settings are keyed by registry path and policy name, not by Intune
         settingDefinitionId, so a baseline imported from a GPO report only lines up
         with another GPO-derived policy in a drift comparison.
@@ -914,11 +1397,52 @@ function ConvertFrom-IntuneBaselineGpoReport {
     if (-not "$name".Trim()) { throw 'Group Policy report has no Name.' }
 
     $map = [ordered]@{}
+    # What the loops below read. Anything else under an Extension is counted, not
+    # imported, so a report that this parser only partly understands says so.
+    $readElements = @('Account', 'SecurityOptions', 'UserRightsAssignment', 'AuditSetting', 'Policy', 'RegistrySetting')
+    $readOptions = @('DropDownList', 'Numeric', 'EditText', 'CheckBox', 'ListBox')
+    $policyMetadata = @('Name', 'State', 'Explain', 'Supported', 'Category', 'Comment', 'Text')
+    # Blocked is the extension's "block inheritance" flag, not a setting.
+    $extensionMetadata = @('Blocked')
+    $dropped = [ordered]@{}
     foreach ($scope in 'Computer', 'User') {
         $scopeNode = $root.SelectSingleNode("*[local-name()='$scope']")
         if ($null -eq $scopeNode) { continue }
         $extension = "*[local-name()='ExtensionData']/*[local-name()='Extension']"
         $prefix = 'gpo/{0}' -f $scope.ToLowerInvariant()
+
+        foreach ($extensionNode in $scopeNode.SelectNodes($extension)) {
+            $typeName = [string]$extensionNode.GetAttribute('type', 'http://www.w3.org/2001/XMLSchema-instance')
+            $extensionName = ($typeName -split ':')[-1]
+            if (-not $extensionName) { $extensionName = 'unnamed extension' }
+            $unread = [System.Collections.Generic.List[string]]::new()
+            foreach ($child in $extensionNode.ChildNodes) {
+                if ($child.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+                if ($extensionMetadata -ccontains $child.LocalName) { continue }
+                if ($readElements -cnotcontains $child.LocalName) {
+                    $unread.Add($child.LocalName)
+                    continue
+                }
+                if ($child.LocalName -cne 'Policy') { continue }
+                foreach ($option in $child.ChildNodes) {
+                    if ($option.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+                    if ($readOptions -ccontains $option.LocalName -or $policyMetadata -ccontains $option.LocalName) { continue }
+                    $unread.Add("Policy/$($option.LocalName)")
+                }
+            }
+            if ($unread.Count -eq 0) { continue }
+            $dropKey = '{0}|{1}' -f $scope, $extensionName
+            if (-not $dropped.Contains($dropKey)) {
+                $dropped[$dropKey] = [PSCustomObject]@{
+                    scope = $scope; extension = $extensionName; count = 0
+                    elements = [System.Collections.Generic.List[string]]::new()
+                }
+            }
+            $dropped[$dropKey].count += $unread.Count
+            foreach ($element in $unread) {
+                if (-not $dropped[$dropKey].elements.Contains($element)) { $dropped[$dropKey].elements.Add($element) }
+            }
+        }
 
         foreach ($node in $scopeNode.SelectNodes("$extension/*[local-name()='Account']")) {
             $settingName = Get-IntuneBaselineXmlChildText -Node $node -Name 'Name'
@@ -935,8 +1459,9 @@ function ConvertFrom-IntuneBaselineGpoReport {
             $value = Get-IntuneBaselineXmlChildText -Node $node -Name 'SettingNumber'
             if ($null -eq $value) { $value = Get-IntuneBaselineXmlChildText -Node $node -Name 'SettingString' }
             if ($null -eq $value) {
-                $value = @($node.SelectNodes("*[local-name()='SettingStrings']/*[local-name()='Value']") |
-                        ForEach-Object { $_.InnerText } | Sort-Object)
+                $strings = @($node.SelectNodes("*[local-name()='SettingStrings']/*[local-name()='Value']") |
+                        ForEach-Object { $_.InnerText })
+                $value = Get-IntuneBaselineOrdinalSort -Items $strings
             }
             $add = @{ Map = $map; Key = "$prefix/securityoption/$settingName"; Path = "$scope/SecurityOptions/$settingName"; ValueType = 'gpoSecurityOption'; Value = $value }
             Add-IntuneBaselineSetting @add
@@ -944,10 +1469,11 @@ function ConvertFrom-IntuneBaselineGpoReport {
         foreach ($node in $scopeNode.SelectNodes("$extension/*[local-name()='UserRightsAssignment']")) {
             $settingName = Get-IntuneBaselineXmlChildText -Node $node -Name 'Name'
             if (-not $settingName) { continue }
-            $members = @($node.SelectNodes("*[local-name()='Member']") | ForEach-Object {
+            $names = @($node.SelectNodes("*[local-name()='Member']") | ForEach-Object {
                     $sid = Get-IntuneBaselineXmlChildText -Node $_ -Name 'SID'
                     if ($sid) { ConvertTo-IntuneBaselinePortableSid -Sid $sid } else { Get-IntuneBaselineXmlChildText -Node $_ -Name 'Name' }
-                } | Where-Object { $_ } | Sort-Object)
+                } | Where-Object { $_ })
+            $members = Get-IntuneBaselineOrdinalSort -Items $names
             $add = @{ Map = $map; Key = "$prefix/userright/$settingName"; Path = "$scope/UserRightsAssignment/$settingName"; ValueType = 'gpoUserRight'; Value = $members }
             Add-IntuneBaselineSetting @add
         }
@@ -992,6 +1518,16 @@ function ConvertFrom-IntuneBaselineGpoReport {
         }
     }
 
+    $unsupported = [System.Collections.Generic.List[object]]::new()
+    $notes = [System.Collections.Generic.List[string]]::new()
+    foreach ($drop in $dropped.get_Values()) {
+        $elements = Get-IntuneBaselineOrdinalSort -Items $drop.elements.ToArray()
+        $unsupported.Add([PSCustomObject]@{
+                scope = $drop.scope; extension = $drop.extension; count = $drop.count; elements = $elements
+            })
+        $notes.Add("Group Policy extension '$($drop.extension)' ($($drop.scope)) holds $($drop.count) item(s) this importer does not read ($($elements -join ', ')); they were not imported.")
+    }
+
     $settings = @($map.Values)
     $body = [ordered]@{
         format   = 'gpoReport'
@@ -1017,7 +1553,11 @@ function ConvertFrom-IntuneBaselineGpoReport {
             scopeTags        = 0
             tenantReferences = 0
             secrets          = 0
+            encryptedValues  = 0
+            tenantState      = 0
         }
+        warnings     = $notes.ToArray()
+        unsupported  = $unsupported.ToArray()
         contentHash  = Get-IntuneBaselineSha256 -Text (ConvertTo-IntuneBaselineCanonicalJson -Node $body)
     }
 }

@@ -11,10 +11,14 @@
       Extra    the live policy has a setting the baseline does not define
 
     The live policies are passed in as objects, so this script makes no Graph calls and
-    changes nothing. Any of these shapes is accepted for a live policy: the raw Graph
-    object (a Settings Catalog policy read with $expand=settings, a compliance policy,
-    a device configuration profile), the portal worker's { id, displayName, body }
-    wrapper, or an already normalised policy from another baseline package.
+    changes nothing. A live policy must be a hashtable or PSCustomObject in Graph's JSON
+    shape, which is what Invoke-MgGraphRequest and ConvertFrom-Json return: the raw
+    Graph object (a Settings Catalog policy read with $expand=settings, a compliance
+    policy, a device configuration profile), the portal worker's
+    { id, displayName, body } wrapper, or an already normalised policy from another
+    baseline package. Typed Graph SDK model objects (Get-MgBeta* cmdlets) are not
+    supported: they keep setting values under AdditionalProperties and are skipped. An
+    object that cannot be read is listed in skippedLivePolicies; it does not stop the run.
 
     Settings are matched by key: the settingDefinitionId path for Settings Catalog
     policies, the property name for compliance and device configuration policies. A
@@ -22,10 +26,25 @@
     name instead, so it only lines up with another Group Policy-derived policy; compared
     with Intune policies its settings are reported Missing.
 
+    The instances of a group setting collection have no identity, so their keys carry a
+    content signature (parent[g:<signature>]/child). An unchanged instance matches
+    itself; a changed baseline instance is paired with the live instance that shares the
+    most child values, so one changed value is one Drifted row. A live instance with no
+    baseline counterpart is reported as Extra rows. Because those keys change with the
+    content, map group settings to controls by settingDefinitionId, not by settingKey.
+
+    An ISO 8601 date-time compares equal whether it arrives as a string or as the
+    DateTime that Invoke-MgGraphRequest and ConvertFrom-Json make of it.
+
     Each finding carries the portal's policy-compare vocabulary (path, kind, left,
     right, where left is the baseline and right is the tenant) and the control-finding
-    fields (checkId, status, setting, currentValue, recommendedValue, evidence), so the
-    same rows feed the Intune diff view and the framework rollup.
+    fields (checkId, status, setting, currentValue, recommendedValue, evidence).
+    Aligned rows have kind = $null and whole-policy rows have path = $null, so filter
+    those out (or use -ExcludeAligned) before treating rows as portal setting diffs.
+
+    Feed the portal's framework rollup from controlFindings, not findings:
+    controlFindings has one row per checkId, while findings repeats a checkId on every
+    setting mapped to it and the rollup keeps only the first row it sees per check.
 .PARAMETER Baseline
     The baseline package object returned by Import-IntuneBaselinePackage.ps1.
 .PARAMETER BaselinePath
@@ -38,6 +57,9 @@
     name. BestOverlap also pairs the remaining policies by how many setting keys they share.
 .PARAMETER PolicyMap
     Explicit pairing that overrides matching: baseline policyKey or name -> live policy id or name.
+    An entry that names a baseline policy or a live policy that does not exist raises a
+    warning and is listed in policyMapIssues. A baseline policy whose mapped live policy
+    is not found is reported Missing; it is not matched by name instead.
 .PARAMETER MinimumOverlap
     For -MatchBy BestOverlap, the share of a baseline policy's setting keys a live policy
     must carry to be paired with it (0.01 to 1).
@@ -54,19 +76,24 @@
     Optional path to write the drift report as JSON.
 .EXAMPLE
     PS> $baseline = .\Intune\Import-IntuneBaselinePackage.ps1 -Path 'C:\Baselines\Windows11-BuildKit-v3.0.1.zip' -SourceKind 'cis-intune-build-kit'
-    PS> $live = (Invoke-MgGraphRequest -Method GET -Uri '/beta/deviceManagement/configurationPolicies?$expand=settings').value
+    PS> $page = Invoke-MgGraphRequest -Method GET -Uri '/beta/deviceManagement/configurationPolicies?$expand=settings'
+    PS> $live = @($page.value)
+    PS> while ($page.'@odata.nextLink') { $page = Invoke-MgGraphRequest -Method GET -Uri $page.'@odata.nextLink'; $live += @($page.value) }
     PS> $drift = .\Intune\Compare-IntuneBaselineDrift.ps1 -Baseline $baseline -LivePolicy $live
     PS> $drift.summary
 
-    Compares a client's Settings Catalog policies with an imported baseline.
+    Compares a client's Settings Catalog policies with an imported baseline. Graph pages
+    its results, so follow @odata.nextLink until it is absent; a policy left on a later
+    page would otherwise be reported Missing.
 .EXAMPLE
     PS> .\Intune\Compare-IntuneBaselineDrift.ps1 -BaselinePath '.\baseline.json' -LivePolicy $live -MatchBy BestOverlap -ExcludeAligned -OutputPath '.\drift.json'
 
     Pairs renamed policies by their settings and saves only the findings that need attention.
 .EXAMPLE
-    PS> .\Intune\Compare-IntuneBaselineDrift.ps1 -Baseline $baseline -LivePolicy $live -DefaultCheckId 'WIN-BASE-001' | Select-Object -ExpandProperty controlFindings
+    PS> .\Intune\Compare-IntuneBaselineDrift.ps1 -Baseline $baseline -LivePolicy $live -DefaultCheckId 'example-baseline-control' | Select-Object -ExpandProperty controlFindings
 
-    Rolls the drift up to one finding per control.
+    Rolls the drift up to one finding per control. 'example-baseline-control' is a
+    placeholder; use a checkId from your own control catalog.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Object')]
 [OutputType([PSCustomObject])]
@@ -195,8 +222,10 @@ function Test-IntuneBaselineValueEqual {
     $presenceOnly = @('secret', 'reference')
     if ($presenceOnly -contains $Expected.valueType -or $presenceOnly -contains $Observed.valueType) { return $true }
 
-    $left = $Expected.value
-    $right = $Observed.value
+    # Comparable form: an ISO date-time is the same value as a string and as the
+    # DateTime that Graph and JSON readers turn it into.
+    $left = ConvertTo-IntuneBaselineComparableNode -Node $Expected.value
+    $right = ConvertTo-IntuneBaselineComparableNode -Node $Observed.value
     $leftScalar = $null -eq $left -or $left -is [string] -or $left -is [ValueType]
     $rightScalar = $null -eq $right -or $right -is [string] -or $right -is [ValueType]
     if ($leftScalar -and $rightScalar) {
@@ -207,6 +236,156 @@ function Test-IntuneBaselineValueEqual {
         return $leftText -ceq $rightText
     }
     (ConvertTo-IntuneBaselineCanonicalJson -Node $left) -ceq (ConvertTo-IntuneBaselineCanonicalJson -Node $right)
+}
+
+function Get-IntuneBaselineGroupMember {
+    <#
+    .SYNOPSIS
+        Lists the instances of one group setting collection and their settings.
+    .PARAMETER Map
+        A policy's settings, keyed by settingKey.
+    .PARAMETER Prefix
+        The collection's key followed by '[g:'.
+    .OUTPUTS
+        Ordered dictionary: instance token -> (key remainder after the token -> setting).
+    .EXAMPLE
+        Get-IntuneBaselineGroupMember -Map $policy.settings -Prefix 'example_rules[g:'
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.Specialized.OrderedDictionary]$Map,
+
+        [Parameter(Mandatory)]
+        [string]$Prefix
+    )
+
+    $groups = [ordered]@{}
+    foreach ($key in @($Map.get_Keys())) {
+        if (-not $key.StartsWith($Prefix, [System.StringComparison]::Ordinal)) { continue }
+        $end = $key.IndexOf([char]']', $Prefix.Length)
+        if ($end -lt 0) { continue }
+        $token = $key.Substring($Prefix.Length, $end - $Prefix.Length)
+        if (-not $groups.Contains($token)) { $groups[$token] = [ordered]@{} }
+        $groups[$token][$key.Substring($end + 1)] = $Map[$key]
+    }
+    $groups
+}
+
+function Resolve-IntuneBaselineGroupKey {
+    <#
+    .SYNOPSIS
+        Re-keys a live policy's group instances so each lines up with its baseline instance.
+    .DESCRIPTION
+        A group instance's key holds a signature of its content, so an instance that is
+        the same on both sides already has the same keys. An instance that changed has
+        a different signature on each side and would otherwise read as one instance
+        Missing and another Extra.
+
+        For each collection, the baseline instances and live instances that are left
+        without an exact match are paired by how much they share: most child settings
+        with an equal value first, then most child keys in common, then ordinal order of
+        the two signatures, so the same input always pairs the same way. Instances
+        with no child key in common are not paired. A paired live instance takes the
+        baseline instance's key, and its children are then compared value by value like
+        any other setting.
+
+        Pairing only decides which instance a row is attributed to. It never marks
+        anything Aligned: that is still decided per value. When two changed instances
+        are equally close the pairing is a best guess, and the rows may be attributed
+        to the other instance.
+
+        Collections are handled outermost first, so a collection nested in a re-keyed
+        instance is found under its new key.
+    .PARAMETER Expected
+        The baseline policy's settings, keyed by settingKey.
+    .PARAMETER Observed
+        The live policy's settings, keyed by settingKey.
+    .EXAMPLE
+        Resolve-IntuneBaselineGroupKey -Expected $policy.settings -Observed $live.settings
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.Specialized.OrderedDictionary]$Expected,
+
+        [Parameter(Mandatory)]
+        [System.Collections.Specialized.OrderedDictionary]$Observed
+    )
+
+    $containers = [System.Collections.Generic.List[string]]::new()
+    $depthKeys = [System.Collections.Generic.List[string]]::new()
+    foreach ($setting in $Expected.get_Values()) {
+        if ($setting.valueType -ne 'groupCollection') { continue }
+        $containers.Add($setting.settingKey)
+        $depthKeys.Add(('{0:D6}|{1}' -f $setting.settingKey.Split('/').Count, $setting.settingKey))
+    }
+    if ($containers.Count -eq 0) { return $Observed }
+
+    $current = $Observed
+    foreach ($container in (Get-IntuneBaselineOrdinalSort -Items $containers.ToArray() -Keys $depthKeys.ToArray())) {
+        if (-not $current.Contains($container)) { continue }
+        $prefix = $container + '[g:'
+        $expectedGroups = Get-IntuneBaselineGroupMember -Map $Expected -Prefix $prefix
+        $observedGroups = Get-IntuneBaselineGroupMember -Map $current -Prefix $prefix
+
+        $candidates = [System.Collections.Generic.List[object]]::new()
+        $rank = [System.Collections.Generic.List[string]]::new()
+        foreach ($expectedToken in $expectedGroups.get_Keys()) {
+            if ($observedGroups.Contains($expectedToken)) { continue }
+            $expectedMembers = $expectedGroups[$expectedToken]
+            foreach ($observedToken in $observedGroups.get_Keys()) {
+                if ($expectedGroups.Contains($observedToken)) { continue }
+                $observedMembers = $observedGroups[$observedToken]
+                $sharedKeys = 0
+                $sharedValues = 0
+                foreach ($member in $expectedMembers.get_Keys()) {
+                    if (-not $observedMembers.Contains($member)) { continue }
+                    $sharedKeys++
+                    if (Test-IntuneBaselineValueEqual -Expected $expectedMembers[$member] -Observed $observedMembers[$member]) { $sharedValues++ }
+                }
+                if ($sharedKeys -eq 0) { continue }
+                $candidates.Add([PSCustomObject]@{ expected = $expectedToken; observed = $observedToken })
+                $rank.Add(('{0:D9}|{1:D9}|{2}|{3}' -f (999999999 - $sharedValues), (999999999 - $sharedKeys), $expectedToken, $observedToken))
+            }
+        }
+        if ($candidates.Count -eq 0) { continue }
+
+        $rename = @{}
+        $taken = @{}
+        foreach ($candidate in (Get-IntuneBaselineOrdinalSort -Items $candidates.ToArray() -Keys $rank.ToArray())) {
+            if ($taken.ContainsKey($candidate.expected) -or $rename.ContainsKey($candidate.observed)) { continue }
+            $taken[$candidate.expected] = $true
+            $rename[$candidate.observed] = $candidate.expected
+        }
+
+        $next = [ordered]@{}
+        foreach ($key in @($current.get_Keys())) {
+            $setting = $current[$key]
+            $newKey = $key
+            if ($key.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
+                $end = $key.IndexOf([char]']', $prefix.Length)
+                if ($end -gt 0) {
+                    $token = $key.Substring($prefix.Length, $end - $prefix.Length)
+                    if ($rename.ContainsKey($token)) { $newKey = $prefix + $rename[$token] + $key.Substring($end) }
+                }
+            }
+            if ($newKey -cne $key) {
+                $setting = [PSCustomObject]@{
+                    settingKey          = $newKey
+                    settingDefinitionId = $setting.settingDefinitionId
+                    path                = $setting.path
+                    valueType           = $setting.valueType
+                    value               = $setting.value
+                }
+            }
+            $next[$newKey] = $setting
+        }
+        $current = $next
+    }
+    $current
 }
 
 # ------------------------------------------------------------------
@@ -252,9 +431,17 @@ $livePolicies = [System.Collections.Generic.List[object]]::new()
 $skippedLive = [System.Collections.Generic.List[object]]::new()
 $liveIndex = 0
 foreach ($raw in @($LivePolicy).Where({ $null -ne $_ })) {
-    $node = ConvertTo-IntuneBaselineNode -InputObject $raw
     $label = "LivePolicy[$liveIndex]"
     $liveIndex++
+    # One object that cannot be read (too deep, self-referencing, a property getter
+    # that throws) is skipped with its reason; the other policies are still compared.
+    try {
+        $node = ConvertTo-IntuneBaselineNode -InputObject $raw
+    }
+    catch {
+        $skippedLive.Add([PSCustomObject]@{ policy = $label; reason = "unreadable object: $($_.Exception.Message)" })
+        continue
+    }
     if ($node -isnot [System.Collections.IDictionary]) {
         $skippedLive.Add([PSCustomObject]@{ policy = $label; reason = 'not an object' })
         continue
@@ -305,21 +492,44 @@ foreach ($raw in @($LivePolicy).Where({ $null -ne $_ })) {
 # Pair each baseline policy with a live policy
 # ------------------------------------------------------------------
 $pairs = @{}   # baseline policyKey -> @{ live; matchedBy }
+$policyMapIssues = [System.Collections.Generic.List[object]]::new()
+# Baseline policies whose explicit mapping could not be honoured. They are left
+# unpaired: the operator named a specific live policy, so pairing with a different one
+# by name or overlap would compare against something they did not ask for.
+$mapUnresolved = @{}
 
-foreach ($policy in $baselinePolicies) {
-    $target = $null
-    if ($PolicyMap.ContainsKey($policy.policyKey)) { $target = [string]$PolicyMap[$policy.policyKey] }
-    elseif ($PolicyMap.ContainsKey($policy.name)) { $target = [string]$PolicyMap[$policy.name] }
-    if (-not $target) { continue }
-    $live = $livePolicies | Where-Object { -not $_.matched -and ($_.id -eq $target -or $_.name -eq $target) } | Select-Object -First 1
-    if ($live) {
-        $live.matched = $true
-        $pairs[$policy.policyKey] = @{ live = $live; matchedBy = 'map' }
+foreach ($mapKey in @($PolicyMap.Keys)) {
+    $named = $baselinePolicies | Where-Object { $_.policyKey -eq [string]$mapKey -or $_.name -eq [string]$mapKey } | Select-Object -First 1
+    if (-not $named) {
+        $policyMapIssues.Add([PSCustomObject]@{
+                baselinePolicy = [string]$mapKey; livePolicy = [string]$PolicyMap[$mapKey]; reason = 'baseline-policy-not-found'
+            })
     }
 }
 
 foreach ($policy in $baselinePolicies) {
-    if ($pairs.ContainsKey($policy.policyKey)) { continue }
+    $mapped = $false
+    $target = ''
+    if ($PolicyMap.ContainsKey($policy.policyKey)) { $mapped = $true; $target = [string]$PolicyMap[$policy.policyKey] }
+    elseif ($PolicyMap.ContainsKey($policy.name)) { $mapped = $true; $target = [string]$PolicyMap[$policy.name] }
+    if (-not $mapped) { continue }
+
+    $named = @()
+    if ($target) { $named = @($livePolicies | Where-Object { $_.id -eq $target -or $_.name -eq $target }) }
+    $live = $named | Where-Object { -not $_.matched } | Select-Object -First 1
+    if ($live) {
+        $live.matched = $true
+        $pairs[$policy.policyKey] = @{ live = $live; matchedBy = 'map' }
+        continue
+    }
+    $reason = 'live-policy-not-found'
+    if ($named.Count -gt 0) { $reason = 'live-policy-already-paired' }
+    $policyMapIssues.Add([PSCustomObject]@{ baselinePolicy = $policy.policyKey; livePolicy = $target; reason = $reason })
+    $mapUnresolved[$policy.policyKey] = $true
+}
+
+foreach ($policy in $baselinePolicies) {
+    if ($pairs.ContainsKey($policy.policyKey) -or $mapUnresolved.ContainsKey($policy.policyKey)) { continue }
     $wanted = Get-IntuneBaselineNormalName -Name $policy.name
     $live = $livePolicies | Where-Object {
         -not $_.matched -and $_.policyType -eq $policy.policyType -and
@@ -333,10 +543,11 @@ foreach ($policy in $baselinePolicies) {
 
 if ($MatchBy -eq 'BestOverlap') {
     $candidates = [System.Collections.Generic.List[object]]::new()
+    $rank = [System.Collections.Generic.List[string]]::new()
     foreach ($policy in $baselinePolicies) {
         # get_Count()/get_Keys(): a setting key named 'count' or 'keys' would shadow the property.
         $settingTotal = $policy.settings.get_Count()
-        if ($pairs.ContainsKey($policy.policyKey) -or $settingTotal -eq 0) { continue }
+        if ($pairs.ContainsKey($policy.policyKey) -or $mapUnresolved.ContainsKey($policy.policyKey) -or $settingTotal -eq 0) { continue }
         foreach ($live in $livePolicies) {
             if ($live.matched -or $live.policyType -ne $policy.policyType) { continue }
             $shared = 0
@@ -346,10 +557,12 @@ if ($MatchBy -eq 'BestOverlap') {
             $score = $shared / $settingTotal
             if ($score -ge $MinimumOverlap) {
                 $candidates.Add([PSCustomObject]@{ policy = $policy; live = $live; score = $score })
+                # Best score first, then ordinal policy key and live name: the same on every machine.
+                $rank.Add(('{0:D7}|{1}|{2}|{3:D9}' -f (1000000 - [int][math]::Round($score * 1000000)), $policy.policyKey, $live.name, $candidates.Count))
             }
         }
     }
-    $ranked = $candidates | Sort-Object -Property @{ Expression = 'score'; Descending = $true }, @{ Expression = { $_.policy.policyKey } }, @{ Expression = { $_.live.name } }
+    $ranked = Get-IntuneBaselineOrdinalSort -Items $candidates.ToArray() -Keys $rank.ToArray()
     foreach ($candidate in $ranked) {
         if ($candidate.live.matched -or $pairs.ContainsKey($candidate.policy.policyKey)) { continue }
         $candidate.live.matched = $true
@@ -362,6 +575,14 @@ if ($MatchBy -eq 'BestOverlap') {
 # ------------------------------------------------------------------
 $comparedAt = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [cultureinfo]::InvariantCulture)
 $baselineSha256 = [string]$baselineNode['sha256']
+# A baseline reloaded with ConvertFrom-Json carries importedAt as a DateTime; report it
+# in the form the importer wrote, so provenance reads the same either way.
+$baselineImportedAt = [string]$baselineNode['importedAt']
+[datetimeoffset]$importedAtValue = [datetimeoffset]::MinValue
+$assumeUtc = [System.Globalization.DateTimeStyles]::AssumeUniversal
+if ($baselineImportedAt -and [datetimeoffset]::TryParse($baselineImportedAt, [cultureinfo]::InvariantCulture, $assumeUtc, [ref]$importedAtValue)) {
+    $baselineImportedAt = $importedAtValue.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [cultureinfo]::InvariantCulture)
+}
 $statusMap = @{ Aligned = 'Pass'; Drifted = 'Fail'; Missing = 'Fail'; Extra = 'Info' }
 $kindMap = @{ Aligned = $null; Drifted = 'changed'; Missing = 'removed'; Extra = 'added' }
 $collectionMethod = 'Baseline package comparison (Compare-IntuneBaselineDrift)'
@@ -450,6 +671,14 @@ function New-IntuneBaselineDriftFinding {
     $settingLabel = if ($Scope -eq 'policy') { $anyPolicy.name }
     else { '{0} / {1}' -f $anyPolicy.name, $(if ($definitionId) { $definitionId } else { $settingKey }) }
 
+    # Plain assignments, not `x = if (...) { $value }`: an `if` used as a value unrolls
+    # its output, which turns a one-item collection into its item and an empty one
+    # into $null. left/right must keep the shape recommendedValue/currentValue describe.
+    $leftValue = $null
+    $rightValue = $null
+    if ($Expected) { $leftValue = $Expected.value }
+    if ($Observed) { $rightValue = $Observed.value }
+
     [PSCustomObject]@{
         driftStatus         = $DriftStatus
         scope               = $Scope
@@ -464,8 +693,8 @@ function New-IntuneBaselineDriftFinding {
         # Portal policy-compare vocabulary: left is the baseline, right is the tenant.
         path                = if ($anySetting) { $anySetting.path } else { $null }
         kind                = $kindMap[$DriftStatus]
-        left                = if ($Expected) { $Expected.value } else { $null }
-        right               = if ($Observed) { $Observed.value } else { $null }
+        left                = $leftValue
+        right               = $rightValue
         # Control-finding fields.
         checkId             = $checkId
         status              = $statusMap[$DriftStatus]
@@ -505,9 +734,14 @@ foreach ($policy in $baselinePolicies) {
     if (-not $live) {
         $findings.Add((New-IntuneBaselineDriftFinding -DriftStatus 'Missing' -Scope 'policy' -Policy $policy))
     }
+    # Line the live policy's group instances up with the baseline's before matching by key.
+    $liveSettings = $null
+    if ($live) { $liveSettings = Resolve-IntuneBaselineGroupKey -Expected $policy.settings -Observed $live.settings }
+
     foreach ($key in @($policy.settings.get_Keys())) {
         $expected = $policy.settings[$key]
-        $observed = if ($live -and $live.settings.Contains($key)) { $live.settings[$key] } else { $null }
+        $observed = $null
+        if ($null -ne $liveSettings -and $liveSettings.Contains($key)) { $observed = $liveSettings[$key] }
         $driftStatus = if (-not $observed) { 'Missing' }
         elseif (Test-IntuneBaselineValueEqual -Expected $expected -Observed $observed) { 'Aligned' }
         else { 'Drifted' }
@@ -515,11 +749,11 @@ foreach ($policy in $baselinePolicies) {
         $finding = @{ DriftStatus = $driftStatus; Scope = 'setting'; Policy = $policy; Live = $live; Expected = $expected; Observed = $observed }
         $findings.Add((New-IntuneBaselineDriftFinding @finding))
     }
-    if ($live) {
-        foreach ($key in @($live.settings.get_Keys())) {
+    if ($null -ne $liveSettings) {
+        foreach ($key in @($liveSettings.get_Keys())) {
             if ($policy.settings.Contains($key)) { continue }
             $counts['Extra']++
-            $finding = @{ DriftStatus = 'Extra'; Scope = 'setting'; Policy = $policy; Live = $live; Observed = $live.settings[$key] }
+            $finding = @{ DriftStatus = 'Extra'; Scope = 'setting'; Policy = $policy; Live = $live; Observed = $liveSettings[$key] }
             $findings.Add((New-IntuneBaselineDriftFinding @finding))
         }
     }
@@ -597,7 +831,8 @@ foreach ($checkId in $byCheck.Keys) {
         })
 }
 
-$outputFindings = if ($ExcludeAligned) { $findings | Where-Object { $_.driftStatus -ne 'Aligned' } } else { $findings }
+$outputFindings = @($findings)
+if ($ExcludeAligned) { $outputFindings = @($findings | Where-Object { $_.driftStatus -ne 'Aligned' }) }
 
 $report = [PSCustomObject]@{
     schemaVersion       = Get-IntuneBaselineSchemaVersion
@@ -607,7 +842,7 @@ $report = [PSCustomObject]@{
         sourceKind       = [string]$baselineNode['sourceKind']
         benchmarkVersion = [string]$baselineNode['benchmarkVersion']
         sha256           = $baselineSha256
-        importedAt       = [string]$baselineNode['importedAt']
+        importedAt       = $baselineImportedAt
         policyCount      = $baselinePolicies.Count
     }
     matchBy             = $MatchBy
@@ -625,10 +860,19 @@ $report = [PSCustomObject]@{
     findings            = @($outputFindings)
     controlFindings     = @($controlFindings)
     skippedLivePolicies = @($skippedLive)
+    policyMapIssues     = @($policyMapIssues)
 }
 
 foreach ($skip in $skippedLive) {
     Write-Warning "Live policy '$($skip.policy)' was not compared: $($skip.reason)"
+}
+foreach ($issue in $policyMapIssues) {
+    if ($issue.reason -eq 'baseline-policy-not-found') {
+        Write-Warning "-PolicyMap names baseline policy '$($issue.baselinePolicy)', which is not in the baseline package; the entry was ignored."
+    }
+    else {
+        Write-Warning "-PolicyMap pairs baseline policy '$($issue.baselinePolicy)' with live policy '$($issue.livePolicy)', which could not be used ($($issue.reason)); the baseline policy is reported Missing and was not matched by name."
+    }
 }
 Write-Verbose ("Compared {0} baseline policies: {1} aligned, {2} drifted, {3} missing, {4} extra settings." -f $baselinePolicies.Count, $total['Aligned'], $total['Drifted'], $total['Missing'], $total['Extra'])
 
