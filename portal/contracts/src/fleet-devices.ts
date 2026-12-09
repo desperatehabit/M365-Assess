@@ -334,3 +334,38 @@ export interface AgentCheckinResponse {
   readonly acceptedFindings: number;
   readonly serverTime: string;
 }
+
+export const RMM_DISPATCH_STATES = ["queued", "running", "succeeded", "failed"] as const;
+export type RmmDispatchState = (typeof RMM_DISPATCH_STATES)[number];
+
+export interface RmmScriptRecord {
+  readonly id: string;
+  readonly connectionId: string;
+  readonly externalScriptId: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly approved: boolean;
+  readonly approvedBy: string | null;
+  readonly approvedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface RmmDispatchRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly deviceId: string;
+  readonly connectionId: string;
+  readonly scriptId: string;
+  readonly scriptName?: string | null;
+  readonly externalDeviceId: string;
+  readonly externalScriptId: string;
+  readonly runRef: string | null;
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly state: RmmDispatchState;
+  readonly output: string;
+  readonly evidenceArtifactId: string | null;
+  readonly requestedBy: string;
+  readonly requestedAt: string;
+  readonly completedAt: string | null;
+}

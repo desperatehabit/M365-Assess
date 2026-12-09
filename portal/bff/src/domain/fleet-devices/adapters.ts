@@ -162,50 +162,72 @@ function createStubVendorAdapter(options: {
   };
 }
 
+import type { CredentialStore } from "../../credentials/store.js";
+import {
+  createAutomateAdapter,
+  createAuvikAdapter,
+  createNinjaOneAdapter,
+  type HttpFetchFn,
+} from "./vendor-adapters.js";
+
 export interface FleetAdapterRegistry {
   get(vendor: RmmVendor): RmmVendorAdapter | undefined;
   list(): readonly RmmVendorAdapter[];
 }
 
+export interface LiveAdapterRegistryOptions {
+  readonly credentialStore?: CredentialStore;
+  readonly fetchFn?: HttpFetchFn;
+  readonly now?: () => string;
+}
+
 export function createDefaultAdapterRegistry(
   overrides?: Partial<Record<RmmVendor, RmmVendorAdapter>>,
+  liveOptions?: LiveAdapterRegistryOptions,
 ): FleetAdapterRegistry {
+  const credentialStore = liveOptions?.credentialStore;
   const map = new Map<RmmVendor, RmmVendorAdapter>([
     [
       "ninjaone",
       overrides?.ninjaone ??
-        createStubVendorAdapter({
-          vendor: "ninjaone",
-          source: "ninjaone",
-          supportsEndpoints: true,
-          supportsNetwork: true,
-          supportsScriptDispatch: true,
-          label: "NinjaOne",
-        }),
+        (credentialStore
+          ? createNinjaOneAdapter({ credentialStore, fetchFn: liveOptions?.fetchFn, now: liveOptions?.now })
+          : createStubVendorAdapter({
+              vendor: "ninjaone",
+              source: "ninjaone",
+              supportsEndpoints: true,
+              supportsNetwork: true,
+              supportsScriptDispatch: true,
+              label: "NinjaOne",
+            })),
     ],
     [
       "automate",
       overrides?.automate ??
-        createStubVendorAdapter({
-          vendor: "automate",
-          source: "automate",
-          supportsEndpoints: true,
-          supportsNetwork: false,
-          supportsScriptDispatch: true,
-          label: "ConnectWise Automate",
-        }),
+        (credentialStore
+          ? createAutomateAdapter({ credentialStore, fetchFn: liveOptions?.fetchFn, now: liveOptions?.now })
+          : createStubVendorAdapter({
+              vendor: "automate",
+              source: "automate",
+              supportsEndpoints: true,
+              supportsNetwork: false,
+              supportsScriptDispatch: true,
+              label: "ConnectWise Automate",
+            })),
     ],
     [
       "auvik",
       overrides?.auvik ??
-        createStubVendorAdapter({
-          vendor: "auvik",
-          source: "auvik",
-          supportsEndpoints: false,
-          supportsNetwork: true,
-          supportsScriptDispatch: false,
-          label: "Auvik",
-        }),
+        (credentialStore
+          ? createAuvikAdapter({ credentialStore, fetchFn: liveOptions?.fetchFn, now: liveOptions?.now })
+          : createStubVendorAdapter({
+              vendor: "auvik",
+              source: "auvik",
+              supportsEndpoints: false,
+              supportsNetwork: true,
+              supportsScriptDispatch: false,
+              label: "Auvik",
+            })),
     ],
   ]);
 

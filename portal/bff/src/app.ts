@@ -1836,6 +1836,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     // Unified Multi-Surface Fleet Devices, RMM/Network Connections & First-Party Agents (Phases 6/7/8).
     ...createFleetDevicesRoutes({
       repo: fleetDevicesRepo,
+      credentialStore: credentialSecrets,
+      evidenceStore: evidenceStoreAdapter,
+      evidenceBlobs,
       ...caller,
     }),
     // Phase 8 Network, Wireless & Hypervisor Posture (EPIC-047).

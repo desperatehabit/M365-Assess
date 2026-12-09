@@ -2434,6 +2434,56 @@ paths:
           description: Invalid payload.
           content: *a1
       x-permission: Integrations.Rmm.ReadWrite
+  /integrations/rmm/connections/{connectionId}/scripts:
+    get:
+      tags:
+        - Fleet & RMM
+      operationId: listRmmConnectionScripts
+      summary: List discovered and allow-listed RMM scripts for a connection.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a2
+      responses:
+        "200":
+          description: RMM scripts list.
+      x-permission: Integrations.Rmm.Read
+  /integrations/rmm/connections/{connectionId}/scripts/sync:
+    post:
+      tags:
+        - Fleet & RMM
+      operationId: syncRmmConnectionScripts
+      summary: Sync script catalog from the RMM vendor (all new scripts default to unapproved).
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a2
+      responses:
+        "200":
+          description: Synced RMM scripts.
+      x-permission: Integrations.Rmm.ReadWrite
+  /integrations/rmm/connections/{connectionId}/scripts/{scriptId}:
+    put:
+      tags:
+        - Fleet & RMM
+      operationId: setRmmScriptApproval
+      summary: Approve or revoke an RMM script on the connection's allow-list.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a2
+        - name: scriptId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated script allow-list state.
+        "404":
+          description: Script not found.
+          content: *a1
+      x-permission: Integrations.Rmm.ReadWrite
   /integrations/rmm/connections/{connectionId}/sync:
     post:
       tags:
@@ -7674,6 +7724,39 @@ paths:
           description: Device not found.
           content: *a1
       x-permission: Endpoint.Fleet.ReadWrite
+  /tenants/{tenantId}/fleet-devices/{deviceId}/rmm-dispatch:
+    post:
+      tags:
+        - Fleet & RMM
+      operationId: dispatchDeviceRmmScript
+      summary: Dispatch an approved allow-listed RMM script to a device (gated by connection toggle, allow-list, and separate RBAC permission; archives output in Evidence Locker).
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a7
+        - *a26
+      responses:
+        "201":
+          description: Script dispatched and audited.
+        "403":
+          description: Dispatch disabled, script unapproved, or missing permission.
+          content: *a1
+      x-permission: Endpoint.RmmScriptDispatch.ReadWrite
+  /tenants/{tenantId}/fleet-devices/{deviceId}/rmm-dispatches:
+    get:
+      tags:
+        - Fleet & RMM
+      operationId: listDeviceRmmDispatches
+      summary: List audited RMM script dispatches and Evidence Locker artifact links for a device.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a7
+        - *a26
+      responses:
+        "200":
+          description: Device RMM dispatch history.
+      x-permission: Endpoint.Fleet.Read
   /tenants/{tenantId}/frameworks:
     get:
       tags:
