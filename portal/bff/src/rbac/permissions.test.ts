@@ -269,6 +269,7 @@ describe("permission taxonomy", () => {
         "POST /v1/webhooks/notify",
         "POST /v1/agent/enrol",
         "POST /v1/agent/checkin",
+        "POST /v1/agent/evidence",
       ].sort(),
     );
   });

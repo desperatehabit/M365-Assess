@@ -19,7 +19,7 @@ describe("IntuneBaselinesConsole", () => {
   it("renders packages, ring deployments, readbacks, and expiring exceptions", async () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/api/intune-baselines/packages")) {
+      if (url.endsWith("/v1/intune-baselines/packages")) {
         return mockJsonResponse({
           items: [
             {

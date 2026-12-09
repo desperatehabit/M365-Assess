@@ -5,13 +5,18 @@ import Link from "next/link";
 import type {
   AgentEnrolmentTokenRecord,
   AgentRecord,
+  AgentReleaseChannelRecord,
+  AgentReleaseHistoryEvent,
   AgentRole,
   CreatedAgentEnrolmentToken,
 } from "@m365-assess/contracts/fleet-devices";
 import {
   createTenantAgentToken,
+  fetchAgentReleases,
   fetchTenantAgents,
   fetchTenantAgentTokens,
+  promotePilotReleaseToAll,
+  publishAgentRelease,
   revokeTenantAgent,
   setTenantAgentRole,
 } from "../../lib/fleetDevicesApi";
@@ -70,6 +75,8 @@ function stateBadge(state: AgentRecord["state"]): CSSProperties {
 export function AgentsConsole({ tenantId, fetcher }: AgentsConsoleProps): ReactElement {
   const [agents, setAgents] = useState<AgentRecord[]>([]);
   const [tokens, setTokens] = useState<AgentEnrolmentTokenRecord[]>([]);
+  const [releases, setReleases] = useState<AgentReleaseChannelRecord[]>([]);
+  const [releaseHistory, setReleaseHistory] = useState<AgentReleaseHistoryEvent[]>([]);
   const [createdToken, setCreatedToken] = useState<CreatedAgentEnrolmentToken | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -79,16 +86,26 @@ export function AgentsConsole({ tenantId, fetcher }: AgentsConsoleProps): ReactE
   const [maxUses, setMaxUses] = useState(25);
   const [expiresInHours, setExpiresInHours] = useState(72);
 
+  // Release publication form (always starts in pilot before promotion -> all)
+  const [relVersion, setRelVersion] = useState("0.1.0");
+  const [relWinUrl, setRelWinUrl] = useState("");
+  const [relWinSha, setRelWinSha] = useState("");
+  const [relWinSig, setRelWinSig] = useState("");
+  const [relNotes, setRelNotes] = useState("");
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [agentList, tokenList] = await Promise.all([
+      const [agentList, tokenList, releaseData] = await Promise.all([
         fetchTenantAgents(tenantId, fetcher),
         fetchTenantAgentTokens(tenantId, fetcher),
+        fetchAgentReleases(fetcher).catch(() => ({ channels: [], history: [] })),
       ]);
       setAgents(agentList);
       setTokens(tokenList);
+      setReleases(releaseData.channels);
+      setReleaseHistory(releaseData.history);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -139,6 +156,47 @@ export function AgentsConsole({ tenantId, fetcher }: AgentsConsoleProps): ReactE
     setError(null);
     try {
       await revokeTenantAgent(tenantId, agentId, fetcher);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePublishPilotRelease(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await publishAgentRelease(
+        {
+          channel: "pilot",
+          version: relVersion.trim(),
+          releaseNotes: relNotes.trim(),
+          artifacts: {
+            windows: { url: relWinUrl.trim(), sha256: relWinSha.trim(), signature: relWinSig.trim() },
+          },
+        },
+        fetcher,
+      );
+      setRelWinUrl("");
+      setRelWinSha("");
+      setRelWinSig("");
+      setRelNotes("");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePromotePilot(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await promotePilotReleaseToAll(undefined, fetcher);
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -279,6 +337,81 @@ export function AgentsConsole({ tenantId, fetcher }: AgentsConsoleProps): ReactE
             </table>
           </div>
         )}
+      </div>
+
+      {/* Signed Release Channels (pilot -> all) */}
+      <div style={cardStyle}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: "16px" }}>Signed Agent Release Channels (pilot &rarr; all)</h2>
+            <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
+              Publish SHA-256 + signed releases to <strong>pilot</strong> first, validate check-ins, then promote to <strong>all</strong>.
+            </p>
+          </div>
+          {releases.some((r) => r.channel === "pilot") && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handlePromotePilot()}
+              style={{ padding: "7px 12px", borderRadius: "8px", border: "none", background: "var(--accent)", color: "#fff", fontWeight: 600, fontSize: "13px", cursor: "pointer" }}
+            >
+              Promote pilot &rarr; all
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px", marginBottom: "14px" }}>
+          {(["pilot", "all"] as const).map((ch) => {
+            const rec = releases.find((r) => r.channel === ch);
+            return (
+              <div key={ch} style={{ padding: "12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)" }}>
+                <div style={{ fontSize: "12px", fontWeight: 700, textTransform: "uppercase", color: "var(--text-soft)" }}>
+                  Channel: {ch}
+                </div>
+                {rec ? (
+                  <div style={{ marginTop: "6px", fontSize: "13px" }}>
+                    <div style={{ fontWeight: 700 }}>v{rec.version}</div>
+                    <div style={{ fontSize: "12px", color: "var(--text-soft)", marginTop: "2px" }}>
+                      Published {rec.publishedAt.slice(0, 16)}Z by {rec.publishedBy}
+                      {rec.promotedFrom ? ` (promoted from ${rec.promotedFrom})` : ""}
+                    </div>
+                    {rec.artifacts.windows && (
+                      <div style={{ fontSize: "11px", fontFamily: "monospace", marginTop: "4px" }}>
+                        win sha256: {rec.artifacts.windows.sha256.slice(0, 16)}&hellip;
+                      </div>
+                    )}
+                    {rec.artifacts.linux && (
+                      <div style={{ fontSize: "11px", fontFamily: "monospace", marginTop: "2px" }}>
+                        linux sha256: {rec.artifacts.linux.sha256.slice(0, 16)}&hellip;
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ marginTop: "6px", fontSize: "13px", color: "var(--text-soft)" }}>No signed release published.</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <form onSubmit={(e) => void handlePublishPilotRelease(e)}>
+          <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "8px" }}>Publish Signed Release to Pilot Channel</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "8px" }}>
+            <input aria-label="Release version" style={inputStyle} value={relVersion} onChange={(e) => setRelVersion(e.target.value)} placeholder="Version (e.g. 0.2.0)" required />
+            <input aria-label="Signed Windows URL" style={inputStyle} value={relWinUrl} onChange={(e) => setRelWinUrl(e.target.value)} placeholder="https://.../agent-win.exe" required />
+            <input aria-label="Windows SHA-256" style={inputStyle} value={relWinSha} onChange={(e) => setRelWinSha(e.target.value)} placeholder="64-char hex SHA-256" required />
+            <input aria-label="Windows Signature" style={inputStyle} value={relWinSig} onChange={(e) => setRelWinSig(e.target.value)} placeholder="Detached signature" required />
+            <input aria-label="Release notes" style={inputStyle} value={relNotes} onChange={(e) => setRelNotes(e.target.value)} placeholder="Release notes" />
+          </div>
+          <div style={{ marginTop: "8px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: "11px", color: "var(--text-soft)" }}>
+              {releaseHistory.length > 0 ? `Recent history: ${releaseHistory.length} release event(s)` : "Unsigned artifacts are rejected by the BFF."}
+            </span>
+            <button type="submit" disabled={busy || !relWinUrl.trim() || !relWinSha.trim() || !relWinSig.trim()} style={{ padding: "6px 12px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontWeight: 600, fontSize: "12px", cursor: "pointer" }}>
+              Publish to Pilot
+            </button>
+          </div>
+        </form>
       </div>
 
       {/* Token History */}

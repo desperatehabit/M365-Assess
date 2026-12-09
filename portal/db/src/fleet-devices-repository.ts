@@ -17,6 +17,43 @@ import {
 
 type Row = Record<string, unknown>;
 
+export interface AgentReleaseDbRow {
+  channel: "pilot" | "all";
+  version: string;
+  artifacts: {
+    windows?: { url: string; sha256: string; signature: string };
+    linux?: { url: string; sha256: string; signature: string };
+  };
+  minSupportedVersion: string | null;
+  releaseNotes: string;
+  promotedFrom: "pilot" | "all" | null;
+  publishedBy: string;
+  publishedAt: string;
+  updatedAt: string;
+}
+
+export interface AgentReleaseHistoryDbRow {
+  id: string;
+  channel: "pilot" | "all";
+  version: string;
+  action: "published" | "promoted" | "rolled-back";
+  actor: string;
+  at: string;
+  notes: string;
+}
+
+export interface AgentEvidenceUploadDbRow {
+  id: string;
+  agentId: string;
+  tenantId: string;
+  deviceId: string;
+  evidenceArtifactId: string;
+  filename: string;
+  sha256: string;
+  checkIds: string[];
+  uploadedAt: string;
+}
+
 export interface RmmScriptDbRow {
   id: string;
   connectionId: string;
@@ -1487,5 +1524,179 @@ export class SqliteFleetDevicesRepository {
         completedAt: row["completed_at"] == null ? null : String(row["completed_at"]),
       };
     });
+  }
+
+  // ---- Signed Agent Release Channels & Evidence Uploads (migration 0148) ----
+
+  listAgentReleases(): AgentReleaseDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agent_releases ORDER BY CASE channel WHEN 'pilot' THEN 0 ELSE 1 END")
+      .all() as Row[];
+    return rows.map((row) => ({
+      channel: (String(row["channel"]) === "all" ? "all" : "pilot") as "pilot" | "all",
+      version: String(row["version"]),
+      artifacts: (() => {
+        try {
+          return JSON.parse(String(row["artifacts_json"] ?? "{}")) as AgentReleaseDbRow["artifacts"];
+        } catch {
+          return {};
+        }
+      })(),
+      minSupportedVersion: row["min_supported_version"] == null ? null : String(row["min_supported_version"]),
+      releaseNotes: String(row["release_notes"] ?? ""),
+      promotedFrom: row["promoted_from"] == null ? null : (String(row["promoted_from"]) as "pilot" | "all"),
+      publishedBy: String(row["published_by"]),
+      publishedAt: String(row["published_at"]),
+      updatedAt: String(row["updated_at"]),
+    }));
+  }
+
+  getAgentRelease(channel: "pilot" | "all"): AgentReleaseDbRow | null {
+    return this.listAgentReleases().find((r) => r.channel === channel) ?? null;
+  }
+
+  upsertAgentRelease(input: {
+    channel: "pilot" | "all";
+    version: string;
+    artifacts: AgentReleaseDbRow["artifacts"];
+    minSupportedVersion?: string | null;
+    releaseNotes?: string;
+    promotedFrom?: "pilot" | "all" | null;
+    action?: "published" | "promoted" | "rolled-back";
+    actor: string;
+    now?: string;
+  }): AgentReleaseDbRow {
+    const now = input.now ?? new Date().toISOString();
+    const existing = this.getAgentRelease(input.channel);
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO agent_releases
+            (channel, version, artifacts_json, min_supported_version, release_notes, promoted_from,
+             published_by, published_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(channel) DO UPDATE SET
+             version = excluded.version,
+             artifacts_json = excluded.artifacts_json,
+             min_supported_version = excluded.min_supported_version,
+             release_notes = excluded.release_notes,
+             promoted_from = excluded.promoted_from,
+             published_by = excluded.published_by,
+             published_at = excluded.published_at,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          input.channel,
+          input.version.trim(),
+          JSON.stringify(input.artifacts ?? {}),
+          input.minSupportedVersion?.trim() || null,
+          input.releaseNotes?.trim() ?? "",
+          input.promotedFrom ?? null,
+          input.actor,
+          now,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO agent_release_history (id, channel, version, action, actor, at, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          `agrel_${randomUUID()}`,
+          input.channel,
+          input.version.trim(),
+          input.action ?? "published",
+          input.actor,
+          now,
+          input.releaseNotes?.trim() ?? "",
+        );
+    });
+    tx();
+    const saved = this.getAgentRelease(input.channel)!;
+    this.writeAudit(
+      `agent_release.${input.action ?? "published"}`,
+      "agent_release",
+      input.channel,
+      input.actor,
+      "_global",
+      existing ? { version: existing.version } : null,
+      { channel: saved.channel, version: saved.version },
+      now,
+    );
+    return saved;
+  }
+
+  promotePilotReleaseToAll(actor: string, notes?: string, timestamp?: string): AgentReleaseDbRow | null {
+    const pilot = this.getAgentRelease("pilot");
+    if (!pilot) return null;
+    return this.upsertAgentRelease({
+      channel: "all",
+      version: pilot.version,
+      artifacts: pilot.artifacts,
+      minSupportedVersion: pilot.minSupportedVersion,
+      releaseNotes: notes?.trim() || pilot.releaseNotes || `Promoted v${pilot.version} from pilot`,
+      promotedFrom: "pilot",
+      action: "promoted",
+      actor,
+      now: timestamp,
+    });
+  }
+
+  listAgentReleaseHistory(limit = 30): AgentReleaseHistoryDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agent_release_history ORDER BY at DESC LIMIT ?")
+      .all(limit) as Row[];
+    return rows.map((row) => ({
+      id: String(row["id"]),
+      channel: (String(row["channel"]) === "all" ? "all" : "pilot") as "pilot" | "all",
+      version: String(row["version"]),
+      action: String(row["action"]) as AgentReleaseHistoryDbRow["action"],
+      actor: String(row["actor"]),
+      at: String(row["at"]),
+      notes: String(row["notes"] ?? ""),
+    }));
+  }
+
+  recordAgentEvidenceUpload(input: {
+    agentId: string;
+    tenantId: string;
+    deviceId: string;
+    evidenceArtifactId: string;
+    filename: string;
+    sha256: string;
+    checkIds: readonly string[];
+    uploadedAt?: string;
+  }): AgentEvidenceUploadDbRow {
+    const id = `agev_${randomUUID()}`;
+    const uploadedAt = input.uploadedAt ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO agent_evidence_uploads
+          (id, agent_id, tenant_id, device_id, evidence_artifact_id, filename, sha256, check_ids_json, uploaded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.agentId,
+        input.tenantId,
+        input.deviceId,
+        input.evidenceArtifactId,
+        input.filename,
+        input.sha256,
+        JSON.stringify(input.checkIds ?? []),
+        uploadedAt,
+      );
+    return {
+      id,
+      agentId: input.agentId,
+      tenantId: input.tenantId,
+      deviceId: input.deviceId,
+      evidenceArtifactId: input.evidenceArtifactId,
+      filename: input.filename,
+      sha256: input.sha256,
+      checkIds: [...input.checkIds],
+      uploadedAt,
+    };
   }
 }

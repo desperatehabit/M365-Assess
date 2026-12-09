@@ -2,6 +2,8 @@
 import type {
   AgentEnrolmentTokenRecord,
   AgentRecord,
+  AgentReleaseChannelRecord,
+  AgentReleaseHistoryEvent,
   AgentRole,
   CreatedAgentEnrolmentToken,
   DeviceFactKind,
@@ -217,4 +219,44 @@ export async function revokeTenantAgent(
     { method: "POST" },
   );
   return parseJsonOrThrow(res, "Failed to revoke agent");
+}
+
+export async function fetchAgentReleases(
+  fetcher: Fetcher = fetch,
+): Promise<{ channels: AgentReleaseChannelRecord[]; history: AgentReleaseHistoryEvent[] }> {
+  const res = await fetcher("/v1/agent-releases");
+  return parseJsonOrThrow(res, "Failed to load agent release channels");
+}
+
+export async function publishAgentRelease(
+  payload: {
+    readonly channel: "pilot" | "all";
+    readonly version: string;
+    readonly minSupportedVersion?: string;
+    readonly releaseNotes?: string;
+    readonly artifacts: {
+      readonly windows?: { url: string; sha256: string; signature: string };
+      readonly linux?: { url: string; sha256: string; signature: string };
+    };
+  },
+  fetcher: Fetcher = fetch,
+): Promise<AgentReleaseChannelRecord> {
+  const res = await fetcher("/v1/agent-releases", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, "Failed to publish signed agent release");
+}
+
+export async function promotePilotReleaseToAll(
+  releaseNotes?: string,
+  fetcher: Fetcher = fetch,
+): Promise<AgentReleaseChannelRecord> {
+  const res = await fetcher("/v1/agent-releases", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ promoteFrom: "pilot", channel: "all", releaseNotes }),
+  });
+  return parseJsonOrThrow(res, "Failed to promote pilot release to all");
 }
