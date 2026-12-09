@@ -51,6 +51,10 @@
       "types": "./dist/fleet-devices.d.ts",
       "import": "./dist/fleet-devices.js"
     },
+    "./network-posture": {
+      "types": "./dist/network-posture.d.ts",
+      "import": "./dist/network-posture.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [

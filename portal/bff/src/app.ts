@@ -44,6 +44,7 @@ import {
   SqliteEvidenceRepository,
   SqlitePoliciesPoamRepository,
   SqliteFleetDevicesRepository,
+  SqliteNetworkPostureRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -457,7 +458,13 @@ import { createFrameworksRoutes } from "./routes/frameworks.js";
 import { createEvidenceRoutes } from "./routes/evidence.js";
 import { createPoliciesPoamRoutes } from "./routes/policies-poam.js";
 import { createFleetDevicesRoutes } from "./routes/fleet-devices.js";
+import { createNetworkPostureRoutes } from "./routes/network-posture.js";
 import { buildDeviceFactFindings } from "./domain/fleet-devices/rollup-bridge.js";
+import {
+  buildNetworkPostureFindings,
+  evaluateNetworkPosture,
+} from "./domain/network-posture/evaluate.js";
+import type { FirmwareReferenceRecord } from "@m365-assess/contracts/network-posture";
 import type {
   DeviceFactRecord,
   DeviceKind,
@@ -909,6 +916,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   // Policies & POA&M (MASTER_PLAN Phase 9, EPIC-046).
   const policiesPoamRepo = new SqlitePoliciesPoamRepository(db, schemaVersion);
   const fleetDevicesRepo = new SqliteFleetDevicesRepository(db);
+  const networkPostureRepo = new SqliteNetworkPostureRepository(db);
   const policiesPoamStoreAdapter = {
     listPolicies: async (tenantId: string) =>
       (await policiesPoamRepo.listPolicies(tenantId)).map((d) => ({ ...d, state: d.state as PolicyState })),
@@ -1732,7 +1740,20 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
             source: f.source as DeviceSourceKind,
           })),
         }));
-        return buildDeviceFactFindings(devices);
+        const factFindings = buildDeviceFactFindings(devices);
+        const exposures = networkPostureRepo.listExposureFindings(tenantId);
+        const firmwareRefs = networkPostureRepo.listFirmwareReferences() as FirmwareReferenceRecord[];
+        const netEval = evaluateNetworkPosture({
+          tenantId,
+          devices,
+          firmwareReferences: firmwareRefs,
+          exposures,
+        });
+        const netFindings = buildNetworkPostureFindings(netEval, exposures);
+        // Prefer evaluated network posture findings for NET-FW-PATCH-001 / NET-WANMGMT-001 / HYP-PATCH-001 when present.
+        const byCheck = new Map(factFindings.map((f) => [f.checkId, f]));
+        for (const nf of netFindings) byCheck.set(nf.checkId, nf);
+        return [...byCheck.values()];
       },
       runs: createCisRunSource(repo),
       getEnvironmentProfile: async (tenantId) =>
@@ -1801,6 +1822,14 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     // Unified Multi-Surface Fleet Devices, RMM/Network Connections & First-Party Agents (Phases 6/7/8).
     ...createFleetDevicesRoutes({
       repo: fleetDevicesRepo,
+      ...caller,
+    }),
+    // Phase 8 Network, Wireless & Hypervisor Posture (EPIC-047).
+    ...createNetworkPostureRoutes({
+      fleetRepo: fleetDevicesRepo,
+      networkRepo: networkPostureRepo,
+      evidenceStore: evidenceStoreAdapter,
+      evidenceBlobs,
       ...caller,
     }),
     ...createJobRoutes({

@@ -18,10 +18,12 @@ Merge order (zero conflicts between the portal train and the PowerShell Intune P
    - New `INTUNE-FIREWALL-001.ps1` remediation script, hardening + Pester coverage for the 15 existing `INTUNE-*` scripts (`src/M365-Assess/Remediate/Scripts/Intune/`). Ready for live test-tenant validation via `scripts/Invoke-RemediationValidation.ps1`.
 5. **PR #87** (`feat/phase-9-policies-and-poam`, stacked on #85)
    - **Phase 9 (`EPIC-046` — Policies & POA&M Portal):** migration `0143_policies_and_poam.sql`, `@m365-assess/contracts/policies`, `SqlitePoliciesPoamRepository`, template loader reading `src/M365-Assess/controls/policy-templates/index.json` (with 20-template fallback until Track B merges), variable substitution from tenant + Environment Profile, immutable SHA-256 published versions archived in the Evidence Locker (`source: "policy"`) and feeding `policy` findings into EPIC-042 rollup, POA&M auto-proposal from failing controls + live closure suggestions, Word/HTML/Markdown/CSV exports, and `/policies` + `/poam` consoles wired into `AppNav.tsx`.
-6. **PR #88** (`feat/phase-9-policy-templates` → `main`, **Claude**)
+6. **PR #88** (`feat/phase-9-policy-templates` → `main`, **Claude** — **MERGED**)
    - **Phase 9 Track B:** Complete 20-document original MSP policy template library (`src/M365-Assess/controls/policy-templates/*.md` + `index.json`), Pester tests, and `M365-Assess.psd1` `FileList` registration.
-7. **PR #89 (Opening now — `feat/phase-6-8-devices-rmm-agent-foundation`, stacked on #87)**
+7. **PR #89** (`feat/phase-6-8-devices-rmm-agent-foundation`, stacked on #87)
    - **Phases 6/7/8 Shared Device, RMM, Network & First-Party Agent Foundation:** migration `0144_unified_devices_and_agents.sql`, `@m365-assess/contracts/fleet-devices`, `SqliteFleetDevicesRepository`, vendor-neutral `RmmVendorAdapter` / `NetworkSourceAdapter` registry, cross-source reconciliation engine, posture-fact → EPIC-042 rollup bridge, `/v1/agent/enrol` & `/v1/agent/checkin` protocol, and `/devices/all` + `/devices/agents` consoles.
+8. **PR #90 (Opening now — `feat/phase-8-network-posture`, stacked on #89)**
+   - **Phase 8 (`EPIC-047` — Network, Wireless & Hypervisor Posture):** migration `0145_network_posture.sql`, `@m365-assess/contracts/network-posture`, `SqliteNetworkPostureRepository`, firmware currency & End-of-Support evaluator (stale reference > 90d → `Review`), cross-source fact disagreement surfacing, config-backup freshness, strictly operator-scoped external exposure prober (403 refusal on unconfirmed addresses), network boundary record + Evidence Locker diagram archival, EPIC-042 rollup integration (`NET-FW-PATCH-001`, `NET-WANMGMT-001`, `HYP-PATCH-001`), and `/devices/network` console.
 
 > After merging PRs to `main`, rebuild `portal` and restart `node scripts/dev.mjs` so the BFF loads the rebuilt `portal/bff/dist`. Nothing in this batch bumps the module version.
 
@@ -265,5 +267,5 @@ pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recur
 - **T-0950 if-assignment unroll guard:** `tests/Common/IfAssignmentUnroll.Tests.ps1` fails CI if module PowerShell code assigns `$x = if (...) { @(...) }` and later counts/indexes `$x`; always wrap the whole statement as `$x = @(if (...) { ... })`.
 - **Pester 6.2.0 / 3.4.0 locally:** Prefer targeted file/folder Pester runs; full-suite local runs can trip over legacy Pester 5 mocks or `Get-LicenseReport.Tests.ps1` global `Test-Path` mock leakage.
 - **Web Vitest flake:** `src/components/settings/Settings.test.tsx` occasionally flakes under heavy jsdom load (both locally and in CI); rerun the file or failed CI job before treating it as a regression.
-- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0145_*` after `feat/phase-6-8-devices-rmm-agent-foundation`).
+- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0146_*` after `feat/phase-8-network-posture`).
 - **Git & privacy rules:** Never commit tenant names, domains, or UPNs; never bump module version without explicit user approval; never force-push `main` (always use a feature branch + PR).

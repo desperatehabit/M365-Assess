@@ -440,10 +440,10 @@ without APIs.
 - [ ] Vendor-direct read-only collectors where high-value (e.g., UniFi Network controller,
       SonicWall / FortiGate config/firmware checks, VMware vCenter / Hyper-V host posture).
 - [x] Cross-source device matching: one device, both badges, conflicting facts shown. _Implemented 2026-12-09: `SqliteFleetDevicesRepository.upsertDeviceFromSource` matches by `(tenantId, source, externalId)` → serial → MAC → hostname._
-- [ ] Firmware and end-of-support posture as findings.
-- [ ] External exposure check, limited to operator-confirmed addresses.
-- [ ] Manual devices with attestation (continuing Phase 4A vendor playbooks); boundary record and
-      network diagram.
+- [x] Firmware and end-of-support posture as findings. _Implemented 2026-12-09: migration `0145_network_posture.sql`, operator firmware/EoS reference catalog, stale reference (>90d) → `Review`, automatic `NET-FW-PATCH-001` / `HYP-PATCH-001` findings in EPIC-042._
+- [x] External exposure check, limited to operator-confirmed addresses. _Implemented 2026-12-09: `probeConfirmedNetworkScope` enforces `network_scope` confirmation (refuses unconfirmed addresses with `403`), acceptance-with-reason workflow, automatic `NET-WANMGMT-001` finding._
+- [x] Manual devices with attestation (continuing Phase 4A vendor playbooks); boundary record and
+      network diagram. _Implemented 2026-12-09: `/devices/network` console, manual network/wireless/hypervisor device registration with expiring attestations, and `network_boundaries` with Evidence Locker diagram archival._
 
 **Exit:** a NinjaOne-network client, an Auvik client, and a manual/vendor-direct client all show
 network, wireless, and hypervisor posture feeding control status cleanly.

@@ -2856,6 +2856,53 @@ paths:
         "401":
           description: Authentication required.
       x-permission: authenticated
+  /network/firmware-references:
+    get:
+      tags:
+        - Network Posture
+      operationId: listFirmwareReferences
+      summary: List operator-maintained firmware currency and end-of-support reference entries.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Firmware reference list.
+      x-permission: Endpoint.Network.Read
+    put:
+      tags:
+        - Network Posture
+      operationId: upsertFirmwareReference
+      summary: Create or update a vendor/model firmware and end-of-support reference entry.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Saved reference.
+      x-permission: Endpoint.Network.ReadWrite
+  /network/firmware-references/{referenceId}:
+    delete:
+      tags:
+        - Network Posture
+      operationId: deleteFirmwareReference
+      summary: Delete a firmware reference entry.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: referenceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          description: Reference not found.
+          content: &a36
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Endpoint.Network.ReadWrite
   /notifications:
     get:
       tags:
@@ -6791,13 +6838,13 @@ paths:
                 domain:
                   type: string
                   description: The domain name to add.
-                confirm: &a38
+                confirm: &a40
                   type: boolean
                   description: Required unless dryRun is true; the EPIC-006 apply confirmation.
-                dryRun: &a39
+                dryRun: &a41
                   type: boolean
                   description: Plans the write with no tenant change. Defaults to true.
-                reason: &a40
+                reason: &a42
                   type: string
                   description: Caller-supplied reason recorded on the audit event.
       responses:
@@ -8833,6 +8880,148 @@ paths:
       x-permission: Identity.Mfa.Read
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/network/boundary:
+    get:
+      tags:
+        - Network Posture
+      operationId: getTenantNetworkBoundary
+      summary: Get the tenant's network boundary description, tagged boundary devices, and diagram artifact reference.
+      security:
+        - bearerAuth: []
+      parameters:
+        - &a35
+          name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Boundary record.
+      x-permission: Endpoint.Network.Read
+    put:
+      tags:
+        - Network Posture
+      operationId: putTenantNetworkBoundary
+      summary: Update the tenant's network boundary record and optionally archive a diagram into the Evidence Locker.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+      responses:
+        "200":
+          description: Saved boundary record.
+      x-permission: Endpoint.Network.ReadWrite
+  /tenants/{tenantId}/network/devices:
+    get:
+      tags:
+        - Network Posture
+      operationId: listTenantNetworkDevices
+      summary: List network, wireless, and hypervisor devices with firmware currency, EoS, backup freshness, and source disagreements.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+      responses:
+        "200":
+          description: Network posture inventory.
+      x-permission: Endpoint.Network.Read
+    post:
+      tags:
+        - Network Posture
+      operationId: addManualNetworkDevice
+      summary: Add or reconcile a manual network, wireless, or hypervisor device with optional firmware attestation.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+      responses:
+        "201":
+          description: Saved device.
+        "400":
+          description: Invalid payload.
+          content: *a36
+      x-permission: Endpoint.Network.ReadWrite
+  /tenants/{tenantId}/network/exposure:
+    get:
+      tags:
+        - Network Posture
+      operationId: listTenantNetworkExposure
+      summary: List external exposure findings for a tenant.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+      responses:
+        "200":
+          description: Exposure findings.
+      x-permission: Endpoint.Network.Read
+  /tenants/{tenantId}/network/exposure/scan:
+    post:
+      tags:
+        - Network Posture
+      operationId: scanTenantNetworkExposure
+      summary: Probe ONLY operator-confirmed public addresses for open external management ports (refuses unconfirmed addresses).
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+      responses:
+        "200":
+          description: Exposure scan result.
+        "403":
+          description: Address not in confirmed scope.
+          content: *a36
+      x-permission: Endpoint.Network.ReadWrite
+  /tenants/{tenantId}/network/exposure/{findingId}:
+    put:
+      tags:
+        - Network Posture
+      operationId: updateTenantExposureAcceptance
+      summary: Accept or revoke acceptance of an external exposure finding with a documented reason.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+        - name: findingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated exposure finding.
+        "404":
+          description: Finding not found.
+          content: *a36
+      x-permission: Endpoint.Network.ReadWrite
+  /tenants/{tenantId}/network/scope:
+    get:
+      tags:
+        - Network Posture
+      operationId: getTenantNetworkScope
+      summary: List operator-confirmed public addresses approved for external exposure probing.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+      responses:
+        "200":
+          description: Confirmed scope addresses.
+      x-permission: Endpoint.Network.Read
+    put:
+      tags:
+        - Network Posture
+      operationId: putTenantNetworkScope
+      summary: Replace operator-confirmed public addresses approved for external exposure probing.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a35
+      responses:
+        "200":
+          description: Saved scope.
+      x-permission: Endpoint.Network.ReadWrite
   /tenants/{tenantId}/offboarding:
     post:
       operationId: postTenantsTenantIdOffboarding
@@ -8921,7 +9110,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a35
+        - &a37
           name: tenantId
           in: path
           required: true
@@ -8939,7 +9128,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
+        - *a37
       responses:
         "201":
           description: Created POA&M item.
@@ -8953,7 +9142,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
+        - *a37
       responses:
         "200":
           description: Exported POA&M document.
@@ -8967,7 +9156,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
+        - *a37
       responses:
         "201":
           description: Proposed POA&M items created.
@@ -8981,7 +9170,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
+        - *a37
         - name: itemId
           in: path
           required: true
@@ -8992,7 +9181,7 @@ paths:
           description: Updated POA&M item.
         "404":
           description: Not found.
-          content: &a36
+          content: &a38
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
@@ -9006,7 +9195,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
+        - *a37
       responses:
         "200":
           description: Tenant policy register.
@@ -9019,13 +9208,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
+        - *a37
       responses:
         "201":
           description: Created draft policy.
         "400":
           description: Invalid field.
-          content: *a36
+          content: *a38
       x-permission: Compliance.Policies.ReadWrite
   /tenants/{tenantId}/policies/generate-set:
     post:
@@ -9036,7 +9225,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
+        - *a37
       responses:
         "201":
           description: Generated policy drafts.
@@ -9050,8 +9239,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
-        - &a37
+        - *a37
+        - &a39
           name: docId
           in: path
           required: true
@@ -9062,7 +9251,7 @@ paths:
           description: Policy detail.
         "404":
           description: Not found.
-          content: *a36
+          content: *a38
       x-permission: Compliance.Policies.Read
     put:
       tags:
@@ -9072,14 +9261,14 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
         - *a37
+        - *a39
       responses:
         "200":
           description: Updated policy.
         "404":
           description: Not found.
-          content: *a36
+          content: *a38
       x-permission: Compliance.Policies.ReadWrite
   /tenants/{tenantId}/policies/{docId}/export:
     get:
@@ -9090,8 +9279,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
         - *a37
+        - *a39
       responses:
         "200":
           description: Exported document.
@@ -9105,14 +9294,14 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a35
         - *a37
+        - *a39
       responses:
         "200":
           description: Published policy and version.
         "400":
           description: Missing approver.
-          content: *a36
+          content: *a38
       x-permission: Compliance.Policies.ReadWrite
   /tenants/{tenantId}/purview/dlp:
     get:
@@ -12454,9 +12643,9 @@ components:
       required:
         - confirm
       properties:
-        confirm: *a38
-        dryRun: *a39
-        reason: *a40
+        confirm: *a40
+        dryRun: *a41
+        reason: *a42
     DomainActionOutcome:
       type: object
       additionalProperties: false
