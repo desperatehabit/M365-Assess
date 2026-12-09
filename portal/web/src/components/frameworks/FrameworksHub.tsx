@@ -4,7 +4,11 @@ import React, { useEffect, useMemo, useState, type CSSProperties, type ReactElem
 import Link from "next/link";
 import { ENVIRONMENT_SURFACE_LABELS } from "@m365-assess/contracts/environment-profile";
 import type { FrameworkHubCard, FrameworkHubView } from "@m365-assess/contracts/frameworks";
-import { fetchFrameworksHub } from "../../lib/frameworksApi";
+import {
+  enrolTenantFramework,
+  fetchFrameworksHub,
+  unenrolTenantFramework,
+} from "../../lib/frameworksApi";
 import type { Fetcher } from "../../lib/remediationApi";
 import { EnvironmentProfileChip } from "../EnvironmentProfileChip";
 
@@ -68,7 +72,55 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [filterMode, setFilterMode] = useState<"all" | "msp-core" | "gaps">("all");
+  const [filterMode, setFilterMode] = useState<"all" | "enrolled" | "msp-core" | "gaps">("all");
+  const [enrolBusyId, setEnrolBusyId] = useState<string | null>(null);
+  const [enrolError, setEnrolError] = useState<string | null>(null);
+
+  const reloadHub = async (): Promise<void> => {
+    const data = await fetchFrameworksHub(tenantId, fetcher);
+    setHub(data);
+  };
+
+  const handleToggleEnrol = async (card: FrameworkHubCard): Promise<void> => {
+    const fwId = card.framework.frameworkId;
+    setEnrolBusyId(fwId);
+    setEnrolError(null);
+    try {
+      if (card.enrolled) {
+        await unenrolTenantFramework(tenantId, fwId, fetcher);
+      } else {
+        const defaultProfile =
+          fwId === "cis-controls-v8"
+            ? "IG1"
+            : (card.framework.profiles[0]?.id ?? null);
+        await enrolTenantFramework(tenantId, fwId, { targetProfile: defaultProfile }, fetcher);
+      }
+      await reloadHub();
+    } catch (err) {
+      setEnrolError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEnrolBusyId(null);
+    }
+  };
+
+  const handleChangeProfile = async (card: FrameworkHubCard, targetProfile: string): Promise<void> => {
+    const fwId = card.framework.frameworkId;
+    setEnrolBusyId(fwId);
+    setEnrolError(null);
+    try {
+      await enrolTenantFramework(
+        tenantId,
+        fwId,
+        { targetProfile: targetProfile || null, scopeNote: card.enrolment?.scopeNote ?? "" },
+        fetcher,
+      );
+      await reloadHub();
+    } catch (err) {
+      setEnrolError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEnrolBusyId(null);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -94,18 +146,26 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
     [],
   );
 
+  const enrolledCount = useMemo(
+    () => (hub ? hub.frameworks.filter((c) => c.enrolled).length : 0),
+    [hub],
+  );
+
   const visibleCards = useMemo<readonly FrameworkHubCard[]>(() => {
     if (!hub) return [];
     const q = search.trim().toLowerCase();
-    return hub.frameworks.filter((card) => {
-      if (filterMode === "msp-core" && !mspCoreIds.has(card.framework.frameworkId)) return false;
-      if (filterMode === "gaps" && card.summary.failed + card.summary.partial === 0) return false;
-      if (q) {
-        const hay = `${card.framework.label} ${card.framework.frameworkId} ${card.framework.description}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    return hub.frameworks
+      .filter((card) => {
+        if (filterMode === "enrolled" && !card.enrolled) return false;
+        if (filterMode === "msp-core" && !mspCoreIds.has(card.framework.frameworkId)) return false;
+        if (filterMode === "gaps" && card.summary.failed + card.summary.partial === 0) return false;
+        if (q) {
+          const hay = `${card.framework.label} ${card.framework.frameworkId} ${card.framework.description}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => Number(b.enrolled) - Number(a.enrolled));
   }, [hub, search, filterMode, mspCoreIds]);
 
   if (loading) {
@@ -148,6 +208,21 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
           <Link
+            href="/frameworks/fleet"
+            style={{
+              padding: "8px 14px",
+              borderRadius: "6px",
+              border: "1px solid var(--border)",
+              background: "var(--bg-elev)",
+              color: "var(--text)",
+              fontWeight: 600,
+              fontSize: "13px",
+              textDecoration: "none",
+            }}
+          >
+            Fleet compliance matrix
+          </Link>
+          <Link
             href={`/frameworks/cis-controls-v8?tenantId=${encodeURIComponent(tenantId)}`}
             style={{
               padding: "8px 14px",
@@ -165,6 +240,22 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
       </div>
 
       <EnvironmentProfileChip profile={hub.environmentProfile} />
+
+      {enrolError && (
+        <div
+          role="alert"
+          style={{
+            padding: "10px 14px",
+            borderRadius: "8px",
+            background: "var(--danger-soft)",
+            border: "1px solid var(--danger)",
+            color: "var(--danger-text)",
+            fontSize: "13px",
+          }}
+        >
+          {enrolError}
+        </div>
+      )}
 
       <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
         <input
@@ -186,6 +277,7 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
         {(
           [
             ["all", `All (${hub.frameworks.length})`],
+            ["enrolled", `Enrolled (${enrolledCount})`],
             ["msp-core", "MSP & Regulated Core"],
             ["gaps", "With Open Gaps"],
           ] as const
@@ -227,6 +319,22 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                     <h2 style={{ margin: 0, fontSize: "16px", fontWeight: 700 }}>{framework.label}</h2>
+                    {card.enrolled && (
+                      <span
+                        data-testid={`enrolled-badge-${framework.frameworkId}`}
+                        style={{
+                          padding: "1px 8px",
+                          borderRadius: "999px",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          background: "var(--success-soft)",
+                          color: "var(--success-text)",
+                          border: "1px solid var(--success)",
+                        }}
+                      >
+                        Enrolled{card.enrolment?.targetProfile ? ` · ${card.enrolment.targetProfile}` : ""}
+                      </span>
+                    )}
                     {isAnchor && (
                       <span
                         style={{
@@ -349,7 +457,7 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
                 </div>
               )}
 
-              <div style={{ marginTop: "auto", paddingTop: "6px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <div style={{ marginTop: "auto", paddingTop: "6px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
                 <Link
                   href={`/frameworks/${encodeURIComponent(framework.frameworkId)}?tenantId=${encodeURIComponent(tenantId)}`}
                   style={{
@@ -364,6 +472,51 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
                 >
                   Open worksheet
                 </Link>
+                <button
+                  type="button"
+                  disabled={enrolBusyId === framework.frameworkId}
+                  onClick={() => void handleToggleEnrol(card)}
+                  data-testid={`enrol-btn-${framework.frameworkId}`}
+                  style={{
+                    padding: "7px 11px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                    background: card.enrolled ? "var(--bg)" : "var(--surface, var(--bg))",
+                    color: "var(--text)",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {enrolBusyId === framework.frameworkId
+                    ? "Saving..."
+                    : card.enrolled
+                      ? "Unenrol"
+                      : "Enrol"}
+                </button>
+                {card.enrolled && framework.profiles.length > 0 && (
+                  <select
+                    aria-label={`Target profile for ${framework.label}`}
+                    value={card.enrolment?.targetProfile ?? ""}
+                    disabled={enrolBusyId === framework.frameworkId}
+                    onChange={(e) => void handleChangeProfile(card, e.target.value)}
+                    style={{
+                      padding: "6px 8px",
+                      borderRadius: "6px",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg)",
+                      color: "var(--text)",
+                      fontSize: "12px",
+                    }}
+                  >
+                    <option value="">All profiles</option>
+                    {framework.profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {framework.dedicatedRoute && (
                   <Link
                     href={`${framework.dedicatedRoute}?tenantId=${encodeURIComponent(tenantId)}`}

@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-08 (Phase 4A/4B multi-surface compliance foundation on branch `feat/phase-4a-environment-profile-and-frameworks`: per-client Environment Profile, 40-control multi-surface manual catalog with vendor playbooks, unified framework rollup engine & API, CIS Controls v8 IG1/IG2 worksheet, and `/frameworks` Hub across all 15 shipped frameworks)._
+_Last updated: 2026-12-08 (Phase 4A & 4B multi-surface compliance foundation: PR #83 + stacked branch `feat/phase-4b-enrolment-and-fleet` with per-client Environment Profile, 40-control multi-surface manual catalog with vendor playbooks, unified framework rollup engine & API, CIS Controls v8 IG1/IG2 worksheet, `/frameworks` Hub with per-client enrolment, and cross-client `/frameworks/fleet` Matrix)._
 
 ## Completed Batch (Phase 4A + Core 4B — `feat/phase-4a-environment-profile-and-frameworks`)
 
@@ -14,8 +14,8 @@ _Last updated: 2026-12-08 (Phase 4A/4B multi-surface compliance foundation on br
 - **Persistence & Rollup Engine:** Added migration `0140_framework_control_decisions.sql` (`SqliteFrameworkDecisionsRepository`), `@m365-assess/contracts/frameworks`, and `portal/bff/src/domain/frameworks/{catalog,cis-v8-safeguards,rollup}.ts` supporting Environment Profile auto-N/A scoping, vendor playbook resolution, decision review-date expiry, and seamless `manual` → `automated` checkId upgrades when future collectors emit findings.
 - **BFF API:** Mounted `GET /v1/tenants/:tenantId/frameworks`, `GET /v1/tenants/:tenantId/frameworks/:frameworkId`, `PUT/DELETE .../controls/:controlId`, and bulk `PUT .../controls` (`Compliance.Frameworks.Read` / `ReadWrite`).
 
-### 3. CIS Controls v8 (IG1/IG2) Worksheet & Unified `/frameworks` Hub
-- **Pages & Components (`portal/web/src/app/frameworks/`, `portal/web/src/components/frameworks/`):** Added `/frameworks` Hub card grid with per-framework readiness and surface coverage pills, plus `/frameworks/[frameworkId]` (featuring `/frameworks/cis-controls-v8`) built on the shared `compliance-worksheet` primitives with IG/profile filters, surface & collection-mode filters, vendor playbook cards, Auto-N/A badges, inline guided remediation, `FindingDetailDrawer`, sticky `PendingReassessBanner`, Walkthrough mode, bulk actions, and framework-specific metadata slots (HIPAA Required/Addressable, PCI Compensating Control, ISO 27001 SoA, Essential Eight ML1–3, CISA SCuBA Shall/Should, STIG CAT I–III). Wired into `AppNav.tsx`.
+### 3. CIS Controls v8 (IG1/IG2) Worksheet, Enrolment & Cross-Client Fleet Matrix
+- **Pages & Components (`portal/web/src/app/frameworks/`, `portal/web/src/components/frameworks/`):** Added `/frameworks` Hub card grid with per-framework readiness, surface coverage pills, and **Enrol / Unenrol + target profile** controls (`0141_tenant_framework_enrolments.sql`, `GET/PUT/DELETE /v1/tenants/:tenantId/frameworks/enrolments*`); `/frameworks/[frameworkId]` (featuring `/frameworks/cis-controls-v8`) built on shared `compliance-worksheet` primitives; and `/frameworks/fleet` (`GET /v1/frameworks/fleet`) cross-client Fleet Compliance Matrix ranked across caller-scoped tenants. Wired into `AppNav.tsx`.
 
 ## Previously Completed & Merged Batch (2026-12-08)
 

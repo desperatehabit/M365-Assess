@@ -113,6 +113,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           description: "Multi-surface compliance hub across CIS v8, CMMC, HIPAA, PCI DSS, NIST, SOC 2, ISO, and STIG.",
         },
         {
+          href: "/frameworks/fleet",
+          label: "Fleet compliance",
+          description: "Cross-client compliance readiness matrix ranked across all managed tenants and frameworks.",
+        },
+        {
           href: "/frameworks/cis-controls-v8",
           label: "CIS Controls v8",
           description: "Standard MSP multi-surface baseline (IG1/IG2) across M365, endpoints, servers, hypervisors, and network.",

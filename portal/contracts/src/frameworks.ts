@@ -138,8 +138,21 @@ export interface SurfaceCoverageSummary {
   readonly unanswered: number;
 }
 
+export interface FrameworkEnrolmentRecord {
+  readonly tenantId: string;
+  readonly frameworkId: string;
+  readonly targetProfile: string | null;
+  readonly scopeNote: string;
+  readonly enrolledBy: string;
+  readonly enrolledAt: string;
+  readonly updatedBy: string;
+  readonly updatedAt: string;
+}
+
 export interface FrameworkHubCard {
   readonly framework: FrameworkMeta;
+  readonly enrolled: boolean;
+  readonly enrolment: FrameworkEnrolmentRecord | null;
   readonly summary: FrameworkCountsSummary;
   readonly surfaceBreakdown: readonly SurfaceCoverageSummary[];
 }
@@ -150,6 +163,42 @@ export interface FrameworkHubView {
   readonly environmentProfile: TenantEnvironmentProfile;
   readonly latestRun: CisRunRef | null;
   readonly frameworks: readonly FrameworkHubCard[];
+}
+
+export interface FleetComplianceCell {
+  readonly frameworkId: string;
+  readonly enrolled: boolean;
+  readonly targetProfile: string | null;
+  readonly readinessPercent: number;
+  readonly inPlace: number;
+  readonly applicableTotal: number;
+  readonly openGaps: number;
+  readonly unanswered: number;
+  readonly automatedControls: number;
+  readonly manualControls: number;
+}
+
+export interface FleetComplianceTenantRow {
+  readonly tenantId: string;
+  readonly tenantName: string;
+  readonly defaultDomain: string | null;
+  readonly environmentProfile: TenantEnvironmentProfile;
+  readonly latestRunAt: string | null;
+  readonly enrolledCount: number;
+  readonly averageReadinessPercent: number;
+  readonly totalOpenGaps: number;
+  readonly frameworks: Readonly<Record<string, FleetComplianceCell>>;
+}
+
+export interface FleetComplianceView {
+  readonly frameworks: readonly FrameworkMeta[];
+  readonly tenants: readonly FleetComplianceTenantRow[];
+  readonly summary: {
+    readonly totalTenants: number;
+    readonly enrolledTenants: number;
+    readonly averageReadinessPercent: number;
+    readonly totalOpenGaps: number;
+  };
 }
 
 export interface FrameworkWorksheetView {
