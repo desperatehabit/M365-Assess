@@ -323,7 +323,7 @@ Split into **4A** (immediate value for standard MSP clients across all surfaces 
   - [ ] **Wireless:** UniFi, HP Aruba, Cisco, Dell — WPA2/WPA3-Enterprise (802.1X) for corporate
         SSID, strict client & VLAN isolation on guest Wi-Fi, rogue AP detection, management plane
         isolation, AP firmware cadence.
-- [ ] **Validate & enable the 15 existing Intune remediation scripts** (`src/M365-Assess/Remediate/Scripts/Intune/`
+- [ ] **Validate & enable the 15 existing Intune remediation scripts** _(2026-12-09, PR #86: scripts audited and fixed, `INTUNE-FIREWALL-001` added, the missing `INTUNE-ENROLLMENT-001` / `INTUNE-SECURITY-001` / `INTUNE-UPDATE-001` collector checks added; live test-tenant validation is what remains)_ (`src/M365-Assess/Remediate/Scripts/Intune/`
       — `INTUNE-ENCRYPTION-001`, `INTUNE-UPDATE-001`, `INTUNE-APPCONTROL-001`,
       `INTUNE-REMOVABLEMEDIA-001`, `INTUNE-PORTSTORAGE-001`, `INTUNE-WIFI-001`,
       `INTUNE-VPNCONFIG-001`, `INTUNE-REMOTEVPN-001`, `INTUNE-FIPS-001`, `INTUNE-MOBILECODE-001`,

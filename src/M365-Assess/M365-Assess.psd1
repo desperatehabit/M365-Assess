@@ -423,6 +423,7 @@
         'Remediate\Scripts\Intune\INTUNE-ENROLL-001.ps1'
         'Remediate\Scripts\Intune\INTUNE-ENROLLMENT-001.ps1'
         'Remediate\Scripts\Intune\INTUNE-FIPS-001.ps1'
+        'Remediate\Scripts\Intune\INTUNE-FIREWALL-001.ps1'
         'Remediate\Scripts\Intune\INTUNE-INVENTORY-001.ps1'
         'Remediate\Scripts\Intune\INTUNE-MOBILECODE-001.ps1'
         'Remediate\Scripts\Intune\INTUNE-MOBILEENCRYPT-001.ps1'

@@ -41,6 +41,8 @@ $ctx = Initialize-SecurityConfig
 $settings = $ctx.Settings
 
 
+# Microsoft Intune's fixed id in the mobility (MDM and WIP) policy list.
+$intuneMdmPolicyId = '0000000a-0000-0000-c000-000000000000'
 $remediationText = 'Configure Intune automatic enrollment: Entra admin center > Mobility (MDM and WIP) > Microsoft Intune > MDM user scope: All or Some. Consider configuring Windows Autopilot for zero-touch provisioning.'
 
 # ------------------------------------------------------------------
@@ -125,11 +127,51 @@ try {
         Write-Verbose "Could not query Autopilot profiles: $_"
     }
 
+    # The MDM user scope (Entra admin center > Mobility) is what turns automatic
+    # enrollment on. Microsoft Graph serves this policy to delegated sign-ins only
+    # (Policy.Read.All); an app-only connection gets 401, so the read is best effort
+    # and a failure leaves the result to the enrollment and Autopilot rows above.
+    $mdmScope = $null
+    try {
+        $mdmParams = @{
+            Method      = 'GET'
+            Uri         = "/beta/policies/mobileDeviceManagementPolicies/$intuneMdmPolicyId"
+            ErrorAction = 'Stop'
+        }
+        $mdmPolicy = Invoke-MgGraphRequest @mdmParams
+        if ($mdmPolicy -and $mdmPolicy['appliesTo']) { $mdmScope = [string]$mdmPolicy['appliesTo'] }
+    }
+    catch {
+        Write-Verbose "Could not read the MDM user scope (needs a delegated sign-in with Policy.Read.All): $_"
+    }
+
+    if ($mdmScope -in 'all', 'selected') {
+        $matchCount++
+        $settingParams = @{
+            Category           = 'Automated Discovery'
+            Setting            = 'MDM User Scope — Microsoft Intune'
+            CurrentValue       = if ($mdmScope -eq 'all') { 'MDM user scope: All' } else { 'MDM user scope: Some (selected groups)' }
+            RecommendedValue   = 'MDM auto-enrollment configured (scope: All or Some users)'
+            Status             = 'Pass'
+            CheckId            = 'INTUNE-AUTODISC-001'
+            Remediation        = $remediationText
+            ObservedValue      = "appliesTo=$mdmScope"
+            ExpectedValue      = 'appliesTo=all or selected'
+            EvidenceSource     = '/policies/mobileDeviceManagementPolicies'
+            CollectionMethod   = 'Direct'
+            PermissionRequired = 'Policy.Read.All'
+            Confidence         = 1.0
+        }
+        Add-Setting @settingParams
+    }
+
     if ($matchCount -eq 0) {
+        $sentinelValue = if ($mdmScope -eq 'none') { 'MDM user scope is None and no Autopilot profile detected' }
+                         else { 'No MDM auto-enrollment or Autopilot profile detected — manual enrollment or alternate MDM scope may be in use' }
         $settingParams = @{
             Category         = 'Automated Discovery'
             Setting          = 'Automatic Device Enrollment and Discovery'
-            CurrentValue     = 'No MDM auto-enrollment or Autopilot profile detected — manual enrollment or alternate MDM scope may be in use'
+            CurrentValue     = $sentinelValue
             RecommendedValue = 'MDM auto-enrollment configured (scope: All or Some users)'
             Status           = 'Warning'
             CheckId          = 'INTUNE-AUTODISC-001'

@@ -60,8 +60,14 @@ Describe 'Get-IntunePortStorageConfig - Mixed profiles' {
         ($settings | Where-Object { $_.Setting -match 'Locked' }).Status | Should -Be 'Pass'
     }
 
-    It 'Open profile is Fail' {
-        ($settings | Where-Object { $_.Setting -match 'Open' }).Status | Should -Be 'Fail'
+    It 'Open profile is Info, because another profile carries the block' {
+        $open = $settings | Where-Object { $_.Setting -match 'Open' }
+        $open.Status | Should -Be 'Info'
+        $open.CurrentValue | Should -Match 'another profile blocks removable storage'
+    }
+
+    It 'Leaves no failing row for the check' {
+        @($settings | Where-Object Status -EQ 'Fail') | Should -HaveCount 0
     }
 
     AfterAll {
@@ -82,6 +88,32 @@ Describe 'Get-IntunePortStorageConfig - No Windows profiles' {
     It 'Emits one Fail sentinel row' {
         $settings.Count | Should -Be 1
         $settings[0].Status | Should -Be 'Fail'
+    }
+
+    AfterAll {
+        Remove-Item Function:\Update-CheckProgress -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Get-IntunePortStorageConfig - Profiles without the block' {
+    BeforeAll {
+        function global:Update-CheckProgress { param($CheckId, $Setting, $Status) }
+
+        Mock Invoke-MgGraphRequest {
+            return @{ value = @(
+                @{ '@odata.type' = '#microsoft.graph.windows10GeneralConfiguration'; displayName = 'Passwords'; usbBlocked = $false; storageBlockRemovableStorage = $false }
+                @{ '@odata.type' = '#microsoft.graph.windows10GeneralConfiguration'; displayName = 'Privacy' }
+            ) }
+        }
+
+        . "$PSScriptRoot/../../src/M365-Assess/Orchestrator/AssessmentHelpers.ps1"
+        . "$PSScriptRoot/../../src/M365-Assess/Intune/Get-IntunePortStorageConfig.ps1"
+    }
+
+    It 'Fails every profile when none blocks removable storage' {
+        $settings.Count | Should -Be 2
+        @($settings | Where-Object Status -EQ 'Fail') | Should -HaveCount 2
+        $settings[0].CurrentValue | Should -Be 'Not configured'
     }
 
     AfterAll {

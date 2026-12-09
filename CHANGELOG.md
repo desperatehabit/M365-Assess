@@ -6,6 +6,23 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 
 ### Added
 - **Policy template library** (`controls/policy-templates/`, EPIC-046). Twenty policy starter documents that an organization can adopt and adapt: an umbrella information security policy, one policy for each control family (access control, identification and authentication, acceptable use, awareness and training, audit logging, configuration and change management, maintenance, media, personnel, physical protection, risk, security assessment, communications protection, system integrity, contingency and backup, vendor management, data classification), an incident response plan, and a HIPAA privacy, breach notification and sanctions policy. The text is original and ships under the module's MIT license; it is a starting point, not legal advice. `index.json` lists each template's `{{variable}}` placeholders, the `DOC-*` checks it answers, and the CIS Controls v8, CMMC, HIPAA, PCI DSS, NIST SP 800-53, SOC 2 and ISO 27001 controls it documents. The portal's policy pages read this library.
+- **Three Intune checks that were in the registry but never emitted**. `Get-IntuneSecurityConfig` now grades `INTUNE-ENROLLMENT-001` (default device limit of 5 or fewer), `INTUNE-SECURITY-001` (an assigned Windows compliance policy that requires BitLocker and Secure Boot) and `INTUNE-UPDATE-001` (an assigned Windows Update ring that defers quality updates 7 days or fewer). The Intune section emits three more rows per run.
+- **Remediation script for `INTUNE-FIREWALL-001`**: an Endpoint security firewall policy that turns the firewall on and blocks inbound connections by default for the domain, private and public profiles. Not yet validated against a live tenant.
+
+### Changed
+- **`INTUNE-ENCRYPTION-001` and `INTUNE-MOBILECODE-001` remediation scripts write where the assessment reads**. They created a legacy device configuration profile and a custom OMA-URI profile, so the check stayed failing after a successful run. They now create an Endpoint security BitLocker policy and a Settings catalog policy. Parameters are unchanged.
+- **`INTUNE-PORTSTORAGE-001` no longer fails every device restriction profile that lacks the block**. When another profile blocks removable storage, a profile without the setting is reported as Info.
+- **`INTUNE-AUTODISC-001` reads the MDM user scope**. A scope of All or Some passes. Microsoft Graph serves that policy to delegated sign-ins only, so a certificate (app-only) run still grades from Autopilot profiles, and the remediation script reports Failed there instead of calling Graph.
+
+### Fixed
+- **Intune remediation scripts** (the 15 not yet validated, and `INTUNE-SECURITY-001`):
+  - A profile name with `&` or `'` produced a broken name filter, so the script could not find its own profile.
+  - A response without an `assignments` property was read as assigned.
+  - `INTUNE-ENROLLMENT-001` changed a custom device limit restriction instead of the default one.
+  - `INTUNE-REMOTEVPN-001` and `INTUNE-VPNCONFIG-001` offered an `azureAD` authentication method that Graph rejects. They gain `-IdentityCertificateProfileId` for certificate authentication.
+  - `INTUNE-AUTODISC-001` re-posted groups that were already included.
+  - `INTUNE-MOBILEENCRYPT-001` reported compliant without saying that a platform had no policy to change.
+- **Cross-platform smoke test teardown error on Windows** when no command stubs had been created.
 
 ## [2.14.0] - 2026-11-30
 
