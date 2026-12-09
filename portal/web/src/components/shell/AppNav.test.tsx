@@ -66,6 +66,7 @@ const LEGACY_NAV_HREFS = [
   "/intune/reusable-settings",
   "/devices/all",
   "/devices/agents",
+  "/devices/network",
   "/intune/devices",
   "/intune/applications",
   "/intune/applications/queue",

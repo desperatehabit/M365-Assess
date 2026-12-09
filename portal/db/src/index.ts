@@ -43,3 +43,4 @@ export * from "./framework-enrolments-repository.js";
 export * from "./evidence-repository.js";
 export * from "./policies-poam-repository.js";
 export * from "./fleet-devices-repository.js";
+export * from "./network-posture-repository.js";

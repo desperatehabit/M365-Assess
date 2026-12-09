@@ -351,6 +351,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           description: "First-party read-only Windows & Linux posture collectors, enrolment tokens, and check-in health.",
         },
         {
+          href: "/devices/network",
+          label: "Network & hypervisors",
+          description: "Firewalls, switches, wireless APs, and VMware/Hyper-V firmware posture, external exposure, and boundary records.",
+        },
+        {
           href: "/intune/devices",
           label: "Managed devices",
           description: "Devices enrolled in Intune and their compliance state.",

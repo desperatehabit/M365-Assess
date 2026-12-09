@@ -143,6 +143,7 @@ import { FRAMEWORKS_OPENAPI } from "./frameworks.js";
 import { EVIDENCE_OPENAPI } from "./evidence.js";
 import { POLICIES_POAM_OPENAPI } from "./policies-poam.js";
 import { FLEET_DEVICES_OPENAPI } from "./fleet-devices.js";
+import { NETWORK_POSTURE_OPENAPI } from "./network-posture.js";
 
 export type OpenApiOperation = Record<string, unknown>;
 
@@ -325,6 +326,7 @@ export const ROUTE_OPENAPI_FRAGMENTS: readonly OpenApiFragment[] = [
   { paths: EVIDENCE_OPENAPI } as unknown as OpenApiFragment,
   { paths: POLICIES_POAM_OPENAPI } as unknown as OpenApiFragment,
   { paths: FLEET_DEVICES_OPENAPI } as unknown as OpenApiFragment,
+  { paths: NETWORK_POSTURE_OPENAPI } as unknown as OpenApiFragment,
   // EPIC-014 group owners and members for the detail drawer.
   GROUP_MEMBERSHIP_OPENAPI as unknown as OpenApiFragment,
 ];
