@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-09 (Open PR train: **#83** Phase 4A Environment Profile + Multi-Surface Controls + CIS v8/Frameworks Hub, **#84** Phase 4B Enrolment + Fleet Compliance Matrix, **#85** Phase 5 Immutable Evidence Locker, and **#86** Phase 4A Intune Quick Wins — `INTUNE-FIREWALL-001` + 15 hardened Intune remediation scripts)._
+_Last updated: 2026-12-09 (Open PR train: **#83** Phase 4A Environment Profile + Multi-Surface Controls + CIS v8/Frameworks Hub, **#84** Phase 4B Enrolment + Fleet Compliance Matrix, **#85** Phase 5 Immutable Evidence Locker, **#86** Phase 4A Intune Quick Wins, and **#87** Phase 9 Policies Lifecycle + POA&M Console)._
 
 ## Active PR Train (Ready for Review / Merge)
 
@@ -16,6 +16,8 @@ Merge order (zero conflicts between the portal train and the PowerShell Intune P
    - **Immutable Evidence Locker (`EPIC-043`, Phase 5):** `0142_evidence_locker.sql`, write-once `SqliteEvidenceRepository`, content-addressed SHA-256 `EvidenceBlobStore` with read-time tamper detection (`EvidenceIntegrityError`), `withEvidenceCapture` middleware automatically capturing structured configuration snapshots from completed assessment runs & `remediation-before`/`remediation-after` applies across all 15 frameworks, freshness policies (`fresh` / `expiring-soon` / `stale`), offline-verifiable Auditor ZIP export (`README.txt`, `manifest.json`, `index.csv`, verified blobs), `/evidence` UI, and direct control-to-evidence links from `FrameworkWorksheet.tsx`.
 4. **PR #86** (`feat/intune-quick-wins-remediation` → `main`, **Claude**)
    - New `INTUNE-FIREWALL-001.ps1` remediation script, hardening + Pester coverage for the 15 existing `INTUNE-*` scripts (`src/M365-Assess/Remediate/Scripts/Intune/`). Ready for live test-tenant validation via `scripts/Invoke-RemediationValidation.ps1`.
+5. **PR #87** (`feat/phase-9-policies-and-poam`, stacked on #85)
+   - **Phase 9 (`EPIC-046` — Policies & POA&M Portal):** migration `0143_policies_and_poam.sql`, `@m365-assess/contracts/policies`, `SqlitePoliciesPoamRepository`, template loader reading `src/M365-Assess/controls/policy-templates/index.json` (with 20-template fallback until Track B merges), variable substitution from tenant + Environment Profile, immutable SHA-256 published versions archived in the Evidence Locker (`source: "policy"`) and feeding `policy` findings into EPIC-042 rollup, POA&M auto-proposal from failing controls + live closure suggestions, Word/HTML/Markdown/CSV exports, and `/policies` + `/poam` consoles wired into `AppNav.tsx`.
 
 > After merging PRs to `main`, rebuild `portal` and restart `node scripts/dev.mjs` so the BFF loads the rebuilt `portal/bff/dist`. Nothing in this batch bumps the module version.
 

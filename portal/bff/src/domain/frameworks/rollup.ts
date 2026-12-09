@@ -38,6 +38,7 @@ import type {
 } from "@m365-assess/contracts/frameworks";
 import { baseCheckId, type CisFindingInput, type CisRunFindings } from "../cis-benchmark/merge.js";
 import type { LoadedFrameworkCatalog, ManualApplicabilityRule, UnifiedCatalogCheck } from "./catalog.js";
+import type { PublishedPolicyFinding } from "../policies/rollup-bridge.js";
 
 /** Evaluates a control's Environment Profile applicability rule. Returns null if applicable, or a clear reason if not. */
 export function evaluateApplicabilityRule(
@@ -373,6 +374,7 @@ export interface BuildFrameworkWorksheetInput {
   readonly environmentProfile: TenantEnvironmentProfile;
   readonly runs: readonly CisRunFindings[];
   readonly decisions: readonly FrameworkControlDecisionRecord[];
+  readonly policyFindings?: readonly PublishedPolicyFinding[];
   readonly checkContext?: (checkId: string) => CisCheckContext | undefined;
   readonly now?: string;
 }
@@ -382,6 +384,20 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
   const findingsByCheck = newestFindingsByCheck(input.runs);
   const decisionByControl = new Map(input.decisions.map((d) => [d.controlId, d]));
   const latestRun: CisRunRef | null = input.runs[0]?.run ?? null;
+  const policiesByCheck = new Map<string, PublishedPolicyFinding>();
+  const policiesByControl = new Map<string, PublishedPolicyFinding[]>();
+  for (const pf of input.policyFindings ?? []) {
+    for (const cid of pf.checkIds) {
+      const key = baseCheckId(cid).toUpperCase();
+      if (!policiesByCheck.has(key)) policiesByCheck.set(key, pf);
+    }
+    for (const link of pf.controls) {
+      if (link.frameworkId !== input.catalog.meta.frameworkId) continue;
+      const list = policiesByControl.get(link.controlId) ?? [];
+      list.push(pf);
+      policiesByControl.set(link.controlId, list);
+    }
+  }
 
   const items: FrameworkControlItem[] = [];
   const checkContexts: Record<string, CisCheckContext> = {};
@@ -394,14 +410,39 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
     }
 
     const evaluatedChecks: FrameworkControlCheck[] = control.checks.map((c) => {
-      const finding = findingsByCheck.get(baseCheckId(c.checkId)) ?? null;
+      const liveFinding = findingsByCheck.get(baseCheckId(c.checkId)) ?? null;
+      const matchedPolicy = policiesByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? null;
+      const policyFinding: CisFinding | null =
+        !liveFinding && matchedPolicy
+          ? {
+              checkId: c.checkId,
+              status: matchedPolicy.isReviewOverdue ? "Warning" : "Pass",
+              setting: matchedPolicy.title,
+              currentValue: matchedPolicy.isReviewOverdue
+                ? `Published v${matchedPolicy.version} (review overdue since ${matchedPolicy.nextReviewDate ?? "unknown"})`
+                : `Published v${matchedPolicy.version} (approved by ${matchedPolicy.approvedBy ?? "client"} on ${matchedPolicy.approvedAt ?? "recorded"})`,
+              recommendedValue: "Published policy within annual review cycle",
+              collector: "Policy",
+              severity: c.severity,
+              category: "Policy",
+              remediationMode: "manual",
+              runId: matchedPolicy.documentId,
+              collectedAt: matchedPolicy.approvedAt,
+              evidence: null,
+            }
+          : null;
+      const finding = liveFinding ?? policyFinding;
       const autoScopeReason = evaluateApplicabilityRule(c.applicabilityRule, input.environmentProfile);
       const playbook = selectVendorPlaybook(c, input.environmentProfile);
-      // Seamless manual -> automated upgrade whenever any live collector emits a finding for this checkId.
+      // Seamless manual -> automated upgrade whenever any live collector or published policy emits a finding.
       const collectionMode: "automated" | "manual" =
         finding !== null ? "automated" : c.defaultCollectionMode;
       const source: ControlFindingSource =
-        finding !== null && c.defaultSource === "manual" ? "agent" : c.defaultSource;
+        policyFinding !== null
+          ? "policy"
+          : liveFinding !== null && c.defaultSource === "manual"
+            ? "agent"
+            : c.defaultSource;
 
       if (input.checkContext) {
         const ctx = input.checkContext(c.checkId);
@@ -428,6 +469,47 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
         playbookSteps: playbook.steps,
       };
     });
+
+    // If a published policy maps directly to this (frameworkId, controlId) without an explicit checkId,
+    // append a synthetic `policy` finding check so documentation controls reflect published policies.
+    const directPolicies = policiesByControl.get(control.id) ?? [];
+    for (const pf of directPolicies) {
+      const alreadyRepresented = evaluatedChecks.some(
+        (ck) => ck.source === "policy" && ck.finding?.runId === pf.documentId,
+      );
+      if (alreadyRepresented) continue;
+      evaluatedChecks.push({
+        checkId: `POLICY-${pf.documentId.slice(0, 8).toUpperCase()}`,
+        name: pf.title,
+        surface: "documentation",
+        source: "policy",
+        collectionMode: "automated",
+        remediationMode: "manual",
+        collector: "Policy",
+        severity: "Medium",
+        finding: {
+          checkId: `POLICY-${pf.documentId.slice(0, 8).toUpperCase()}`,
+          status: pf.isReviewOverdue ? "Warning" : "Pass",
+          setting: pf.title,
+          currentValue: pf.isReviewOverdue
+            ? `Published v${pf.version} (review overdue since ${pf.nextReviewDate ?? "unknown"})`
+            : `Published v${pf.version} (approved by ${pf.approvedBy ?? "client"} on ${pf.approvedAt ?? "recorded"})`,
+          recommendedValue: "Published policy within review cycle",
+          collector: "Policy",
+          severity: "Medium",
+          category: "Policy",
+          remediationMode: "manual",
+          runId: pf.documentId,
+          collectedAt: pf.approvedAt,
+          evidence: null,
+        },
+        autoScopeReason: null,
+        verificationSteps: [],
+        evidencePrompt: null,
+        playbookVendor: "documentation",
+        playbookSteps: [],
+      });
+    }
 
     const surfaces = Array.from(new Set(evaluatedChecks.map((c) => c.surface)));
     const sources = Array.from(new Set(evaluatedChecks.map((c) => c.source)));
@@ -487,6 +569,7 @@ export function buildFrameworkHubCards(input: {
   readonly runs: readonly CisRunFindings[];
   readonly allDecisions: readonly FrameworkControlDecisionRecord[];
   readonly enrolments?: readonly FrameworkEnrolmentRecord[];
+  readonly policyFindings?: readonly PublishedPolicyFinding[];
   readonly now?: string;
 }): readonly FrameworkHubCard[] {
   const byFramework = new Map<string, FrameworkControlDecisionRecord[]>();
@@ -505,6 +588,7 @@ export function buildFrameworkHubCards(input: {
       environmentProfile: input.environmentProfile,
       runs: input.runs,
       decisions: byFramework.get(catalog.meta.frameworkId) ?? [],
+      policyFindings: input.policyFindings,
       now: input.now,
     });
     const enrolment = enrolmentByFramework.get(catalog.meta.frameworkId) ?? null;

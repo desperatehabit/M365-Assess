@@ -2868,6 +2868,18 @@ paths:
       x-permission: Identity.Role.Read
       security:
         - bearerAuth: []
+  /policy-templates:
+    get:
+      tags:
+        - Policies & POA&M
+      operationId: listPolicyTemplates
+      summary: List the 20 original MSP policy templates with variable & framework mappings.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Policy template catalog.
+      x-permission: Compliance.Policies.Read
   /preferences:
     get:
       operationId: getPreferences
@@ -6513,13 +6525,13 @@ paths:
                 domain:
                   type: string
                   description: The domain name to add.
-                confirm: &a30
+                confirm: &a33
                   type: boolean
                   description: Required unless dryRun is true; the EPIC-006 apply confirmation.
-                dryRun: &a31
+                dryRun: &a34
                   type: boolean
                   description: Plans the write with no tenant change. Defaults to true.
-                reason: &a32
+                reason: &a35
                   type: string
                   description: Caller-supplied reason recorded on the audit event.
       responses:
@@ -8509,6 +8521,208 @@ paths:
       x-permission: Identity.Role.ReadWrite
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/poam:
+    get:
+      tags:
+        - Policies & POA&M
+      operationId: listTenantPoam
+      summary: List a tenant's POA&M items, milestones, overdue counts, and automated closure suggestions.
+      security:
+        - bearerAuth: []
+      parameters:
+        - &a30
+          name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: POA&M register.
+      x-permission: Compliance.Policies.Read
+    post:
+      tags:
+        - Policies & POA&M
+      operationId: createTenantPoamItem
+      summary: Create a POA&M item for a control weakness.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+      responses:
+        "201":
+          description: Created POA&M item.
+      x-permission: Compliance.Policies.ReadWrite
+  /tenants/{tenantId}/poam/export:
+    get:
+      tags:
+        - Policies & POA&M
+      operationId: exportTenantPoam
+      summary: Export the tenant's POA&M register as Word (.docx), HTML, or CSV.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+      responses:
+        "200":
+          description: Exported POA&M document.
+      x-permission: Compliance.Policies.Read
+  /tenants/{tenantId}/poam/propose:
+    post:
+      tags:
+        - Policies & POA&M
+      operationId: proposeTenantPoamItems
+      summary: Automatically open POA&M items for failing/partial controls in a compliance framework.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+      responses:
+        "201":
+          description: Proposed POA&M items created.
+      x-permission: Compliance.Policies.ReadWrite
+  /tenants/{tenantId}/poam/{itemId}:
+    put:
+      tags:
+        - Policies & POA&M
+      operationId: updateTenantPoamItem
+      summary: Update a POA&M item's status, owner, due date, milestones, or close with evidence.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated POA&M item.
+        "404":
+          description: Not found.
+          content: &a31
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Compliance.Policies.ReadWrite
+  /tenants/{tenantId}/policies:
+    get:
+      tags:
+        - Policies & POA&M
+      operationId: listTenantPolicies
+      summary: List a tenant's security policy documents with review freshness and coverage stats.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+      responses:
+        "200":
+          description: Tenant policy register.
+      x-permission: Compliance.Policies.Read
+    post:
+      tags:
+        - Policies & POA&M
+      operationId: createTenantPolicy
+      summary: Create a tenant policy draft from a template (with variable substitution) or custom Markdown.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+      responses:
+        "201":
+          description: Created draft policy.
+        "400":
+          description: Invalid field.
+          content: *a31
+      x-permission: Compliance.Policies.ReadWrite
+  /tenants/{tenantId}/policies/generate-set:
+    post:
+      tags:
+        - Policies & POA&M
+      operationId: generateTenantPolicySet
+      summary: Generate a tenant's full starter policy set from templates with client variables filled.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+      responses:
+        "201":
+          description: Generated policy drafts.
+      x-permission: Compliance.Policies.ReadWrite
+  /tenants/{tenantId}/policies/{docId}:
+    get:
+      tags:
+        - Policies & POA&M
+      operationId: getTenantPolicy
+      summary: Get one tenant policy document with its immutable published version history.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+        - &a32
+          name: docId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Policy detail.
+        "404":
+          description: Not found.
+          content: *a31
+      x-permission: Compliance.Policies.Read
+    put:
+      tags:
+        - Policies & POA&M
+      operationId: updateTenantPolicy
+      summary: Edit a policy draft's body, owner, review date, state, or framework control mappings.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+        - *a32
+      responses:
+        "200":
+          description: Updated policy.
+        "404":
+          description: Not found.
+          content: *a31
+      x-permission: Compliance.Policies.ReadWrite
+  /tenants/{tenantId}/policies/{docId}/export:
+    get:
+      tags:
+        - Policies & POA&M
+      operationId: exportTenantPolicy
+      summary: Export a policy document as Word (.docx), HTML, or Markdown.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+        - *a32
+      responses:
+        "200":
+          description: Exported document.
+      x-permission: Compliance.Policies.Read
+  /tenants/{tenantId}/policies/{docId}/publish:
+    post:
+      tags:
+        - Policies & POA&M
+      operationId: publishTenantPolicy
+      summary: Approve and publish an immutable SHA-256-hashed policy version, archiving to Evidence Locker and feeding EPIC-042.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a30
+        - *a32
+      responses:
+        "200":
+          description: Published policy and version.
+        "400":
+          description: Missing approver.
+          content: *a31
+      x-permission: Compliance.Policies.ReadWrite
   /tenants/{tenantId}/purview/dlp:
     get:
       operationId: getTenantsTenantIdPurviewDlp
@@ -11822,9 +12036,9 @@ components:
       required:
         - confirm
       properties:
-        confirm: *a30
-        dryRun: *a31
-        reason: *a32
+        confirm: *a33
+        dryRun: *a34
+        reason: *a35
     DomainActionOutcome:
       type: object
       additionalProperties: false
