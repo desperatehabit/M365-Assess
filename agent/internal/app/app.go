@@ -72,6 +72,8 @@ type App struct {
 	AsService func(name string, fn func(ctx context.Context) error) (handled bool, err error)
 
 	log *slog.Logger
+	// logToFile is set once --log-file has been opened.
+	logToFile bool
 }
 
 // New returns an App wired to the real machine.
@@ -189,6 +191,11 @@ func parse(fs *flag.FlagSet, args []string) (code int, ok bool) {
 
 func (a *App) fail(code int, format string, args ...any) int {
 	fmt.Fprintf(a.Stderr, "m365-assess-agent: "+format+"\n", args...)
+	// A service has no standard error anyone reads. Once a log file is open,
+	// the reason the agent gave up goes there too.
+	if a.logToFile {
+		a.log.Error(fmt.Sprintf(format, args...), "exitCode", code)
+	}
 	return code
 }
 

@@ -211,12 +211,13 @@ jobs:
             & $agent enrol --portal-url http://127.0.0.1:18080 --token-file $tokenFile
             if ($LASTEXITCODE -ne 0) { throw "enrol exited $LASTEXITCODE" }
 
-            # Only SYSTEM, Administrators and the enrolling account may touch the secret.
+            # Only SYSTEM and Administrators may touch the secret.
             foreach ($path in $statePath, $dataDir) {
               $acl = Get-Acl -LiteralPath $path
               if (-not $acl.AreAccessRulesProtected) { throw "$path inherits permissions from its parent" }
               $sddl = $acl.GetSecurityDescriptorSddlForm('Access')
-              if ($sddl -match ';(WD|AU|BU|IU|AN|BG)\)') { throw "$path is open to a broad group: $sddl" }
+              $others = [regex]::Matches($sddl, '\(A;[^)]*;([^;)]+)\)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notin 'SY', 'BA' }
+              if ($others) { throw "$path grants access beyond SYSTEM and Administrators: $sddl" }
             }
             $owner = (Get-Acl -LiteralPath $statePath).GetOwner([Security.Principal.SecurityIdentifier]).Value
             if ($owner -ne 'S-1-5-32-544') { throw "state.json is owned by $owner, not Administrators" }
@@ -257,6 +258,8 @@ jobs:
             if (-not (Select-String -LiteralPath $logPath -Pattern 'agent stopped' -Quiet)) { throw 'no clean stop in the log' }
           }
           catch {
+            Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager' } -MaxEvents 3 -ErrorAction SilentlyContinue |
+              ForEach-Object { Write-Host "$($_.TimeCreated.ToString('o')) $($_.Message)" }
             if (Test-Path $logPath) { Get-Content -LiteralPath $logPath -Tail 40 | Write-Host }
             if (Test-Path $stubLog) { Get-Content -LiteralPath $stubLog -Tail 40 | Write-Host }
             throw

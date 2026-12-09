@@ -133,7 +133,7 @@ New-Service -Name 'm365-assess-agent' -DisplayName 'M365-Assess Portal Agent' -S
 Start-Service -Name 'm365-assess-agent'
 ```
 
-Enrol before starting the service: `run` exits with code 3 when there is no enrolment. State is `%ProgramData%\M365-Assess\Agent\state.json`, with an access control list that admits SYSTEM, Administrators and the account that enrolled, and does not inherit from `ProgramData`.
+Enrol before starting the service: `run` exits with code 3 when there is no enrolment. State is `%ProgramData%\M365-Assess\Agent\state.json`, owned by Administrators, with an access control list that admits SYSTEM and Administrators only and does not inherit from `ProgramData`.
 
 The service accepts stop and shutdown and has no other control channel.
 

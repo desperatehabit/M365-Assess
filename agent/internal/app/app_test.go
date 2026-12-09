@@ -612,3 +612,20 @@ func TestLogFile(t *testing.T) {
 		t.Error("the log contains the device secret")
 	}
 }
+
+// A service has no standard error, so the reason the agent refused to start
+// has to reach the log file.
+func TestStartupFailureReachesTheLogFile(t *testing.T) {
+	h := newHarness(t, workstation())
+	logPath := filepath.Join(t.TempDir(), "agent.log")
+	if code := h.run("run", "--log-file", logPath); code != ExitNotEnrolled {
+		t.Fatalf("exit %d, want %d", code, ExitNotEnrolled)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "not enrolled") || !strings.Contains(string(data), "level=ERROR") {
+		t.Errorf("log = %q", data)
+	}
+}

@@ -70,8 +70,48 @@ func TestStateFileACLIsRestricted(t *testing.T) {
 				t.Errorf("%s: DACL does not grant %s: %s", path, need, sddl)
 			}
 		}
-		if aces := strings.Count(sddl, "(A;"); aces > 3 {
-			t.Errorf("%s: DACL has %d allow entries, want at most SYSTEM, Administrators and the agent's account: %s", path, aces, sddl)
+		// Elevated (an administrator enrolling, or the service): SYSTEM and
+		// Administrators only, so the service trusts what the administrator
+		// wrote. Unelevated: the account itself as well.
+		want, named := 2, false
+		if !windows.GetCurrentProcessToken().IsElevated() {
+			want, named = 3, true
+		}
+		if aces := strings.Count(sddl, "(A;"); aces != want {
+			t.Errorf("%s: DACL has %d allow entries, want %d: %s", path, aces, want, sddl)
+		}
+		if got := strings.Contains(sddl, ";"+currentUserSID(t)+")"); got != named && currentUserSID(t) != "S-1-5-18" {
+			t.Errorf("%s: the current account named in the DACL = %v, want %v: %s", path, got, named, sddl)
+		}
+	}
+}
+
+// The path the service takes: an administrator enrols, then another trusted
+// account (SYSTEM) loads the state. Anyone named in the file's DACL other than
+// SYSTEM and Administrators would make that load refuse the file.
+func TestStateWrittenElevatedNamesNoPersonalAccount(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an elevated process; CI runs elevated")
+	}
+	dir := filepath.Join(t.TempDir(), "agent")
+	if err := Save(dir, sample()); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{Path(dir), dir} {
+		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner, _, err := sd.Owner()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+			t.Errorf("%s is owned by %s, want Administrators", path, owner)
+		}
+		if sddl := sd.String(); strings.Contains(sddl, "S-1-5-21-") {
+			t.Errorf("%s names an account in its security descriptor: %s", path, sddl)
 		}
 	}
 }

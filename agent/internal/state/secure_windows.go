@@ -32,24 +32,31 @@ func programData() string {
 	return `C:\ProgramData`
 }
 
-// restrictedSDDL builds a protected DACL granting full control to SYSTEM, to
-// the built-in Administrators group and to the account the agent runs as, and
-// to no one else. "P" blocks inheritance from the parent directory, which
-// under ProgramData would otherwise let every user read the file.
+// restrictedSDDL builds a protected DACL granting full control to SYSTEM and
+// to the built-in Administrators group, and to no one else. "P" blocks
+// inheritance from the parent directory, which under ProgramData would
+// otherwise let every user read the file.
+//
+// An elevated process is not named in the list: it reaches the file through
+// the Administrators group, and naming the person who enrolled would leave a
+// personal account able to change a file the service (SYSTEM) must trust.
+// Only an unelevated process, which has no other way in, adds its own account;
+// that is a developer running against a directory of their own.
 func restrictedSDDL(inheritable bool) (string, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return "", fmt.Errorf("state: current account: %w", err)
-	}
 	flags := ""
 	if inheritable {
 		flags = "OICI"
 	}
 	sddl := fmt.Sprintf("D:PAI(A;%s;FA;;;SY)(A;%s;FA;;;BA)", flags, flags)
-	if sid := user.User.Sid.String(); sid != "S-1-5-18" {
-		sddl += fmt.Sprintf("(A;%s;FA;;;%s)", flags, sid)
+	token := windows.GetCurrentProcessToken()
+	if token.IsElevated() {
+		return sddl, nil
 	}
-	return sddl, nil
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return "", fmt.Errorf("state: current account: %w", err)
+	}
+	return sddl + fmt.Sprintf("(A;%s;FA;;;%s)", flags, user.User.Sid.String()), nil
 }
 
 // applyACL replaces the DACL on path with the restricted one.

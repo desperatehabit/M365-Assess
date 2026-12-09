@@ -140,5 +140,6 @@ func (a *App) openLog(path string) (closeFn func(), err error) {
 		return nil, fmt.Errorf("opening the log file: %w", err)
 	}
 	a.log = slog.New(slog.NewTextHandler(io.Writer(f), nil))
+	a.logToFile = true
 	return func() { f.Close() }, nil
 }
