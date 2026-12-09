@@ -1,0 +1,406 @@
+{
+  "schemaVersion": "1.0.0",
+  "provenance": "Original M365-Assess redistributable MSP policy starter templates (MIT). Written for this project: no framework, standard, or third-party policy text is reproduced. Each template is a starting point that the adopting organization must review, adapt, and approve, with legal advice where a law or contract applies.",
+  "templates": [
+    {
+      "id": "information-security-policy",
+      "title": "Information Security Policy",
+      "category": "Governance",
+      "version": "1.0.0",
+      "file": "information-security-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Umbrella policy that sets security objectives, assigns the Security Officer and other roles, lists the supporting policies, and requires policies to be documented, communicated, retained, and reviewed.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement", "firewallVendor", "networkWirelessVendor", "hypervisor"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": [],
+        "cmmc": [],
+        "hipaa": ["164.308(a)(1)(i)", "164.308(a)(2)", "164.316(a)", "164.316(b)(1)", "164.316(b)(2)(i)", "164.316(b)(2)(ii)", "164.316(b)(2)(iii)"],
+        "pci-dss": ["12.1.1", "12.1.2", "12.1.3", "12.1.4"],
+        "nist-800-53": ["PL-1", "PM-1", "PM-2"],
+        "soc2": ["CC1.3", "CC2.2", "CC5.3"],
+        "iso-27001": ["5.1", "5.2", "5.4"]
+      }
+    },
+    {
+      "id": "access-control-policy",
+      "title": "Access Control Policy",
+      "category": "Access Control",
+      "version": "1.0.0",
+      "file": "access-control-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Sets how access is requested, approved, limited to least privilege, separated by duty, reviewed, and removed, including privileged, remote, and emergency access.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement", "firewallVendor"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["6.1", "6.2", "6.8"],
+        "cmmc": ["AC.L2-3.1.1", "AC.L2-3.1.2", "AC.L2-3.1.4", "AC.L2-3.1.5"],
+        "hipaa": ["164.308(a)(4)(i)", "164.308(a)(4)(ii)(B)", "164.308(a)(4)(ii)(C)", "164.312(a)(1)", "164.312(a)(2)(ii)"],
+        "pci-dss": ["7.1.1", "7.2.1", "7.2.2", "7.2.3", "7.2.4"],
+        "nist-800-53": ["AC-1", "AC-2", "AC-5", "AC-6", "AC-17"],
+        "soc2": ["CC6.2", "CC6.3"],
+        "iso-27001": ["5.3", "5.15", "5.18"]
+      }
+    },
+    {
+      "id": "identification-authentication-policy",
+      "title": "Identification and Authentication Policy",
+      "category": "Identity",
+      "version": "1.0.0",
+      "file": "identification-authentication-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Requires unique identifiers, an account inventory, strong passwords, multi-factor authentication, managed service accounts, and prompt disabling of inactive and departed accounts.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["5.1", "5.2", "5.3"],
+        "cmmc": ["IA.L2-3.5.1", "IA.L2-3.5.2", "IA.L2-3.5.5", "IA.L2-3.5.6"],
+        "hipaa": ["164.308(a)(5)(ii)(D)", "164.312(a)(2)(i)", "164.312(d)"],
+        "pci-dss": ["8.1.1", "8.2.1", "8.2.2", "8.2.4"],
+        "nist-800-53": ["IA-1", "IA-2", "IA-4", "IA-5"],
+        "soc2": ["CC6.1", "CC6.2"],
+        "iso-27001": ["5.16", "5.17"]
+      }
+    },
+    {
+      "id": "acceptable-use-policy",
+      "title": "Acceptable Use Policy",
+      "category": "Workforce",
+      "version": "1.0.0",
+      "file": "acceptable-use-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Tells workforce members what they may and may not do with company systems, devices, email, software, removable media, and remote work, and records their acknowledgement.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": [],
+        "cmmc": ["AC.L2-3.1.9", "AC.L2-3.1.21", "CM.L2-3.4.9"],
+        "hipaa": ["164.310(b)"],
+        "pci-dss": ["12.2.1"],
+        "nist-800-53": ["PL-4", "CM-11"],
+        "soc2": ["CC1.1", "CC2.2"],
+        "iso-27001": ["5.10", "6.7"]
+      }
+    },
+    {
+      "id": "security-awareness-training-policy",
+      "title": "Security Awareness and Training Policy",
+      "category": "Workforce",
+      "version": "1.0.0",
+      "file": "security-awareness-training-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Establishes security awareness training at hire and every year, role-based training, phishing exercises, security reminders, and training records.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": ["DOC-TRAIN-001"],
+      "frameworks": {
+        "cis-controls-v8": ["14.1", "14.2"],
+        "cmmc": ["AT.L2-3.2.1", "AT.L2-3.2.2", "AT.L2-3.2.3"],
+        "hipaa": ["164.308(a)(5)(i)", "164.308(a)(5)(ii)(A)"],
+        "pci-dss": ["12.6.1", "12.6.2"],
+        "nist-800-53": ["AT-1", "AT-2", "AT-3"],
+        "soc2": ["CC1.4", "CC2.2"],
+        "iso-27001": ["6.3"]
+      }
+    },
+    {
+      "id": "audit-logging-monitoring-policy",
+      "title": "Audit Logging and Monitoring Policy",
+      "category": "Logging & Monitoring",
+      "version": "1.0.0",
+      "file": "audit-logging-monitoring-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Defines which events are logged, how logs are protected and retained, how often they are reviewed, and what happens when logging fails.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "firewallVendor", "networkWirelessVendor", "hypervisor"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["8.1", "8.10", "8.11"],
+        "cmmc": ["AU.L2-3.3.1", "AU.L2-3.3.3", "AU.L2-3.3.5", "AU.L2-3.3.9"],
+        "hipaa": ["164.308(a)(1)(ii)(D)", "164.308(a)(5)(ii)(C)", "164.312(b)"],
+        "pci-dss": ["10.1.1", "10.4.1", "10.5.1"],
+        "nist-800-53": ["AU-1", "AU-2", "AU-6", "AU-11"],
+        "soc2": ["CC7.2", "CC7.3"],
+        "iso-27001": ["8.15", "8.16"]
+      }
+    },
+    {
+      "id": "configuration-change-management-policy",
+      "title": "Configuration and Change Management Policy",
+      "category": "Configuration Management",
+      "version": "1.0.0",
+      "file": "configuration-change-management-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Requires hardware and software inventories, secure baselines drawn from CIS Benchmarks or DoD STIGs, and a change process with security impact review, approval, testing, and rollback.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement", "firewallVendor", "networkWirelessVendor", "hypervisor"],
+      "checkIds": ["DOC-INV-001"],
+      "frameworks": {
+        "cis-controls-v8": ["1.1", "2.1", "4.1", "4.2"],
+        "cmmc": ["CM.L2-3.4.1", "CM.L2-3.4.2", "CM.L2-3.4.3", "CM.L2-3.4.4", "CM.L2-3.4.5"],
+        "hipaa": [],
+        "pci-dss": ["2.1.1", "2.2.1", "6.5.1", "6.5.2", "12.5.1"],
+        "nist-800-53": ["CM-1", "CM-2", "CM-3", "CM-4", "CM-6", "CM-8", "CM-9"],
+        "soc2": ["CC7.1", "CC8.1"],
+        "iso-27001": ["5.9", "8.9", "8.32"]
+      }
+    },
+    {
+      "id": "incident-response-plan",
+      "title": "Incident Response Plan",
+      "category": "Incident Response",
+      "version": "1.0.0",
+      "file": "incident-response-plan.md",
+      "reviewCadenceDays": 365,
+      "summary": "Establishes incident detection, escalation, containment, notification, and annual tabletop testing.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": ["DOC-IR-001"],
+      "frameworks": {
+        "cis-controls-v8": ["17.1", "17.2", "17.3", "17.4", "17.7"],
+        "cmmc": ["IR.L2-3.6.1", "IR.L2-3.6.2", "IR.L2-3.6.3"],
+        "hipaa": ["164.308(a)(6)(i)", "164.308(a)(6)(ii)"],
+        "pci-dss": ["12.10.1", "12.10.2"],
+        "nist-800-53": ["IR-1", "IR-3", "IR-8"],
+        "soc2": ["CC7.4"],
+        "iso-27001": ["5.24"]
+      }
+    },
+    {
+      "id": "system-maintenance-policy",
+      "title": "System Maintenance Policy",
+      "category": "Operations",
+      "version": "1.0.0",
+      "file": "system-maintenance-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Governs scheduled and emergency maintenance, supported versions, maintenance tools, remote maintenance sessions, off-site repair, supervision of outside personnel, and maintenance records.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement", "firewallVendor", "networkWirelessVendor", "hypervisor"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["2.2", "12.1"],
+        "cmmc": ["MA.L2-3.7.1", "MA.L2-3.7.2", "MA.L2-3.7.3", "MA.L2-3.7.4", "MA.L2-3.7.6"],
+        "hipaa": ["164.310(a)(2)(iv)"],
+        "pci-dss": [],
+        "nist-800-53": ["MA-1", "MA-2", "MA-3", "MA-4", "MA-5"],
+        "soc2": [],
+        "iso-27001": ["7.13"]
+      }
+    },
+    {
+      "id": "media-protection-disposal-policy",
+      "title": "Media Protection and Disposal Policy",
+      "category": "Data Protection",
+      "version": "1.0.0",
+      "file": "media-protection-disposal-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Covers marking, storage, transport, reuse, sanitization, and destruction of digital and paper media, with an accountable record of each disposal.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["3.5"],
+        "cmmc": ["MP.L2-3.8.1", "MP.L2-3.8.2", "MP.L2-3.8.3", "MP.L2-3.8.4", "MP.L2-3.8.5", "MP.L2-3.8.8"],
+        "hipaa": ["164.310(d)(1)", "164.310(d)(2)(i)", "164.310(d)(2)(ii)", "164.310(d)(2)(iii)"],
+        "pci-dss": ["9.4.1", "9.4.2", "9.4.3", "9.4.4", "9.4.6", "9.4.7"],
+        "nist-800-53": ["MP-1", "MP-2", "MP-4", "MP-5", "MP-6", "MP-7"],
+        "soc2": ["CC6.5"],
+        "iso-27001": ["7.10", "7.14", "8.10"]
+      }
+    },
+    {
+      "id": "personnel-security-policy",
+      "title": "Personnel Security Policy",
+      "category": "Workforce",
+      "version": "1.0.0",
+      "file": "personnel-security-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Sets screening before access, confidentiality agreements, supervision, handling of role changes and departures, third-party staff, and sanctions.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["6.2"],
+        "cmmc": ["PS.L2-3.9.1", "PS.L2-3.9.2"],
+        "hipaa": ["164.308(a)(3)(i)", "164.308(a)(3)(ii)(A)", "164.308(a)(3)(ii)(B)", "164.308(a)(3)(ii)(C)"],
+        "pci-dss": ["12.7.1"],
+        "nist-800-53": ["PS-1", "PS-2", "PS-3", "PS-4", "PS-5", "PS-6", "PS-7", "PS-8"],
+        "soc2": ["CC1.1", "CC1.4", "CC1.5"],
+        "iso-27001": ["6.1", "6.2", "6.4", "6.5", "6.6"]
+      }
+    },
+    {
+      "id": "physical-protection-policy",
+      "title": "Physical Protection Policy",
+      "category": "Physical Security",
+      "version": "1.0.0",
+      "file": "physical-protection-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Controls physical access to premises and equipment: authorization lists, keys and badges, visitor sign-in and escort, monitoring, workstation placement, and protection at alternate work sites.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": [],
+        "cmmc": ["PE.L2-3.10.1", "PE.L2-3.10.2", "PE.L2-3.10.3", "PE.L2-3.10.4", "PE.L2-3.10.5", "PE.L2-3.10.6"],
+        "hipaa": ["164.310(a)(1)", "164.310(a)(2)(ii)", "164.310(a)(2)(iii)", "164.310(c)"],
+        "pci-dss": ["9.1.1", "9.2.1", "9.3.1", "9.3.2"],
+        "nist-800-53": ["PE-1", "PE-2", "PE-3", "PE-6", "PE-8", "PE-17"],
+        "soc2": ["CC6.4"],
+        "iso-27001": ["7.1", "7.2", "7.3", "7.4"]
+      }
+    },
+    {
+      "id": "risk-assessment-management-policy",
+      "title": "Risk Assessment and Management Policy",
+      "category": "Risk Management",
+      "version": "1.0.0",
+      "file": "risk-assessment-management-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Requires a yearly risk assessment, a risk register with owners and treatment decisions, a vulnerability management process with remediation time limits, and the use of threat information.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["7.1"],
+        "cmmc": ["RA.L2-3.11.1", "RA.L2-3.11.3"],
+        "hipaa": ["164.308(a)(1)(ii)(A)", "164.308(a)(1)(ii)(B)"],
+        "pci-dss": ["6.3.1", "12.3.1"],
+        "nist-800-53": ["RA-1", "RA-2", "RA-3", "RA-7", "PM-9"],
+        "soc2": ["CC3.1", "CC3.2", "CC3.3", "CC3.4"],
+        "iso-27001": ["5.7", "8.8"]
+      }
+    },
+    {
+      "id": "security-assessment-monitoring-policy",
+      "title": "Security Assessment and Monitoring Policy",
+      "category": "Compliance",
+      "version": "1.0.0",
+      "file": "security-assessment-monitoring-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Schedules control assessments, vulnerability scans, and penetration tests, and requires a plan of action and milestones, a system security plan where one applies, and regular reporting to leadership.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": ["DOC-PENTEST-001"],
+      "frameworks": {
+        "cis-controls-v8": ["18.1", "18.2"],
+        "cmmc": ["CA.L2-3.12.1", "CA.L2-3.12.2", "CA.L2-3.12.3", "CA.L2-3.12.4"],
+        "hipaa": ["164.308(a)(8)"],
+        "pci-dss": ["11.1.1", "11.4.1"],
+        "nist-800-53": ["CA-1", "CA-2", "CA-5", "CA-7", "CA-8"],
+        "soc2": ["CC4.1", "CC4.2"],
+        "iso-27001": ["5.35", "5.36"]
+      }
+    },
+    {
+      "id": "system-communications-protection-policy",
+      "title": "System and Communications Protection Policy",
+      "category": "Network & Cryptography",
+      "version": "1.0.0",
+      "file": "system-communications-protection-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Sets rules for network boundaries and segmentation, firewall rule reviews, wireless and remote access, encryption in transit and at rest, and key and certificate management.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "firewallVendor", "networkWirelessVendor"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["12.2", "12.4"],
+        "cmmc": ["AC.L2-3.1.16", "SC.L2-3.13.1", "SC.L2-3.13.2", "SC.L2-3.13.10"],
+        "hipaa": ["164.312(e)(1)", "164.312(e)(2)(i)", "164.312(e)(2)(ii)"],
+        "pci-dss": ["1.1.1", "1.2.1", "1.2.3", "4.1.1"],
+        "nist-800-53": ["SC-1", "SC-7", "SC-8", "SC-12", "SC-13", "AC-18"],
+        "soc2": ["CC6.6", "CC6.7"],
+        "iso-27001": ["5.14", "8.20", "8.21", "8.22", "8.24"]
+      }
+    },
+    {
+      "id": "system-information-integrity-policy",
+      "title": "System and Information Integrity Policy",
+      "category": "Malware & Vulnerability",
+      "version": "1.0.0",
+      "file": "system-information-integrity-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Requires a documented flaw remediation process with patch time limits, managed anti-malware, email and web protection, handling of security advisories, and system monitoring.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement", "firewallVendor"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["7.2"],
+        "cmmc": ["SI.L2-3.14.1", "SI.L2-3.14.3", "SI.L2-3.14.6", "SI.L2-3.14.7"],
+        "hipaa": ["164.308(a)(5)(ii)(B)", "164.312(c)(1)"],
+        "pci-dss": ["5.1.1", "6.1.1"],
+        "nist-800-53": ["SI-1", "SI-2", "SI-3", "SI-4", "SI-5"],
+        "soc2": ["CC6.8", "CC7.1"],
+        "iso-27001": ["8.7", "8.8"]
+      }
+    },
+    {
+      "id": "contingency-backup-recovery-policy",
+      "title": "Contingency, Backup, and Recovery Policy",
+      "category": "Resilience",
+      "version": "1.0.0",
+      "file": "contingency-backup-recovery-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Requires a criticality analysis with recovery objectives, a written contingency plan, isolated and encrypted backups, restore and plan testing, and emergency mode operation.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "firewallVendor", "networkWirelessVendor", "hypervisor"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["11.1"],
+        "cmmc": ["MP.L2-3.8.9"],
+        "hipaa": ["164.308(a)(7)(i)", "164.308(a)(7)(ii)(A)", "164.308(a)(7)(ii)(B)", "164.308(a)(7)(ii)(C)", "164.308(a)(7)(ii)(D)", "164.308(a)(7)(ii)(E)", "164.310(a)(2)(i)"],
+        "pci-dss": ["9.4.1.1", "12.10.1"],
+        "nist-800-53": ["CP-1", "CP-2", "CP-4", "CP-9", "CP-10"],
+        "soc2": ["A1.2", "A1.3", "CC7.5", "CC9.1"],
+        "iso-27001": ["5.29", "5.30", "8.13"]
+      }
+    },
+    {
+      "id": "third-party-vendor-management-policy",
+      "title": "Third-Party and Vendor Management Policy",
+      "category": "Third-Party Risk",
+      "version": "1.0.0",
+      "file": "third-party-vendor-management-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Requires a service provider inventory, risk classification, security assessment before engagement, written security terms including business associate agreements, ongoing monitoring, and controlled offboarding.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": ["DOC-VENDOR-001"],
+      "frameworks": {
+        "cis-controls-v8": ["15.1", "15.2", "15.4"],
+        "cmmc": [],
+        "hipaa": ["164.308(b)(1)", "164.308(b)(3)", "164.314(a)(1)"],
+        "pci-dss": ["12.8.1", "12.8.2", "12.8.3", "12.8.4", "12.8.5"],
+        "nist-800-53": ["SA-4", "SA-9", "SR-1", "SR-3", "SR-6"],
+        "soc2": ["CC9.2"],
+        "iso-27001": ["5.19", "5.20", "5.21", "5.22"]
+      }
+    },
+    {
+      "id": "data-classification-handling-policy",
+      "title": "Data Classification and Handling Policy",
+      "category": "Data Protection",
+      "version": "1.0.0",
+      "file": "data-classification-handling-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "Defines four classification levels with handling rules for each, and requires labelling, a data inventory, documented data flows, minimum necessary use, a retention schedule, and secure disposal.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence", "endpointManagement"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": ["3.1", "3.2", "3.4", "3.7", "3.8"],
+        "cmmc": ["AC.L2-3.1.3", "AC.L2-3.1.22", "MP.L2-3.8.4"],
+        "hipaa": ["164.502(b)", "164.514(d)(1)", "164.514(d)(2)", "164.514(d)(3)"],
+        "pci-dss": ["3.1.1", "3.2.1", "9.4.2"],
+        "nist-800-53": ["RA-2", "MP-3", "SI-12"],
+        "soc2": ["C1.1", "C1.2"],
+        "iso-27001": ["5.12", "5.13", "5.33", "8.10"]
+      }
+    },
+    {
+      "id": "hipaa-privacy-breach-sanctions-policy",
+      "title": "HIPAA Privacy, Breach Notification, and Sanctions Policy",
+      "category": "Regulated Privacy",
+      "version": "1.0.0",
+      "file": "hipaa-privacy-breach-sanctions-policy.md",
+      "reviewCadenceDays": 365,
+      "summary": "For covered entities and business associates: permitted uses of protected health information, minimum necessary, individual rights, complaints, breach risk assessment and notification deadlines, workforce sanctions, and six-year documentation.",
+      "variables": ["clientName", "effectiveDate", "securityOfficer", "m365TenantDomain", "reviewCadence"],
+      "checkIds": [],
+      "frameworks": {
+        "cis-controls-v8": [],
+        "cmmc": [],
+        "hipaa": ["164.308(a)(1)(ii)(C)", "164.404", "164.406", "164.408", "164.410", "164.414", "164.502(b)", "164.520", "164.524", "164.526", "164.528", "164.530(a)(1)", "164.530(b)(1)", "164.530(d)(1)", "164.530(e)(1)", "164.530(f)", "164.530(g)", "164.530(i)(1)", "164.530(j)(1)"],
+        "pci-dss": [],
+        "nist-800-53": ["IR-6", "PS-8", "PM-18", "PM-19", "PT-5"],
+        "soc2": ["P1.1", "P6.6", "P8.1", "CC1.5"],
+        "iso-27001": ["5.34", "6.4"]
+      }
+    }
+  ]
+}

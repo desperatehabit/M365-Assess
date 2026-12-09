@@ -4,6 +4,9 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 
 ## [Unreleased]
 
+### Added
+- **Policy template library** (`controls/policy-templates/`, EPIC-046). Twenty policy starter documents that an organization can adopt and adapt: an umbrella information security policy, one policy for each control family (access control, identification and authentication, acceptable use, awareness and training, audit logging, configuration and change management, maintenance, media, personnel, physical protection, risk, security assessment, communications protection, system integrity, contingency and backup, vendor management, data classification), an incident response plan, and a HIPAA privacy, breach notification and sanctions policy. The text is original and ships under the module's MIT license; it is a starting point, not legal advice. `index.json` lists each template's `{{variable}}` placeholders, the `DOC-*` checks it answers, and the CIS Controls v8, CMMC, HIPAA, PCI DSS, NIST SP 800-53, SOC 2 and ISO 27001 controls it documents. The portal's policy pages read this library.
+
 ## [2.14.0] - 2026-11-30
 
 Adds a per-check remediation script library, a gated remediation engine, and check coverage for every CIS Microsoft 365 v6.0.1 recommendation and 86 of 110 CMMC Level 2 practices. Also fixes a set of collector results found wrong while validating a run against a live tenant. Exchange Online and Purview certificate app-only auth now works on Linux and macOS. No breaking changes: the new parameters and parameter sets are additive, and the exported functions are unchanged. The Security and Identity sections request new Graph permissions (see below), so re-run `Grant-M365AssessConsent` after upgrading.

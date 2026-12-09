@@ -279,7 +279,7 @@ No code. This phase can overlap Phases 1 and 2.
   - [ ] Inherited controls: a distinct `inherited` state?
   - [ ] Evidence retention period (proposed: 6 years).
   - [ ] Intune policy state versus on-device assessment: which will the assessor accept?
-  - [ ] Policy template source: existing set, or write one? (Start this early; see Phase 9.)
+  - [x] Policy template source: existing set, or write one? (Start this early; see Phase 9.) _Decided 2026-12-09: written for this project. The 20 templates are in `src/M365-Assess/controls/policy-templates/` (branch `feat/phase-9-policy-templates`)._
   - [ ] Policy approval: recorded by the operator, or signed by the client in the portal?
 - [ ] Agree the shared `Device` and `DeviceSourceLink` model (covering Windows workstations,
       Windows & Linux servers, hypervisors, and network/wireless devices) used by Phases 6, 7, 8,
