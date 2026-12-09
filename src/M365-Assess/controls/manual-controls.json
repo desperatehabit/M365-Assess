@@ -1,0 +1,1463 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Multi-surface manual-first control catalog anchored on CIS Controls v8 (IG1/IG2) with cross-framework mappings, Environment Profile applicability rules, verification steps, evidence prompts, and vendor-tailored remediation playbooks. Future Intune, RMM, Auvik, and first-party Windows/Linux agent collectors emit findings against these exact checkIds to upgrade controls from manual to automated without losing history.",
+  "controls": [
+    {
+      "checkId": "WIN-DISK-001",
+      "name": "Full-disk encryption enabled on Windows workstations",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Endpoint Encryption",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Verify BitLocker status (`manage-bde -status` or Intune Endpoint Security -> Disk encryption report) shows OS volumes fully encrypted.",
+        "Confirm recovery keys are escrowed in Microsoft Entra ID, Active Directory, or the MSP documentation vault."
+      ],
+      "evidencePrompt": "Attach Intune BitLocker encryption compliance export or sample `manage-bde -status` / recovery-key escrow screenshots.",
+      "vendorPlaybooks": {
+        "intune": [
+          "In Microsoft Intune admin center, create an Endpoint Security -> Disk encryption -> BitLocker policy targeting managed Windows workstations.",
+          "Require silent encryption with TPM, XTS-AES 256-bit encryption, and automatic recovery-key backup to Entra ID.",
+          "Monitor compliance under Devices -> Monitor -> Encryption report until 100% of active devices report encrypted."
+        ],
+        "windows": [
+          "Enable BitLocker across all TPM-capable Windows endpoints via Group Policy or RMM policy (XTS-AES 256-bit).",
+          "Configure automatic recovery-key escrow to Active Directory / RMM vault and verify completion across all laptops and desktops."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "3.6", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.16", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(2)(iv)" },
+        "pci-dss": { "controlId": "3.5.1" },
+        "nist-800-53": { "controlId": "SC-28" },
+        "nist-csf": { "controlId": "PR.DS-01" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "8.24" },
+        "iso-27002": { "controlId": "8.24" },
+        "stig": { "controlId": "WN11-00-000030" }
+      }
+    },
+    {
+      "checkId": "WIN-ADMIN-001",
+      "name": "Standard users lack local Administrator privileges on Windows workstations",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Privilege Management",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Audit the local Administrators group across Windows workstations via Intune Account Protection report or RMM script (`Get-LocalGroupMember Administrators`).",
+        "Confirm daily user accounts are standard users and break-glass local admin passwords are rotated via Windows LAPS."
+      ],
+      "evidencePrompt": "Attach local Administrators group audit CSV and screenshot of Windows LAPS or Intune Account Protection policy.",
+      "vendorPlaybooks": {
+        "intune": [
+          "Enable Microsoft Entra ID / Windows LAPS in Entra ID Device Settings and deploy an Intune Endpoint Security -> Account protection -> Local user group membership policy.",
+          "Configure the policy to Replace the local Administrators group with only approved IT admin SIDs/roles, removing standard users."
+        ],
+        "windows": [
+          "Remove standard user accounts from the local Administrators group via GPO Restricted Groups or RMM script.",
+          "Deploy Windows LAPS (or RMM privilege elevation / PAM tool) for audited, time-bound elevation when needed."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.7;5.4", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AC.L2-3.1.5;AC.L2-3.1.6", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(1)" },
+        "pci-dss": { "controlId": "7.2.2" },
+        "nist-800-53": { "controlId": "AC-6" },
+        "nist-csf": { "controlId": "PR.AA-05" },
+        "soc2": { "controlId": "CC6.3" },
+        "iso-27001": { "controlId": "8.2" },
+        "iso-27002": { "controlId": "8.2" },
+        "essential-eight": { "controlId": "RA-ML1" }
+      }
+    },
+    {
+      "checkId": "WIN-EDR-001",
+      "name": "Managed EDR / anti-malware deployed and healthy on all workstations",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Malware Defense",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Reconcile active workstation count in Intune / RMM against active healthy sensors in the EDR console (Defender for Endpoint, Huntress, SentinelOne, CrowdStrike, etc.).",
+        "Verify real-time protection and tamper protection are enabled and definitions are current."
+      ],
+      "evidencePrompt": "Attach EDR console device health export showing sensor coverage and tamper protection status.",
+      "vendorPlaybooks": {
+        "intune": [
+          "Onboard all Windows devices to Microsoft Defender for Endpoint via Intune Endpoint Security -> Endpoint detection and response.",
+          "Enable Defender Antivirus real-time protection, cloud-delivered protection, PUA blocking, and Tamper Protection across all workstations."
+        ],
+        "windows": [
+          "Deploy the MSP's standard EDR agent via RMM policy to 100% of active workstations.",
+          "Verify tamper protection, automated quarantine, and 24/7 SOC alert routing are active."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "10.1;10.2;10.7", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.2;SI.L2-3.14.4", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(5)(ii)(B)" },
+        "pci-dss": { "controlId": "5.2.1;5.3.1" },
+        "nist-800-53": { "controlId": "SI-3" },
+        "nist-csf": { "controlId": "DE.CM-09" },
+        "soc2": { "controlId": "CC6.8" },
+        "iso-27001": { "controlId": "8.7" },
+        "iso-27002": { "controlId": "8.7" }
+      }
+    },
+    {
+      "checkId": "WIN-PATCH-001",
+      "name": "Automated OS and third-party application patching enforced on Windows workstations",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Patch Management",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Review Windows Update for Business rings (Intune) or RMM patch compliance report.",
+        "Confirm critical security updates deploy within 14 days and third-party apps (browsers, PDF, Java/Adobe/Zoom) are auto-patched."
+      ],
+      "evidencePrompt": "Attach monthly OS and third-party patch compliance report showing >= 95% compliance within SLA.",
+      "vendorPlaybooks": {
+        "intune": [
+          "Configure Windows Update rings (pilot + broad) and Autopatch or deadline enforcement (<= 7 days quality updates, <= 14 days feature/security deadlines).",
+          "Enable WinGet / Patch My PC / RMM third-party patching for browsers and productivity apps."
+        ],
+        "windows": [
+          "Configure RMM automated OS and third-party patch policies with weekly install windows and forced reboot deadlines within 14 days.",
+          "Retire or isolate any Windows builds past Microsoft end-of-support."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "7.3;7.4", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(1)(ii)(B)" },
+        "pci-dss": { "controlId": "6.3.3" },
+        "nist-800-53": { "controlId": "SI-2" },
+        "nist-csf": { "controlId": "ID.RA-01" },
+        "soc2": { "controlId": "CC7.1" },
+        "iso-27001": { "controlId": "8.8" },
+        "iso-27002": { "controlId": "8.8" },
+        "essential-eight": { "controlId": "POS-ML1;PA-ML1" }
+      }
+    },
+    {
+      "checkId": "WIN-FIREWALL-001",
+      "name": "Host-based firewall enabled across Domain, Private, and Public profiles",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Endpoint Firewall",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Verify Windows Defender Firewall is enabled with default-block inbound on Domain, Private, and Public profiles.",
+        "Confirm local users cannot disable the firewall or add unauthorized allow rules."
+      ],
+      "evidencePrompt": "Attach Intune Firewall policy report or RMM audit showing all three profiles enabled.",
+      "vendorPlaybooks": {
+        "intune": [
+          "In Intune admin center, deploy Endpoint Security -> Firewall -> Microsoft Defender Firewall policy enabling Domain, Private, and Public profiles with Default Inbound = Block.",
+          "Disable local policy merge on Public networks so untrusted networks cannot bypass corporate rules."
+        ],
+        "windows": [
+          "Enforce Windows Defender Firewall across Domain, Private, and Public profiles via GPO or RMM policy with default inbound block.",
+          "Audit and prune unnecessary inbound allow rules quarterly."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.5", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(e)(1)" },
+        "pci-dss": { "controlId": "1.2.1" },
+        "nist-800-53": { "controlId": "SC-7" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.20" },
+        "iso-27002": { "controlId": "8.20" }
+      }
+    },
+    {
+      "checkId": "WIN-USB-001",
+      "name": "Removable media / USB mass storage restrictions enforced",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Device Control",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Verify Intune Device Control or GPO blocks unauthorized USB storage writes or requires BitLocker To Go encryption.",
+        "Confirm autorun/autoplay is disabled for removable drives."
+      ],
+      "evidencePrompt": "Attach Intune Device Control / Attack Surface Reduction policy export or GPO report.",
+      "vendorPlaybooks": {
+        "intune": [
+          "Configure Intune Endpoint Security -> Attack Surface Reduction -> Device Control (or Settings Catalog Removable Storage Access) to block untrusted USB storage and disable AutoRun.",
+          "Create an explicit exception group for business-justified encrypted USB devices if required."
+        ],
+        "windows": [
+          "Disable AutoPlay/AutoRun and block removable storage write/execute via Group Policy (`Computer Configuration -> Administrative Templates -> System -> Removable Storage Access`)."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "10.3", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "MP.L2-3.8.7", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.310(d)(1)" },
+        "nist-800-53": { "controlId": "MP-7" },
+        "nist-csf": { "controlId": "PR.DS-01" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "7.10" },
+        "iso-27002": { "controlId": "7.10" }
+      }
+    },
+    {
+      "checkId": "WIN-LOCK-001",
+      "name": "Automatic screen lock / inactivity timeout enforced (<= 15 minutes)",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Session Security",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Confirm Intune Device Lock or GPO Interactive Logon Machine Inactivity Limit is set to <= 900 seconds (15 minutes) with password/Windows Hello required on wake."
+      ],
+      "evidencePrompt": "Attach Intune Settings Catalog / GPO policy screenshot showing inactivity limit <= 15 minutes.",
+      "vendorPlaybooks": {
+        "intune": [
+          "In Intune Settings Catalog, configure `Local Policies Security Options -> Interactive Logon Machine Inactivity Limit` to `900` seconds (or stricter for regulated clients) and assign to all Windows workstations."
+        ],
+        "windows": [
+          "Configure GPO `Interactive logon: Machine inactivity limit` = `900` seconds (15 minutes) and enforce password-protected screensaver/lock."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.3", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AC.L2-3.1.10", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(2)(iii)" },
+        "pci-dss": { "controlId": "8.2.8" },
+        "nist-800-53": { "controlId": "AC-11" },
+        "nist-csf": { "controlId": "PR.AA-05" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "8.1" },
+        "iso-27002": { "controlId": "8.1" }
+      }
+    },
+    {
+      "checkId": "WIN-DNS-001",
+      "name": "DNS filtering and browser web protection enabled on workstations",
+      "surface": "endpoint-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Web & DNS Security",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "endpoint-windows" },
+      "verificationSteps": [
+        "Verify DNS filtering (DNSFilter, Cisco Umbrella, Cloudflare Gateway, or Defender Network Protection) is active both on-network and for roaming laptops.",
+        "Confirm SmartScreen / browser safe-browsing protections are enforced and unauthorized browser extensions are restricted."
+      ],
+      "evidencePrompt": "Attach DNS filtering roaming-client deployment status or Defender Network Protection policy screenshot.",
+      "vendorPlaybooks": {
+        "intune": [
+          "Enable Microsoft Defender SmartScreen and Network Protection (Block mode) via Intune Endpoint Security -> Attack Surface Reduction.",
+          "Deploy roaming DNS filtering agent via Intune Win32 app for off-network protection."
+        ],
+        "windows": [
+          "Deploy roaming DNS filtering agent via RMM across all laptops and desktops, and point office DHCP DNS to filtered resolvers."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "9.1;9.2", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.1", "profiles": ["L2"] },
+        "nist-800-53": { "controlId": "SC-20" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.23" },
+        "iso-27002": { "controlId": "8.23" }
+      }
+    },
+    {
+      "checkId": "MAC-BASE-001",
+      "name": "macOS FileVault encryption, firewall, Gatekeeper, and MDM enrollment enforced",
+      "surface": "endpoint-macos",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "macOS Hardening",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "endpoint-macos" },
+      "verificationSteps": [
+        "Confirm all corporate macOS devices are enrolled in Intune/Jamf/Kandji with FileVault enabled and personal recovery keys escrowed.",
+        "Verify macOS application firewall, Gatekeeper, automatic security updates, and EDR sensor are active."
+      ],
+      "evidencePrompt": "Attach MDM macOS compliance export showing FileVault escrow, firewall state, and OS version currency.",
+      "vendorPlaybooks": {
+        "intune": [
+          "Enroll macOS workstations via Apple Business Manager / Intune Company Portal and assign FileVault, macOS Firewall, and Gatekeeper configuration profiles.",
+          "Deploy Microsoft Defender for Endpoint for macOS (or standard MSP EDR) and enforce OS update policies."
+        ],
+        "macos": [
+          "Enable FileVault with escrowed recovery key, turn on macOS Application Firewall (`socketfilterfw`), enforce Gatekeeper, and configure automatic macOS security updates."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "3.6;4.1;4.5;7.3", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.16;CM.L2-3.4.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(2)(iv)" },
+        "nist-800-53": { "controlId": "SC-28;CM-6" },
+        "nist-csf": { "controlId": "PR.DS-01" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "8.1;8.24" },
+        "iso-27002": { "controlId": "8.1;8.24" }
+      }
+    },
+    {
+      "checkId": "SVR-PATCH-001",
+      "name": "Windows Server security patching and supported OS lifecycle maintained",
+      "surface": "server-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Server Patching",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "server-windows" },
+      "verificationSteps": [
+        "Audit all Windows Server instances against Microsoft lifecycle dates (no unsupported Server 2012/2012 R2 without ESU).",
+        "Verify monthly security patches install on a scheduled maintenance cadence within 14–30 days."
+      ],
+      "evidencePrompt": "Attach RMM / WSUS / Azure Update Manager server patch compliance report.",
+      "vendorPlaybooks": {
+        "windows-server": [
+          "Enroll all Windows Servers into RMM Patch Management or Azure Update Manager with defined monthly maintenance windows.",
+          "Plan migration or Intune/SaaS retirement for any legacy servers approaching end-of-support."
+        ],
+        "windows-server-stig": [
+          "Enforce strict 14-day critical/high patch SLA via WSUS/RMM/Azure Update Manager and verify via authenticated vulnerability scans (DISA STIG V-205624 family)."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "7.3;7.5", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(1)(ii)(B)" },
+        "pci-dss": { "controlId": "6.3.3" },
+        "nist-800-53": { "controlId": "SI-2" },
+        "nist-csf": { "controlId": "ID.RA-01" },
+        "soc2": { "controlId": "CC7.1" },
+        "iso-27001": { "controlId": "8.8" },
+        "iso-27002": { "controlId": "8.8" },
+        "stig": { "controlId": "WN22-00-000010" }
+      }
+    },
+    {
+      "checkId": "SVR-HARDEN-001",
+      "name": "Windows Server CIS baseline hardening applied (SMBv1 disabled, RDP restricted, minimal services)",
+      "surface": "server-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Server Hardening",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "server-windows" },
+      "verificationSteps": [
+        "Verify SMBv1 is disabled, SMB signing is required on domain controllers/file servers, and TLS 1.0/1.1 are disabled.",
+        "Confirm RDP is restricted to management VLAN/jump hosts with NLA required and never exposed directly to the Internet."
+      ],
+      "evidencePrompt": "Attach CIS-CAT / GPO baseline export or PowerShell server hardening verification transcript.",
+      "vendorPlaybooks": {
+        "windows-server": [
+          "Apply the CIS Windows Server Level 1 GPO baseline to server OUs, disabling SMBv1, enforcing SMB signing, requiring RDP NLA, and disabling unnecessary services (Print Spooler on DCs, LLMNR/NetBIOS).",
+          "Restrict RDP and WinRM inbound via Windows Firewall to dedicated IT management IPs/VLAN only."
+        ],
+        "windows-server-stig": [
+          "Apply CIS Level 1 + DoD Windows Server STIG GPO package (Credential Guard, FIPS algorithms, audit policy subcategories, TLS 1.2/1.3 only, restricted PowerShell transcription)."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.1;4.8", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "CM.L2-3.4.2;CM.L2-3.4.6", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(1)" },
+        "pci-dss": { "controlId": "2.2.1;2.2.4" },
+        "nist-800-53": { "controlId": "CM-6;CM-7" },
+        "nist-csf": { "controlId": "PR.PS-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.9" },
+        "iso-27002": { "controlId": "8.9" },
+        "stig": { "controlId": "WN22-SO-000120" }
+      }
+    },
+    {
+      "checkId": "SVR-LOGGING-001",
+      "name": "Windows Server Security Event Logs forwarded centrally with retention",
+      "surface": "server-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Server Logging",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "server-windows" },
+      "verificationSteps": [
+        "Verify Windows Server Security, System, and PowerShell logs are shipping to the central SIEM/log collector (Sentinel, Blumira, Wazuh, Huntress SIEM, etc.).",
+        "Confirm >= 90 days hot / 1 year archive retention (or framework requirement) and NTP time sync."
+      ],
+      "evidencePrompt": "Attach SIEM ingestion dashboard screenshot showing active Windows Server log heartbeat and retention setting.",
+      "vendorPlaybooks": {
+        "windows-server": [
+          "Enable Windows Advanced Audit Policy subcategories via GPO (Account Logon, Logon/Logoff, Account Management, Policy Change, Process Creation).",
+          "Install the SIEM/log shipper agent on every Windows Server and confirm NTP synchronization to authoritative time sources."
+        ],
+        "windows-server-stig": [
+          "Configure STIG-mandated Advanced Audit Policy subcategories, PowerShell Script Block Logging, and encrypted forwarding to a centralized SIEM with tamper-evident retention."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "8.2;8.5;8.9", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AU.L2-3.3.1;AU.L2-3.3.2", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(b)" },
+        "pci-dss": { "controlId": "10.2.1;10.5.1" },
+        "nist-800-53": { "controlId": "AU-2;AU-6" },
+        "nist-csf": { "controlId": "DE.CM-03" },
+        "soc2": { "controlId": "CC7.2" },
+        "iso-27001": { "controlId": "8.15" },
+        "iso-27002": { "controlId": "8.15" },
+        "stig": { "controlId": "WN22-AU-000010" }
+      }
+    },
+    {
+      "checkId": "SVR-BACKUP-001",
+      "name": "Immutable / air-gapped server backups with quarterly restore tests",
+      "surface": "server-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Data Recovery",
+      "severity": "High",
+      "applicabilityRule": { "requiresAnySurface": ["server-windows", "server-linux"] },
+      "verificationSteps": [
+        "Verify automated daily backups run for all production servers with an offsite immutable/air-gapped copy (3-2-1-1-0 rule).",
+        "Confirm backup console uses dedicated non-domain credentials with MFA and a restore test succeeded within the last 90 days."
+      ],
+      "evidencePrompt": "Attach backup job success report, immutability configuration screenshot, and most recent restore test ticket.",
+      "vendorPlaybooks": {
+        "windows-server": [
+          "Configure automated image/file backups (Veeam Hardened Repository, Datto, Cove, or Wasabi Object Lock) with MFA and separate non-AD credentials.",
+          "Schedule and document a quarterly bare-metal or VM test restore."
+        ],
+        "linux": [
+          "Configure automated encrypted backups to immutable object storage (S3/Wasabi Object Lock or hardened Veeam/Borg repo) and run quarterly restore verification."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "11.2;11.4;11.5", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "CP.L2-3.8.9", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(7)(ii)(A)" },
+        "pci-dss": { "controlId": "12.10.1" },
+        "nist-800-53": { "controlId": "CP-9" },
+        "nist-csf": { "controlId": "PR.IR-04" },
+        "soc2": { "controlId": "A1.2" },
+        "iso-27001": { "controlId": "8.13" },
+        "iso-27002": { "controlId": "8.13" },
+        "essential-eight": { "controlId": "RB-ML1" }
+      }
+    },
+    {
+      "checkId": "SVR-STIG-001",
+      "name": "DoD STIG server hardening overlay verified for regulated workloads",
+      "surface": "server-windows",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Regulated Baseline",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "server-windows", "requiresRegulatedFlag": "stig-servers" },
+      "verificationSteps": [
+        "Run SCAP Compliance Checker (SCC) or Evaluate-STIG against in-scope Windows Servers and verify all CAT I findings are closed or documented with compensating controls."
+      ],
+      "evidencePrompt": "Attach SCAP / STIG checklist (`.ckl`) summary report showing 0 open CAT I findings.",
+      "vendorPlaybooks": {
+        "windows-server-stig": [
+          "Import official DISA Windows Server STIG GPOs into an isolated staging OU, test application compatibility, then link to production CUI/regulated servers.",
+          "Re-scan quarterly with SCAP Compliance Checker and track any justified deviations in the POA&M."
+        ],
+        "windows-server": [
+          "Enable the DoD STIG GPO baseline on regulated servers and document any deviations with compensating controls."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.1", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "CM.L2-3.4.2;SC.L2-3.13.11", "profiles": ["L2"] },
+        "nist-800-53": { "controlId": "CM-6" },
+        "stig": { "controlId": "WN22-00-000010;WN22-CC-000050" }
+      }
+    },
+    {
+      "checkId": "LNX-SSH-001",
+      "name": "Linux SSH hardened (key-only authentication, root login disabled, strong ciphers)",
+      "surface": "server-linux",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Linux Hardening",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "server-linux" },
+      "verificationSteps": [
+        "Inspect `sshd -T` on every Linux server to verify `permitrootlogin no`, `passwordauthentication no`, `pubkeyauthentication yes`, and restricted `AllowUsers`/`AllowGroups`.",
+        "Confirm SSH port 22 is not exposed directly to the public Internet without VPN/bastion restriction."
+      ],
+      "evidencePrompt": "Attach sanitized `sshd -T | grep -E 'permitrootlogin|passwordauthentication|allowgroups|ciphers'` output per Linux server.",
+      "vendorPlaybooks": {
+        "linux": [
+          "Create `/etc/ssh/sshd_config.d/99-hardening.conf` setting `PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `X11Forwarding no`, and `MaxAuthTries 4`.",
+          "Validate with `sshd -t`, reload `sshd`, and verify key-based login before closing your active session."
+        ],
+        "linux-stig": [
+          "Apply CIS Linux Level 1 + DISA RHEL/Ubuntu STIG SSH settings: FIPS-approved ciphers/MACs/KEX only, `ClientAliveInterval 600`, `ClientAliveCountMax 0`, `PermitRootLogin no`, `PasswordAuthentication no`, and login banner."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.1;4.6;5.4", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AC.L2-3.1.12;IA.L2-3.5.3", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(1)" },
+        "pci-dss": { "controlId": "2.2.7;8.3.1" },
+        "nist-800-53": { "controlId": "AC-17;CM-6" },
+        "nist-csf": { "controlId": "PR.AA-03" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "8.9;8.20" },
+        "iso-27002": { "controlId": "8.9;8.20" },
+        "stig": { "controlId": "RHEL-09-255010" }
+      }
+    },
+    {
+      "checkId": "LNX-PATCH-001",
+      "name": "Linux server security patching automated and running supported LTS kernels",
+      "surface": "server-linux",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Linux Patching",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "server-linux" },
+      "verificationSteps": [
+        "Verify OS release (`cat /etc/os-release`) is within vendor security support (e.g., Ubuntu 22.04/24.04 LTS, RHEL 8/9, Debian 12).",
+        "Confirm `unattended-upgrades` (Debian/Ubuntu) or `dnf-automatic` / managed Ansible/RMM patching runs weekly and reboots for kernel updates within SLA."
+      ],
+      "evidencePrompt": "Attach OS version inventory and `unattended-upgrades` / `dnf-automatic` status or patch management report.",
+      "vendorPlaybooks": {
+        "linux": [
+          "Ubuntu/Debian: install and enable `unattended-upgrades` with security origins enabled and configure needrestart/scheduled reboot window.",
+          "RHEL/Rocky/Alma: install and enable `dnf-automatic.timer` set to `upgrade_type = security` and `apply_updates = yes`, or manage via Ansible/RMM."
+        ],
+        "linux-stig": [
+          "Enable automated security patching from signed vendor repositories with `gpgcheck=1` enforced across all repo files and verify via monthly vulnerability scans."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "7.3;7.4", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(1)(ii)(B)" },
+        "pci-dss": { "controlId": "6.3.3" },
+        "nist-800-53": { "controlId": "SI-2" },
+        "nist-csf": { "controlId": "ID.RA-01" },
+        "soc2": { "controlId": "CC7.1" },
+        "iso-27001": { "controlId": "8.8" },
+        "iso-27002": { "controlId": "8.8" },
+        "stig": { "controlId": "RHEL-09-214010" }
+      }
+    },
+    {
+      "checkId": "LNX-FW-001",
+      "name": "Linux host firewall (ufw / firewalld / nftables) enabled with default-deny ingress",
+      "surface": "server-linux",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Linux Firewall",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "server-linux" },
+      "verificationSteps": [
+        "Check `ufw status verbose` or `firewall-cmd --list-all` on each Linux server.",
+        "Confirm default inbound policy is deny/drop and only explicitly required service ports and management-VLAN SSH are permitted."
+      ],
+      "evidencePrompt": "Attach `ufw status verbose` or `firewall-cmd --list-all` output for each Linux server.",
+      "vendorPlaybooks": {
+        "linux": [
+          "Ubuntu/Debian (`ufw`): `ufw default deny incoming`, `ufw default allow outgoing`, allow SSH only from the management subnet, allow required application ports, then `ufw enable`.",
+          "RHEL/Rocky (`firewalld`): set active zone target to `DROP`, allow only required services/rich-rules for management subnet, and `firewall-cmd --runtime-to-permanent`."
+        ],
+        "linux-stig": [
+          "Enable `firewalld` / `nftables` with default-drop inbound and rate-limited logging, ensuring only approved ports documented in the SSP are open."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.5;4.8", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.1;CM.L2-3.4.7", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(e)(1)" },
+        "pci-dss": { "controlId": "1.2.1" },
+        "nist-800-53": { "controlId": "SC-7;CM-7" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.20" },
+        "iso-27002": { "controlId": "8.20" },
+        "stig": { "controlId": "RHEL-09-251010" }
+      }
+    },
+    {
+      "checkId": "LNX-AUDIT-001",
+      "name": "Linux auditd logging, syslog forwarding, and least-privilege sudoers enforced",
+      "surface": "server-linux",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Linux Logging & Access",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "server-linux" },
+      "verificationSteps": [
+        "Verify `auditd` is active with rules covering identity/sudo/privilege changes, and `rsyslog`/`journald` forwards logs centrally.",
+        "Audit `/etc/sudoers` and `/etc/sudoers.d/` to confirm no broad `NOPASSWD: ALL` entries exist and sudo actions are logged."
+      ],
+      "evidencePrompt": "Attach `systemctl is-active auditd`, rsyslog forwarding config excerpt, and sanitized sudoers audit.",
+      "vendorPlaybooks": {
+        "linux": [
+          "Install and enable `auditd` with CIS audit rules (`/etc/audit/rules.d/`), configure `rsyslog` TLS forwarding to the central SIEM, and require `Defaults use_pty` + `Defaults logfile=/var/log/sudo.log` in sudoers."
+        ],
+        "linux-stig": [
+          "Deploy DISA STIG `auditd` rule set (including `execve`, identity, MAC/SELinux, and module load rules), enforce SELinux/AppArmor in Enforcing mode, and enable FIPS mode (`fips-mode-setup --enable`) where required."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "5.4;8.2;8.5;8.9", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AU.L2-3.3.1;AC.L2-3.1.5", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(b)" },
+        "pci-dss": { "controlId": "10.2.1;10.2.2" },
+        "nist-800-53": { "controlId": "AU-2;AU-12;AC-6" },
+        "nist-csf": { "controlId": "DE.CM-03" },
+        "soc2": { "controlId": "CC7.2" },
+        "iso-27001": { "controlId": "8.15" },
+        "iso-27002": { "controlId": "8.15" },
+        "stig": { "controlId": "RHEL-09-653010" }
+      }
+    },
+    {
+      "checkId": "HYP-MGMT-001",
+      "name": "Hypervisor management plane isolated on management VLAN with MFA / named admins",
+      "surface": "hypervisor",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Hypervisor Access",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "hypervisor" },
+      "verificationSteps": [
+        "Verify vCenter/ESXi management VMkernel or Hyper-V host management NICs reside on a dedicated, firewalled Management VLAN unreachable from user/guest networks.",
+        "Confirm named administrator accounts with MFA (or dedicated privileged access workstation + Entra/SSO federation) are enforced; shared `root`/local admin credentials are vaulted."
+      ],
+      "evidencePrompt": "Attach VLAN firewall rule screenshot for hypervisor management subnet and vCenter/Hyper-V SSO/MFA configuration evidence.",
+      "vendorPlaybooks": {
+        "vmware": [
+          "Move vCenter Server and ESXi management VMkernel interfaces (and iDRAC/iLO BMC interfaces) onto an isolated Management VLAN accessible only from jump hosts/IT admin VLAN.",
+          "Federate vCenter SSO with Entra ID / Okta (or enforce MFA on the bastion/jump host) and rotate the local `root` and `administrator@vsphere.local` passwords in the PAM vault."
+        ],
+        "hyper-v": [
+          "Place Hyper-V host management NICs and BMC/iDRAC interfaces on a dedicated Management VLAN; avoid joining Hyper-V hosts to low-trust user subnets.",
+          "Restrict host administration to dedicated tier-0 PAW/jump hosts with MFA and least-privilege delegated Hyper-V Administrators."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "6.5;12.2", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AC.L2-3.1.5;IA.L2-3.5.3;SC.L2-3.13.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(1)" },
+        "pci-dss": { "controlId": "1.3.1;8.4.2" },
+        "nist-800-53": { "controlId": "AC-6;SC-7" },
+        "nist-csf": { "controlId": "PR.AA-05;PR.IR-01" },
+        "soc2": { "controlId": "CC6.1;CC6.6" },
+        "iso-27001": { "controlId": "8.2;8.22" },
+        "iso-27002": { "controlId": "8.2;8.22" }
+      }
+    },
+    {
+      "checkId": "HYP-HARDEN-001",
+      "name": "Hypervisor host hardened (ESXi Lockdown Mode / SSH off or Hyper-V host isolation & BitLocker)",
+      "surface": "hypervisor",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Hypervisor Hardening",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "hypervisor" },
+      "verificationSteps": [
+        "VMware: Confirm ESXi Lockdown Mode (Normal or Strict) is enabled, ESXi Shell and SSH services are Stopped/Disabled, and syslog forwarding is enabled.",
+        "Hyper-V: Confirm hosts run Server Core where possible, BitLocker + TPM is enabled on host volumes, Windows Firewall is active, and no non-hypervisor roles are installed."
+      ],
+      "evidencePrompt": "Attach ESXi Security Profile / Lockdown Mode screenshot or Hyper-V host hardening checklist.",
+      "vendorPlaybooks": {
+        "vmware": [
+          "In vCenter -> Host -> Configure -> System -> Security Profile, enable Lockdown Mode (Normal) and verify SSH and ESXi Shell are stopped with startup policy set to Manual.",
+          "Configure remote syslog (`Syslog.global.logHost`) and disable vSwitch promiscuous mode, MAC address changes, and forged transmits unless explicitly required."
+        ],
+        "hyper-v": [
+          "Enable BitLocker with TPM on Hyper-V host volumes, enable Host Guardian / Credential Guard, restrict host services to Hyper-V only, and forward Windows Security logs to SIEM."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.1;4.8;8.2", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "CM.L2-3.4.2;CM.L2-3.4.6", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(2)(iv)" },
+        "pci-dss": { "controlId": "2.2.1;2.2.5" },
+        "nist-800-53": { "controlId": "CM-6;CM-7" },
+        "nist-csf": { "controlId": "PR.PS-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.9" },
+        "iso-27002": { "controlId": "8.9" }
+      }
+    },
+    {
+      "checkId": "HYP-PATCH-001",
+      "name": "Hypervisor, vCenter/vSAN, and host firmware patched on supported versions",
+      "surface": "hypervisor",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Hypervisor Patching",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "hypervisor" },
+      "verificationSteps": [
+        "Verify vCenter, ESXi/vSAN builds (or Hyper-V OS builds) and server BIOS/BMC firmware are on vendor-supported releases with no critical CVEs unpatched past 30 days."
+      ],
+      "evidencePrompt": "Attach vSphere Lifecycle Manager compliance view or Hyper-V host build/patch inventory.",
+      "vendorPlaybooks": {
+        "vmware": [
+          "Use vSphere Lifecycle Manager (vLCM) to maintain supported ESXi/vSAN images and patch vCenter Server Appliance (VCSA) promptly whenever Broadcom/VMware critical advisories are released.",
+          "Update server BIOS/NIC/storage/iDRAC/iLO firmware semi-annually using vendor hardware compatibility lists."
+        ],
+        "hyper-v": [
+          "Patch Hyper-V hosts monthly using Cluster-Aware Updating (CAU) or scheduled RMM maintenance windows, and update host BIOS/BMC firmware semi-annually."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "7.3;7.5", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(1)(ii)(B)" },
+        "pci-dss": { "controlId": "6.3.3" },
+        "nist-800-53": { "controlId": "SI-2" },
+        "nist-csf": { "controlId": "ID.RA-01" },
+        "soc2": { "controlId": "CC7.1" },
+        "iso-27001": { "controlId": "8.8" },
+        "iso-27002": { "controlId": "8.8" }
+      }
+    },
+    {
+      "checkId": "HYP-BACKUP-001",
+      "name": "VM and hypervisor configuration backups immutable and credential-isolated",
+      "surface": "hypervisor",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Hypervisor Recovery",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "hypervisor" },
+      "verificationSteps": [
+        "Confirm VM image backups and vCenter/host config backups replicate to an immutable/air-gapped target whose credentials are separate from vCenter/AD.",
+        "Verify a VM restore test completed within the past 90 days."
+      ],
+      "evidencePrompt": "Attach VM backup immutability config screenshot and latest restore drill report.",
+      "vendorPlaybooks": {
+        "vmware": [
+          "Configure automated VCSA file-based backups (VAMI) plus immutable VM image backups (e.g., Veeam Hardened Linux Repo / Datto / S3 Object Lock) using isolated backup credentials.",
+          "Run and log quarterly VM instant-recovery tests."
+        ],
+        "hyper-v": [
+          "Back up Hyper-V VMs and host configurations to an offsite immutable repository with separate non-domain credentials and MFA, testing VM restores quarterly."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "11.2;11.4;11.5", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "CP.L2-3.8.9", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(7)(ii)(A)" },
+        "nist-800-53": { "controlId": "CP-9" },
+        "nist-csf": { "controlId": "PR.IR-04" },
+        "soc2": { "controlId": "A1.2" },
+        "iso-27001": { "controlId": "8.13" },
+        "iso-27002": { "controlId": "8.13" }
+      }
+    },
+    {
+      "checkId": "HYP-VMSEC-001",
+      "name": "Virtual TPM, Secure Boot, and disk encryption enabled for sensitive VMs",
+      "surface": "hypervisor",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Workload Encryption",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "hypervisor" },
+      "verificationSteps": [
+        "Verify sensitive/regulated VMs have UEFI Secure Boot + vTPM enabled and data-at-rest encryption (vSAN encryption / VM encryption / guest BitLocker or LUKS)."
+      ],
+      "evidencePrompt": "Attach vSAN Encryption / VM Security settings screenshot or Hyper-V Generation 2 vTPM & BitLocker verification.",
+      "vendorPlaybooks": {
+        "vmware": [
+          "Configure Native Key Provider (or external KMIP KMS) in vCenter, enable vSAN Data-at-Rest Encryption (or VM Encryption), and enable UEFI Secure Boot + vTPM on sensitive VMs."
+        ],
+        "hyper-v": [
+          "Use Generation 2 VMs with Secure Boot + vTPM enabled and encrypt guest OS/data drives with BitLocker (Windows) or LUKS (Linux) alongside host-level encryption."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "3.11", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.16", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(a)(2)(iv)" },
+        "pci-dss": { "controlId": "3.5.1" },
+        "nist-800-53": { "controlId": "SC-28" },
+        "nist-csf": { "controlId": "PR.DS-01" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "8.24" },
+        "iso-27002": { "controlId": "8.24" }
+      }
+    },
+    {
+      "checkId": "NET-MFA-001",
+      "name": "MFA and named admin accounts required for firewall and switch management",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Network Access Control",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "network" },
+      "verificationSteps": [
+        "Verify firewall, switch, and network controller management logins enforce TOTP/SSO MFA and default `admin` passwords are rotated/vaulted.",
+        "Confirm remote-access VPN (SSL VPN / IPsec / WireGuard) enforces MFA for every user."
+      ],
+      "evidencePrompt": "Attach screenshot of firewall admin MFA / SSL VPN MFA settings and network controller SSO/MFA status.",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "In SonicOS (FIPS mode): enforce TOTP/RADIUS MFA for every administrator and SSL VPN user under Device -> Users -> Settings and SSL VPN -> Server Settings.",
+          "Ensure FIPS-approved authentication algorithms (RADIUS over RadSec/TLS or SAML/Entra ID) are used and rotate the built-in admin credential in the MSP vault."
+        ],
+        "sonicwall": [
+          "In SonicOS: enable One-Time Password (TOTP) or SAML/RADIUS MFA for all admin accounts and SSL VPN users.",
+          "Disable unused local accounts and store the break-glass local admin credential in the MSP vault."
+        ],
+        "fortigate": [
+          "In FortiOS: configure FortiToken / SAML (Entra ID) two-factor authentication for all administrator accounts and SSL/IPsec VPN portals under System -> Administrators and User & Authentication.",
+          "Bind admin logins to Trusted Hosts (IT management IPs/VLAN only)."
+        ],
+        "cisco": [
+          "In Cisco Meraki / Firepower / Catalyst: enforce SAML SSO with Entra ID MFA (or Duo/TOTP) for all dashboard/FMC administrators and AnyConnect/Client VPN users."
+        ],
+        "unifi": [
+          "Require Ubiquiti UI.com SSO MFA (or local console MFA) for all UniFi Network admins and restrict SSH device auth to unique per-site vaulted keys."
+        ],
+        "aruba": [
+          "Enable Aruba Central / Instant On SSO MFA (or RADIUS/TACACS+ with MFA for AOS-CX/ArubaOS switches) and disable default admin credentials."
+        ],
+        "dell": [
+          "Configure TACACS+/RADIUS authentication with MFA for Dell OS10/PowerSwitch admin logins and restrict management access to the Management VLAN."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "6.4;6.5", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "IA.L2-3.5.3", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(d)" },
+        "pci-dss": { "controlId": "8.4.2;8.4.3" },
+        "nist-800-53": { "controlId": "IA-2" },
+        "nist-csf": { "controlId": "PR.AA-03" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "8.5" },
+        "iso-27002": { "controlId": "8.5" }
+      }
+    },
+    {
+      "checkId": "NET-WANMGMT-001",
+      "name": "Firewall WAN management interfaces disabled (no HTTP/HTTPS/SSH on untrusted WAN)",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Perimeter Hardening",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "network" },
+      "verificationSteps": [
+        "Inspect every WAN interface on all office firewalls and verify HTTP, HTTPS, SSH, SNMP, and Ping management are disabled on WAN (or strictly limited to static MSP management IPs via NSM/VPN)."
+      ],
+      "evidencePrompt": "Attach screenshot of WAN interface management flags (and/or external port scan output confirming no exposed admin portals).",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "In SonicOS -> Network -> System -> Interfaces -> Edit WAN (X1): uncheck HTTP, HTTPS, SSH, SNMP, and User Login on WAN; manage exclusively over management VLAN, NSM, or IPsec/SSL VPN."
+        ],
+        "sonicwall": [
+          "In SonicOS -> Network -> System -> Interfaces -> Edit WAN (X1): disable HTTP, HTTPS, SSH, and SNMP management on WAN; restrict any required remote management to static MSP bastion IPs only."
+        ],
+        "fortigate": [
+          "In FortiOS -> Network -> Interfaces -> Edit WAN: remove HTTPS, HTTP, SSH, and SNMP from Administrative Access; use FortiManager / VPN + Trusted Hosts instead."
+        ],
+        "cisco": [
+          "Verify Cisco Firepower/ASA/Meraki disables WAN-side ASDM/HTTPS/SSH management and restricts any cloud management to authenticated dashboard channels."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "4.8;12.2", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.1;CM.L2-3.4.7", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(e)(1)" },
+        "pci-dss": { "controlId": "1.2.1;1.3.1" },
+        "nist-800-53": { "controlId": "SC-7;CM-7" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.20" },
+        "iso-27002": { "controlId": "8.20" }
+      }
+    },
+    {
+      "checkId": "NET-VLAN-001",
+      "name": "Office network segmented into isolated VLANs (Corporate, Guest, IoT/VoIP, Server, Management)",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Network Segmentation",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "network" },
+      "verificationSteps": [
+        "Review firewall zones/VLANs and switch port profiles to confirm Guest, IoT/Printers/Cameras, VoIP, Corporate Workstations, Servers, and Management planes are separated by VLAN/zone.",
+        "Confirm inter-VLAN firewall rules explicitly deny Guest/IoT access to Corporate, Server, and Management subnets."
+      ],
+      "evidencePrompt": "Attach VLAN table, switch trunk/access port summary, and inter-VLAN firewall policy screenshot.",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "Configure separate SonicOS Zones/Sub-interfaces for Corporate, Guest, IoT, Server, and Management VLANs with FIPS-compliant VPN tunnels between offices and explicit Deny rules from Guest/IoT to internal zones."
+        ],
+        "sonicwall": [
+          "Create dedicated SonicOS Zones and 802.1Q VLAN sub-interfaces for Corporate, Guest, IoT/VoIP, Server, and Management; enforce deny-all inter-zone defaults and allow only required ports."
+        ],
+        "fortigate": [
+          "Configure VLAN interfaces and Zones on FortiGate for Corporate, Guest, IoT/VoIP, Server, and Management; rely on implicit deny between interfaces and add minimal explicit allow policies."
+        ],
+        "cisco": [
+          "Define separate VLANs across Cisco firewall and switches (Corporate, Guest, IoT, Server, Management) with L3 ACLs / firewall policies isolating Guest and IoT."
+        ],
+        "unifi": [
+          "In UniFi Network -> Settings -> Networks, create separate VLANs with Network Isolation enabled on Guest and IoT VLANs, and assign matching Switch Port Profiles."
+        ],
+        "aruba": [
+          "Configure VLANs on HP Aruba switches (AOS-CX / Instant On) matching the firewall sub-interfaces and enforce ACLs isolating Guest/IoT traffic from Management and Server VLANs."
+        ],
+        "dell": [
+          "Configure 802.1Q VLANs and port assignments on Dell switches with management SVI isolated to the Management VLAN."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "12.2", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.1;SC.L2-3.13.6", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(e)(1)" },
+        "pci-dss": { "controlId": "1.3.1;1.3.2" },
+        "nist-800-53": { "controlId": "SC-7" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.22" },
+        "iso-27002": { "controlId": "8.22" }
+      }
+    },
+    {
+      "checkId": "NET-EGRESS-001",
+      "name": "Default-deny firewall rules, egress filtering, and Geo-IP / Botnet blocking enabled",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Perimeter Filtering",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "network" },
+      "verificationSteps": [
+        "Verify firewall inbound WAN-to-LAN policy is default-deny with zero unnecessary port forwards.",
+        "Confirm Geo-IP filtering, Botnet/C2 blocking, and outbound restrictions on high-risk ports (e.g., outbound SMB 445, unauthorized SMTP 25, unauthorized DNS 53) are enforced."
+      ],
+      "evidencePrompt": "Attach firewall access-rule table and Geo-IP / Botnet filter status screenshot.",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "Enable SonicWall Geo-IP Filter and Botnet Filter under Policy -> Security Services, block outbound TCP/445 and unauthorized TCP/25, and eliminate unneeded WAN port forwards."
+        ],
+        "sonicwall": [
+          "Enable SonicWall Geo-IP Filter and Botnet Filter, block outbound SMB (445) and unauthorized SMTP (25) from workstation VLANs, and audit all NAT/port-forward policies."
+        ],
+        "fortigate": [
+          "Apply FortiGuard Botnet/Malicious IP and Geography block policies on WAN interfaces, restrict outbound SMB/SMTP/DNS to authorized servers, and review all VIP port forwards."
+        ],
+        "cisco": [
+          "Enable Cisco Talos Security Intelligence / Geo-IP blocking on WAN policies and enforce egress rules blocking outbound SMB (445) and unauthorized SMTP (25)."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "12.2;13.4", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.6", "profiles": ["L2"] },
+        "pci-dss": { "controlId": "1.3.2" },
+        "nist-800-53": { "controlId": "SC-7" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.20" },
+        "iso-27002": { "controlId": "8.20" }
+      }
+    },
+    {
+      "checkId": "NET-IPS-001",
+      "name": "Gateway IDS/IPS, anti-malware, and content filtering active on perimeter firewall",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Network Defense",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "network" },
+      "verificationSteps": [
+        "Confirm active security-services subscription on perimeter firewalls with IPS (High/Medium priority prevention), Gateway Anti-Virus/Anti-Spyware, and Web Content Filtering enabled.",
+        "Verify DPI-SSL / TLS inspection is enabled where client certificates are deployed (or documented if scoped to endpoint EDR/DNS filtering)."
+      ],
+      "evidencePrompt": "Attach firewall Security Services license & IPS/GAV/CFS enabled status screenshot.",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "Verify active SonicWall Advanced Gateway Security Suite / Essential Protection license; enable IPS (High & Medium Prevent), Gateway AV, Anti-Spyware, and Content Filtering Service (CFS) across LAN/Wi-Fi zones."
+        ],
+        "sonicwall": [
+          "Enable SonicWall IPS (High & Medium priority prevention), Gateway Anti-Virus, Anti-Spyware, Capture ATP, and Content Filtering Service on active internal zones."
+        ],
+        "fortigate": [
+          "Attach FortiGuard IPS, AntiVirus, DNS Filter, and Web Filter security profiles to outbound LAN/Wi-Fi firewall policies and confirm active FortiGuard subscription."
+        ],
+        "cisco": [
+          "Enable Snort IPS (Balanced Security and Connectivity or stricter), AMP/Malware defense, and URL filtering on outbound firewall rules."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "13.3;13.7", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.6;SI.L2-3.14.7", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(1)(ii)(D)" },
+        "pci-dss": { "controlId": "11.5.1" },
+        "nist-800-53": { "controlId": "SI-4" },
+        "nist-csf": { "controlId": "DE.CM-01" },
+        "soc2": { "controlId": "CC7.2" },
+        "iso-27001": { "controlId": "8.16" },
+        "iso-27002": { "controlId": "8.16" }
+      }
+    },
+    {
+      "checkId": "NET-FW-PATCH-001",
+      "name": "Firewall and switch firmware current and under active vendor support",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Infrastructure Currency",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "network" },
+      "verificationSteps": [
+        "Inventory model, firmware version, and vendor end-of-support date for every firewall and switch across all client offices.",
+        "Confirm critical perimeter firewall security advisories are patched within 7–14 days."
+      ],
+      "evidencePrompt": "Attach firmware inventory screenshot/export from firewall/switch management console.",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "Track SonicOS FIPS-validated maintenance releases on mysonicwall.com; patch critical PSIRT advisories promptly (preserving FIPS validation) and replace hardware before End of Support."
+        ],
+        "sonicwall": [
+          "Upgrade SonicOS to the current General Release maintenance build (monitoring PSIRT advisories for SSL VPN/management CVEs) and back up settings before every firmware update."
+        ],
+        "fortigate": [
+          "Track FortiOS Mature branch releases and PSIRT advisories; upgrade firewalls promptly via FortiManager/GUI after taking an encrypted configuration backup."
+        ],
+        "cisco": [
+          "Maintain Cisco recommended releases across firewalls and switches (or schedule Meraki firmware upgrade windows) and monitor Cisco PSIRT advisories."
+        ],
+        "unifi": [
+          "Keep UniFi Network Application and switch/gateway firmware on current Official releases with scheduled maintenance windows."
+        ],
+        "aruba": [
+          "Keep HP Aruba switch firmware on current recommended maintenance builds via Aruba Central / Instant On or scheduled TFTP/HTTPS upgrades."
+        ],
+        "dell": [
+          "Maintain Dell OS10 / switch firmware on current supported maintenance releases and verify hardware support coverage."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "12.1", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(1)(ii)(B)" },
+        "pci-dss": { "controlId": "6.3.3" },
+        "nist-800-53": { "controlId": "SI-2;SA-22" },
+        "nist-csf": { "controlId": "ID.AM-01" },
+        "soc2": { "controlId": "CC7.1" },
+        "iso-27001": { "controlId": "8.8" },
+        "iso-27002": { "controlId": "8.8" }
+      }
+    },
+    {
+      "checkId": "NET-SYSLOG-001",
+      "name": "Network device logs forwarded to SIEM and encrypted config backups maintained",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Network Logging & Backup",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "network" },
+      "verificationSteps": [
+        "Confirm firewall and core switch logs (admin changes, VPN logins, denied traffic, IPS alerts) forward to central syslog/SIEM.",
+        "Verify encrypted firewall/switch configuration backups are exported after changes and stored in the MSP vault."
+      ],
+      "evidencePrompt": "Attach SIEM firewall log ingestion screenshot and dated firewall config backup record.",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "Configure SonicOS -> Device -> Log -> Syslog to forward syslog (Syslog over TLS where supported) to the client's SIEM collector, and export `.exp` config backups to the MSP vault after every change."
+        ],
+        "sonicwall": [
+          "Configure SonicOS Syslog forwarding (or SonicWall NSM Analytics) to the central SIEM and store versioned `.exp` backups after changes."
+        ],
+        "fortigate": [
+          "Configure FortiOS Log & Report -> Log Settings to ship logs to FortiAnalyzer or external SIEM over TLS syslog, and enable automated encrypted config backups."
+        ],
+        "cisco": [
+          "Configure syslog forwarding from Cisco firewalls/switches (or Meraki Syslog server) to the central SIEM and archive versioned running-configs."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "8.2;8.9;12.3", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AU.L2-3.3.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(b)" },
+        "pci-dss": { "controlId": "10.2.1;10.5.1" },
+        "nist-800-53": { "controlId": "AU-2;CM-3" },
+        "nist-csf": { "controlId": "DE.CM-01" },
+        "soc2": { "controlId": "CC7.2" },
+        "iso-27001": { "controlId": "8.15" },
+        "iso-27002": { "controlId": "8.15" }
+      }
+    },
+    {
+      "checkId": "NET-FIPS-001",
+      "name": "FIPS 140-2/140-3 validated cryptography mode active on perimeter firewall",
+      "surface": "network",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Cryptographic Compliance",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "network", "requiresFirewallVendor": ["sonicwall-fips"] },
+      "verificationSteps": [
+        "Confirm perimeter firewall is running a FIPS 140-2/140-3 validated firmware build with FIPS mode enabled and passing self-tests.",
+        "Verify site-to-site IPsec and client VPN tunnels negotiate FIPS-approved suites only (AES-256-GCM/CBC, SHA-256/384, DH Group 14+)."
+      ],
+      "evidencePrompt": "Attach SonicOS FIPS Mode status screenshot (`Device -> Settings -> Administration -> FIPS`) and VPN crypto-proposal export.",
+      "vendorPlaybooks": {
+        "sonicwall-fips": [
+          "Verify the SonicWall appliance runs the official FIPS-validated SonicOS build and enable `FIPS Mode` under Device -> Settings -> Administration.",
+          "Configure all IPsec site-to-site and SSL VPN policies to use AES-256 and SHA-256/SHA-384 (disabling 3DES, DES, MD5, SHA-1, and TLS < 1.2), and record the NIST CMVP certificate number in the SSP."
+        ],
+        "fortigate": [
+          "Enable `config system fips-cc -> set status enable` on a FIPS-validated FortiOS build and record the NIST CMVP certificate number in the SSP."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "3.10;12.6", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "SC.L2-3.13.11", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(e)(2)(ii)" },
+        "pci-dss": { "controlId": "4.2.1" },
+        "nist-800-53": { "controlId": "SC-13" },
+        "nist-csf": { "controlId": "PR.DS-02" },
+        "fedramp": { "controlId": "SC-13" },
+        "stig": { "controlId": "NET-FIPS-001" }
+      }
+    },
+    {
+      "checkId": "WIFI-CORP-001",
+      "name": "Corporate Wi-Fi uses WPA2/WPA3-Enterprise (802.1X) or strong WPA3 with rotation",
+      "surface": "wireless",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Wireless Authentication",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "wireless" },
+      "verificationSteps": [
+        "Inspect Corporate SSID security configuration across all office APs.",
+        "Confirm WPA2/WPA3-Enterprise (802.1X / RADIUS / SCEP certificates) is used — or if WPA3-Personal/WPA2-AES PSK is used for small offices, verify >= 20-character passphrase rotated on staff offboarding and no WEP/TKIP."
+      ],
+      "evidencePrompt": "Attach wireless controller SSID security configuration screenshot showing WPA2/WPA3-Enterprise or WPA3-AES.",
+      "vendorPlaybooks": {
+        "unifi": [
+          "In UniFi Network -> Settings -> WiFi -> Corporate SSID: set Security Protocol to WPA2/WPA3-Enterprise (backed by RADIUS / Cloud RADIUS + Intune SCEP cert) or WPA3-Personal with PMF Required; disable legacy WPA/TKIP."
+        ],
+        "aruba": [
+          "In Aruba Central / Instant On: configure the Corporate WLAN with WPA3-Enterprise (802.1X) or WPA2/WPA3-Personal AES-CCMP with Protected Management Frames (PMF) enabled."
+        ],
+        "cisco": [
+          "In Cisco Meraki / Catalyst Wireless: set Corporate SSID encryption to WPA2/WPA3-Enterprise (802.1X with ISE/RADIUS) or WPA3-Personal, disabling legacy rates and TKIP."
+        ],
+        "dell": [
+          "Configure Corporate wireless SSIDs on managed APs to enforce WPA2/WPA3-Enterprise (802.1X) or WPA3-AES with legacy WEP/TKIP disabled."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "12.6", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "AC.L2-3.1.16;AC.L2-3.1.17", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(e)(1)" },
+        "pci-dss": { "controlId": "2.3.1;4.2.1" },
+        "nist-800-53": { "controlId": "AC-18" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.20" },
+        "iso-27002": { "controlId": "8.20" }
+      }
+    },
+    {
+      "checkId": "WIFI-GUEST-001",
+      "name": "Guest Wi-Fi strictly isolated on dedicated VLAN with client isolation",
+      "surface": "wireless",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Wireless Segmentation",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "wireless" },
+      "verificationSteps": [
+        "Confirm Guest SSID maps to a dedicated Guest VLAN, has Layer-2 Client/Device Isolation enabled (guests cannot reach each other), and firewall rules block all RFC1918 internal access."
+      ],
+      "evidencePrompt": "Attach Guest SSID VLAN/Client Isolation screenshot and confirmation that internal subnets are unreachable from Guest Wi-Fi.",
+      "vendorPlaybooks": {
+        "unifi": [
+          "In UniFi Network: assign Guest SSID to the isolated Guest VLAN, enable `Client Device Isolation` and `Guest Hotspot` (or Network Isolation), and verify firewall blocks RFC1918 traffic."
+        ],
+        "aruba": [
+          "In HP Aruba / Instant On: configure the Guest WLAN as a Guest Network with dedicated Guest VLAN, client isolation (deny inter-user bridging), and internal RFC1918 block ACL."
+        ],
+        "cisco": [
+          "In Cisco Meraki / WLC: map Guest SSID to Guest VLAN (or Meraki NAT mode), enable client isolation, and deny access to all internal LAN subnets."
+        ],
+        "dell": [
+          "Assign Guest SSID to the isolated Guest VLAN with L2 client isolation enabled and firewall rules denying Guest-to-LAN routing."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "12.2;12.6", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AC.L2-3.1.16;SC.L2-3.13.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.312(e)(1)" },
+        "pci-dss": { "controlId": "1.3.1" },
+        "nist-800-53": { "controlId": "AC-18;SC-7" },
+        "nist-csf": { "controlId": "PR.IR-01" },
+        "soc2": { "controlId": "CC6.6" },
+        "iso-27001": { "controlId": "8.22" },
+        "iso-27002": { "controlId": "8.22" }
+      }
+    },
+    {
+      "checkId": "WIFI-MGMT-001",
+      "name": "Wireless controller and AP management isolated with MFA and firmware cadence",
+      "surface": "wireless",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Wireless Operations",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "wireless" },
+      "verificationSteps": [
+        "Verify all APs run current vendor-supported firmware and reside on the Management VLAN.",
+        "Confirm wireless management console requires MFA and disables unsecured local management protocols."
+      ],
+      "evidencePrompt": "Attach AP inventory/firmware screenshot and wireless controller admin MFA verification.",
+      "vendorPlaybooks": {
+        "unifi": [
+          "Place UniFi AP management IPs on the Management VLAN, enable scheduled Official firmware updates, and enforce MFA on all UniFi Console admins."
+        ],
+        "aruba": [
+          "Manage Aruba APs on the Management VLAN with Aruba Central / Instant On MFA enabled and scheduled firmware maintenance windows."
+        ],
+        "cisco": [
+          "Enforce MFA on Meraki Dashboard / WLC, place AP management on the Management VLAN, and maintain supported AP firmware."
+        ],
+        "dell": [
+          "Isolate wireless controller/AP management onto the Management VLAN, enforce MFA/TACACS+, and track firmware updates quarterly."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "12.1;6.5", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "SI.L2-3.14.1;IA.L2-3.5.3", "profiles": ["L2"] },
+        "pci-dss": { "controlId": "2.2.1;6.3.3" },
+        "nist-800-53": { "controlId": "CM-6;SI-2" },
+        "nist-csf": { "controlId": "PR.PS-01" },
+        "soc2": { "controlId": "CC7.1" },
+        "iso-27001": { "controlId": "8.8" },
+        "iso-27002": { "controlId": "8.8" }
+      }
+    },
+    {
+      "checkId": "WIFI-ROGUE-001",
+      "name": "Rogue access point detection and RF monitoring enabled",
+      "surface": "wireless",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Wireless Monitoring",
+      "severity": "Low",
+      "applicabilityRule": { "requiresSurface": "wireless" },
+      "verificationSteps": [
+        "Verify wireless controller/APs monitor for rogue/neighboring SSIDs broadcasting corporate names and alert IT when unauthorized APs are detected on office switches."
+      ],
+      "evidencePrompt": "Attach wireless controller Rogue AP / Air Marshal / RF monitoring alert configuration screenshot.",
+      "vendorPlaybooks": {
+        "unifi": [
+          "Enable UniFi Network -> Settings -> System -> Alerts for Rogue Access Point detection and review the Radios -> Environment view during quarterly reviews."
+        ],
+        "aruba": [
+          "Enable Aruba Wireless Intrusion Protection (WIP / Rogue AP detection) alerts in Aruba Central or Instant controller."
+        ],
+        "cisco": [
+          "Enable Cisco Meraki Air Marshal (or WLC Rogue Detection) alerting for SSID spoofing and rogue APs connected to the LAN."
+        ],
+        "dell": [
+          "Enable rogue AP detection alerts on the wireless controller and audit switch port MAC tables quarterly for unauthorized APs."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "1.3;13.2", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "AC.L2-3.1.16", "profiles": ["L2"] },
+        "pci-dss": { "controlId": "11.2.1" },
+        "nist-800-53": { "controlId": "AC-18;SI-4" },
+        "nist-csf": { "controlId": "DE.CM-01" },
+        "iso-27001": { "controlId": "8.16" },
+        "iso-27002": { "controlId": "8.16" }
+      }
+    },
+    {
+      "checkId": "DOC-INV-001",
+      "name": "Enterprise hardware and software asset inventory maintained and reviewed",
+      "surface": "documentation",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Asset Governance",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "documentation" },
+      "verificationSteps": [
+        "Verify a current inventory exists covering workstations, servers, hypervisors, network/wireless devices, and approved software (Intune, RMM, PSA/CMDB).",
+        "Confirm the inventory is reconciled at least semi-annually and unauthorized devices/software are triaged."
+      ],
+      "evidencePrompt": "Attach exported hardware/software asset register or PSA/Intune reconciliation ticket.",
+      "vendorPlaybooks": {
+        "documentation": [
+          "Reconcile Intune + RMM + network/firewall device lists in the client's CMDB/documentation portal and record owner, OS, lifecycle status, and review date."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "1.1;2.1", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "CM.L2-3.4.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.310(d)(1)" },
+        "pci-dss": { "controlId": "2.4;12.5.1" },
+        "nist-800-53": { "controlId": "CM-8" },
+        "nist-csf": { "controlId": "ID.AM-01;ID.AM-02" },
+        "soc2": { "controlId": "CC6.1" },
+        "iso-27001": { "controlId": "5.9" },
+        "iso-27002": { "controlId": "5.9" }
+      }
+    },
+    {
+      "checkId": "DOC-IR-001",
+      "name": "Incident Response Plan documented, contacts current, and tested annually",
+      "surface": "documentation",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Incident Response",
+      "severity": "High",
+      "applicabilityRule": { "requiresSurface": "documentation" },
+      "verificationSteps": [
+        "Confirm a written Incident Response Plan exists with named internal/MSP/legal/cyber-insurance contacts and escalation tiers.",
+        "Verify an annual tabletop exercise or post-incident review was completed within the last 12 months."
+      ],
+      "evidencePrompt": "Attach current signed Incident Response Plan and most recent annual tabletop summary.",
+      "vendorPlaybooks": {
+        "documentation": [
+          "Publish a client-specific Incident Response Plan (roles, cyber-insurance hotline, breach-notification deadlines, containment playbooks) and schedule a 60-minute annual tabletop exercise with leadership."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "17.1;17.2;17.7", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "IR.L2-3.6.1;IR.L2-3.6.3", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(6)(i)" },
+        "pci-dss": { "controlId": "12.10.1;12.10.2" },
+        "nist-800-53": { "controlId": "IR-1;IR-3;IR-8" },
+        "nist-csf": { "controlId": "RS.MA-01" },
+        "soc2": { "controlId": "CC7.4" },
+        "iso-27001": { "controlId": "5.24" },
+        "iso-27002": { "controlId": "5.24" }
+      }
+    },
+    {
+      "checkId": "DOC-TRAIN-001",
+      "name": "Security awareness training and phishing simulations active for all staff",
+      "surface": "documentation",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Awareness & Training",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "documentation" },
+      "verificationSteps": [
+        "Verify onboarding and annual security awareness training completion records (KnowBe4, Huntress SAT, Proofpoint, Defender Attack Simulation).",
+        "Confirm periodic phishing simulations are running and repeat clickers receive remedial training."
+      ],
+      "evidencePrompt": "Attach training platform completion report (>= 95% completion) and phishing simulation summary.",
+      "vendorPlaybooks": {
+        "documentation": [
+          "Enroll all active employees via Entra ID sync into the security awareness platform, assign annual baseline + role-based modules, and run monthly/quarterly phishing simulations."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "14.1;14.2", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "AT.L2-3.2.1;AT.L2-3.2.2", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(5)(i)" },
+        "pci-dss": { "controlId": "12.6.1" },
+        "nist-800-53": { "controlId": "AT-2" },
+        "nist-csf": { "controlId": "PR.AT-01" },
+        "soc2": { "controlId": "CC1.4" },
+        "iso-27001": { "controlId": "6.3" },
+        "iso-27002": { "controlId": "6.3" }
+      }
+    },
+    {
+      "checkId": "DOC-VENDOR-001",
+      "name": "Service provider inventory and vendor security risk register maintained",
+      "surface": "documentation",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Third-Party Risk",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "documentation" },
+      "verificationSteps": [
+        "Verify a maintained register of critical SaaS/IT/cloud service providers with data classification, SOC 2 / BAA / DPA status, and annual review dates."
+      ],
+      "evidencePrompt": "Attach service provider inventory register and sample BAA / SOC 2 review records.",
+      "vendorPlaybooks": {
+        "documentation": [
+          "Document all service providers handling sensitive client data (M365, EHR/ERP, backup, payroll, MSP), collect SOC 2/ISO/BAA artifacts annually, and track offboarding requirements."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "15.1;15.2", "profiles": ["IG1", "IG2", "IG3"] },
+        "cmmc": { "controlId": "RA.L2-3.11.1", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(b)(1)" },
+        "pci-dss": { "controlId": "12.8.1;12.8.2" },
+        "nist-800-53": { "controlId": "SA-9;SR-6" },
+        "nist-csf": { "controlId": "GV.SC-06" },
+        "soc2": { "controlId": "CC9.2" },
+        "iso-27001": { "controlId": "5.19" },
+        "iso-27002": { "controlId": "5.19" }
+      }
+    },
+    {
+      "checkId": "DOC-PENTEST-001",
+      "name": "Periodic external/internal vulnerability scanning and penetration testing performed",
+      "surface": "documentation",
+      "collectionMode": "manual",
+      "remediationMode": "manual",
+      "category": "Vulnerability Assessment",
+      "severity": "Medium",
+      "applicabilityRule": { "requiresSurface": "documentation" },
+      "verificationSteps": [
+        "Verify external vulnerability scans run at least quarterly (and internal scans / annual penetration test where required by IG2/IG3, PCI, CMMC, or HIPAA risk analysis).",
+        "Confirm critical/high findings are tracked to remediation."
+      ],
+      "evidencePrompt": "Attach most recent vulnerability scan executive summary and penetration test attestation/remediation tracker.",
+      "vendorPlaybooks": {
+        "documentation": [
+          "Schedule automated quarterly external vulnerability scans against all client public IPs (plus internal scans on servers/workstations) and engage an annual third-party penetration test for IG2/regulated clients."
+        ]
+      },
+      "frameworks": {
+        "cis-controls-v8": { "controlId": "7.5;7.6;18.1;18.2", "profiles": ["IG2", "IG3"] },
+        "cmmc": { "controlId": "RA.L2-3.11.2;RA.L2-3.11.3", "profiles": ["L2"] },
+        "hipaa": { "controlId": "164.308(a)(1)(ii)(A)" },
+        "pci-dss": { "controlId": "11.3.1;11.4.1" },
+        "nist-800-53": { "controlId": "RA-5;CA-8" },
+        "nist-csf": { "controlId": "ID.RA-01" },
+        "soc2": { "controlId": "CC4.1" },
+        "iso-27001": { "controlId": "8.8" },
+        "iso-27002": { "controlId": "8.8" }
+      }
+    }
+  ]
+}

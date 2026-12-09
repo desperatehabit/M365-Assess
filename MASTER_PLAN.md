@@ -294,33 +294,34 @@ Split into **4A** (immediate value for standard MSP clients across all surfaces 
 + existing Intune automation) and **4B** (full 15-framework worksheets & fleet views).
 
 ### Phase 4A — Client Environment Profile, Unified Multi-Surface Catalog & CIS Controls v8 Anchor
-- [ ] **Client Environment Profile (DB + BFF + Tenant Settings UI):** persist per-client active
+- [x] **Client Environment Profile (DB + BFF + Tenant Settings UI):** persist per-client active
       surfaces and vendor stack (firewall, switching/wireless, hypervisor, endpoint management,
       Windows/Linux server presence, office count) and use it to auto-scope N/A controls and pick
-      vendor-specific manual remediation playbooks.
-- [ ] **Unified control & finding schema** with `surface` (`m365`, `endpoint-windows`,
+      vendor-specific manual remediation playbooks. _Implemented 2026-12-08: migration `0139_tenant_environment_profile.sql`, `@m365-assess/contracts/environment-profile`, `GET/PUT /v1/tenants/:tenantId/environment-profile`, Tenant Detail `Environment Profile` tab, and reusable `EnvironmentProfileChip`._
+- [x] **Unified control & finding schema** with `surface` (`m365`, `endpoint-windows`,
       `endpoint-macos`, `server-windows`, `server-linux`, `hypervisor`, `network`, `wireless`,
       `documentation`), `source` discriminator, and `collectionMode` (`automated` | `manual`);
-      roll-up rule with tests that mix M365, Intune, and manual non-M365 findings.
-- [ ] **Manual-first Endpoint, Server (Windows & Linux), Hypervisor, Network & Wireless control
+      roll-up rule with tests that mix M365, Intune, and manual non-M365 findings. _Implemented 2026-12-08: migration `0140_framework_control_decisions.sql`, `@m365-assess/contracts/frameworks`, `portal/bff/src/domain/frameworks/{catalog,rollup,cis-v8-safeguards}.ts`, and seamless `manual` → `automated` checkId upgrade._
+- [x] **Manual-first Endpoint, Server (Windows & Linux), Hypervisor, Network & Wireless control
       catalog:** author structured controls mapped first to **CIS Controls v8 (IG1/IG2)** — and
       cross-mapped to CMMC 2.0, HIPAA, PCI DSS, NIST 800-53/CSF, SOC 2, ISO 27001, STIG — each
-      with verification steps, evidence prompts, and vendor-tailored manual remediation playbooks:
-  - [ ] **Endpoints (Windows/macOS workstations):** BitLocker/FileVault, local admin removal,
+      with verification steps, evidence prompts, and vendor-tailored manual remediation playbooks
+      (`src/M365-Assess/controls/manual-controls.json`):
+  - [x] **Endpoints (Windows/macOS workstations):** BitLocker/FileVault, local admin removal,
         EDR/AV, OS & third-party patching, host firewall, USB/removable media, screen lock,
         browser/DNS filtering, Intune enrollment & compliance.
-  - [ ] **Servers (Windows & Linux):** CIS Windows Server & CIS Linux (Ubuntu/RHEL/Debian)
+  - [x] **Servers (Windows & Linux):** CIS Windows Server & CIS Linux (Ubuntu/RHEL/Debian)
         hardening checklists (SSH key-only/root disable, unattended/managed patching, host
         firewall `ufw`/`firewalld`, auditd/EventLog forwarding, service minimization, DoD STIG
         overlay for CMMC L2 servers).
-  - [ ] **Hypervisors:** VMware (vCenter/vSphere/vSAN — ESXi lockdown mode, SSH disabled, patching,
+  - [x] **Hypervisors:** VMware (vCenter/vSphere/vSAN — ESXi lockdown mode, SSH disabled, patching,
         management VLAN isolation, immutable backups, MFA/SSO) and Hyper-V (host isolation,
         BitLocker/TPM, Shielded/vTPM VMs, patching, backup isolation).
-  - [ ] **Network & Firewalls:** SonicWall (including FIPS mode for HIPAA/CMMC), FortiGate, Cisco
+  - [x] **Network & Firewalls:** SonicWall (including FIPS mode for HIPAA/CMMC), FortiGate, Cisco
         — admin MFA, no WAN management, egress filtering, VLAN segmentation (corporate / guest /
         IoT / management / server), IDS/IPS & SSL inspection, firmware cadence, syslog/SIEM
         forwarding, backup configs.
-  - [ ] **Wireless:** UniFi, HP Aruba, Cisco, Dell — WPA2/WPA3-Enterprise (802.1X) for corporate
+  - [x] **Wireless:** UniFi, HP Aruba, Cisco, Dell — WPA2/WPA3-Enterprise (802.1X) for corporate
         SSID, strict client & VLAN isolation on guest Wi-Fi, rogue AP detection, management plane
         isolation, AP firmware cadence.
 - [ ] **Validate & enable the 15 existing Intune remediation scripts** (`src/M365-Assess/Remediate/Scripts/Intune/`
@@ -330,22 +331,23 @@ Split into **4A** (immediate value for standard MSP clients across all surfaces 
       `INTUNE-MOBILEENCRYPT-001`, `INTUNE-ENROLL-001`, `INTUNE-ENROLLMENT-001`,
       `INTUNE-AUTODISC-001`, `INTUNE-INVENTORY-001`) + add a script for `INTUNE-FIREWALL-001` so
       Intune-managed workstation fleets get automated fixes right away.
-- [ ] **CIS Controls v8 (IG1/IG2) worksheet** built on the shared `compliance-worksheet`
+- [x] **CIS Controls v8 (IG1/IG2) worksheet** built on the shared `compliance-worksheet`
       primitives (filtering by Implementation Group IG1/IG2/IG3, surface, vendor playbook,
-      automated vs manual, inline remediation, finding detail drawer, batched re-assessment).
+      automated vs manual, inline remediation, finding detail drawer, batched re-assessment). _Implemented 2026-12-08 at `/frameworks/cis-controls-v8`._
 
 ### Phase 4B — Remaining Frameworks, Applicability & Fleet Rollups
-- [ ] Feed existing M365 & Intune findings into the unified control model.
-- [ ] Framework enrolment per client and unified `/frameworks` Hub across all 15 shipped
-      frameworks (CIS v8, CIS M365, CMMC 2.0, HIPAA, PCI DSS v4, NIST 800-53 r5, NIST CSF 2.0,
-      SOC 2, ISO 27001/27002, CISA SCuBA, FedRAMP, Essential Eight, DISA STIG, MITRE ATT&CK) with
-      framework-specific UI adapters (e.g. HIPAA Required/Addressable, PCI Compensating Control,
-      ISO 27001 SoA, Essential Eight ML1–3, STIG CAT I–III).
-- [ ] Applicability (manual + Environment Profile auto-scoped `not-applicable`, with justification)
+- [x] Feed existing M365 & Intune findings into the unified control model.
+- [x] Unified `/frameworks` Hub across all 15 shipped frameworks (CIS v8, CIS M365, CMMC 2.0,
+      HIPAA, PCI DSS v4, NIST 800-53 r5, NIST CSF 2.0, SOC 2, ISO 27001/27002, CISA SCuBA,
+      FedRAMP, Essential Eight, DISA STIG, MITRE ATT&CK) with framework-specific UI adapters
+      (HIPAA Required/Addressable, PCI Compensating Control, ISO 27001 SoA, Essential Eight ML1–3,
+      CISA SCuBA Shall/Should, STIG CAT I–III). _Remaining: explicit per-client framework enrolment
+      opt-in filter._
+- [x] Applicability (manual + Environment Profile auto-scoped `not-applicable`, with justification)
       and manual attestation with expiry / review cadence.
-- [ ] Coverage view: controls by surface (`automated` vs `manual` vs `no source`) so operators see
+- [x] Coverage view: controls by surface (`automated` vs `manual` vs `no source`) so operators see
       exact manual vs automated coverage per client.
-- [ ] Fleet compliance view across clients.
+- [ ] Per-client framework enrolment opt-in and fleet compliance view across clients.
 
 **Exit:** a standard MSP client configured with its Environment Profile and enrolled in CIS
 Controls v8 (plus CMMC L2 / HIPAA where needed) shows every M365, endpoint, server (Windows &

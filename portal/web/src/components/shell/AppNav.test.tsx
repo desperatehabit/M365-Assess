@@ -30,6 +30,8 @@ const LEGACY_NAV_HREFS = [
   "/reports/builder",
   "/remediation",
   "/remediation/history",
+  "/frameworks",
+  "/frameworks/cis-controls-v8",
   "/ssp",
   "/cis-benchmark",
   "/standards",

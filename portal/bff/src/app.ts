@@ -38,6 +38,8 @@ import {
   SqliteScheduleRepository,
   SqliteSspRepository,
   SqliteCisWorksheetRepository,
+  SqliteEnvironmentProfileRepository,
+  SqliteFrameworkDecisionsRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -446,6 +448,10 @@ import { CUSTOM_SCRIPT_COMMAND, createScheduleRoutes } from "./routes/schedules.
 import { createScriptRoutes, type ScriptAuditPort } from "./routes/scripts.js";
 import { createSspRoutes } from "./routes/ssp.js";
 import { createCisRoutes } from "./routes/cis.js";
+import { createEnvironmentProfileRoutes, hydrateEnvironmentProfile } from "./routes/environment-profile.js";
+import { createFrameworksRoutes } from "./routes/frameworks.js";
+import { loadAllFrameworkCatalogs } from "./domain/frameworks/catalog.js";
+import type { CisDecision } from "@m365-assess/contracts/cis";
 import { createJobRoutes } from "./routes/jobs.js";
 import { createCisRunSource, createCisStore } from "./adapters/cis.js";
 import { loadCisCatalog } from "./domain/cis-benchmark/catalog.js";
@@ -833,6 +839,10 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const sspRepo = new SqliteSspRepository(db, schemaVersion);
   // CIS benchmark worksheet (T-0990): recorded decisions; results come from the runs.
   const cisRepo = new SqliteCisWorksheetRepository(db, schemaVersion);
+  // Per-client Environment Profile (MASTER_PLAN Phase 4A): active surfaces and vendor stack.
+  const environmentProfileRepo = new SqliteEnvironmentProfileRepository(db, schemaVersion);
+  // Generic multi-surface framework control decisions (MASTER_PLAN Phase 4A/4B).
+  const frameworkDecisionsRepo = new SqliteFrameworkDecisionsRepository(db, schemaVersion);
   // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
   // the remediation routes do; the db row calls it checkId.
   // Per-tenant remediation allowlist (T-0987): opt-in, so a tenant starts with nothing allowed.
@@ -1549,6 +1559,52 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       store: createCisStore(cisRepo),
       runs: createCisRunSource(repo),
       catalog: () => loadCisCatalog(),
+      checkContext: (checkId) => {
+        const info = loadRemediationContextCatalog().get(checkId)?.checkInfo;
+        if (!info) return undefined;
+        return {
+          checkId: info.checkId,
+          name: info.name,
+          collector: info.collector,
+          severity: info.severity,
+          rationale: info.rationale,
+          impact: info.impact,
+          disruptionRisk: info.disruptionRisk,
+          disruptionNote: info.disruptionNote,
+          remediationSummary: info.remediationSummary,
+        };
+      },
+      tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
+      ...caller,
+    }),
+    // Per-client Environment Profile (MASTER_PLAN Phase 4A).
+    ...createEnvironmentProfileRoutes({
+      store: environmentProfileRepo,
+      ...caller,
+    }),
+    // Multi-surface compliance frameworks hub & worksheets (MASTER_PLAN Phase 4A/4B).
+    ...createFrameworksRoutes({
+      store: {
+        listDecisions: async (tenantId, frameworkId) =>
+          (await frameworkDecisionsRepo.listDecisions(tenantId, frameworkId)).map((row) => ({
+            ...row,
+            decision: row.decision as CisDecision,
+          })),
+        upsertDecision: async (decision) => {
+          const row = await frameworkDecisionsRepo.upsertDecision({
+            ...decision,
+            evidence: [...decision.evidence],
+            metadata: { ...decision.metadata },
+          });
+          return { ...row, decision: row.decision as CisDecision };
+        },
+        deleteDecision: (tenantId, frameworkId, controlId, actor) =>
+          frameworkDecisionsRepo.deleteDecision(tenantId, frameworkId, controlId, actor),
+      },
+      runs: createCisRunSource(repo),
+      getEnvironmentProfile: async (tenantId) =>
+        hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(tenantId)),
+      catalogs: () => loadAllFrameworkCatalogs(),
       checkContext: (checkId) => {
         const info = loadRemediationContextCatalog().get(checkId)?.checkInfo;
         if (!info) return undefined;

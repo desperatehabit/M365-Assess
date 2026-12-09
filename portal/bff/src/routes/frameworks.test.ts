@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { defaultTenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
+import type { FrameworkControlDecisionRecord, FrameworkHubView, FrameworkWorksheetView } from "@m365-assess/contracts/frameworks";
+import { loadAllFrameworkCatalogs } from "../domain/frameworks/catalog.js";
+import { ALL_TENANTS } from "../rbac/scope.js";
+import type { Caller } from "../rbac/authorize.js";
+import type { RequestContext, Route } from "../server.js";
+import {
+  FRAMEWORK_CONTROLS_BULK_PATH,
+  FRAMEWORK_CONTROL_PATH,
+  FRAMEWORK_WORKSHEET_PATH,
+  FRAMEWORKS_HUB_PATH,
+  FRAMEWORKS_PERMISSIONS,
+  createFrameworksRoutes,
+  type FrameworkDecisionsStore,
+} from "./frameworks.js";
+
+function memoryDecisions(): FrameworkDecisionsStore {
+  const map = new Map<string, FrameworkControlDecisionRecord>();
+  return {
+    async listDecisions(tenantId, frameworkId) {
+      return [...map.values()].filter(
+        (d) => d.tenantId === tenantId && (!frameworkId || d.frameworkId === frameworkId),
+      );
+    },
+    async upsertDecision(decision) {
+      map.set(`${decision.tenantId}:${decision.frameworkId}:${decision.controlId}`, decision);
+      return decision;
+    },
+    async deleteDecision(tenantId, frameworkId, controlId) {
+      return map.delete(`${tenantId}:${frameworkId}:${controlId}`);
+    },
+  };
+}
+
+function findHandler(routes: Route[], method: string, path: string) {
+  const match = routes.find((r) => r.method === method && r.path === path);
+  if (!match) throw new Error(`Missing route ${method} ${path}`);
+  return match.handler;
+}
+
+function ctx(params: Record<string, string>, body?: unknown): RequestContext {
+  return {
+    method: "GET",
+    url: "/",
+    headers: {},
+    params,
+    query: new URLSearchParams(),
+    body,
+    correlationId: "corr-1",
+  } as unknown as RequestContext;
+}
+
+describe("frameworks routes", () => {
+  const caller: Caller = {
+    roles: ["admin"],
+    userId: "op-1",
+    permissions: [FRAMEWORKS_PERMISSIONS.read, FRAMEWORKS_PERMISSIONS.write],
+    tenantScope: ALL_TENANTS,
+  };
+
+  it("serves hub summary, CIS v8 worksheet, and single + bulk control decisions", async () => {
+    const store = memoryDecisions();
+    const routes = createFrameworksRoutes({
+      store,
+      runs: {
+        listRuns: async () => [],
+        listFindings: async () => [],
+      },
+      getEnvironmentProfile: async (tenantId) => defaultTenantEnvironmentProfile(tenantId),
+      catalogs: () => loadAllFrameworkCatalogs(),
+      tenantName: async () => "Acme Corp",
+      resolveCaller: () => caller,
+      now: () => "2026-12-08T19:00:00.000Z",
+    });
+
+    const hubRes = await findHandler(routes, "GET", FRAMEWORKS_HUB_PATH)(ctx({ tenantId: "t-1" }));
+    expect(hubRes.status).toBe(200);
+    const hub = hubRes.body as FrameworkHubView;
+    expect(hub.frameworks.length).toBeGreaterThanOrEqual(15);
+    expect(hub.frameworks[0].framework.frameworkId).toBe("cis-controls-v8");
+
+    const wsRes = await findHandler(routes, "GET", FRAMEWORK_WORKSHEET_PATH)(
+      ctx({ tenantId: "t-1", frameworkId: "cis-controls-v8" }),
+    );
+    expect(wsRes.status).toBe(200);
+    const ws = wsRes.body as FrameworkWorksheetView;
+    expect(ws.framework.frameworkId).toBe("cis-controls-v8");
+    expect(ws.items.length).toBeGreaterThan(20);
+
+    // Record a single decision.
+    const putOne = await findHandler(routes, "PUT", FRAMEWORK_CONTROL_PATH)(
+      ctx(
+        { tenantId: "t-1", frameworkId: "cis-controls-v8", controlId: "12.2" },
+        {
+          decision: "implemented",
+          justification: "Verified VLAN isolation on SonicWall",
+          evidence: ["vlan-diagram.png"],
+          owner: "NetOps",
+          reviewDate: "2027-06-01",
+          metadata: { vendor: "sonicwall" },
+        },
+      ),
+    );
+    expect(putOne.status).toBe(200);
+
+    // Accepted risk without justification should fail 400.
+    await expect(
+      findHandler(routes, "PUT", FRAMEWORK_CONTROL_PATH)(
+        ctx(
+          { tenantId: "t-1", frameworkId: "cis-controls-v8", controlId: "12.2" },
+          { decision: "accepted-risk", justification: "" },
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Bulk record & clear.
+    const bulkSave = await findHandler(routes, "PUT", FRAMEWORK_CONTROLS_BULK_PATH)(
+      ctx(
+        { tenantId: "t-1", frameworkId: "cis-controls-v8" },
+        {
+          controlIds: ["1.1", "2.1"],
+          decision: "implemented",
+          justification: "CMDB inventory reconciled",
+        },
+      ),
+    );
+    expect(bulkSave.status).toBe(200);
+    expect((bulkSave.body as { updated: number }).updated).toBe(2);
+
+    const bulkClear = await findHandler(routes, "PUT", FRAMEWORK_CONTROLS_BULK_PATH)(
+      ctx(
+        { tenantId: "t-1", frameworkId: "cis-controls-v8" },
+        { controlIds: ["1.1", "2.1"], decision: null },
+      ),
+    );
+    expect(bulkClear.status).toBe(200);
+    expect((bulkClear.body as { cleared: number }).cleared).toBe(2);
+
+    // Delete single decision.
+    const delOne = await findHandler(routes, "DELETE", FRAMEWORK_CONTROL_PATH)(
+      ctx({ tenantId: "t-1", frameworkId: "cis-controls-v8", controlId: "12.2" }),
+    );
+    expect(delOne.status).toBe(204);
+  });
+});

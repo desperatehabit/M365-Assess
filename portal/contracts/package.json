@@ -31,6 +31,14 @@
       "types": "./dist/cis.d.ts",
       "import": "./dist/cis.js"
     },
+    "./environment-profile": {
+      "types": "./dist/environment-profile.d.ts",
+      "import": "./dist/environment-profile.js"
+    },
+    "./frameworks": {
+      "types": "./dist/frameworks.d.ts",
+      "import": "./dist/frameworks.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [

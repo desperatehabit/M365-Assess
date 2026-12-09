@@ -205,6 +205,7 @@
         'controls\role-tiers.json'
         'controls\sku-feature-map.json'
         'controls\registry.json'
+        'controls\manual-controls.json'
         'controls\sync-scope.json'
         'controls\licensing-overlay.json'
         'controls\risk-severity.json'

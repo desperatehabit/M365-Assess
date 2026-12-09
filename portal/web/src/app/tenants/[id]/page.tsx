@@ -5,8 +5,9 @@ import {
   TenantAccessPanel,
   type TenantCredentialSummary,
 } from "../../../components/TenantAccessPanel";
+import { TenantEnvironmentProfilePanel } from "../../../components/TenantEnvironmentProfilePanel";
 
-type DetailTab = "overview" | "access" | "groups" | "variables" | "history";
+type DetailTab = "overview" | "environment" | "access" | "groups" | "variables" | "history";
 
 interface TenantDetailData {
   id: string;
@@ -205,6 +206,21 @@ export default function TenantDetailPage({
   const [testResult, setTestResult] = useState<string | null>(null);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    if (
+      requested === "overview" ||
+      requested === "environment" ||
+      requested === "access" ||
+      requested === "groups" ||
+      requested === "variables" ||
+      requested === "history"
+    ) {
+      setActiveTab(requested);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!tenantId) return;
     void loadData();
   }, [tenantId]);
@@ -387,6 +403,14 @@ export default function TenantDetailPage({
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab("environment")}
+          style={tabButtonStyle(activeTab === "environment")}
+          data-testid="tab-environment"
+        >
+          Environment Profile
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab("access")}
           style={tabButtonStyle(activeTab === "access")}
           data-testid="tab-access"
@@ -459,7 +483,14 @@ export default function TenantDetailPage({
         </div>
       )}
 
-      {/* Tab 2: Access (reader and write credentials, T-0942) */}
+      {/* Tab 2: Environment Profile (MASTER_PLAN Phase 4A) */}
+      {activeTab === "environment" && (
+        <div data-testid="environment-tab-content">
+          <TenantEnvironmentProfilePanel tenantId={tenantId} />
+        </div>
+      )}
+
+      {/* Tab 3: Access (reader and write credentials, T-0942) */}
       {activeTab === "access" && (
         <TenantAccessPanel
           tenantId={tenantId}
