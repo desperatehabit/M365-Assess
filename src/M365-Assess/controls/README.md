@@ -43,10 +43,23 @@ M365-Assess repo
 | `frameworks/pci-dss-v4.json` | PCI DSS v4.0.1 requirement definitions |
 | `frameworks/soc2-tsc.json` | SOC 2 Trust Services Criteria |
 | `frameworks/stig.json` | DISA STIG M365 rules |
+| `policy-templates/index.json` | Index of the 20 policy starter templates: title, category, variables, linked `DOC-*` checks, and the framework controls each policy documents |
+| `policy-templates/*.md` | The policy starter templates themselves (see below) |
 
 <!-- registry-stats:files:begin -->
 `registry.json` currently contains **293 checks** across **16 collector families**, including **7 local extension checks**. Mappings span **20 framework keys**, 15 of which have report-view definitions in `frameworks/`.
 <!-- registry-stats:files:end -->
+
+## Policy Templates
+
+`policy-templates/` holds 20 policy documents an organization can adopt as a starting point: an umbrella information security policy, one policy per control family, an incident response plan, and a HIPAA privacy, breach notification and sanctions policy. The text is original to this project and ships under the module's MIT license. It is not legal advice: each organization must review and adapt a template before approving it.
+
+Unlike `registry.json`, these files are maintained here and are not synced from CheckID.
+
+- **Placeholders.** Templates use nine `{{variable}}` placeholders: `clientName`, `m365TenantDomain`, `effectiveDate`, `securityOfficer`, `reviewCadence`, `firewallVendor`, `networkWirelessVendor`, `hypervisor`, `endpointManagement`. Each template's entry in `index.json` declares the ones it uses.
+- **Markdown subset.** Headings to level 3, flat lists, paragraphs and bold only. The portal renders nothing else, so tables, links, code spans and nested lists are not used.
+- **Mappings.** `frameworks` in `index.json` lists the controls a policy documents, for `cis-controls-v8`, `cmmc`, `hipaa`, `pci-dss`, `nist-800-53`, `soc2` and `iso-27001`. Only controls the policy text states a rule for are listed; an empty array means the policy maps to nothing in that framework. A written policy shows that a rule exists, not that a technical safeguard is switched on.
+- **Tests.** `tests/controls/policy-templates.Tests.ps1` checks the index, every template's sections and placeholders, the control id formats, and the module `FileList`.
 
 ## Updating Registry Data
 
