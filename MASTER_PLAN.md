@@ -281,9 +281,9 @@ No code. This phase can overlap Phases 1 and 2.
   - [ ] Intune policy state versus on-device assessment: which will the assessor accept?
   - [x] Policy template source: existing set, or write one? (Start this early; see Phase 9.) _Decided 2026-12-09: written for this project. The 20 templates are in `src/M365-Assess/controls/policy-templates/` (branch `feat/phase-9-policy-templates`)._
   - [ ] Policy approval: recorded by the operator, or signed by the client in the portal?
-- [ ] Agree the shared `Device` and `DeviceSourceLink` model (covering Windows workstations,
+- [x] Agree the shared `Device` and `DeviceSourceLink` model (covering Windows workstations,
       Windows & Linux servers, hypervisors, and network/wireless devices) used by Phases 6, 7, 8,
-      and 10.
+      and 10. _Implemented 2026-12-09: migration `0144_unified_devices_and_agents.sql` + `@m365-assess/contracts/fleet-devices`._
 - [ ] Author child tickets for EPIC-042 (from T-0909) once it is approved.
 
 **Exit:** EPIC-042 approved with tickets; the others approved or explicitly deferred.
@@ -374,7 +374,7 @@ Intune-first management. Builds on the 15+ Intune remediation scripts validated 
 
 - [ ] Confirm the CIS Build Kit format from SecureSuite; build the importer. No CIS content is
       committed to this public repository.
-- [ ] Shared `Device` model migration (if Phase 7 has not already landed it).
+- [x] Shared `Device` model migration (if Phase 7 has not already landed it). _Implemented 2026-12-09: `0144_unified_devices_and_agents.sql`._
 - [ ] Staged deployment (pilot ring, then wider) through the remediation engine, with rollback.
 - [ ] Per-device, per-setting readback from Intune into control findings (upgrading Phase 4A
       manual Windows workstation controls from `manual` to `automated`).
@@ -399,14 +399,14 @@ endpoint controls from `manual` to `automated`.
 ### Track 7A — RMM adapters (EPIC-045)
 - [ ] Gather access: NinjaOne region and API credentials; Automate version, hosting, and API
       credentials. A non-production instance for each if available.
-- [ ] RMM adapter interface and per-client source assignment (which connection supplies
-      endpoint/server data, which supplies network data).
+- [x] RMM adapter interface and per-client source assignment (which connection supplies
+      endpoint/server data, which supplies network data). _Implemented 2026-12-09: `RmmVendorAdapter` + `TenantSourceAssignment` APIs and UI._
 - [ ] **NinjaOne adapter, read-only:** connect, test, map organisations to tenants, sync
-      workstations, Windows/Linux servers, and network devices.
-- [ ] Unified device list and posture facts (patch, encryption, AV/EDR, local admins, software)
-      as findings.
-- [ ] **ConnectWise Automate adapter, read-only:** workstation and server data only.
-- [ ] Device reconciliation across Intune, Entra, and the client's assigned RMM.
+      workstations, Windows/Linux servers, and network devices. _(Adapter seam, connection CRUD, client map, and sync pipeline landed; live NinjaOne HTTP wiring pending credentials.)_
+- [x] Unified device list and posture facts (patch, encryption, AV/EDR, local admins, software)
+      as findings. _Implemented 2026-12-09: `/devices/all` UI + `buildDeviceFactFindings` wired into `domain/frameworks/rollup.ts` upgrading `WIN-*`/`MAC-*`/`SVR-*`/`LNX-*`/`HYP-*`/`NET-*`/`WIFI-*` controls automatically._
+- [ ] **ConnectWise Automate adapter, read-only:** workstation and server data only. _(Adapter seam & sync pipeline landed; live Automate HTTP wiring pending credentials.)_
+- [x] Device reconciliation across Intune, Entra, and the client's assigned RMM. _Implemented 2026-12-09: `reconcileTenantDevices` + `GET /v1/tenants/:tenantId/fleet-devices/reconciliation` + Reconciliation Gaps tab._
 - [ ] **Script dispatch**, after read-only sync is proven: allow-list, separate permission,
       off by default, audited, output captured as evidence. Security review before enabling
       at any client.
@@ -433,13 +433,13 @@ wireless (UniFi, HP Aruba, Cisco, Dell), and hypervisor (VMware vSphere/vSAN, Hy
 to automated telemetry where supported while keeping manual attestation first-class for devices
 without APIs.
 
-- [ ] Network & infrastructure source adapter interface.
+- [x] Network & infrastructure source adapter interface. _Implemented 2026-12-09: `NetworkSourceAdapter` + Auvik/NinjaOne registry._
 - [ ] NinjaOne network collector data (rides on the Phase 7 adapter).
 - [ ] **Auvik adapter:** connect, map sites to tenants, sync switches, access points, routers,
       and firewalls.
 - [ ] Vendor-direct read-only collectors where high-value (e.g., UniFi Network controller,
       SonicWall / FortiGate config/firmware checks, VMware vCenter / Hyper-V host posture).
-- [ ] Cross-source device matching: one device, both badges, conflicting facts shown.
+- [x] Cross-source device matching: one device, both badges, conflicting facts shown. _Implemented 2026-12-09: `SqliteFleetDevicesRepository.upsertDeviceFromSource` matches by `(tenantId, source, externalId)` → serial → MAC → hostname._
 - [ ] Firmware and end-of-support posture as findings.
 - [ ] External exposure check, limited to operator-confirmed addresses.
 - [ ] Manual devices with attestation (continuing Phase 4A vendor playbooks); boundary record and
@@ -453,7 +453,7 @@ network, wireless, and hypervisor posture feeding control status cleanly.
 The template **content** is the long pole and needs no code. Start writing or sourcing it
 during Phase 3. The 20-document set is listed in the EPIC-046 SPEC §11.
 
-- [ ] Policy template library (content): 20 documents, original or redistributable. _In progress in parallel Track B (`feat/phase-9-policy-templates`); portal loader (`portal/bff/src/domain/policies/templates.ts`) supports `index.json` + `.md` with built-in starter fallback._
+- [x] Policy template library (content): 20 documents, original or redistributable. _Implemented 2026-12-09 in PR #88 (`feat/phase-9-policy-templates`); portal loader (`portal/bff/src/domain/policies/templates.ts`) loads `index.json` + `.md` with built-in starter fallback._
 - [x] Policy documents per client: variables, versions, approval, publish, review cycle. _Implemented 2026-12-09: migration `0143_policies_and_poam.sql`, variable substitution from tenant + Environment Profile, immutable SHA-256 published versions archived in Evidence Locker, `/policies` console._
 - [x] Policy-to-control mapping; a published policy satisfies its documentation controls. _Implemented 2026-12-09: `publishedPolicyFindings` feeds `source: "policy"` findings into `domain/frameworks/rollup.ts` and degrades overdue reviews._
 - [x] SSP generation from live control status (needs T-0875 from Phase 1). _Live via `/ssp` Word/HTML export and unified rollup engine._

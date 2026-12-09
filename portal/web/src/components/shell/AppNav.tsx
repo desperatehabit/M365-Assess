@@ -341,6 +341,16 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       label: "Devices & enrollment",
       items: [
         {
+          href: "/devices/all",
+          label: "All devices",
+          description: "Unified multi-surface inventory across Intune, RMM, network tools, and first-party agents with reconciliation.",
+        },
+        {
+          href: "/devices/agents",
+          label: "Portal agents",
+          description: "First-party read-only Windows & Linux posture collectors, enrolment tokens, and check-in health.",
+        },
+        {
           href: "/intune/devices",
           label: "Managed devices",
           description: "Devices enrolled in Intune and their compliance state.",

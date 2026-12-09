@@ -25,6 +25,7 @@ import {
   buildFrameworkWorksheet,
 } from "../domain/frameworks/rollup.js";
 import type { PublishedPolicyFinding } from "../domain/policies/rollup-bridge.js";
+import type { DeviceAutomatedFinding } from "../domain/fleet-devices/rollup-bridge.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
 import { isTenantAllowed } from "../rbac/scope.js";
@@ -85,6 +86,7 @@ export interface FrameworksRouteOptions {
   readonly enrolments?: FrameworkEnrolmentsStore;
   readonly listTenants?: () => Promise<readonly FleetTenantSummary[]>;
   readonly getPolicyFindings?: (tenantId: string) => Promise<readonly PublishedPolicyFinding[]>;
+  readonly getDeviceFindings?: (tenantId: string) => Promise<readonly DeviceAutomatedFinding[]>;
   readonly runs: CisRunSource;
   readonly getEnvironmentProfile: (tenantId: string) => Promise<TenantEnvironmentProfile>;
   readonly catalogs: () => readonly LoadedFrameworkCatalog[];
@@ -225,14 +227,16 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const tenantId = requireParam(ctx, "tenantId");
     requireTenantInScope(caller, tenantId);
 
-    const [environmentProfile, runEntries, allDecisions, enrolments, policyFindings, tenantName] = await Promise.all([
-      options.getEnvironmentProfile(tenantId),
-      loadTenantRuns(options.runs, tenantId),
-      options.store.listDecisions(tenantId),
-      options.enrolments ? options.enrolments.listEnrolments(tenantId) : Promise.resolve([]),
-      options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
-      options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
-    ]);
+    const [environmentProfile, runEntries, allDecisions, enrolments, policyFindings, deviceFindings, tenantName] =
+      await Promise.all([
+        options.getEnvironmentProfile(tenantId),
+        loadTenantRuns(options.runs, tenantId),
+        options.store.listDecisions(tenantId),
+        options.enrolments ? options.enrolments.listEnrolments(tenantId) : Promise.resolve([]),
+        options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
+        options.getDeviceFindings ? options.getDeviceFindings(tenantId) : Promise.resolve([]),
+        options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
+      ]);
 
     const frameworks = buildFrameworkHubCards({
       catalogs: options.catalogs(),
@@ -243,6 +247,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       allDecisions,
       enrolments,
       policyFindings,
+      deviceFindings,
       now: now(),
     });
 
@@ -264,11 +269,12 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     requireTenantInScope(caller, tenantId);
 
     const catalog = findCatalog(frameworkId);
-    const [environmentProfile, runEntries, decisions, policyFindings, tenantName] = await Promise.all([
+    const [environmentProfile, runEntries, decisions, policyFindings, deviceFindings, tenantName] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
       loadTenantRuns(options.runs, tenantId),
       options.store.listDecisions(tenantId, frameworkId),
       options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
+      options.getDeviceFindings ? options.getDeviceFindings(tenantId) : Promise.resolve([]),
       options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
 
@@ -280,6 +286,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       runs: runEntries,
       decisions,
       policyFindings,
+      deviceFindings,
       checkContext: options.checkContext,
       now: now(),
     });
@@ -490,10 +497,12 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
 
     const tenantInputs = await Promise.all(
       allowedTenants.map(async (t) => {
-        const [environmentProfile, runs, decisions] = await Promise.all([
+        const [environmentProfile, runs, decisions, policyFindings, deviceFindings] = await Promise.all([
           options.getEnvironmentProfile(t.id),
           loadTenantRuns(options.runs, t.id),
           options.store.listDecisions(t.id),
+          options.getPolicyFindings ? options.getPolicyFindings(t.id) : Promise.resolve([]),
+          options.getDeviceFindings ? options.getDeviceFindings(t.id) : Promise.resolve([]),
         ]);
         return {
           tenantId: t.id,
@@ -503,6 +512,8 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
           runs,
           decisions,
           enrolments: enrolmentsByTenant.get(t.id) ?? [],
+          policyFindings,
+          deviceFindings,
         };
       }),
     );

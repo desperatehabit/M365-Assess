@@ -1,0 +1,1209 @@
+// Unified multi-surface Fleet Devices, RMM/Network Connections, Source Assignments,
+// and First-Party Agent repository (migration 0144_unified_devices_and_agents.sql).
+//
+// Shared persistence foundation for EPIC-044, EPIC-045, EPIC-047, and EPIC-048.
+// Every mutating operation writes an audit_events entry. Cross-source device matching
+// reconciles devices by (tenant_id, source, external_id) -> serial -> mac_address ->
+// lowercase hostname without duplicating records.
+import { randomUUID } from "node:crypto";
+import Database from "better-sqlite3";
+import { SchemaVersionError } from "./repository.js";
+import {
+  SCHEMA_VERSIONS_TABLE,
+  loadMigrations,
+  runMigrations,
+  type OpenSqliteRepositoryOptions,
+} from "./sqlite-repository.js";
+
+type Row = Record<string, unknown>;
+
+export interface FleetDeviceDbRow {
+  id: string;
+  tenantId: string;
+  kind: string;
+  platform: string;
+  hostname: string;
+  serial: string | null;
+  macAddress: string | null;
+  osName: string | null;
+  osVersion: string | null;
+  vendor: string | null;
+  model: string | null;
+  ipAddress: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeviceSourceLinkDbRow {
+  id: string;
+  deviceId: string;
+  tenantId: string;
+  source: string;
+  externalId: string;
+  connectionId: string | null;
+  externalName: string | null;
+  lastSyncedAt: string;
+  createdAt: string;
+}
+
+export interface DeviceFactDbRow {
+  id: string;
+  deviceId: string;
+  tenantId: string;
+  factKind: string;
+  checkId: string | null;
+  status: string;
+  summary: string;
+  currentValue: string | null;
+  recommendedValue: string | null;
+  source: string;
+  observedAt: string;
+  expiresAt: string | null;
+  raw: Record<string, unknown>;
+}
+
+export interface FleetDeviceAggregateDbRow extends FleetDeviceDbRow {
+  sources: DeviceSourceLinkDbRow[];
+  facts: DeviceFactDbRow[];
+}
+
+export interface RmmConnectionDbRow {
+  id: string;
+  vendor: string;
+  displayName: string;
+  baseUrl: string;
+  secretRef: string;
+  enabled: boolean;
+  dispatchEnabled: boolean;
+  lastSyncAt: string | null;
+  lastSyncStatus: "never" | "ok" | "error";
+  lastSyncError: string | null;
+  deviceCount: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RmmClientMapDbRow {
+  id: string;
+  connectionId: string;
+  externalOrgId: string;
+  externalOrgName: string;
+  tenantId: string;
+  role: string;
+  confidenceNote: string | null;
+  mappedBy: string;
+  updatedAt: string;
+}
+
+export interface TenantSourceAssignmentDbRow {
+  id: string;
+  tenantId: string;
+  role: string;
+  source: string;
+  connectionId: string | null;
+  enabled: boolean;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface AgentEnrolmentTokenDbRow {
+  id: string;
+  tenantId: string;
+  label: string;
+  tokenHash: string;
+  maxUses: number;
+  uses: number;
+  expiresAt: string;
+  revokedAt: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface PortalAgentDbRow {
+  id: string;
+  deviceId: string;
+  tenantId: string;
+  hostname: string;
+  platform: string;
+  osName: string | null;
+  osVersion: string | null;
+  version: string;
+  role: string;
+  state: string;
+  credentialHash: string;
+  lastCheckInAt: string | null;
+  lastResultStatus: string | null;
+  lastResultCount: number;
+  enrolledAt: string;
+  revokedAt: string | null;
+}
+
+export interface UpsertDeviceFromSourceInput {
+  tenantId: string;
+  source: string;
+  externalId: string;
+  connectionId?: string | null;
+  externalName?: string | null;
+  kind: string;
+  platform: string;
+  hostname: string;
+  serial?: string | null;
+  macAddress?: string | null;
+  osName?: string | null;
+  osVersion?: string | null;
+  vendor?: string | null;
+  model?: string | null;
+  ipAddress?: string | null;
+  lastSeenAt?: string | null;
+  actor: string;
+  timestamp?: string;
+}
+
+export interface RecordDeviceFactInput {
+  deviceId: string;
+  tenantId: string;
+  factKind: string;
+  checkId?: string | null;
+  status: string;
+  summary: string;
+  currentValue?: string | null;
+  recommendedValue?: string | null;
+  source: string;
+  observedAt?: string;
+  expiresAt?: string | null;
+  raw?: Record<string, unknown>;
+}
+
+export interface UpsertRmmConnectionInput {
+  id?: string;
+  vendor: string;
+  displayName: string;
+  baseUrl: string;
+  secretRef: string;
+  enabled?: boolean;
+  dispatchEnabled?: boolean;
+  actor: string;
+  timestamp?: string;
+}
+
+export interface UpsertRmmClientMapInput {
+  connectionId: string;
+  externalOrgId: string;
+  externalOrgName: string;
+  tenantId: string;
+  role: string;
+  confidenceNote?: string | null;
+  actor: string;
+  timestamp?: string;
+}
+
+export interface UpsertSourceAssignmentInput {
+  tenantId: string;
+  role: string;
+  source: string;
+  connectionId?: string | null;
+  enabled?: boolean;
+  actor: string;
+  timestamp?: string;
+}
+
+export interface CreateAgentTokenInput {
+  tenantId: string;
+  label: string;
+  tokenHash: string;
+  maxUses: number;
+  expiresAt: string;
+  actor: string;
+  timestamp?: string;
+}
+
+export interface RegisterAgentInput {
+  deviceId: string;
+  tenantId: string;
+  version: string;
+  role?: string;
+  credentialHash: string;
+  timestamp?: string;
+}
+
+function normalizeOptional(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeMac(value: string | null | undefined): string | null {
+  const cleaned = normalizeOptional(value);
+  if (!cleaned) return null;
+  return cleaned.toLowerCase().replace(/-/g, ":");
+}
+
+function parseJsonObject(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string" || raw.trim().length === 0) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function mapDeviceRow(row: Row): FleetDeviceDbRow {
+  return {
+    id: String(row["id"]),
+    tenantId: String(row["tenant_id"]),
+    kind: String(row["kind"]),
+    platform: String(row["platform"]),
+    hostname: String(row["hostname"]),
+    serial: row["serial"] == null ? null : String(row["serial"]),
+    macAddress: row["mac_address"] == null ? null : String(row["mac_address"]),
+    osName: row["os_name"] == null ? null : String(row["os_name"]),
+    osVersion: row["os_version"] == null ? null : String(row["os_version"]),
+    vendor: row["vendor"] == null ? null : String(row["vendor"]),
+    model: row["model"] == null ? null : String(row["model"]),
+    ipAddress: row["ip_address"] == null ? null : String(row["ip_address"]),
+    lastSeenAt: row["last_seen_at"] == null ? null : String(row["last_seen_at"]),
+    createdAt: String(row["created_at"]),
+    updatedAt: String(row["updated_at"]),
+  };
+}
+
+function mapSourceLinkRow(row: Row): DeviceSourceLinkDbRow {
+  return {
+    id: String(row["id"]),
+    deviceId: String(row["device_id"]),
+    tenantId: String(row["tenant_id"]),
+    source: String(row["source"]),
+    externalId: String(row["external_id"]),
+    connectionId: row["connection_id"] == null ? null : String(row["connection_id"]),
+    externalName: row["external_name"] == null ? null : String(row["external_name"]),
+    lastSyncedAt: String(row["last_synced_at"]),
+    createdAt: String(row["created_at"]),
+  };
+}
+
+function mapFactRow(row: Row): DeviceFactDbRow {
+  return {
+    id: String(row["id"]),
+    deviceId: String(row["device_id"]),
+    tenantId: String(row["tenant_id"]),
+    factKind: String(row["fact_kind"]),
+    checkId: row["check_id"] == null ? null : String(row["check_id"]),
+    status: String(row["status"]),
+    summary: String(row["summary"]),
+    currentValue: row["current_value"] == null ? null : String(row["current_value"]),
+    recommendedValue: row["recommended_value"] == null ? null : String(row["recommended_value"]),
+    source: String(row["source"]),
+    observedAt: String(row["observed_at"]),
+    expiresAt: row["expires_at"] == null ? null : String(row["expires_at"]),
+    raw: parseJsonObject(row["raw_json"]),
+  };
+}
+
+function mapConnectionRow(row: Row): RmmConnectionDbRow {
+  const status = String(row["last_sync_status"]);
+  return {
+    id: String(row["id"]),
+    vendor: String(row["vendor"]),
+    displayName: String(row["display_name"]),
+    baseUrl: String(row["base_url"]),
+    secretRef: String(row["secretRef"]),
+    enabled: Number(row["enabled"]) !== 0,
+    dispatchEnabled: Number(row["dispatch_enabled"]) !== 0,
+    lastSyncAt: row["last_sync_at"] == null ? null : String(row["last_sync_at"]),
+    lastSyncStatus: status === "ok" || status === "error" ? status : "never",
+    lastSyncError: row["last_sync_error"] == null ? null : String(row["last_sync_error"]),
+    deviceCount: Number(row["device_count"] ?? 0),
+    createdBy: String(row["created_by"]),
+    createdAt: String(row["created_at"]),
+    updatedAt: String(row["updated_at"]),
+  };
+}
+
+function mapClientMapRow(row: Row): RmmClientMapDbRow {
+  return {
+    id: String(row["id"]),
+    connectionId: String(row["connection_id"]),
+    externalOrgId: String(row["external_org_id"]),
+    externalOrgName: String(row["external_org_name"]),
+    tenantId: String(row["tenant_id"]),
+    role: String(row["role"]),
+    confidenceNote: row["confidence_note"] == null ? null : String(row["confidence_note"]),
+    mappedBy: String(row["mapped_by"]),
+    updatedAt: String(row["updated_at"]),
+  };
+}
+
+function mapSourceAssignmentRow(row: Row): TenantSourceAssignmentDbRow {
+  return {
+    id: String(row["id"]),
+    tenantId: String(row["tenant_id"]),
+    role: String(row["role"]),
+    source: String(row["source"]),
+    connectionId: row["connection_id"] == null ? null : String(row["connection_id"]),
+    enabled: Number(row["enabled"]) !== 0,
+    updatedBy: String(row["updated_by"]),
+    updatedAt: String(row["updated_at"]),
+  };
+}
+
+function mapTokenRow(row: Row): AgentEnrolmentTokenDbRow {
+  return {
+    id: String(row["id"]),
+    tenantId: String(row["tenant_id"]),
+    label: String(row["label"]),
+    tokenHash: String(row["secretHash"]),
+    maxUses: Number(row["max_uses"]),
+    uses: Number(row["uses"]),
+    expiresAt: String(row["expires_at"]),
+    revokedAt: row["revoked_at"] == null ? null : String(row["revoked_at"]),
+    createdBy: String(row["created_by"]),
+    createdAt: String(row["created_at"]),
+  };
+}
+
+function mapAgentRow(row: Row): PortalAgentDbRow {
+  return {
+    id: String(row["id"]),
+    deviceId: String(row["device_id"]),
+    tenantId: String(row["tenant_id"]),
+    hostname: String(row["hostname"] ?? ""),
+    platform: String(row["platform"] ?? "other"),
+    osName: row["os_name"] == null ? null : String(row["os_name"]),
+    osVersion: row["os_version"] == null ? null : String(row["os_version"]),
+    version: String(row["version"]),
+    role: String(row["role"]),
+    state: String(row["state"]),
+    credentialHash: String(row["secretHash"]),
+    lastCheckInAt: row["last_checkin_at"] == null ? null : String(row["last_checkin_at"]),
+    lastResultStatus: row["last_result_status"] == null ? null : String(row["last_result_status"]),
+    lastResultCount: Number(row["last_result_count"] ?? 0),
+    enrolledAt: String(row["enrolled_at"]),
+    revokedAt: row["revoked_at"] == null ? null : String(row["revoked_at"]),
+  };
+}
+
+export class SqliteFleetDevicesRepository {
+  private readonly db: Database.Database;
+  private readonly ownsDb: boolean;
+
+  constructor(db: Database.Database, ownsDb = false) {
+    this.db = db;
+    this.ownsDb = ownsDb;
+    const hasTable = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'fleet_devices'")
+      .get();
+    if (!hasTable) {
+      throw new SchemaVersionError(0, 144);
+    }
+  }
+
+  static open(
+    filename: string,
+    options: Partial<OpenSqliteRepositoryOptions> = {},
+  ): SqliteFleetDevicesRepository {
+    const db = new Database(filename);
+    db.pragma("journal_mode = WAL");
+    db.pragma("foreign_keys = ON");
+    const migrations = options.migrations ?? loadMigrations(options.migrationsDir);
+    db.exec(SCHEMA_VERSIONS_TABLE);
+    runMigrations(db, migrations);
+    return new SqliteFleetDevicesRepository(db, true);
+  }
+
+  close(): void {
+    if (this.ownsDb) this.db.close();
+  }
+
+  private writeAudit(
+    action: string,
+    targetType: string,
+    targetId: string,
+    actor: string,
+    tenantId: string | null,
+    before: unknown,
+    after: unknown,
+    timestamp: string,
+  ): void {
+    const hasAudit = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'audit_events'")
+      .get();
+    if (!hasAudit) return;
+    this.db
+      .prepare(
+        `INSERT INTO audit_events
+         (id, timestamp, actorUserId, actorType, tenantId, action, targetType, targetId, before, after, result, error, source, correlationId, createdAt)
+         VALUES (?, ?, ?, 'user', ?, ?, ?, ?, ?, ?, 'success', NULL, 'request', NULL, ?)`,
+      )
+      .run(
+        randomUUID(),
+        timestamp,
+        actor,
+        tenantId ?? "global",
+        action,
+        targetType,
+        targetId,
+        before === undefined || before === null ? null : JSON.stringify(before),
+        after === undefined || after === null ? null : JSON.stringify(after),
+        timestamp,
+      );
+  }
+
+  // ---- Devices, Source Links & Facts ----
+
+  private hydrateDevices(rows: Row[]): FleetDeviceAggregateDbRow[] {
+    if (rows.length === 0) return [];
+    const devices = rows.map(mapDeviceRow);
+    const ids = devices.map((d) => d.id);
+    const placeholders = ids.map(() => "?").join(", ");
+
+    const linkRows = this.db
+      .prepare(
+        `SELECT * FROM device_source_links WHERE device_id IN (${placeholders}) ORDER BY source ASC, last_synced_at DESC`,
+      )
+      .all(...ids) as Row[];
+
+    const factRows = this.db
+      .prepare(
+        `SELECT * FROM device_facts WHERE device_id IN (${placeholders}) ORDER BY observed_at DESC`,
+      )
+      .all(...ids) as Row[];
+
+    const linksByDevice = new Map<string, DeviceSourceLinkDbRow[]>();
+    for (const row of linkRows) {
+      const link = mapSourceLinkRow(row);
+      const list = linksByDevice.get(link.deviceId) ?? [];
+      list.push(link);
+      linksByDevice.set(link.deviceId, list);
+    }
+
+    const factsByDevice = new Map<string, DeviceFactDbRow[]>();
+    for (const row of factRows) {
+      const fact = mapFactRow(row);
+      const list = factsByDevice.get(fact.deviceId) ?? [];
+      list.push(fact);
+      factsByDevice.set(fact.deviceId, list);
+    }
+
+    return devices.map((device) => ({
+      ...device,
+      sources: linksByDevice.get(device.id) ?? [],
+      facts: factsByDevice.get(device.id) ?? [],
+    }));
+  }
+
+  listDevices(
+    tenantId: string,
+    filter?: { kind?: string; source?: string; search?: string },
+  ): FleetDeviceAggregateDbRow[] {
+    const clauses = ["d.tenant_id = ?"];
+    const params: unknown[] = [tenantId];
+
+    if (filter?.kind) {
+      clauses.push("d.kind = ?");
+      params.push(filter.kind);
+    }
+    if (filter?.source) {
+      clauses.push(
+        "EXISTS (SELECT 1 FROM device_source_links l WHERE l.device_id = d.id AND l.source = ?)",
+      );
+      params.push(filter.source);
+    }
+    if (filter?.search && filter.search.trim().length > 0) {
+      const pattern = `%${filter.search.trim().toLowerCase()}%`;
+      clauses.push(
+        "(lower(d.hostname) LIKE ? OR lower(COALESCE(d.serial, '')) LIKE ? OR lower(COALESCE(d.os_name, '')) LIKE ? OR lower(COALESCE(d.vendor, '')) LIKE ?)",
+      );
+      params.push(pattern, pattern, pattern, pattern);
+    }
+
+    const rows = this.db
+      .prepare(
+        `SELECT d.* FROM fleet_devices d WHERE ${clauses.join(" AND ")} ORDER BY lower(d.hostname) ASC`,
+      )
+      .all(...params) as Row[];
+
+    return this.hydrateDevices(rows);
+  }
+
+  getDevice(tenantId: string, deviceId: string): FleetDeviceAggregateDbRow | null {
+    const row = this.db
+      .prepare("SELECT * FROM fleet_devices WHERE tenant_id = ? AND id = ?")
+      .get(tenantId, deviceId) as Row | undefined;
+    if (!row) return null;
+    return this.hydrateDevices([row])[0] ?? null;
+  }
+
+  /**
+   * Matches an incoming device from any source (Intune, Entra, NinjaOne, Automate, Auvik, Agent, Manual)
+   * against existing records in strict order:
+   *   1. (tenantId, source, externalId) exact link match
+   *   2. normalized serial number within tenant
+   *   3. normalized MAC address within tenant
+   *   4. case-insensitive hostname within tenant
+   */
+  upsertDeviceFromSource(input: UpsertDeviceFromSourceInput): FleetDeviceAggregateDbRow {
+    const now = input.timestamp ?? new Date().toISOString();
+    const hostname = input.hostname.trim();
+    const serial = normalizeOptional(input.serial);
+    const mac = normalizeMac(input.macAddress);
+    const osName = normalizeOptional(input.osName);
+    const osVersion = normalizeOptional(input.osVersion);
+    const vendor = normalizeOptional(input.vendor);
+    const model = normalizeOptional(input.model);
+    const ipAddress = normalizeOptional(input.ipAddress);
+    const lastSeenAt = normalizeOptional(input.lastSeenAt) ?? now;
+
+    const tx = this.db.transaction((): string => {
+      // 1. Existing source link match
+      const existingLink = this.db
+        .prepare(
+          "SELECT * FROM device_source_links WHERE tenant_id = ? AND source = ? AND external_id = ?",
+        )
+        .get(input.tenantId, input.source, input.externalId) as Row | undefined;
+
+      let matchedDevice: FleetDeviceDbRow | null = null;
+      if (existingLink) {
+        const devRow = this.db
+          .prepare("SELECT * FROM fleet_devices WHERE id = ? AND tenant_id = ?")
+          .get(String(existingLink["device_id"]), input.tenantId) as Row | undefined;
+        if (devRow) matchedDevice = mapDeviceRow(devRow);
+      }
+
+      // 2. Match by serial
+      if (!matchedDevice && serial) {
+        const devRow = this.db
+          .prepare(
+            "SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(serial) = lower(?) LIMIT 1",
+          )
+          .get(input.tenantId, serial) as Row | undefined;
+        if (devRow) matchedDevice = mapDeviceRow(devRow);
+      }
+
+      // 3. Match by MAC
+      if (!matchedDevice && mac) {
+        const devRow = this.db
+          .prepare(
+            "SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(mac_address) = lower(?) LIMIT 1",
+          )
+          .get(input.tenantId, mac) as Row | undefined;
+        if (devRow) matchedDevice = mapDeviceRow(devRow);
+      }
+
+      // 4. Match by hostname
+      if (!matchedDevice) {
+        const devRow = this.db
+          .prepare(
+            "SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(hostname) = lower(?) LIMIT 1",
+          )
+          .get(input.tenantId, hostname) as Row | undefined;
+        if (devRow) matchedDevice = mapDeviceRow(devRow);
+      }
+
+      let deviceId: string;
+      if (matchedDevice) {
+        deviceId = matchedDevice.id;
+        const newerLastSeen =
+          !matchedDevice.lastSeenAt || lastSeenAt > matchedDevice.lastSeenAt
+            ? lastSeenAt
+            : matchedDevice.lastSeenAt;
+        this.db
+          .prepare(
+            `UPDATE fleet_devices
+             SET kind = ?, platform = ?, hostname = ?,
+                 serial = COALESCE(?, serial),
+                 mac_address = COALESCE(?, mac_address),
+                 os_name = COALESCE(?, os_name),
+                 os_version = COALESCE(?, os_version),
+                 vendor = COALESCE(?, vendor),
+                 model = COALESCE(?, model),
+                 ip_address = COALESCE(?, ip_address),
+                 last_seen_at = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            input.kind || matchedDevice.kind,
+            input.platform || matchedDevice.platform,
+            hostname || matchedDevice.hostname,
+            serial,
+            mac,
+            osName,
+            osVersion,
+            vendor,
+            model,
+            ipAddress,
+            newerLastSeen,
+            now,
+            deviceId,
+          );
+      } else {
+        deviceId = randomUUID();
+        this.db
+          .prepare(
+            `INSERT INTO fleet_devices
+             (id, tenant_id, kind, platform, hostname, serial, mac_address, os_name, os_version, vendor, model, ip_address, last_seen_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            deviceId,
+            input.tenantId,
+            input.kind,
+            input.platform,
+            hostname,
+            serial,
+            mac,
+            osName,
+            osVersion,
+            vendor,
+            model,
+            ipAddress,
+            lastSeenAt,
+            now,
+            now,
+          );
+      }
+
+      if (existingLink) {
+        this.db
+          .prepare(
+            `UPDATE device_source_links
+             SET device_id = ?, connection_id = COALESCE(?, connection_id), external_name = COALESCE(?, external_name), last_synced_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            deviceId,
+            normalizeOptional(input.connectionId),
+            normalizeOptional(input.externalName) ?? hostname,
+            now,
+            String(existingLink["id"]),
+          );
+      } else {
+        this.db
+          .prepare(
+            `INSERT INTO device_source_links
+             (id, device_id, tenant_id, source, external_id, connection_id, external_name, last_synced_at, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            randomUUID(),
+            deviceId,
+            input.tenantId,
+            input.source,
+            input.externalId,
+            normalizeOptional(input.connectionId),
+            normalizeOptional(input.externalName) ?? hostname,
+            now,
+            now,
+          );
+      }
+
+      this.writeAudit(
+        matchedDevice ? "fleet_device.updated" : "fleet_device.created",
+        "fleet_device",
+        deviceId,
+        input.actor,
+        input.tenantId,
+        matchedDevice,
+        { hostname, source: input.source, externalId: input.externalId, kind: input.kind },
+        now,
+      );
+
+      return deviceId;
+    });
+
+    const id = tx();
+    return this.getDevice(input.tenantId, id)!;
+  }
+
+  updateDevice(
+    tenantId: string,
+    deviceId: string,
+    patch: {
+      kind?: string;
+      platform?: string;
+      hostname?: string;
+      serial?: string | null;
+      macAddress?: string | null;
+      osName?: string | null;
+      osVersion?: string | null;
+      vendor?: string | null;
+      model?: string | null;
+      ipAddress?: string | null;
+    },
+    actor: string,
+    timestamp?: string,
+  ): FleetDeviceAggregateDbRow | null {
+    const existing = this.getDevice(tenantId, deviceId);
+    if (!existing) return null;
+    const now = timestamp ?? new Date().toISOString();
+
+    this.db
+      .prepare(
+        `UPDATE fleet_devices
+         SET kind = ?, platform = ?, hostname = ?, serial = ?, mac_address = ?,
+             os_name = ?, os_version = ?, vendor = ?, model = ?, ip_address = ?, updated_at = ?
+         WHERE tenant_id = ? AND id = ?`,
+      )
+      .run(
+        patch.kind ?? existing.kind,
+        patch.platform ?? existing.platform,
+        patch.hostname !== undefined ? patch.hostname.trim() : existing.hostname,
+        patch.serial !== undefined ? normalizeOptional(patch.serial) : existing.serial,
+        patch.macAddress !== undefined ? normalizeMac(patch.macAddress) : existing.macAddress,
+        patch.osName !== undefined ? normalizeOptional(patch.osName) : existing.osName,
+        patch.osVersion !== undefined ? normalizeOptional(patch.osVersion) : existing.osVersion,
+        patch.vendor !== undefined ? normalizeOptional(patch.vendor) : existing.vendor,
+        patch.model !== undefined ? normalizeOptional(patch.model) : existing.model,
+        patch.ipAddress !== undefined ? normalizeOptional(patch.ipAddress) : existing.ipAddress,
+        now,
+        tenantId,
+        deviceId,
+      );
+
+    const updated = this.getDevice(tenantId, deviceId)!;
+    this.writeAudit("fleet_device.updated", "fleet_device", deviceId, actor, tenantId, existing, updated, now);
+    return updated;
+  }
+
+  deleteDevice(tenantId: string, deviceId: string, actor: string, timestamp?: string): boolean {
+    const existing = this.getDevice(tenantId, deviceId);
+    if (!existing) return false;
+    const now = timestamp ?? new Date().toISOString();
+    const res = this.db
+      .prepare("DELETE FROM fleet_devices WHERE tenant_id = ? AND id = ?")
+      .run(tenantId, deviceId);
+    if (res.changes > 0) {
+      this.writeAudit("fleet_device.deleted", "fleet_device", deviceId, actor, tenantId, existing, null, now);
+      return true;
+    }
+    return false;
+  }
+
+  recordFact(input: RecordDeviceFactInput): DeviceFactDbRow {
+    const id = randomUUID();
+    const observedAt = input.observedAt ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO device_facts
+         (id, device_id, tenant_id, fact_kind, check_id, status, summary, current_value, recommended_value, source, observed_at, expires_at, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.deviceId,
+        input.tenantId,
+        input.factKind,
+        normalizeOptional(input.checkId),
+        input.status,
+        input.summary.trim(),
+        normalizeOptional(input.currentValue),
+        normalizeOptional(input.recommendedValue),
+        input.source,
+        observedAt,
+        normalizeOptional(input.expiresAt),
+        JSON.stringify(input.raw ?? {}),
+      );
+
+    // Keep device last_seen_at fresh when facts arrive.
+    this.db
+      .prepare(
+        `UPDATE fleet_devices
+         SET last_seen_at = CASE WHEN last_seen_at IS NULL OR last_seen_at < ? THEN ? ELSE last_seen_at END,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(observedAt, observedAt, observedAt, input.deviceId);
+
+    const row = this.db.prepare("SELECT * FROM device_facts WHERE id = ?").get(id) as Row;
+    return mapFactRow(row);
+  }
+
+  // ---- RMM / Network Connections & Client Mapping ----
+
+  listConnections(): RmmConnectionDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM rmm_connections ORDER BY vendor ASC, display_name ASC")
+      .all() as Row[];
+    return rows.map(mapConnectionRow);
+  }
+
+  getConnection(id: string): RmmConnectionDbRow | null {
+    const row = this.db.prepare("SELECT * FROM rmm_connections WHERE id = ?").get(id) as Row | undefined;
+    return row ? mapConnectionRow(row) : null;
+  }
+
+  upsertConnection(input: UpsertRmmConnectionInput): RmmConnectionDbRow {
+    const now = input.timestamp ?? new Date().toISOString();
+    const existing = input.id ? this.getConnection(input.id) : null;
+    const id = existing ? existing.id : input.id ?? randomUUID();
+
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE rmm_connections
+           SET vendor = ?, display_name = ?, base_url = ?, secretRef = ?, enabled = ?, dispatch_enabled = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          input.vendor,
+          input.displayName.trim(),
+          input.baseUrl.trim(),
+          input.secretRef.trim(),
+          input.enabled === false ? 0 : 1,
+          input.dispatchEnabled === true ? 1 : 0,
+          now,
+          id,
+        );
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO rmm_connections
+           (id, vendor, display_name, base_url, secretRef, enabled, dispatch_enabled, last_sync_status, device_count, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'never', 0, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          input.vendor,
+          input.displayName.trim(),
+          input.baseUrl.trim(),
+          input.secretRef.trim(),
+          input.enabled === false ? 0 : 1,
+          input.dispatchEnabled === true ? 1 : 0,
+          input.actor,
+          now,
+          now,
+        );
+    }
+
+    const saved = this.getConnection(id)!;
+    this.writeAudit(
+      existing ? "rmm_connection.updated" : "rmm_connection.created",
+      "rmm_connection",
+      id,
+      input.actor,
+      null,
+      existing,
+      saved,
+      now,
+    );
+    return saved;
+  }
+
+  updateConnectionSyncState(
+    id: string,
+    status: "ok" | "error",
+    deviceCount: number,
+    errorMessage: string | null,
+    timestamp?: string,
+  ): RmmConnectionDbRow | null {
+    const existing = this.getConnection(id);
+    if (!existing) return null;
+    const now = timestamp ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE rmm_connections
+         SET last_sync_at = ?, last_sync_status = ?, last_sync_error = ?, device_count = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(now, status, errorMessage, deviceCount, now, id);
+    return this.getConnection(id);
+  }
+
+  deleteConnection(id: string, actor: string, timestamp?: string): boolean {
+    const existing = this.getConnection(id);
+    if (!existing) return false;
+    const now = timestamp ?? new Date().toISOString();
+    const res = this.db.prepare("DELETE FROM rmm_connections WHERE id = ?").run(id);
+    if (res.changes > 0) {
+      this.writeAudit("rmm_connection.deleted", "rmm_connection", id, actor, null, existing, null, now);
+      return true;
+    }
+    return false;
+  }
+
+  listClientMaps(connectionId: string): RmmClientMapDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM rmm_client_maps WHERE connection_id = ? ORDER BY external_org_name ASC")
+      .all(connectionId) as Row[];
+    return rows.map(mapClientMapRow);
+  }
+
+  replaceClientMaps(
+    connectionId: string,
+    entries: readonly Omit<UpsertRmmClientMapInput, "connectionId" | "actor" | "timestamp">[],
+    actor: string,
+    timestamp?: string,
+  ): RmmClientMapDbRow[] {
+    const now = timestamp ?? new Date().toISOString();
+    const before = this.listClientMaps(connectionId);
+    const tx = this.db.transaction(() => {
+      this.db.prepare("DELETE FROM rmm_client_maps WHERE connection_id = ?").run(connectionId);
+      const stmt = this.db.prepare(
+        `INSERT INTO rmm_client_maps
+         (id, connection_id, external_org_id, external_org_name, tenant_id, role, confidence_note, mapped_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const e of entries) {
+        stmt.run(
+          randomUUID(),
+          connectionId,
+          e.externalOrgId.trim(),
+          e.externalOrgName.trim(),
+          e.tenantId.trim(),
+          e.role,
+          normalizeOptional(e.confidenceNote),
+          actor,
+          now,
+        );
+      }
+    });
+    tx();
+    const after = this.listClientMaps(connectionId);
+    this.writeAudit("rmm_client_map.replaced", "rmm_connection", connectionId, actor, null, before, after, now);
+    return after;
+  }
+
+  // ---- Per-Tenant Source Assignments ----
+
+  listSourceAssignments(tenantId: string): TenantSourceAssignmentDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tenant_source_assignments WHERE tenant_id = ? ORDER BY role ASC, source ASC")
+      .all(tenantId) as Row[];
+    return rows.map(mapSourceAssignmentRow);
+  }
+
+  replaceSourceAssignments(
+    tenantId: string,
+    assignments: readonly Omit<UpsertSourceAssignmentInput, "tenantId" | "actor" | "timestamp">[],
+    actor: string,
+    timestamp?: string,
+  ): TenantSourceAssignmentDbRow[] {
+    const now = timestamp ?? new Date().toISOString();
+    const before = this.listSourceAssignments(tenantId);
+    const tx = this.db.transaction(() => {
+      this.db.prepare("DELETE FROM tenant_source_assignments WHERE tenant_id = ?").run(tenantId);
+      const stmt = this.db.prepare(
+        `INSERT INTO tenant_source_assignments
+         (id, tenant_id, role, source, connection_id, enabled, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const a of assignments) {
+        stmt.run(
+          randomUUID(),
+          tenantId,
+          a.role,
+          a.source,
+          normalizeOptional(a.connectionId),
+          a.enabled === false ? 0 : 1,
+          actor,
+          now,
+        );
+      }
+    });
+    tx();
+    const after = this.listSourceAssignments(tenantId);
+    this.writeAudit("source_assignments.replaced", "tenant", tenantId, actor, tenantId, before, after, now);
+    return after;
+  }
+
+  // ---- First-Party Portal Agents & Enrolment Tokens ----
+
+  createEnrolmentToken(input: CreateAgentTokenInput): AgentEnrolmentTokenDbRow {
+    const now = input.timestamp ?? new Date().toISOString();
+    const id = randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO agent_enrolment_tokens
+         (id, tenant_id, label, secretHash, max_uses, uses, expires_at, revoked_at, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)`,
+      )
+      .run(id, input.tenantId, input.label.trim(), input.tokenHash, input.maxUses, input.expiresAt, input.actor, now);
+
+    const saved = mapTokenRow(
+      this.db.prepare("SELECT * FROM agent_enrolment_tokens WHERE id = ?").get(id) as Row,
+    );
+    this.writeAudit(
+      "agent_token.created",
+      "agent_enrolment_token",
+      id,
+      input.actor,
+      input.tenantId,
+      null,
+      { id, label: saved.label, maxUses: saved.maxUses, expiresAt: saved.expiresAt },
+      now,
+    );
+    return saved;
+  }
+
+  listEnrolmentTokens(tenantId: string): AgentEnrolmentTokenDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agent_enrolment_tokens WHERE tenant_id = ? ORDER BY created_at DESC")
+      .all(tenantId) as Row[];
+    return rows.map(mapTokenRow);
+  }
+
+  consumeEnrolmentToken(tokenHash: string, nowIso: string): AgentEnrolmentTokenDbRow | null {
+    const tx = this.db.transaction((): AgentEnrolmentTokenDbRow | null => {
+      const row = this.db
+        .prepare("SELECT * FROM agent_enrolment_tokens WHERE secretHash = ?")
+        .get(tokenHash) as Row | undefined;
+      if (!row) return null;
+      const token = mapTokenRow(row);
+      if (token.revokedAt !== null) return null;
+      if (token.expiresAt <= nowIso) return null;
+      if (token.uses >= token.maxUses) return null;
+
+      this.db
+        .prepare("UPDATE agent_enrolment_tokens SET uses = uses + 1 WHERE id = ?")
+        .run(token.id);
+      return { ...token, uses: token.uses + 1 };
+    });
+    return tx();
+  }
+
+  registerAgent(input: RegisterAgentInput): PortalAgentDbRow {
+    const now = input.timestamp ?? new Date().toISOString();
+    const id = randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO portal_agents
+         (id, device_id, tenant_id, version, role, state, secretHash, last_checkin_at, last_result_status, last_result_count, enrolled_at, revoked_at)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, NULL, 0, ?, NULL)`,
+      )
+      .run(
+        id,
+        input.deviceId,
+        input.tenantId,
+        input.version,
+        input.role ?? "endpoint",
+        input.credentialHash,
+        now,
+        now,
+      );
+
+    this.writeAudit(
+      "agent.enrolled",
+      "portal_agent",
+      id,
+      `agent:${id}`,
+      input.tenantId,
+      null,
+      { agentId: id, deviceId: input.deviceId, version: input.version },
+      now,
+    );
+    return this.getAgentById(id)!;
+  }
+
+  getAgentById(agentId: string): PortalAgentDbRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT a.*, d.hostname, d.platform, d.os_name, d.os_version
+         FROM portal_agents a
+         JOIN fleet_devices d ON d.id = a.device_id
+         WHERE a.id = ?`,
+      )
+      .get(agentId) as Row | undefined;
+    return row ? mapAgentRow(row) : null;
+  }
+
+  getAgentByCredentialHash(credentialHash: string): PortalAgentDbRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT a.*, d.hostname, d.platform, d.os_name, d.os_version
+         FROM portal_agents a
+         JOIN fleet_devices d ON d.id = a.device_id
+         WHERE a.secretHash = ?`,
+      )
+      .get(credentialHash) as Row | undefined;
+    return row ? mapAgentRow(row) : null;
+  }
+
+  listAgents(tenantId: string): PortalAgentDbRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.*, d.hostname, d.platform, d.os_name, d.os_version
+         FROM portal_agents a
+         JOIN fleet_devices d ON d.id = a.device_id
+         WHERE a.tenant_id = ?
+         ORDER BY lower(d.hostname) ASC`,
+      )
+      .all(tenantId) as Row[];
+    return rows.map(mapAgentRow);
+  }
+
+  recordAgentCheckin(
+    agentId: string,
+    version: string,
+    resultStatus: string | null,
+    resultCount: number,
+    timestamp?: string,
+  ): PortalAgentDbRow | null {
+    const now = timestamp ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE portal_agents
+         SET version = ?, last_checkin_at = ?, last_result_status = ?, last_result_count = ?,
+             state = CASE WHEN revoked_at IS NULL THEN 'active' ELSE state END
+         WHERE id = ?`,
+      )
+      .run(version, now, resultStatus, resultCount, agentId);
+    return this.getAgentById(agentId);
+  }
+
+  setAgentRole(
+    tenantId: string,
+    agentId: string,
+    role: string,
+    actor: string,
+    timestamp?: string,
+  ): PortalAgentDbRow | null {
+    const existing = this.getAgentById(agentId);
+    if (!existing || existing.tenantId !== tenantId) return null;
+    const now = timestamp ?? new Date().toISOString();
+    this.db
+      .prepare("UPDATE portal_agents SET role = ? WHERE id = ? AND tenant_id = ?")
+      .run(role, agentId, tenantId);
+    const updated = this.getAgentById(agentId)!;
+    this.writeAudit(
+      "agent.role_updated",
+      "portal_agent",
+      agentId,
+      actor,
+      tenantId,
+      { role: existing.role },
+      { role: updated.role },
+      now,
+    );
+    return updated;
+  }
+
+  revokeAgent(
+    tenantId: string,
+    agentId: string,
+    actor: string,
+    timestamp?: string,
+  ): PortalAgentDbRow | null {
+    const existing = this.getAgentById(agentId);
+    if (!existing || existing.tenantId !== tenantId) return null;
+    const now = timestamp ?? new Date().toISOString();
+    this.db
+      .prepare("UPDATE portal_agents SET state = 'revoked', revoked_at = ? WHERE id = ? AND tenant_id = ?")
+      .run(now, agentId, tenantId);
+    const updated = this.getAgentById(agentId)!;
+    this.writeAudit(
+      "agent.revoked",
+      "portal_agent",
+      agentId,
+      actor,
+      tenantId,
+      { state: existing.state },
+      { state: "revoked", revokedAt: now },
+      now,
+    );
+    return updated;
+  }
+}

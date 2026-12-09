@@ -39,6 +39,7 @@ import type {
 import { baseCheckId, type CisFindingInput, type CisRunFindings } from "../cis-benchmark/merge.js";
 import type { LoadedFrameworkCatalog, ManualApplicabilityRule, UnifiedCatalogCheck } from "./catalog.js";
 import type { PublishedPolicyFinding } from "../policies/rollup-bridge.js";
+import type { DeviceAutomatedFinding } from "../fleet-devices/rollup-bridge.js";
 
 /** Evaluates a control's Environment Profile applicability rule. Returns null if applicable, or a clear reason if not. */
 export function evaluateApplicabilityRule(
@@ -375,6 +376,7 @@ export interface BuildFrameworkWorksheetInput {
   readonly runs: readonly CisRunFindings[];
   readonly decisions: readonly FrameworkControlDecisionRecord[];
   readonly policyFindings?: readonly PublishedPolicyFinding[];
+  readonly deviceFindings?: readonly DeviceAutomatedFinding[];
   readonly checkContext?: (checkId: string) => CisCheckContext | undefined;
   readonly now?: string;
 }
@@ -386,6 +388,11 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
   const latestRun: CisRunRef | null = input.runs[0]?.run ?? null;
   const policiesByCheck = new Map<string, PublishedPolicyFinding>();
   const policiesByControl = new Map<string, PublishedPolicyFinding[]>();
+  const deviceFindingsByCheck = new Map<string, DeviceAutomatedFinding>();
+  for (const df of input.deviceFindings ?? []) {
+    const key = baseCheckId(df.checkId).toUpperCase();
+    if (!deviceFindingsByCheck.has(key)) deviceFindingsByCheck.set(key, df);
+  }
   for (const pf of input.policyFindings ?? []) {
     for (const cid of pf.checkIds) {
       const key = baseCheckId(cid).toUpperCase();
@@ -411,9 +418,27 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
 
     const evaluatedChecks: FrameworkControlCheck[] = control.checks.map((c) => {
       const liveFinding = findingsByCheck.get(baseCheckId(c.checkId)) ?? null;
+      const matchedDevice = deviceFindingsByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? null;
+      const deviceFinding: CisFinding | null =
+        !liveFinding && matchedDevice
+          ? {
+              checkId: c.checkId,
+              status: matchedDevice.status,
+              setting: matchedDevice.setting,
+              currentValue: matchedDevice.currentValue,
+              recommendedValue: matchedDevice.recommendedValue,
+              collector: matchedDevice.collector,
+              severity: c.severity,
+              category: matchedDevice.collector,
+              remediationMode: c.remediationMode,
+              runId: `fleet-${matchedDevice.source}`,
+              collectedAt: matchedDevice.collectedAt,
+              evidence: null,
+            }
+          : null;
       const matchedPolicy = policiesByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? null;
       const policyFinding: CisFinding | null =
-        !liveFinding && matchedPolicy
+        !liveFinding && !deviceFinding && matchedPolicy
           ? {
               checkId: c.checkId,
               status: matchedPolicy.isReviewOverdue ? "Warning" : "Pass",
@@ -431,18 +456,20 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
               evidence: null,
             }
           : null;
-      const finding = liveFinding ?? policyFinding;
+      const finding = liveFinding ?? deviceFinding ?? policyFinding;
       const autoScopeReason = evaluateApplicabilityRule(c.applicabilityRule, input.environmentProfile);
       const playbook = selectVendorPlaybook(c, input.environmentProfile);
-      // Seamless manual -> automated upgrade whenever any live collector or published policy emits a finding.
+      // Seamless manual -> automated upgrade whenever any live collector, device posture fact, or published policy emits a finding.
       const collectionMode: "automated" | "manual" =
         finding !== null ? "automated" : c.defaultCollectionMode;
       const source: ControlFindingSource =
-        policyFinding !== null
-          ? "policy"
-          : liveFinding !== null && c.defaultSource === "manual"
-            ? "agent"
-            : c.defaultSource;
+        deviceFinding !== null && matchedDevice
+          ? matchedDevice.source
+          : policyFinding !== null
+            ? "policy"
+            : liveFinding !== null && c.defaultSource === "manual"
+              ? "agent"
+              : c.defaultSource;
 
       if (input.checkContext) {
         const ctx = input.checkContext(c.checkId);
@@ -570,6 +597,7 @@ export function buildFrameworkHubCards(input: {
   readonly allDecisions: readonly FrameworkControlDecisionRecord[];
   readonly enrolments?: readonly FrameworkEnrolmentRecord[];
   readonly policyFindings?: readonly PublishedPolicyFinding[];
+  readonly deviceFindings?: readonly DeviceAutomatedFinding[];
   readonly now?: string;
 }): readonly FrameworkHubCard[] {
   const byFramework = new Map<string, FrameworkControlDecisionRecord[]>();
@@ -589,6 +617,7 @@ export function buildFrameworkHubCards(input: {
       runs: input.runs,
       decisions: byFramework.get(catalog.meta.frameworkId) ?? [],
       policyFindings: input.policyFindings,
+      deviceFindings: input.deviceFindings,
       now: input.now,
     });
     const enrolment = enrolmentByFramework.get(catalog.meta.frameworkId) ?? null;
@@ -610,6 +639,8 @@ export interface FleetTenantInput {
   readonly runs: readonly CisRunFindings[];
   readonly decisions: readonly FrameworkControlDecisionRecord[];
   readonly enrolments: readonly FrameworkEnrolmentRecord[];
+  readonly policyFindings?: readonly PublishedPolicyFinding[];
+  readonly deviceFindings?: readonly DeviceAutomatedFinding[];
 }
 
 export function buildFleetComplianceView(input: {
@@ -632,6 +663,8 @@ export function buildFleetComplianceView(input: {
       runs: tenant.runs,
       allDecisions: tenant.decisions,
       enrolments: tenant.enrolments,
+      policyFindings: tenant.policyFindings,
+      deviceFindings: tenant.deviceFindings,
       now: input.now,
     });
 

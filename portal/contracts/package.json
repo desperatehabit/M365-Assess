@@ -47,6 +47,10 @@
       "types": "./dist/policies.d.ts",
       "import": "./dist/policies.js"
     },
+    "./fleet-devices": {
+      "types": "./dist/fleet-devices.d.ts",
+      "import": "./dist/fleet-devices.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [
