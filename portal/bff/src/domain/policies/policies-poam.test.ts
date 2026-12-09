@@ -20,7 +20,9 @@ describe("Phase 9 Policies & POA&M domain", () => {
     const templates = loadPolicyTemplates();
     expect(templates.length).toBeGreaterThanOrEqual(20);
     const irp = templates.find((t) => t.id === "incident-response-plan")!;
+    const isp = templates.find((t) => t.id === "information-security-policy")!;
     expect(irp).toBeDefined();
+    expect(isp).toBeDefined();
 
     const vars = buildDefaultPolicyVariables({
       tenantName: "Contoso Health",
@@ -33,11 +35,14 @@ describe("Phase 9 Policies & POA&M domain", () => {
       securityOfficer: "Alex Rivera",
       effectiveDate: "2026-12-09",
     });
-    const rendered = substitutePolicyVariables(irp.body, vars);
-    expect(rendered).toContain("Contoso Health");
-    expect(rendered).toContain("Alex Rivera");
-    expect(rendered).toContain("SonicWall (FIPS mode)");
-    expect(rendered).toContain("HP Aruba");
+    const renderedIrp = substitutePolicyVariables(irp.body, vars);
+    expect(renderedIrp).toContain("Contoso Health");
+    expect(renderedIrp).toContain("Alex Rivera");
+
+    const renderedIsp = substitutePolicyVariables(isp.body, vars);
+    expect(renderedIsp).toContain("Contoso Health");
+    expect(renderedIsp).toContain("SonicWall (FIPS mode)");
+    expect(renderedIsp).toContain("HP Aruba");
   });
 
   it("feeds published policies into EPIC-042 rollup as source=policy and degrades overdue reviews", () => {
