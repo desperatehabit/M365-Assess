@@ -123,6 +123,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           description: "Standard MSP multi-surface baseline (IG1/IG2) across M365, endpoints, servers, hypervisors, and network.",
         },
         {
+          href: "/evidence",
+          label: "Evidence locker",
+          description: "Immutable, SHA-256-hashed compliance evidence artifacts, freshness tracking, and auditor ZIP exports.",
+        },
+        {
           href: "/ssp",
           label: "CMMC SSP",
           description: "CMMC Level 2 questionnaire and System Security Plan.",

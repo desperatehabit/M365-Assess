@@ -41,6 +41,7 @@ import {
   SqliteEnvironmentProfileRepository,
   SqliteFrameworkDecisionsRepository,
   SqliteFrameworkEnrolmentsRepository,
+  SqliteEvidenceRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -451,8 +452,12 @@ import { createSspRoutes } from "./routes/ssp.js";
 import { createCisRoutes } from "./routes/cis.js";
 import { createEnvironmentProfileRoutes, hydrateEnvironmentProfile } from "./routes/environment-profile.js";
 import { createFrameworksRoutes } from "./routes/frameworks.js";
+import { createEvidenceRoutes } from "./routes/evidence.js";
+import { withEvidenceCapture } from "./domain/evidence/capture.js";
+import { createFsEvidenceBlobStore } from "./domain/evidence/storage.js";
 import { loadAllFrameworkCatalogs } from "./domain/frameworks/catalog.js";
 import type { CisDecision } from "@m365-assess/contracts/cis";
+import type { EvidenceSource } from "@m365-assess/contracts/evidence";
 import { createJobRoutes } from "./routes/jobs.js";
 import { createCisRunSource, createCisStore } from "./adapters/cis.js";
 import { loadCisCatalog } from "./domain/cis-benchmark/catalog.js";
@@ -846,6 +851,46 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const frameworkDecisionsRepo = new SqliteFrameworkDecisionsRepository(db, schemaVersion);
   // Per-client framework enrolments (MASTER_PLAN Phase 4B).
   const frameworkEnrolmentsRepo = new SqliteFrameworkEnrolmentsRepository(db, schemaVersion);
+  // Immutable Evidence Locker (MASTER_PLAN Phase 5, EPIC-043).
+  const evidenceRepo = new SqliteEvidenceRepository(db, schemaVersion);
+  const evidenceBlobs = createFsEvidenceBlobStore(config.artifactPath);
+  const evidenceStoreAdapter = {
+    createArtifact: async (input: Parameters<typeof evidenceRepo.createArtifact>[0]) => {
+      const row = await evidenceRepo.createArtifact(input);
+      return { ...row, source: row.source as EvidenceSource };
+    },
+    addLinks: async (
+      tenantId: string,
+      artifactId: string,
+      links: Parameters<typeof evidenceRepo.addLinks>[2],
+    ) => {
+      const row = await evidenceRepo.addLinks(tenantId, artifactId, links);
+      return row ? { ...row, source: row.source as EvidenceSource } : undefined;
+    },
+    getArtifact: async (tenantId: string, artifactId: string) => {
+      const row = await evidenceRepo.getArtifact(tenantId, artifactId);
+      return row ? { ...row, source: row.source as EvidenceSource } : undefined;
+    },
+    findArtifactByHashAndSource: async (
+      tenantId: string,
+      sha256: string,
+      source: string,
+      sourceRef: string | null,
+    ) => {
+      const row = await evidenceRepo.findArtifactByHashAndSource(tenantId, sha256, source, sourceRef);
+      return row ? { ...row, source: row.source as EvidenceSource } : undefined;
+    },
+    listArtifacts: async (tenantId: string, filter?: { frameworkId?: string; controlId?: string; source?: string }) =>
+      (await evidenceRepo.listArtifacts(tenantId, filter)).map((row) => ({
+        ...row,
+        source: row.source as EvidenceSource,
+      })),
+    listPolicies: (tenantId: string) => evidenceRepo.listPolicies(tenantId),
+    upsertPolicy: (input: Parameters<typeof evidenceRepo.upsertPolicy>[0]) => evidenceRepo.upsertPolicy(input),
+    createExport: (input: Parameters<typeof evidenceRepo.createExport>[0]) => evidenceRepo.createExport(input),
+    getExport: (tenantId: string, exportId: string) => evidenceRepo.getExport(tenantId, exportId),
+    listExports: (tenantId: string) => evidenceRepo.listExports(tenantId),
+  };
   // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
   // the remediation routes do; the db row calls it checkId.
   // Per-tenant remediation allowlist (T-0987): opt-in, so a tenant starts with nothing allowed.
@@ -1188,27 +1233,35 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const runJobs = new JobQueue({
     persistence: createJobPersistence(repo),
     poolSize: config.workerPoolSize,
-    runWorker: withReportCompletion(
-      withRemediationPlanIngestion(
-        withRemediationApplyIngestion(
-          withRemediationVerifyIngestion(
-            withDriftIngestion(
-              withStandardsIngestion(
-                withFindingsIngestion(
-                  options.runWorker ?? createJobDispatcher(workerRunners),
-                  { repo, storageRoot: config.artifactPath },
+    runWorker: withEvidenceCapture(
+      withReportCompletion(
+        withRemediationPlanIngestion(
+          withRemediationApplyIngestion(
+            withRemediationVerifyIngestion(
+              withDriftIngestion(
+                withStandardsIngestion(
+                  withFindingsIngestion(
+                    options.runWorker ?? createJobDispatcher(workerRunners),
+                    { repo, storageRoot: config.artifactPath },
+                  ),
+                  { standards: standardsRepo, storageRoot: config.artifactPath },
                 ),
-                { standards: standardsRepo, storageRoot: config.artifactPath },
+                { drift: driftRepo, storageRoot: config.artifactPath },
               ),
-              { drift: driftRepo, storageRoot: config.artifactPath },
+              { remediation: remediationRepo, storageRoot: config.artifactPath },
             ),
-            { remediation: remediationRepo, storageRoot: config.artifactPath },
+            { remediation: remediationRepo, storageRoot: config.artifactPath, inputs: remediationInputs },
           ),
-          { remediation: remediationRepo, storageRoot: config.artifactPath, inputs: remediationInputs },
+          { remediation: remediationRepo, storageRoot: config.artifactPath },
         ),
-        { remediation: remediationRepo, storageRoot: config.artifactPath },
+        { store: generatedReports },
       ),
-      { store: generatedReports },
+      {
+        listRunFindings: (tenantId, runId) => createCisRunSource(repo).listFindings(tenantId, runId),
+        catalogs: () => loadAllFrameworkCatalogs(),
+        store: evidenceStoreAdapter,
+        blobs: evidenceBlobs,
+      },
     ),
     onProgress: publish,
   });
@@ -1625,6 +1678,15 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
           remediationSummary: info.remediationSummary,
         };
       },
+      tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
+      ...caller,
+    }),
+    // Immutable Evidence Locker (MASTER_PLAN Phase 5, EPIC-043).
+    ...createEvidenceRoutes({
+      store: evidenceStoreAdapter,
+      blobs: evidenceBlobs,
+      runs: createCisRunSource(repo),
+      catalogs: () => loadAllFrameworkCatalogs(),
       tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
       ...caller,
     }),

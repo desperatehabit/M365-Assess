@@ -39,6 +39,10 @@
       "types": "./dist/frameworks.d.ts",
       "import": "./dist/frameworks.js"
     },
+    "./evidence": {
+      "types": "./dist/evidence.d.ts",
+      "import": "./dist/evidence.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [

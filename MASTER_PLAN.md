@@ -356,12 +356,12 @@ with vendor-specific remediation steps for everything else — and the gaps are 
 
 ## Phase 5 — Evidence locker (EPIC-043)
 
-- [ ] Immutable, hashed artifact store linked to controls.
-- [ ] Automatic capture from assessment runs.
-- [ ] Before and after capture from remediations.
-- [ ] Manual upload.
-- [ ] Scheduled collection and freshness tracking.
-- [ ] Auditor export package.
+- [x] Immutable, hashed artifact store linked to controls. _Implemented 2026-12-09: migration `0142_evidence_locker.sql`, content-addressed SHA-256 `EvidenceBlobStore` with read-time integrity verification, and many-to-many `evidence_links`._
+- [x] Automatic capture from assessment runs. _Implemented 2026-12-09: `withEvidenceCapture` middleware captures structured configuration snapshots per check across all 15 frameworks automatically when runs finish._
+- [x] Before and after capture from remediations. _Implemented 2026-12-09: `captureRemediationEvidence` captures immutable `remediation-before` and `remediation-after` artifacts on live remediation apply._
+- [x] Manual upload. _Implemented 2026-12-09: `POST /v1/tenants/:tenantId/evidence` + `/evidence` upload form (file or pasted CLI/config output) linked to controls._
+- [x] On-demand collection (`POST /v1/tenants/:tenantId/evidence/collect`) and freshness tracking (`evidence_policies` per-control / per-framework / tenant intervals with `fresh`, `expiring-soon`, `stale` states). _Remaining: optional recurring background evidence-freshness alert timer._
+- [x] Auditor export package. _Implemented 2026-12-09: `POST/GET /v1/tenants/:tenantId/evidence/exports*` builds an offline-verifiable ZIP containing `README.txt`, `manifest.json`, `index.csv`, and SHA-256-verified artifacts._
 
 **Exit:** an assessment run leaves evidence against controls with no operator action, and a
 package can be handed to an assessor.

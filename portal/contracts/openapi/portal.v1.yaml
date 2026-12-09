@@ -2079,7 +2079,7 @@ paths:
           description: Fleet compliance matrix.
         "403":
           description: Missing permission.
-          content: &a18
+          content: &a20
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
@@ -6513,13 +6513,13 @@ paths:
                 domain:
                   type: string
                   description: The domain name to add.
-                confirm: &a28
+                confirm: &a30
                   type: boolean
                   description: Required unless dryRun is true; the EPIC-006 apply confirmation.
-                dryRun: &a29
+                dryRun: &a31
                   type: boolean
                   description: Plans the write with no tenant change. Defaults to true.
-                reason: &a30
+                reason: &a32
                   type: string
                   description: Caller-supplied reason recorded on the audit event.
       responses:
@@ -6867,6 +6867,152 @@ paths:
           description: Missing permission or tenant out of scope.
           content: *a17
       x-permission: Tenant.Administration.ReadWrite
+  /tenants/{tenantId}/evidence:
+    get:
+      tags:
+        - Evidence Locker
+      operationId: listTenantEvidence
+      summary: List immutable evidence artifacts, freshness status, policies, and auditor exports for a tenant.
+      security:
+        - bearerAuth: []
+      parameters:
+        - &a18
+          name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Evidence library view.
+        "403":
+          description: Missing permission or tenant out of scope.
+          content: &a19
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Compliance.Evidence.Read
+    post:
+      tags:
+        - Evidence Locker
+      operationId: uploadTenantEvidence
+      summary: Upload an immutable, SHA-256-hashed evidence artifact linked to one or more compliance controls.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+      responses:
+        "201":
+          description: Stored evidence artifact.
+        "400":
+          description: Invalid field or oversized file.
+          content: *a19
+      x-permission: Compliance.Evidence.ReadWrite
+  /tenants/{tenantId}/evidence/collect:
+    post:
+      tags:
+        - Evidence Locker
+      operationId: collectTenantEvidenceNow
+      summary: Capture immutable configuration evidence snapshots from the tenant's recent assessment runs.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+      responses:
+        "200":
+          description: Collection summary.
+      x-permission: Compliance.Evidence.ReadWrite
+  /tenants/{tenantId}/evidence/exports:
+    post:
+      tags:
+        - Evidence Locker
+      operationId: createTenantEvidenceExport
+      summary: Build an offline-verifiable Auditor Evidence Package ZIP with manifest.json, index.csv, and hashed artifacts.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+      responses:
+        "201":
+          description: Created auditor export record.
+        "400":
+          description: Invalid export request.
+          content: *a19
+      x-permission: Compliance.Evidence.ReadWrite
+  /tenants/{tenantId}/evidence/exports/{exportId}:
+    get:
+      tags:
+        - Evidence Locker
+      operationId: downloadTenantEvidenceExport
+      summary: Download a SHA-256-verified Auditor Evidence Package ZIP.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+        - name: exportId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ZIP package bytes.
+        "404":
+          description: Export not found.
+          content: *a19
+      x-permission: Compliance.Evidence.Read
+  /tenants/{tenantId}/evidence/policy:
+    get:
+      tags:
+        - Evidence Locker
+      operationId: getTenantEvidencePolicies
+      summary: Get evidence freshness interval policies for a tenant.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+      responses:
+        "200":
+          description: Evidence freshness policies.
+      x-permission: Compliance.Evidence.Read
+    put:
+      tags:
+        - Evidence Locker
+      operationId: putTenantEvidencePolicy
+      summary: Set a tenant-wide, framework-wide, or per-control evidence freshness interval in days.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+      responses:
+        "200":
+          description: Saved freshness policy.
+        "400":
+          description: Invalid interval.
+          content: *a19
+      x-permission: Compliance.Evidence.ReadWrite
+  /tenants/{tenantId}/evidence/{artifactId}:
+    get:
+      tags:
+        - Evidence Locker
+      operationId: getTenantEvidenceArtifact
+      summary: Get metadata for one evidence artifact, or download SHA-256-verified bytes with ?download=1.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+        - name: artifactId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Artifact metadata or verified file bytes.
+        "404":
+          description: Artifact not found.
+          content: *a19
+      x-permission: Compliance.Evidence.Read
   /tenants/{tenantId}/filters/{filterType}:
     get:
       operationId: getFilters
@@ -7020,7 +7166,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a19
+        - &a21
           name: tenantId
           in: path
           required: true
@@ -7031,7 +7177,7 @@ paths:
           description: Framework hub summary.
         "403":
           description: Missing permission or tenant out of scope.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/enrolments:
     get:
@@ -7042,13 +7188,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a19
+        - *a21
       responses:
         "200":
           description: Enrolled frameworks.
         "403":
           description: Missing permission or tenant out of scope.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/enrolments/{frameworkId}:
     put:
@@ -7059,8 +7205,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a19
-        - &a20
+        - *a21
+        - &a22
           name: frameworkId
           in: path
           required: true
@@ -7071,10 +7217,10 @@ paths:
           description: Saved enrolment.
         "400":
           description: Invalid field.
-          content: *a18
+          content: *a20
         "404":
           description: Unknown framework.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.ReadWrite
     delete:
       tags:
@@ -7084,14 +7230,14 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a19
-        - *a20
+        - *a21
+        - *a22
       responses:
         "204":
           description: Unenrolled.
         "404":
           description: Enrolment not found.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/frameworks/{frameworkId}:
     get:
@@ -7102,14 +7248,14 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a19
-        - *a20
+        - *a21
+        - *a22
       responses:
         "200":
           description: Framework worksheet view.
         "404":
           description: Unknown framework.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/{frameworkId}/controls:
     put:
@@ -7120,17 +7266,17 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a19
-        - *a20
+        - *a21
+        - *a22
       responses:
         "200":
           description: Updated or cleared decisions.
         "400":
           description: Invalid field.
-          content: *a18
+          content: *a20
         "404":
           description: Unknown framework or control.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/frameworks/{frameworkId}/controls/{controlId}:
     put:
@@ -7141,9 +7287,9 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a19
-        - *a20
-        - &a21
+        - *a21
+        - *a22
+        - &a23
           name: controlId
           in: path
           required: true
@@ -7154,10 +7300,10 @@ paths:
           description: Saved control decision.
         "400":
           description: Invalid field.
-          content: *a18
+          content: *a20
         "404":
           description: Unknown framework or control.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.ReadWrite
     delete:
       tags:
@@ -7167,15 +7313,15 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a19
-        - *a20
         - *a21
+        - *a22
+        - *a23
       responses:
         "204":
           description: Cleared.
         "404":
           description: No decision recorded.
-          content: *a18
+          content: *a20
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/groups:
     post:
@@ -7744,13 +7890,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a22
+        - &a24
           name: tenantId
           in: path
           required: true
           schema:
             type: string
-        - &a23
+        - &a25
           name: Idempotency-Key
           in: header
           required: true
@@ -7762,7 +7908,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: &a24
+            schema: &a26
               type: object
               additionalProperties: false
               required:
@@ -7801,19 +7947,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LicenseChangeOutcome"
-        "400": &a25
+        "400": &a27
           description: Missing Idempotency-Key, confirmation, plan preview, or invalid body.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "401": &a26
+        "401": &a28
           description: Unauthenticated.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "403": &a27
+        "403": &a29
           description: Forbidden or tenant out of scope.
           content:
             application/json:
@@ -7870,13 +8016,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a22
-        - *a23
+        - *a24
+        - *a25
       requestBody:
         required: true
         content:
           application/json:
-            schema: *a24
+            schema: *a26
       responses:
         "200":
           description: The plan preview (dry run) or the per-row results (applied).
@@ -7884,9 +8030,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LicenseChangeOutcome"
-        "400": *a25
-        "401": *a26
-        "403": *a27
+        "400": *a27
+        "401": *a28
+        "403": *a29
       x-permission: Tenant.Licenses.ReadWrite
   /tenants/{tenantId}/mail/encryption:
     get:
@@ -11676,9 +11822,9 @@ components:
       required:
         - confirm
       properties:
-        confirm: *a28
-        dryRun: *a29
-        reason: *a30
+        confirm: *a30
+        dryRun: *a31
+        reason: *a32
     DomainActionOutcome:
       type: object
       additionalProperties: false

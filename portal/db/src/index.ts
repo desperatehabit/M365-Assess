@@ -40,3 +40,4 @@ export * from "./cis-worksheet-repository.js";
 export * from "./environment-profile-repository.js";
 export * from "./framework-decisions-repository.js";
 export * from "./framework-enrolments-repository.js";
+export * from "./evidence-repository.js";

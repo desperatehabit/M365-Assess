@@ -137,9 +137,10 @@ import { RUN_TEMPLATES_OPENAPI } from "./run-templates.js";
 // Shared Entra directory ID-to-name resolution.
 import { DIRECTORY_RESOLVE_OPENAPI } from "./directory-resolve.js";
 import { GROUP_MEMBERSHIP_OPENAPI } from "./groups-membership.js";
-// MASTER_PLAN Phase 4A: Per-client Environment Profile & Unified Compliance Frameworks.
+// MASTER_PLAN Phase 4A/5: Environment Profile, Unified Compliance Frameworks & Evidence Locker.
 import { ENVIRONMENT_PROFILE_OPENAPI } from "./environment-profile.js";
 import { FRAMEWORKS_OPENAPI } from "./frameworks.js";
+import { EVIDENCE_OPENAPI } from "./evidence.js";
 
 export type OpenApiOperation = Record<string, unknown>;
 
@@ -316,9 +317,10 @@ export const ROUTE_OPENAPI_FRAGMENTS: readonly OpenApiFragment[] = [
   { paths: RUN_TEMPLATES_OPENAPI } as unknown as OpenApiFragment,
   // Shared Entra directory ID-to-name resolution.
   DIRECTORY_RESOLVE_OPENAPI as unknown as OpenApiFragment,
-  // MASTER_PLAN Phase 4A: Per-client Environment Profile & Unified Compliance Frameworks.
+  // MASTER_PLAN Phase 4A/5: Environment Profile, Unified Compliance Frameworks & Evidence Locker.
   { paths: ENVIRONMENT_PROFILE_OPENAPI } as unknown as OpenApiFragment,
   { paths: FRAMEWORKS_OPENAPI } as unknown as OpenApiFragment,
+  { paths: EVIDENCE_OPENAPI } as unknown as OpenApiFragment,
   // EPIC-014 group owners and members for the detail drawer.
   GROUP_MEMBERSHIP_OPENAPI as unknown as OpenApiFragment,
 ];

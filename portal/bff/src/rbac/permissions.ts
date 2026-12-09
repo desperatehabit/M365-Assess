@@ -229,6 +229,7 @@ import { SSP_OPENAPI } from "../routes/ssp.js";
 import { CIS_OPENAPI } from "../routes/cis.js";
 import { ENVIRONMENT_PROFILE_OPENAPI } from "../routes/environment-profile.js";
 import { FRAMEWORKS_OPENAPI } from "../routes/frameworks.js";
+import { EVIDENCE_OPENAPI } from "../routes/evidence.js";
 import { JOBS_OPENAPI } from "../routes/jobs.js";
 import { BASELINE_ADVANCE_PATH, BASELINE_ADVANCE_PERMISSION } from "../routes/baselines-advance.js";
 import { BASELINE_ALIGNMENT_PATH, BASELINE_ALIGNMENT_PERMISSION } from "../routes/baselines-alignment.js";
@@ -921,6 +922,8 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi({ paths: ENVIRONMENT_PROFILE_OPENAPI }),
   // Unified multi-surface compliance frameworks hub & worksheets (MASTER_PLAN Phase 4A/4B).
   ...registryEntriesFromOpenApi({ paths: FRAMEWORKS_OPENAPI }),
+  // Immutable Evidence Locker (MASTER_PLAN Phase 5, EPIC-043).
+  ...registryEntriesFromOpenApi({ paths: EVIDENCE_OPENAPI }),
   // Live background job queue tray (GET /v1/jobs, POST /v1/jobs/:jobId/cancel).
   ...registryEntriesFromOpenApi({ paths: JOBS_OPENAPI }),
   // EPIC-008 standards, EPIC-009 drift, and EPIC-010 baselines (T-0825).

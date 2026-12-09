@@ -1301,8 +1301,16 @@ export function FrameworkWorksheet({
                       gap: "10px",
                     }}
                   >
-                    <div style={{ fontSize: "12px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--text-soft)" }}>
-                      Recorded Decision / Attestation
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <div style={{ fontSize: "12px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--text-soft)" }}>
+                        Recorded Decision / Attestation
+                      </div>
+                      <Link
+                        href={`/evidence?tenantId=${encodeURIComponent(tenantId)}&frameworkId=${encodeURIComponent(frameworkId)}&controlId=${encodeURIComponent(item.id)}`}
+                        style={{ fontSize: "12px", fontWeight: 600, color: "var(--accent-text, var(--accent))", textDecoration: "none" }}
+                      >
+                        Open Evidence Locker for {item.id} →
+                      </Link>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
                       <div>

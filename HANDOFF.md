@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-08 (Phase 4A & 4B multi-surface compliance foundation: PR #83 + stacked branch `feat/phase-4b-enrolment-and-fleet` with per-client Environment Profile, 40-control multi-surface manual catalog with vendor playbooks, unified framework rollup engine & API, CIS Controls v8 IG1/IG2 worksheet, `/frameworks` Hub with per-client enrolment, and cross-client `/frameworks/fleet` Matrix)._
+_Last updated: 2026-12-09 (Phase 4A, 4B & Phase 5 Evidence Locker: PR #83, PR #84, and stacked branch `feat/phase-5-evidence-locker` adding the immutable content-addressed Evidence Locker with auto-capture from runs/remediations, freshness policies, and offline-verifiable Auditor Export ZIP packages)._
 
 ## Completed Batch (Phase 4A + Core 4B — `feat/phase-4a-environment-profile-and-frameworks`)
 
@@ -16,6 +16,11 @@ _Last updated: 2026-12-08 (Phase 4A & 4B multi-surface compliance foundation: PR
 
 ### 3. CIS Controls v8 (IG1/IG2) Worksheet, Enrolment & Cross-Client Fleet Matrix
 - **Pages & Components (`portal/web/src/app/frameworks/`, `portal/web/src/components/frameworks/`):** Added `/frameworks` Hub card grid with per-framework readiness, surface coverage pills, and **Enrol / Unenrol + target profile** controls (`0141_tenant_framework_enrolments.sql`, `GET/PUT/DELETE /v1/tenants/:tenantId/frameworks/enrolments*`); `/frameworks/[frameworkId]` (featuring `/frameworks/cis-controls-v8`) built on shared `compliance-worksheet` primitives; and `/frameworks/fleet` (`GET /v1/frameworks/fleet`) cross-client Fleet Compliance Matrix ranked across caller-scoped tenants. Wired into `AppNav.tsx`.
+
+### 4. Immutable Evidence Locker (`EPIC-043`, Phase 5 — `feat/phase-5-evidence-locker`)
+- **Contracts & DB:** Added `@m365-assess/contracts/evidence`, migration `0142_evidence_locker.sql`, and `SqliteEvidenceRepository` (write-once `evidence_artifacts`, many-to-many `evidence_links`, `evidence_policies`, `evidence_exports`, plus `audit_events`).
+- **Storage, Capture & Export (`portal/bff/src/domain/evidence/`):** Content-addressed SHA-256 `EvidenceBlobStore` with read-time tamper verification (`EvidenceIntegrityError`), `withEvidenceCapture` middleware capturing structured snapshots from assessment runs and before/after remediation applies across all 15 frameworks, freshness calculation (`fresh` / `expiring-soon` / `stale`), and offline-verifiable Auditor ZIP export (`README.txt`, `manifest.json`, `index.csv`, verified artifacts).
+- **BFF & Web UI:** Mounted `/v1/tenants/:tenantId/evidence*` (`Compliance.Evidence.Read` / `ReadWrite`, deliberately no DELETE), synced `portal.v1.yaml`, added `/evidence` UI (`EvidenceLocker.tsx`) and nav item, and linked every control in `FrameworkWorksheet.tsx` directly to its filtered Evidence Locker view.
 
 ## Previously Completed & Merged Batch (2026-12-08)
 
