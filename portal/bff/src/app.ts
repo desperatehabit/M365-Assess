@@ -45,6 +45,7 @@ import {
   SqlitePoliciesPoamRepository,
   SqliteFleetDevicesRepository,
   SqliteNetworkPostureRepository,
+  SqliteIntuneBaselinesRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -459,6 +460,8 @@ import { createEvidenceRoutes } from "./routes/evidence.js";
 import { createPoliciesPoamRoutes } from "./routes/policies-poam.js";
 import { createFleetDevicesRoutes } from "./routes/fleet-devices.js";
 import { createNetworkPostureRoutes } from "./routes/network-posture.js";
+import { createIntuneBaselinesRoutes } from "./routes/intune-baselines.js";
+import { buildIntuneBaselineRollupFindings } from "./domain/intune-baselines/evaluate.js";
 import { buildDeviceFactFindings } from "./domain/fleet-devices/rollup-bridge.js";
 import {
   buildNetworkPostureFindings,
@@ -917,6 +920,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const policiesPoamRepo = new SqlitePoliciesPoamRepository(db, schemaVersion);
   const fleetDevicesRepo = new SqliteFleetDevicesRepository(db);
   const networkPostureRepo = new SqliteNetworkPostureRepository(db);
+  const intuneBaselinesRepo = new SqliteIntuneBaselinesRepository(db);
   const policiesPoamStoreAdapter = {
     listPolicies: async (tenantId: string) =>
       (await policiesPoamRepo.listPolicies(tenantId)).map((d) => ({ ...d, state: d.state as PolicyState })),
@@ -1750,8 +1754,18 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
           exposures,
         });
         const netFindings = buildNetworkPostureFindings(netEval, exposures);
-        // Prefer evaluated network posture findings for NET-FW-PATCH-001 / NET-WANMGMT-001 / HYP-PATCH-001 when present.
+        // Prefer evaluated network posture findings for NET-FW-PATCH-001 / NET-WANMGMT-001 / HYP-PATCH-001 when present,
+        // and fold in Phase 6 Intune CIS/STIG baseline drift readbacks (source: "intune") for WIN-* controls.
         const byCheck = new Map(factFindings.map((f) => [f.checkId, f]));
+        const intuneDriftRuns = intuneBaselinesRepo.listDriftRuns(tenantId);
+        const intuneExceptions = intuneBaselinesRepo.listExceptions(tenantId, {
+          includeExpired: true,
+          includeRevoked: false,
+        });
+        const intuneFindings = buildIntuneBaselineRollupFindings(intuneDriftRuns, intuneExceptions);
+        for (const inf of intuneFindings) {
+          if (!byCheck.has(inf.checkId)) byCheck.set(inf.checkId, inf);
+        }
         for (const nf of netFindings) byCheck.set(nf.checkId, nf);
         return [...byCheck.values()];
       },
@@ -1828,6 +1842,13 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     ...createNetworkPostureRoutes({
       fleetRepo: fleetDevicesRepo,
       networkRepo: networkPostureRepo,
+      evidenceStore: evidenceStoreAdapter,
+      evidenceBlobs,
+      ...caller,
+    }),
+    // Phase 6 Intune CIS & STIG Baseline Console (EPIC-044).
+    ...createIntuneBaselinesRoutes({
+      repo: intuneBaselinesRepo,
       evidenceStore: evidenceStoreAdapter,
       evidenceBlobs,
       ...caller,

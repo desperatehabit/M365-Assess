@@ -315,6 +315,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           label: "Compare",
           description: "Compare Intune policies across tenants.",
         },
+        {
+          href: "/intune/cis-baselines",
+          label: "CIS & STIG baselines",
+          description: "Import CIS Build Kit, Microsoft Security Baseline, and DISA STIG packages, ring rollouts, and expiring waivers.",
+        },
       ],
     },
     {

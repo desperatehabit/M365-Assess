@@ -61,6 +61,7 @@ const LEGACY_NAV_HREFS = [
   "/intune/policies/compliance",
   "/intune/policies/app-protection",
   "/intune/policies/compare",
+  "/intune/cis-baselines",
   "/intune/templates",
   "/intune/assignment-filters",
   "/intune/reusable-settings",

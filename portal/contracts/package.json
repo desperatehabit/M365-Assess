@@ -55,6 +55,10 @@
       "types": "./dist/network-posture.d.ts",
       "import": "./dist/network-posture.js"
     },
+    "./intune-baselines": {
+      "types": "./dist/intune-baselines.d.ts",
+      "import": "./dist/intune-baselines.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [
