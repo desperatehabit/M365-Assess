@@ -1,7 +1,7 @@
 # 02 — Controls → Remediation Breakdown
 
 - **Status:** Scaffolded (Session 1). Matrix generated; per-control docs are later sessions.
-- **Source of truth:** `src/M365-Assess/controls/registry.json` (292 checks, schema v3.4.0).
+- **Source of truth:** `src/M365-Assess/controls/registry.json` (293 checks, schema v3.4.0).
 - **Contract:** [`../00-guides/06-remediation.md`](../00-guides/06-remediation.md).
 
 ## 1. What this directory is
@@ -12,7 +12,7 @@ instructions (manual) or an automated module (auto). This directory holds that b
 ```
 02-controls/
 ├── README.md                 ← this file: taxonomy + workflow
-├── remediation-matrix.csv    ← all 292 checks × classification (generated)
+├── remediation-matrix.csv    ← all 293 checks × classification (generated)
 ├── manual/NNN-<checkId>.md   ← in-tool instruction docs (later sessions)
 └── auto/NNN-<checkId>.md     ← automated remediation module specs (later sessions)
 ```
@@ -24,8 +24,9 @@ instructions (manual) or an automated module (auto). This directory holds that b
 | Mode | Meaning | Registry signal | Count |
 |---|---|---|---|
 | `auto-candidate` | A deterministic PowerShell command exists | `remediation.powershell.command` | **62** |
-| `manual` | Portal steps exist but no safe automation | `remediation.portal.path` / `.steps` | **202** |
-| `undetermined` | Neither present; needs human decision | none | **28** |
+| `manual` | Portal steps exist but no safe automation | `remediation.portal.path` / `.steps` | **201** |
+| `undetermined` | Neither present; needs human decision | none | **27** |
+| `auto` | Bound by hand to a remediation script that provisions what the check looks for | set in the matrix, not derived from the registry | **3** |
 
 > `auto-candidate` means *a command string exists* — **not** that it is validated or safe.
 > Per [`../00-guides/06-remediation.md`](../00-guides/06-remediation.md) §2.2, the 62 commands
@@ -128,8 +129,9 @@ registry.json ──generate──▶ remediation-matrix.csv
 ## 7. Counts to track
 
 - 62 auto-candidates → EPIC-006 child tickets (one per validated command).
-- 202 manual → instruction docs rendered by EPIC-006.
-- 28 undetermined → triage tickets.
+- 201 manual → instruction docs rendered by EPIC-006.
+- 27 undetermined → triage tickets.
+- 3 auto → the break-glass account checks (`ENTRA-ADMIN-003`, `ENTRA-BREAKGLASS-001`, `ENTRA-BREAKGLASS-002`).
 
 ## See also
 

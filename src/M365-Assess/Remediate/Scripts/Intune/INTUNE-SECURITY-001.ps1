@@ -56,12 +56,12 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath '../Common/RemediationScriptHelper.ps1')
 Assert-RemediationConnection -Service 'Graph' -GraphScope 'DeviceManagementConfiguration.ReadWrite.All'
 
-$targets = if ($AssignToAll.IsPresent) {
-    @(@{ target = @{ '@odata.type' = '#microsoft.graph.allLicensedUsersAssignmentTarget' } })
-}
-else {
-    @($AssignToGroupId | ForEach-Object { @{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $_ } } })
-}
+$targets = @(if ($AssignToAll.IsPresent) {
+        @{ target = @{ '@odata.type' = '#microsoft.graph.allLicensedUsersAssignmentTarget' } }
+    }
+    else {
+        $AssignToGroupId | ForEach-Object { @{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $_ } } }
+    })
 $profileBody = @{
     bitLockerEnabled         = $true
     secureBootEnabled        = $true
@@ -76,17 +76,19 @@ $profileBody['displayName'] = $ProfileName
 $profileBody['description'] = 'Created by M365-Assess remediation INTUNE-SECURITY-001'
 $profileBody['scheduledActionsForRule'] = @(@{ ruleName = 'PasswordRequired'; scheduledActionConfigurations = @(@{ actionType = 'block'; gracePeriodHours = 0; notificationTemplateId = ''; notificationMessageCCList = @() }) })
 
+$nameFilter = [uri]::EscapeDataString("displayName eq '$($ProfileName.Replace("'", "''"))'")
+
 $step = @{
     CheckId   = 'INTUNE-SECURITY-001'
     Target    = "Intune policy $ProfileName"
     Desired   = 'Exists, configured, assigned'
     GetState  = {
-        $escaped = $ProfileName.Replace("'", "''")
-        @((Invoke-MgGraphRequest -Method GET -Uri "/beta/deviceManagement/deviceCompliancePolicies?`$filter=displayName eq '$escaped'&`$expand=assignments" -OutputType HashTable)['value']) | Where-Object { $_ } | Select-Object -First 1
+        @((Invoke-MgGraphRequest -Method GET -Uri "/beta/deviceManagement/deviceCompliancePolicies?`$filter=$nameFilter&`$expand=assignments" -OutputType HashTable)['value']) |
+            Where-Object { $null -ne $_ -and $_['displayName'] -eq $ProfileName } | Select-Object -First 1
     }
     TestState = {
         param($State)
-        $null -ne $State -and @($State['assignments']).Count -gt 0 -and ($State['bitLockerEnabled'] -eq $true -and $State['secureBootEnabled'] -eq $true)
+        $null -ne $State -and @($State['assignments'] | Where-Object { $null -ne $_ }).Count -gt 0 -and ($State['bitLockerEnabled'] -eq $true -and $State['secureBootEnabled'] -eq $true)
     }
     SetState  = {
         param($State)

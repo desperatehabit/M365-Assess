@@ -4,6 +4,25 @@ All notable changes to M365 Assess are documented here. This project uses [Conve
 
 ## [Unreleased]
 
+### Added
+- **Three Intune checks that were in the registry but never emitted**. `Get-IntuneSecurityConfig` now grades `INTUNE-ENROLLMENT-001` (default device limit of 5 or fewer), `INTUNE-SECURITY-001` (an assigned Windows compliance policy that requires BitLocker and Secure Boot) and `INTUNE-UPDATE-001` (an assigned Windows Update ring that defers quality updates 7 days or fewer). The Intune section emits three more rows per run.
+- **Remediation script for `INTUNE-FIREWALL-001`**: an Endpoint security firewall policy that turns the firewall on and blocks inbound connections by default for the domain, private and public profiles. Not yet validated against a live tenant.
+
+### Changed
+- **`INTUNE-ENCRYPTION-001` and `INTUNE-MOBILECODE-001` remediation scripts write where the assessment reads**. They created a legacy device configuration profile and a custom OMA-URI profile, so the check stayed failing after a successful run. They now create an Endpoint security BitLocker policy and a Settings catalog policy. Parameters are unchanged.
+- **`INTUNE-PORTSTORAGE-001` no longer fails every device restriction profile that lacks the block**. When another profile blocks removable storage, a profile without the setting is reported as Info.
+- **`INTUNE-AUTODISC-001` reads the MDM user scope**. A scope of All or Some passes. Microsoft Graph serves that policy to delegated sign-ins only, so a certificate (app-only) run still grades from Autopilot profiles, and the remediation script reports Failed there instead of calling Graph.
+
+### Fixed
+- **Intune remediation scripts** (the 15 not yet validated, and `INTUNE-SECURITY-001`):
+  - A profile name with `&` or `'` produced a broken name filter, so the script could not find its own profile.
+  - A response without an `assignments` property was read as assigned.
+  - `INTUNE-ENROLLMENT-001` changed a custom device limit restriction instead of the default one.
+  - `INTUNE-REMOTEVPN-001` and `INTUNE-VPNCONFIG-001` offered an `azureAD` authentication method that Graph rejects. They gain `-IdentityCertificateProfileId` for certificate authentication.
+  - `INTUNE-AUTODISC-001` re-posted groups that were already included.
+  - `INTUNE-MOBILEENCRYPT-001` reported compliant without saying that a platform had no policy to change.
+- **Cross-platform smoke test teardown error on Windows** when no command stubs had been created.
+
 ## [2.14.0] - 2026-11-30
 
 Adds a per-check remediation script library, a gated remediation engine, and check coverage for every CIS Microsoft 365 v6.0.1 recommendation and 86 of 110 CMMC Level 2 practices. Also fixes a set of collector results found wrong while validating a run against a live tenant. Exchange Online and Purview certificate app-only auth now works on Linux and macOS. No breaking changes: the new parameters and parameter sets are additive, and the exported functions are unchanged. The Security and Identity sections request new Graph permissions (see below), so re-run `Grant-M365AssessConsent` after upgrading.

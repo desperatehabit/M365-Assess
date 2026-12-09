@@ -147,7 +147,10 @@ Describe 'Cross-platform smoke (B6 #777)' {
         }
 
         AfterAll {
-            foreach ($commandName in @($script:createdPortableAuthStubs)) {
+            # No stubs were created when the modules are installed or the context
+            # skipped; @($null) would still loop once and Remove-Item 'Function:\'
+            # throws a NullReferenceException on Windows.
+            foreach ($commandName in @($script:createdPortableAuthStubs | Where-Object { $_ })) {
                 Remove-Item -Path "Function:\$commandName" -ErrorAction SilentlyContinue
             }
         }

@@ -1,6 +1,6 @@
 # Remediation script index
 
-256 scripts: 127 for checks triaged **Scriptable** and 129 parameterized templates for **Needs decision** checks. Checks without a script are listed in [`coverage.json`](coverage.json).
+257 scripts: 127 for checks triaged **Scriptable** and 130 parameterized templates for **Needs decision** checks. Checks without a script are listed in [`coverage.json`](coverage.json).
 
 All scripts are unvalidated (see [README](README.md)). Run with `-WhatIf` first.
 
@@ -174,6 +174,7 @@ All scripts are unvalidated (see [README](README.md)). Run with `-WhatIf` first.
 | Intune | [`INTUNE-ENROLL-001`](Intune/INTUNE-ENROLL-001.ps1) | Ensure device enrollment for personally owned devices is blocked by default | Needs decision | Microsoft Graph | — |
 | Intune | [`INTUNE-ENROLLMENT-001`](Intune/INTUNE-ENROLLMENT-001.ps1) | Device Enrollment Restrictions | Needs decision | Microsoft Graph | — |
 | Intune | [`INTUNE-FIPS-001`](Intune/INTUNE-FIPS-001.ps1) | Ensure FIPS-validated cryptography is enforced on managed devices | Needs decision | Microsoft Graph | `-AssignToGroupId`, `-AssignToAll` |
+| Intune | [`INTUNE-FIREWALL-001`](Intune/INTUNE-FIREWALL-001.ps1) | Ensure Windows Firewall Is Enabled with Inbound Traffic Blocked by Default on Managed Devices | Needs decision | Microsoft Graph | `-AssignToGroupId`, `-AssignToAll` |
 | Intune | [`INTUNE-INVENTORY-001`](Intune/INTUNE-INVENTORY-001.ps1) | Ensure Intune serves as authoritative device inventory with categories | Needs decision | Microsoft Graph | `-CategoryName` |
 | Intune | [`INTUNE-MOBILECODE-001`](Intune/INTUNE-MOBILECODE-001.ps1) | Ensure PowerShell Execution Policy Restricts Script Execution on Managed Devices | Needs decision | Microsoft Graph | `-AssignToGroupId`, `-AssignToAll` |
 | Intune | [`INTUNE-MOBILEENCRYPT-001`](Intune/INTUNE-MOBILEENCRYPT-001.ps1) | Ensure mobile device compliance policies require encryption | Needs decision | Microsoft Graph | — |
