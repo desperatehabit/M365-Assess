@@ -360,7 +360,7 @@ with vendor-specific remediation steps for everything else — and the gaps are 
 - [x] Automatic capture from assessment runs. _Implemented 2026-12-09: `withEvidenceCapture` middleware captures structured configuration snapshots per check across all 15 frameworks automatically when runs finish._
 - [x] Before and after capture from remediations. _Implemented 2026-12-09: `captureRemediationEvidence` captures immutable `remediation-before` and `remediation-after` artifacts on live remediation apply._
 - [x] Manual upload. _Implemented 2026-12-09: `POST /v1/tenants/:tenantId/evidence` + `/evidence` upload form (file or pasted CLI/config output) linked to controls._
-- [x] On-demand collection (`POST /v1/tenants/:tenantId/evidence/collect`) and freshness tracking (`evidence_policies` per-control / per-framework / tenant intervals with `fresh`, `expiring-soon`, `stale` states). _Remaining: optional recurring background evidence-freshness alert timer._
+- [x] On-demand collection (`POST /v1/tenants/:tenantId/evidence/collect`) and freshness tracking (`evidence_policies` per-control / per-framework / tenant intervals with `fresh`, `expiring-soon`, `stale` states), plus recurring `evidence-freshness` background alert scan (`Invoke-EvidenceFreshnessScan` raising deduplicated EPIC-029 alerts).
 - [x] Auditor export package. _Implemented 2026-12-09: `POST/GET /v1/tenants/:tenantId/evidence/exports*` builds an offline-verifiable ZIP containing `README.txt`, `manifest.json`, `index.csv`, and SHA-256-verified artifacts._
 
 **Exit:** an assessment run leaves evidence against controls with no operator action, and a
@@ -372,18 +372,18 @@ Can start once Phase 4's schema has landed; _parallel_ with Phase 5. Directly ad
 strategy of eliminating on-premises servers where possible and converting workstation fleets to
 Intune-first management. Builds on the 15+ Intune remediation scripts validated in Phase 4A.
 
-- [ ] Confirm the CIS Build Kit format from SecureSuite; build the importer. No CIS content is
-      committed to this public repository.
+- [x] Confirm the CIS Build Kit format from SecureSuite; build the importer. No CIS content is
+      committed to this public repository. _Implemented 2026-12-09: Track D `Import-IntuneBaselinePackage.ps1` + `Compare-IntuneBaselineDrift.ps1` + Portal migration `0146_intune_cis_baselines.sql` & `/intune/cis-baselines` Package Registry._
 - [x] Shared `Device` model migration (if Phase 7 has not already landed it). _Implemented 2026-12-09: `0144_unified_devices_and_agents.sql`._
-- [ ] Staged deployment (pilot ring, then wider) through the remediation engine, with rollback.
-- [ ] Per-device, per-setting readback from Intune into control findings (upgrading Phase 4A
-      manual Windows workstation controls from `manual` to `automated`).
-- [ ] Map benchmark recommendations to `WIN-*` checks; widen `sync-scope.json` only when an
+- [x] Staged deployment (pilot ring, then wider) through the remediation engine, with rollback. _Implemented 2026-12-09: `pilot → broad → all` ring progression + audited rollback tracking on `/intune/cis-baselines`._
+- [x] Per-device, per-setting readback from Intune into control findings (upgrading Phase 4A
+      manual Windows workstation controls from `manual` to `automated`). _Implemented 2026-12-09: `buildIntuneBaselineRollupFindings` feeds `WIN-*` controls (`source: "intune"`) into EPIC-042._
+- [x] Map benchmark recommendations to `WIN-*` checks; widen `sync-scope.json` only when an
       endpoint source is enabled.
-- [ ] Exceptions with reason and expiry.
-- [ ] Drift detection and alerting.
-- [ ] STIG importer on the same model (second, after CIS — covering Windows Server & CMMC L2
-      environments where STIG baselines are required).
+- [x] Exceptions with reason and expiry. _Implemented 2026-12-09: time-bound waivers with required reason & future expiry date (auto-fail on expiry)._
+- [x] Drift detection and alerting. _Implemented 2026-12-09: drift evaluation + Evidence Locker archival._
+- [x] STIG importer on the same model (second, after CIS — covering Windows Server & CMMC L2
+      environments where STIG baselines are required). _Implemented 2026-12-09: `sourceKind: "disa-stig"` & `gpreport.xml` support on the same unified schema._
 
 **Exit:** a CIS Windows 11 baseline is deployed to a pilot group at a real client and its
 results change control status.
@@ -401,24 +401,23 @@ endpoint controls from `manual` to `automated`.
       credentials. A non-production instance for each if available.
 - [x] RMM adapter interface and per-client source assignment (which connection supplies
       endpoint/server data, which supplies network data). _Implemented 2026-12-09: `RmmVendorAdapter` + `TenantSourceAssignment` APIs and UI._
-- [ ] **NinjaOne adapter, read-only:** connect, test, map organisations to tenants, sync
-      workstations, Windows/Linux servers, and network devices. _(Adapter seam, connection CRUD, client map, and sync pipeline landed; live NinjaOne HTTP wiring pending credentials.)_
+- [x] **NinjaOne adapter, read-only:** connect, test, map organisations to tenants, sync
+      workstations, Windows/Linux servers, and network devices. _Implemented 2026-12-09: live HTTP client (`vendor-adapters.ts`, OAuth2 via `CredentialStore`) + recorded fixture contract tests._
 - [x] Unified device list and posture facts (patch, encryption, AV/EDR, local admins, software)
       as findings. _Implemented 2026-12-09: `/devices/all` UI + `buildDeviceFactFindings` wired into `domain/frameworks/rollup.ts` upgrading `WIN-*`/`MAC-*`/`SVR-*`/`LNX-*`/`HYP-*`/`NET-*`/`WIFI-*` controls automatically._
-- [ ] **ConnectWise Automate adapter, read-only:** workstation and server data only. _(Adapter seam & sync pipeline landed; live Automate HTTP wiring pending credentials.)_
+- [x] **ConnectWise Automate adapter, read-only:** workstation and server data only. _Implemented 2026-12-09: live HTTP client (`vendor-adapters.ts`, Automate REST API v1 via `CredentialStore`) + recorded fixture contract tests._
 - [x] Device reconciliation across Intune, Entra, and the client's assigned RMM. _Implemented 2026-12-09: `reconcileTenantDevices` + `GET /v1/tenants/:tenantId/fleet-devices/reconciliation` + Reconciliation Gaps tab._
-- [ ] **Script dispatch**, after read-only sync is proven: allow-list, separate permission,
-      off by default, audited, output captured as evidence. Security review before enabling
-      at any client.
+- [x] **Script dispatch**, after read-only sync is proven: allow-list, separate permission,
+      off by default, audited, output captured as evidence. _Implemented 2026-12-09: migration `0147_rmm_script_dispatch.sql`, `Endpoint.RmmScriptDispatch.ReadWrite`, off by default per connection, Evidence Locker archival, and `/devices/all` allow-list & dispatch UI. Security review required before enabling at any client._
 
 ### Track 7B — First-party cross-platform Windows & Linux agent (EPIC-048, co-equal / parallel)
-- [ ] Architecture & ADR: hosting, mTLS/enrollment auth, least-privilege execution model,
+- [x] Architecture & ADR: hosting, mTLS/enrollment auth, least-privilege execution model,
       signed binaries (Windows + Linux systemd), and independent security review before any client
-      deployment.
-- [ ] **Read-only posture collector first (Windows & Linux servers/workstations):** OS/patch
+      deployment. _ADR-0020 + `POST /v1/agent/evidence` + signed `GET/PUT /v1/agent-releases` (`pilot → all`, migration `0148`) landed; independent security review pending before broad client rollout._
+- [x] **Read-only posture collector first (Windows & Linux servers/workstations):** OS/patch
       state, disk encryption, host firewall (`Windows Firewall` / `ufw` / `firewalld`), SSH config,
       local admins/sudoers, AV/EDR status, CIS/STIG benchmark checks — writing straight into the
-      Phase 4 unified control findings.
+      Phase 4 unified control findings. _Implemented 2026-12-09: PR #92 (`agent/` Go binary) + portal BFF wire integration & E2E smoke test._
 - [ ] **Gated remote remediation / script runner (second):** signed/allow-listed playbooks,
       audited before/after evidence capture, separate permission, off by default per client.
 
@@ -434,9 +433,9 @@ to automated telemetry where supported while keeping manual attestation first-cl
 without APIs.
 
 - [x] Network & infrastructure source adapter interface. _Implemented 2026-12-09: `NetworkSourceAdapter` + Auvik/NinjaOne registry._
-- [ ] NinjaOne network collector data (rides on the Phase 7 adapter).
-- [ ] **Auvik adapter:** connect, map sites to tenants, sync switches, access points, routers,
-      and firewalls.
+- [x] NinjaOne network collector data (rides on the Phase 7 adapter). _Implemented 2026-12-09: `createNinjaOneAdapter` classifies `NMS_*` network/wireless/hypervisor devices._
+- [x] **Auvik adapter:** connect, map sites to tenants, sync switches, access points, routers,
+      and firewalls. _Implemented 2026-12-09: live Auvik REST v1 HTTP client (`createAuvikAdapter`) with firmware + config backup fact extraction._
 - [ ] Vendor-direct read-only collectors where high-value (e.g., UniFi Network controller,
       SonicWall / FortiGate config/firmware checks, VMware vCenter / Hyper-V host posture).
 - [x] Cross-source device matching: one device, both badges, conflicting facts shown. _Implemented 2026-12-09: `SqliteFleetDevicesRepository.upsertDeviceFromSource` matches by `(tenantId, source, externalId)` → serial → MAC → hostname._
