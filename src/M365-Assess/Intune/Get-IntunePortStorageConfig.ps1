@@ -76,6 +76,10 @@ try {
         Add-Setting @settingParams
     }
     else {
+        # Device restriction profiles are merged on the device, and most of them
+        # exist for other settings (passwords, Edge, privacy). A profile without
+        # the block is a finding only when no profile carries it.
+        $blockingCount = @($relevantProfiles | Where-Object { $_['usbBlocked'] -eq $true -or $_['storageBlockRemovableStorage'] -eq $true }).Count
         foreach ($deviceProfile in $relevantProfiles) {
             $name        = $deviceProfile['displayName']
             $usbBlocked  = $deviceProfile['usbBlocked'] -eq $true
@@ -83,14 +87,19 @@ try {
             $parts = @()
             if ($usbBlocked) { $parts += 'USB blocked' }
             if ($storageBlocked) { $parts += 'Removable storage blocked' }
-            $currentValue = if ($parts.Count -gt 0) { $parts -join ', ' } else { 'Not configured' }
+            $currentValue = if ($parts.Count -gt 0) { $parts -join ', ' }
+                            elseif ($blockingCount -gt 0) { 'Not configured in this profile (another profile blocks removable storage)' }
+                            else { 'Not configured' }
+            $profileStatus = if ($usbBlocked -or $storageBlocked) { 'Pass' }
+                             elseif ($blockingCount -gt 0) { 'Info' }
+                             else { 'Fail' }
 
             $settingParams = @{
                 Category         = 'Portable Storage'
                 Setting          = "USB/Removable Storage — $name"
                 CurrentValue     = $currentValue
                 RecommendedValue = 'usbBlocked or storageBlockRemovableStorage: true'
-                Status           = if ($usbBlocked -or $storageBlocked) { 'Pass' } else { 'Fail' }
+                Status           = $profileStatus
                 CheckId          = 'INTUNE-PORTSTORAGE-001'
                 Remediation      = $remediationText
             }

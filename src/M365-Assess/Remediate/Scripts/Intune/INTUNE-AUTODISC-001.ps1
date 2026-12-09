@@ -10,9 +10,13 @@
 
     Uses the Graph beta mobileDeviceManagementPolicies endpoint (Intune app ID
     0000000a-0000-0000-c000-000000000000). A scope that is already All is left alone, because
-    it already covers the groups you name. The assessment check looks for an Autopilot
-    deployment profile or an auto-enrollment entry in deviceEnrollmentConfigurations and does
-    not read this policy, so the check can stay at Warning after the change.
+    it already covers the groups you name.
+
+    Delegated sign-in only. Microsoft Graph does not serve this policy to an app-only
+    (certificate or secret) connection, so the script reports Failed there without calling
+    Graph. Sign in as a Cloud Device Administrator or Intune Administrator. The assessment
+    check reads this policy under the same condition: with an app-only connection it sees
+    only Autopilot profiles and can stay at Warning after the change.
 
     Triage bucket: Scriptable (Tenant setting (beta API)).
     Validation status: UNVALIDATED. Not yet hand-tested against a live tenant
@@ -43,12 +47,17 @@ Assert-RemediationConnection -Service 'Graph' -GraphScope 'Policy.ReadWrite.Mobi
 $intuneMdm = '/beta/policies/mobileDeviceManagementPolicies/0000000a-0000-0000-c000-000000000000'
 $groupIds = @($GroupId | Where-Object { $_ })
 $wanted = if ($groupIds.Count -gt 0) { 'selected' } else { 'all' }
+# Graph answers 401 to every call on this policy from an app-only connection.
+$appOnly = "$((Get-MgContext).AuthType)" -eq 'AppOnly'
 
 $step = @{
     CheckId   = 'INTUNE-AUTODISC-001'
     Target    = 'Intune MDM user scope'
     Desired   = "$wanted"
     GetState  = {
+        if ($appOnly) {
+            throw 'Microsoft Graph serves the MDM user scope to delegated sign-ins only, and this session is app-only. Run Connect-MgGraph -Scopes Policy.ReadWrite.MobilityManagement as a Cloud Device Administrator or Intune Administrator, then run the script again.'
+        }
         $policy = Get-RemediationGraphObject -Uri $intuneMdm
         $included = @()
         if ($groupIds.Count -gt 0) {

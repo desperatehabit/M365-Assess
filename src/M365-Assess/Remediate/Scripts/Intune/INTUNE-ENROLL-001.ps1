@@ -26,6 +26,8 @@
 .OUTPUTS
     PSCustomObject per step: CheckId, Target, Status, Desired, Before, After, Message.
 #>
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Platform',
+    Justification = 'Used inside the TestState and SetState script blocks.')]
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 [OutputType([PSCustomObject])]
 param(

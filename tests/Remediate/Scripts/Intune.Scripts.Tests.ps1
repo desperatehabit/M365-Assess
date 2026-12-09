@@ -76,7 +76,7 @@ BeforeDiscovery {
             CheckId    = 'INTUNE-UPDATE-001'
             ODataType  = '#microsoft.graph.windowsUpdateForBusinessConfiguration'
             Arguments  = @{}
-            Collector  = ''
+            Collector  = 'Get-IntuneSecurityConfig.ps1'
             Drifted    = @{ qualityUpdatesDeferralPeriodInDays = 14 }
             AssertBody = {
                 param($Body)
@@ -156,14 +156,15 @@ BeforeDiscovery {
         }
     )
 
-    # The scripts this suite audits (INTUNE-COMPLIANCE-001 and INTUNE-SECURITY-001
-    # were validated live under T-0976 and are left as they are).
+    # The scripts this suite audits. INTUNE-COMPLIANCE-001 was validated live under
+    # T-0976 and is left as it is. INTUNE-SECURITY-001 creates a compliance policy,
+    # the one resource type that takes scheduledActionsForRule.
     $script:auditedCases = @(
         'INTUNE-APPCONTROL-001', 'INTUNE-AUTODISC-001', 'INTUNE-ENCRYPTION-001', 'INTUNE-ENROLL-001', 'INTUNE-ENROLLMENT-001',
         'INTUNE-FIPS-001', 'INTUNE-FIREWALL-001', 'INTUNE-INVENTORY-001', 'INTUNE-MOBILECODE-001', 'INTUNE-MOBILEENCRYPT-001',
-        'INTUNE-PORTSTORAGE-001', 'INTUNE-REMOTEVPN-001', 'INTUNE-REMOVABLEMEDIA-001', 'INTUNE-UPDATE-001', 'INTUNE-VPNCONFIG-001',
-        'INTUNE-WIFI-001'
-    ) | ForEach-Object { @{ CheckId = $_ } }
+        'INTUNE-PORTSTORAGE-001', 'INTUNE-REMOTEVPN-001', 'INTUNE-REMOVABLEMEDIA-001', 'INTUNE-SECURITY-001', 'INTUNE-UPDATE-001',
+        'INTUNE-VPNCONFIG-001', 'INTUNE-WIFI-001'
+    ) | ForEach-Object { @{ CheckId = $_; CompliancePolicy = ($_ -eq 'INTUNE-SECURITY-001') } }
 }
 
 Describe 'Intune remediation scripts against a simulated tenant' {
@@ -206,6 +207,7 @@ Describe 'Intune remediation scripts against a simulated tenant' {
             $FakeIntune.Overview['enrolledDeviceCount'] = 0
             $FakeIntune.Requests.Clear()
             $FakeIntune.Options['OmitAssignments'] = $false
+            $FakeIntune.Options['AuthType'] = 'Delegated'
         }
 
         function Copy-FakeIntuneObject {
@@ -239,7 +241,7 @@ Describe 'Intune remediation scripts against a simulated tenant' {
             }
         }
 
-        function Get-MgContext { [PSCustomObject]@{ Scopes = @() } }
+        function Get-MgContext { [PSCustomObject]@{ Scopes = @(); AuthType = $FakeIntune.Options['AuthType'] } }
 
         function Invoke-MgGraphRequest {
             param($Method, $Uri, $Body, $ContentType, $OutputType)
@@ -746,6 +748,24 @@ Describe 'Intune remediation scripts against a simulated tenant' {
             (& $scriptPath -GroupId $groupA -Confirm:$false).Status | Should -Be 'AlreadyCompliant'
             Get-FakeIntuneWrite | Should -HaveCount 0
         }
+
+        It 'reports Failed without calling Graph on an app-only connection' {
+            # Graph serves the mobility policy to delegated sign-ins only.
+            $FakeIntune.Options['AuthType'] = 'AppOnly'
+            $result = & $scriptPath -Confirm:$false
+            $result.Status | Should -Be 'Failed'
+            $result.Message | Should -Match 'delegated sign-ins only'
+            $FakeIntune.Requests | Should -HaveCount 0
+        }
+
+        It 'makes the assessment check pass' {
+            $before = Get-FakeCollectorRow -Collector 'Get-IntuneAutoDiscConfig.ps1' -CheckId 'INTUNE-AUTODISC-001'
+            $before.Status | Should -Be 'Warning'
+            (& $scriptPath -Confirm:$false).Status | Should -Be 'Applied'
+            $after = Get-FakeCollectorRow -Collector 'Get-IntuneAutoDiscConfig.ps1' -CheckId 'INTUNE-AUTODISC-001'
+            $after.Status | Should -Be 'Pass'
+            $after.CurrentValue | Should -Be 'MDM user scope: All'
+        }
     }
 
     Context 'INTUNE-ENROLL-001 (personal device enrollment)' {
@@ -838,6 +858,91 @@ Describe 'Intune remediation scripts against a simulated tenant' {
             $result = & $scriptPath -Confirm:$false
             $result.Status | Should -Be 'Failed'
             $result.Message | Should -Match 'no device limit restriction'
+        }
+
+        It 'makes the assessment check pass' {
+            Add-FakeIntuneItem -Collection 'deviceEnrollmentConfigurations' -Item @{ '@odata.type' = $limitType; id = 'tenant_DefaultLimit'; priority = 0; limit = 15 } | Out-Null
+            $before = Get-FakeCollectorRow -Collector 'Get-IntuneSecurityConfig.ps1' -CheckId 'INTUNE-ENROLLMENT-001'
+            $before.Status | Should -Be 'Warning'
+            (& $scriptPath -Confirm:$false).Status | Should -Be 'Applied'
+            $after = Get-FakeCollectorRow -Collector 'Get-IntuneSecurityConfig.ps1' -CheckId 'INTUNE-ENROLLMENT-001'
+            $after.Status | Should -Be 'Pass'
+            $after.CurrentValue | Should -Be '5 devices per user'
+        }
+    }
+
+    Context 'INTUNE-SECURITY-001 (Windows compliance policy)' {
+        BeforeAll {
+            $scriptPath = Join-Path $intuneScripts 'INTUNE-SECURITY-001.ps1'
+            $policyType = '#microsoft.graph.windows10CompliancePolicy'
+        }
+
+        It 'changes nothing under -WhatIf' {
+            (& $scriptPath -AssignToGroupId $groupA -WhatIf).Status | Should -Be 'WhatIf'
+            Get-FakeIntuneWrite | Should -HaveCount 0
+        }
+
+        It 'creates the policy with its block action and assigns it, then is compliant' {
+            $result = & $scriptPath -AssignToGroupId $groupA -Confirm:$false
+            $result.Status | Should -Be 'Applied' -Because $result.Message
+            $writes = @(Get-FakeIntuneWrite)
+            $writes | Should -HaveCount 2
+            $writes[0].Method | Should -Be 'POST'
+            $writes[0].Path | Should -Be '/beta/deviceManagement/deviceCompliancePolicies'
+            $writes[0].Body['@odata.type'] | Should -Be $policyType
+            $writes[0].Body['bitLockerEnabled'] | Should -BeTrue
+            $writes[0].Body['secureBootEnabled'] | Should -BeTrue
+            # Graph refuses a compliance policy that has no scheduled block action.
+            $writes[0].Body['scheduledActionsForRule'][0]['scheduledActionConfigurations'][0]['actionType'] | Should -Be 'block'
+            $writes[1].Path | Should -Be "/beta/deviceManagement/deviceCompliancePolicies/$($FakeIntune.Collections['deviceCompliancePolicies'][0]['id'])/assign"
+            $writes[1].RawBody | Should -Match '"assignments"\s*:\s*\['
+            $writes[1].Body['assignments'][0]['target']['groupId'] | Should -Be $groupA
+            $FakeIntune.Requests.Clear()
+
+            (& $scriptPath -AssignToGroupId $groupA -Confirm:$false).Status | Should -Be 'AlreadyCompliant'
+            Get-FakeIntuneWrite | Should -HaveCount 0
+        }
+
+        It 'assigns to all licensed users with -AssignToAll' {
+            (& $scriptPath -AssignToAll -Confirm:$false).Status | Should -Be 'Applied'
+            $assign = (Get-FakeIntuneWrite)[-1]
+            $assign.RawBody | Should -Match '"assignments"\s*:\s*\['
+            @($assign.Body['assignments']) | Should -HaveCount 1
+            $assign.Body['assignments'][0]['target']['@odata.type'] | Should -Be '#microsoft.graph.allLicensedUsersAssignmentTarget'
+        }
+
+        It 'updates a drifted policy without resending its scheduled actions' {
+            $existing = Add-FakeIntuneItem -Collection 'deviceCompliancePolicies' -Item @{ '@odata.type' = $policyType; displayName = 'Existing policy'; bitLockerEnabled = $false; secureBootEnabled = $true; assignments = @() }
+            (& $scriptPath -ProfileName 'Existing policy' -AssignToGroupId $groupA -Confirm:$false).Status | Should -Be 'Applied'
+            $writes = @(Get-FakeIntuneWrite)
+            $writes | Should -HaveCount 2
+            $writes[0].Method | Should -Be 'PATCH'
+            $writes[0].Path | Should -Be "/beta/deviceManagement/deviceCompliancePolicies/$($existing['id'])"
+            $writes[0].Body.Keys | Should -Not -Contain 'scheduledActionsForRule'
+            $writes[0].Body['bitLockerEnabled'] | Should -BeTrue
+            $FakeIntune.Collections['deviceCompliancePolicies'] | Should -HaveCount 1
+        }
+
+        It 'does not read a response without an assignments property as assigned' {
+            (& $scriptPath -AssignToGroupId $groupA -Confirm:$false).Status | Should -Be 'Applied'
+            $FakeIntune.Options['OmitAssignments'] = $true
+            (& $scriptPath -AssignToGroupId $groupA -WhatIf).Status | Should -Be 'WhatIf'
+        }
+
+        It 'finds a policy whose name has an apostrophe and an ampersand' {
+            $name = "Sales & Ops' laptops"
+            (& $scriptPath -ProfileName $name -AssignToGroupId $groupA -Confirm:$false).Status | Should -Be 'Applied'
+            $FakeIntune.Requests[0].Uri | Should -BeLike '*Sales%20%26%20Ops%27%27%20laptops*'
+            (& $scriptPath -ProfileName $name -AssignToGroupId $groupA -Confirm:$false).Status | Should -Be 'AlreadyCompliant'
+            $FakeIntune.Collections['deviceCompliancePolicies'] | Should -HaveCount 1
+        }
+
+        It 'makes the assessment check pass' {
+            $before = Get-FakeCollectorRow -Collector 'Get-IntuneSecurityConfig.ps1' -CheckId 'INTUNE-SECURITY-001'
+            $before.Status | Should -Be 'Fail'
+            (& $scriptPath -AssignToGroupId $groupA -Confirm:$false).Status | Should -Be 'Applied'
+            $after = Get-FakeCollectorRow -Collector 'Get-IntuneSecurityConfig.ps1' -CheckId 'INTUNE-SECURITY-001'
+            $after.Status | Should -Be 'Pass'
         }
     }
 
@@ -936,7 +1041,7 @@ Describe 'Intune remediation script <CheckId> coding guards' -ForEach $script:au
         $text | Should -Not -Match "@\(\`$State\['assignments'\]\)\.Count"
     }
 
-    It 'does not send properties that belong to another resource type' {
+    It 'does not send properties that belong to another resource type' -Skip:$CompliancePolicy {
         $text | Should -Not -Match 'scheduledActionsForRule'
     }
 }

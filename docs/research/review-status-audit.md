@@ -81,10 +81,11 @@ For each emission site, the question is one of three things:
 - **Teams chat resource-specific consent Skipped emission** (T-0982, Skipped ceiling 35 -> 36) - with certificate sign-in the Teams checks are now read through Teams PowerShell, which turns 17 checks from Skipped into real results. `TEAMS-APPS-001` is the exception: Graph `/v1.0/teamwork/teamsAppSettings` is its only source and rejects app-only tokens (HTTP 412), so it is emitted as Skipped with that reason. +1 static Skipped site. Genuine limitation. The two Review sites for `TEAMS-APPS-002` and `TEAMS-REPORTING-001` remain for the Graph path only; the Teams PowerShell path evaluates both.
 
 - **Directory settings unreadable Review emission** (T-0984, Review ceiling 99 -> 100) - the password protection checks read the tenant's directory settings from `/v1.0/settings`, a path that does not exist, and treated the resulting 400 as "the tenant uses the defaults", so every tenant got an Info row whatever it had configured. They now read `/v1.0/groupSettings`, and a read that fails emits `ENTRA-PASSWORD-002` as Review with the error instead of guessing. +1 static Review site. Genuine limitation: the state could not be read.
+- **Intune device limit, compliance baseline and update ring Review emissions** (Review ceiling 100 -> 104) - `INTUNE-ENROLLMENT-001`, `INTUNE-SECURITY-001` and `INTUNE-UPDATE-001` were in the registry as automated checks but no collector emitted them, so a remediation could never be confirmed by a re-assessment. `Intune/Get-IntuneSecurityConfig.ps1` now grades all three. +4 static Review sites: one per check when Graph answers 403 (no Intune licence or no `DeviceManagementConfiguration.Read.All`), and one for `INTUNE-ENROLLMENT-001` when the tenant returns no device limit restriction. Genuine limitation in each case: the state could not be read. Every other outcome is Pass, Warning or Fail.
 
 ## Lock-down regression
 
-`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (100 / 36 / 1 = 137 total). When a new emission is added the test fails, forcing the contributor to:
+`tests/Behavior/Status-Emission-Audit.Tests.ps1` asserts the count of Review / Unknown / Skipped emissions stays at or below the current ceiling (104 / 36 / 1 = 141 total). When a new emission is added the test fails, forcing the contributor to:
 
 1. Justify the new emission (genuine limitation? collector bug?)
 2. Update this doc to add the new site to the audit catalogue
