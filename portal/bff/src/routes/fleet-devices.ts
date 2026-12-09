@@ -1,6 +1,6 @@
 // Unified Multi-Surface Fleet Devices, RMM/Network Integrations & First-Party Agent Routes
 // (Phases 6/7/8 — EPIC-044, EPIC-045, EPIC-047, EPIC-048).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   isAgentRole,
   isDeviceFactKind,
@@ -69,6 +69,8 @@ export const TENANT_AGENT_ROLE_PATH = "/v1/tenants/:tenantId/agents/:agentId/rol
 
 export const AGENT_ENROL_PATH = "/v1/agent/enrol";
 export const AGENT_CHECKIN_PATH = "/v1/agent/checkin";
+export const AGENT_EVIDENCE_PATH = "/v1/agent/evidence";
+export const AGENT_RELEASES_PATH = "/v1/agent-releases";
 
 export const FLEET_PERMISSIONS = {
   rmmRead: "Integrations.Rmm.Read",
@@ -1151,6 +1153,198 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     return { status: 201, body: saved };
   }
 
+  // ---- Agent On-Device Evidence Upload & Signed Release Channels (Phase 7B / EPIC-048) ----
+
+  async function handleAgentEvidenceUpload(ctx: RequestContext): Promise<RouteResponse> {
+    const token = headerValue(ctx, "x-agent-token");
+    if (!token) {
+      throw new AppError("agent.unauthenticated", "X-Agent-Token header is required", 401);
+    }
+    const body = bodyRecord(ctx);
+    const agentId = requireString(body, "agentId", 200);
+    const agent = options.repo.getAgentById(agentId);
+    if (!agent || agent.revokedAt !== null || agent.state === "revoked") {
+      throw new AppError("agent.unauthenticated", "invalid or revoked agent credential", 401);
+    }
+    if (!verifyHashConstantTime(agent.credentialHash, token)) {
+      throw new AppError("agent.unauthenticated", "invalid agent credential", 401);
+    }
+
+    if (!options.evidenceStore || !options.evidenceBlobs) {
+      throw new AppError("evidence.unavailable", "Evidence Locker is not configured on this server", 503);
+    }
+
+    const filename = requireString(body, "filename", 255).replace(/[\\/]/g, "_");
+    const title = optionalString(body, "title", 250) ?? `Agent Evidence: ${filename} (${agent.hostname})`;
+    const description =
+      optionalString(body, "description", 1000) ??
+      `Read-only on-device artifact uploaded by portal agent ${agent.id} (${agent.hostname}).`;
+    const mediaType = optionalString(body, "mediaType", 120) ?? "application/json";
+    const expectedSha256 = optionalString(body, "expectedSha256", 128)?.toLowerCase() ?? null;
+
+    let bytes: Buffer;
+    if (typeof body["contentBase64"] === "string" && body["contentBase64"].length > 0) {
+      bytes = Buffer.from(body["contentBase64"], "base64");
+    } else if (typeof body["contentText"] === "string" && body["contentText"].length > 0) {
+      bytes = Buffer.from(body["contentText"], "utf8");
+    } else {
+      throw invalid("contentBase64", "either contentBase64 or contentText is required");
+    }
+    if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024) {
+      throw invalid("contentBase64", "artifact size must be between 1 byte and 10 MB");
+    }
+
+    const actualSha256 = createHash("sha256").update(bytes).digest("hex");
+    if (expectedSha256 && expectedSha256 !== actualSha256) {
+      throw invalid("expectedSha256", "uploaded artifact SHA-256 does not match expectedSha256");
+    }
+
+    const checkIds = Array.isArray(body["checkIds"])
+      ? Array.from(
+          new Set(
+            (body["checkIds"] as unknown[])
+              .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              .map((x) => x.trim().toUpperCase()),
+          ),
+        )
+      : [];
+
+    const uploadedAt = now();
+    const stored = await options.evidenceBlobs.putBlob(agent.tenantId, bytes);
+    const links: EvidenceLinkInput[] = checkIds.map((cid) => ({
+      frameworkId: "cis-controls-v8",
+      controlId: cid,
+      checkId: cid,
+      findingId: null,
+    }));
+
+    const artifact = await options.evidenceStore.createArtifact({
+      tenantId: agent.tenantId,
+      filename,
+      title,
+      description,
+      sha256: stored.sha256,
+      mediaType,
+      sizeBytes: stored.sizeBytes,
+      source: "scheduled-collect",
+      sourceRef: `portal-agent:${agent.id}`,
+      collectedAt: uploadedAt,
+      collectedBy: `agent:${agent.hostname}`,
+      storageRef: stored.storageRef,
+      links,
+    });
+
+    const upload = options.repo.recordAgentEvidenceUpload({
+      agentId: agent.id,
+      tenantId: agent.tenantId,
+      deviceId: agent.deviceId,
+      evidenceArtifactId: artifact.id,
+      filename,
+      sha256: stored.sha256,
+      checkIds,
+      uploadedAt,
+    });
+
+    return {
+      status: 201,
+      body: {
+        uploadId: upload.id,
+        artifactId: artifact.id,
+        tenantId: agent.tenantId,
+        deviceId: agent.deviceId,
+        filename,
+        sha256: stored.sha256,
+        sizeBytes: stored.sizeBytes,
+        checkIds,
+        uploadedAt,
+      },
+    };
+  }
+
+  async function handleListAgentReleases(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.agentsRead);
+    return {
+      status: 200,
+      body: {
+        channels: options.repo.listAgentReleases(),
+        history: options.repo.listAgentReleaseHistory(30),
+      },
+    };
+  }
+
+  async function handlePutAgentRelease(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.agentsWrite);
+    const body = bodyRecord(ctx);
+    const actor = caller.userId ?? "system";
+    const timestamp = now();
+
+    // Support one-click promotion: { promoteFrom: "pilot", channel: "all", releaseNotes? }
+    if (body["promoteFrom"] === "pilot" && (body["channel"] === "all" || body["channel"] === undefined)) {
+      const promoted = options.repo.promotePilotReleaseToAll(
+        actor,
+        optionalString(body, "releaseNotes", 2000) ?? undefined,
+        timestamp,
+      );
+      if (!promoted) {
+        throw new AppError("agent_releases.pilot_missing", "no pilot release exists to promote to all", 404);
+      }
+      return { status: 200, body: promoted };
+    }
+
+    const channel = body["channel"];
+    if (channel !== "pilot" && channel !== "all") {
+      throw invalid("channel", "channel must be 'pilot' or 'all'");
+    }
+    const version = requireString(body, "version", 64);
+    const rawArtifacts = body["artifacts"];
+    if (!rawArtifacts || typeof rawArtifacts !== "object" || Array.isArray(rawArtifacts)) {
+      throw invalid("artifacts", "artifacts object with signed windows and/or linux entries is required");
+    }
+    const artifactsObj = rawArtifacts as Record<string, unknown>;
+    const parsedArtifacts: {
+      windows?: { url: string; sha256: string; signature: string };
+      linux?: { url: string; sha256: string; signature: string };
+    } = {};
+
+    for (const plat of ["windows", "linux"] as const) {
+      const entry = artifactsObj[plat];
+      if (!entry) continue;
+      if (typeof entry !== "object" || Array.isArray(entry)) {
+        throw invalid(`artifacts.${plat}`, `artifacts.${plat} must be an object`);
+      }
+      const rec = entry as Record<string, unknown>;
+      const url = requireString(rec, "url", 1000);
+      const sha256 = requireString(rec, "sha256", 128).toLowerCase();
+      const signature = requireString(rec, "signature", 4000);
+      if (!/^[a-f0-9]{64}$/.test(sha256)) {
+        throw invalid(`artifacts.${plat}.sha256`, "sha256 must be a 64-character hex digest");
+      }
+      if (!url.startsWith("https://")) {
+        throw invalid(`artifacts.${plat}.url`, "release artifact URL must use https://");
+      }
+      parsedArtifacts[plat] = { url, sha256, signature };
+    }
+
+    if (!parsedArtifacts.windows && !parsedArtifacts.linux) {
+      throw invalid("artifacts", "at least one signed platform artifact (windows or linux) is required");
+    }
+
+    const saved = options.repo.upsertAgentRelease({
+      channel,
+      version,
+      artifacts: parsedArtifacts,
+      minSupportedVersion: optionalString(body, "minSupportedVersion", 64),
+      releaseNotes: optionalString(body, "releaseNotes", 2000) ?? "",
+      promotedFrom: null,
+      action: "published",
+      actor,
+      now: timestamp,
+    });
+    return { status: 200, body: saved };
+  }
+
   return [
     // RMM / Network Connections
     { method: "GET", path: RMM_CONNECTIONS_PATH, handler: handleListConnections },
@@ -1186,6 +1380,10 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     // Agent Machine-to-Machine Protocol
     { method: "POST", path: AGENT_ENROL_PATH, handler: handleAgentEnrol },
     { method: "POST", path: AGENT_CHECKIN_PATH, handler: handleAgentCheckin },
+    { method: "POST", path: AGENT_EVIDENCE_PATH, handler: handleAgentEvidenceUpload },
+    // Signed Agent Release Channels (pilot -> all)
+    { method: "GET", path: AGENT_RELEASES_PATH, handler: handleListAgentReleases },
+    { method: "PUT", path: AGENT_RELEASES_PATH, handler: handlePutAgentRelease },
   ];
 }
 
@@ -1577,6 +1775,42 @@ export const FLEET_DEVICES_OPENAPI = {
       responses: {
         "200": { description: "Check-in accepted." },
         "401": { description: "Invalid or revoked agent credential.", ...errorResponse },
+      },
+    },
+  },
+  "/agent/evidence": {
+    post: {
+      tags: ["Portal Agents"],
+      operationId: "uploadPortalAgentEvidence",
+      summary: "Upload a read-only on-device evidence artifact straight into the tenant's Evidence Locker using X-Agent-Token (EPIC-048).",
+      permission: "Public",
+      responses: {
+        "201": { description: "Evidence artifact archived with SHA-256 integrity." },
+        "400": { description: "Validation or SHA-256 mismatch.", ...errorResponse },
+        "401": { description: "Invalid or revoked agent credential.", ...errorResponse },
+      },
+    },
+  },
+  "/agent-releases": {
+    get: {
+      tags: ["Portal Agents"],
+      operationId: "listPortalAgentReleases",
+      summary: "List signed portal agent release channels (pilot and all) and promotion history.",
+      permission: FLEET_PERMISSIONS.agentsRead,
+      security: [{ bearerAuth: [] }],
+      responses: {
+        "200": { description: "Release channels and history." },
+      },
+    },
+    put: {
+      tags: ["Portal Agents"],
+      operationId: "putPortalAgentRelease",
+      summary: "Publish a signed agent release to a channel or promote pilot -> all.",
+      permission: FLEET_PERMISSIONS.agentsWrite,
+      security: [{ bearerAuth: [] }],
+      responses: {
+        "200": { description: "Updated release channel." },
+        "400": { description: "Invalid or unsigned artifact.", ...errorResponse },
       },
     },
   },

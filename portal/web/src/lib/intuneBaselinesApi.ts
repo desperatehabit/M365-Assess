@@ -34,7 +34,7 @@ async function requestJson<T>(url: string, init: RequestInit = {}, fetcher: Fetc
 }
 
 export async function fetchBaselinePackages(fetcher?: Fetcher): Promise<IntuneBaselinePackageSummary[]> {
-  const data = await requestJson<{ items: IntuneBaselinePackageSummary[] }>("/api/intune-baselines/packages", {}, fetcher);
+  const data = await requestJson<{ items: IntuneBaselinePackageSummary[] }>("/v1/intune-baselines/packages", {}, fetcher);
   return data.items ?? [];
 }
 
@@ -43,7 +43,7 @@ export async function fetchBaselinePackageDetail(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselinePackageDetail> {
   return requestJson<IntuneBaselinePackageDetail>(
-    `/api/intune-baselines/packages/${encodeURIComponent(packageId)}`,
+    `/v1/intune-baselines/packages/${encodeURIComponent(packageId)}`,
     {},
     fetcher,
   );
@@ -54,7 +54,7 @@ export async function importBaselinePackage(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselinePackageDetail> {
   return requestJson<IntuneBaselinePackageDetail>(
-    "/api/intune-baselines/packages",
+    "/v1/intune-baselines/packages",
     { method: "POST", body: JSON.stringify(payload) },
     fetcher,
   );
@@ -62,7 +62,7 @@ export async function importBaselinePackage(
 
 export async function deleteBaselinePackage(packageId: string, fetcher?: Fetcher): Promise<void> {
   await requestJson<void>(
-    `/api/intune-baselines/packages/${encodeURIComponent(packageId)}`,
+    `/v1/intune-baselines/packages/${encodeURIComponent(packageId)}`,
     { method: "DELETE" },
     fetcher,
   );
@@ -73,7 +73,7 @@ export async function fetchBaselineDeployments(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeploymentRecord[]> {
   const data = await requestJson<{ items: IntuneBaselineDeploymentRecord[] }>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments`,
     {},
     fetcher,
   );
@@ -93,7 +93,7 @@ export async function createBaselineDeployment(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeploymentRecord> {
   return requestJson<IntuneBaselineDeploymentRecord>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments`,
     { method: "POST", body: JSON.stringify(payload) },
     fetcher,
   );
@@ -106,7 +106,7 @@ export async function advanceBaselineDeployment(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeploymentRecord> {
   return requestJson<IntuneBaselineDeploymentRecord>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments/${encodeURIComponent(deploymentId)}/advance`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments/${encodeURIComponent(deploymentId)}/advance`,
     { method: "POST", body: JSON.stringify(payload) },
     fetcher,
   );
@@ -119,7 +119,7 @@ export async function rollbackBaselineDeployment(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeploymentRecord> {
   return requestJson<IntuneBaselineDeploymentRecord>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments/${encodeURIComponent(deploymentId)}/rollback`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments/${encodeURIComponent(deploymentId)}/rollback`,
     { method: "POST", body: JSON.stringify({ reason }) },
     fetcher,
   );
@@ -130,7 +130,7 @@ export async function fetchBaselineExceptions(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineExceptionRecord[]> {
   const data = await requestJson<{ items: IntuneBaselineExceptionRecord[] }>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/exceptions?includeExpired=true&includeRevoked=true`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/exceptions?includeExpired=true&includeRevoked=true`,
     {},
     fetcher,
   );
@@ -152,7 +152,7 @@ export async function createBaselineException(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineExceptionRecord> {
   return requestJson<IntuneBaselineExceptionRecord>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/exceptions`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/exceptions`,
     { method: "POST", body: JSON.stringify(payload) },
     fetcher,
   );
@@ -164,7 +164,7 @@ export async function revokeBaselineException(
   fetcher?: Fetcher,
 ): Promise<void> {
   await requestJson<void>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/exceptions/${encodeURIComponent(exceptionId)}`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/exceptions/${encodeURIComponent(exceptionId)}`,
     { method: "DELETE" },
     fetcher,
   );
@@ -185,7 +185,7 @@ export async function fetchBaselineDrift(
   fetcher?: Fetcher,
 ): Promise<{ items: IntuneBaselineDriftRunRecord[]; rollupFindings: BaselineDriftRollupFindingView[] }> {
   return requestJson<{ items: IntuneBaselineDriftRunRecord[]; rollupFindings: BaselineDriftRollupFindingView[] }>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/drift`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/drift`,
     {},
     fetcher,
   );
@@ -197,7 +197,7 @@ export async function recordBaselineDrift(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDriftRunRecord> {
   return requestJson<IntuneBaselineDriftRunRecord>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/drift`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/drift`,
     { method: "POST", body: JSON.stringify(payload) },
     fetcher,
   );
@@ -208,7 +208,7 @@ export async function fetchBaselineDevices(
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeviceResultRecord[]> {
   const data = await requestJson<{ items: IntuneBaselineDeviceResultRecord[] }>(
-    `/api/tenants/${encodeURIComponent(tenantId)}/intune-baselines/devices`,
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/devices`,
     {},
     fetcher,
   );

@@ -37,6 +37,35 @@ paths:
         "401":
           description: Authentication required.
       x-permission: authenticated
+  /agent-releases:
+    get:
+      tags:
+        - Portal Agents
+      operationId: listPortalAgentReleases
+      summary: List signed portal agent release channels (pilot and all) and promotion history.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Release channels and history.
+      x-permission: Endpoint.Agents.Read
+    put:
+      tags:
+        - Portal Agents
+      operationId: putPortalAgentRelease
+      summary: Publish a signed agent release to a channel or promote pilot -> all.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Updated release channel.
+        "400":
+          description: Invalid or unsigned artifact.
+          content: &a1
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Endpoint.Agents.ReadWrite
   /agent/checkin:
     post:
       tags:
@@ -48,10 +77,7 @@ paths:
           description: Check-in accepted.
         "401":
           description: Invalid or revoked agent credential.
-          content: &a1
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          content: *a1
       x-permission: Public
   /agent/enrol:
     post:
@@ -64,6 +90,22 @@ paths:
           description: Agent enrolled and per-device secret issued.
         "401":
           description: Invalid, expired, or exhausted token.
+          content: *a1
+      x-permission: Public
+  /agent/evidence:
+    post:
+      tags:
+        - Portal Agents
+      operationId: uploadPortalAgentEvidence
+      summary: Upload a read-only on-device evidence artifact straight into the tenant's Evidence Locker using X-Agent-Token (EPIC-048).
+      responses:
+        "201":
+          description: Evidence artifact archived with SHA-256 integrity.
+        "400":
+          description: Validation or SHA-256 mismatch.
+          content: *a1
+        "401":
+          description: Invalid or revoked agent credential.
           content: *a1
       x-permission: Public
   /alert-events:

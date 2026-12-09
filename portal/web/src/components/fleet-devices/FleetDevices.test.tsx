@@ -122,6 +122,37 @@ describe("AllDevicesConsole & AgentsConsole (Phases 6/7/8)", () => {
   it("renders enrolled portal agents and generates an enrolment token", async () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.includes("/agent-releases") && init?.method === "PUT") {
+        return jsonResponse({
+          channel: "all",
+          version: "0.2.0",
+          artifacts: { windows: { url: "https://releases.example/a.exe", sha256: "a".repeat(64), signature: "sig" } },
+          minSupportedVersion: "0.1.0",
+          releaseNotes: "Promoted",
+          promotedFrom: "pilot",
+          publishedBy: "admin",
+          publishedAt: "2026-12-09T12:00:00.000Z",
+          updatedAt: "2026-12-09T12:00:00.000Z",
+        });
+      }
+      if (url.includes("/agent-releases")) {
+        return jsonResponse({
+          channels: [
+            {
+              channel: "pilot",
+              version: "0.2.0",
+              artifacts: { windows: { url: "https://releases.example/a.exe", sha256: "a".repeat(64), signature: "sig" } },
+              minSupportedVersion: "0.1.0",
+              releaseNotes: "Pilot cut",
+              promotedFrom: null,
+              publishedBy: "admin",
+              publishedAt: "2026-12-09T12:00:00.000Z",
+              updatedAt: "2026-12-09T12:00:00.000Z",
+            },
+          ],
+          history: [],
+        });
+      }
       if (url.includes("/agents/enrolment-tokens") && init?.method === "POST") {
         return jsonResponse(
           {
