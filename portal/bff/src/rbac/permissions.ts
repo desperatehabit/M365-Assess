@@ -227,6 +227,8 @@ import { SCHEDULE_PERMISSIONS, SCHEDULE_SYSTEM_PATH, SCHEDULES_OPENAPI } from ".
 import { SCRIPTS_OPENAPI } from "../routes/scripts.js";
 import { SSP_OPENAPI } from "../routes/ssp.js";
 import { CIS_OPENAPI } from "../routes/cis.js";
+import { ENVIRONMENT_PROFILE_OPENAPI } from "../routes/environment-profile.js";
+import { FRAMEWORKS_OPENAPI } from "../routes/frameworks.js";
 import { JOBS_OPENAPI } from "../routes/jobs.js";
 import { BASELINE_ADVANCE_PATH, BASELINE_ADVANCE_PERMISSION } from "../routes/baselines-advance.js";
 import { BASELINE_ALIGNMENT_PATH, BASELINE_ALIGNMENT_PERMISSION } from "../routes/baselines-alignment.js";
@@ -915,6 +917,10 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi({ paths: SSP_OPENAPI }),
   // CIS Microsoft 365 benchmark worksheet and report (T-0990).
   ...registryEntriesFromOpenApi({ paths: CIS_OPENAPI }),
+  // Per-client Environment Profile (MASTER_PLAN Phase 4A).
+  ...registryEntriesFromOpenApi({ paths: ENVIRONMENT_PROFILE_OPENAPI }),
+  // Unified multi-surface compliance frameworks hub & worksheets (MASTER_PLAN Phase 4A/4B).
+  ...registryEntriesFromOpenApi({ paths: FRAMEWORKS_OPENAPI }),
   // Live background job queue tray (GET /v1/jobs, POST /v1/jobs/:jobId/cancel).
   ...registryEntriesFromOpenApi({ paths: JOBS_OPENAPI }),
   // EPIC-008 standards, EPIC-009 drift, and EPIC-010 baselines (T-0825).

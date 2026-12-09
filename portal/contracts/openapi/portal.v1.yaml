@@ -6488,13 +6488,13 @@ paths:
                 domain:
                   type: string
                   description: The domain name to add.
-                confirm: &a22
+                confirm: &a28
                   type: boolean
                   description: Required unless dryRun is true; the EPIC-006 apply confirmation.
-                dryRun: &a23
+                dryRun: &a29
                   type: boolean
                   description: Plans the write with no tenant change. Defaults to true.
-                reason: &a24
+                reason: &a30
                   type: string
                   description: Caller-supplied reason recorded on the audit event.
       responses:
@@ -6798,6 +6798,50 @@ paths:
       x-permission: Endpoint.Autopilot.ReadWrite
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/environment-profile:
+    get:
+      tags:
+        - Tenants
+      operationId: getTenantEnvironmentProfile
+      summary: Get the tenant's Environment Profile (active surfaces and vendor stack), or MSP defaults if not yet saved.
+      security:
+        - bearerAuth: []
+      parameters:
+        - &a16
+          name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Tenant Environment Profile.
+        "403":
+          description: Missing permission or tenant out of scope.
+          content: &a17
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Tenant.Administration.Read
+    put:
+      tags:
+        - Tenants
+      operationId: putTenantEnvironmentProfile
+      summary: Save the tenant's Environment Profile (active surfaces, firewall/wireless/hypervisor vendors, server OS, regulated flags).
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a16
+      responses:
+        "200":
+          description: Saved Environment Profile.
+        "400":
+          description: Invalid field.
+          content: *a17
+        "403":
+          description: Missing permission or tenant out of scope.
+          content: *a17
+      x-permission: Tenant.Administration.ReadWrite
   /tenants/{tenantId}/filters/{filterType}:
     get:
       operationId: getFilters
@@ -6942,6 +6986,120 @@ paths:
         "404":
           description: Filter policy not found.
       x-permission: Exchange.SpamFilter.ReadWrite
+  /tenants/{tenantId}/frameworks:
+    get:
+      tags:
+        - Compliance Frameworks
+      operationId: listTenantFrameworks
+      summary: Multi-surface compliance hub across all 15 shipped frameworks with readiness and surface coverage.
+      security:
+        - bearerAuth: []
+      parameters:
+        - &a18
+          name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Framework hub summary.
+        "403":
+          description: Missing permission or tenant out of scope.
+          content: &a19
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Compliance.Frameworks.Read
+  /tenants/{tenantId}/frameworks/{frameworkId}:
+    get:
+      tags:
+        - Compliance Frameworks
+      operationId: getTenantFrameworkWorksheet
+      summary: Full multi-surface compliance worksheet merging automated findings, Environment Profile scoping, vendor playbooks, and recorded decisions.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+        - &a20
+          name: frameworkId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Framework worksheet view.
+        "404":
+          description: Unknown framework.
+          content: *a19
+      x-permission: Compliance.Frameworks.Read
+  /tenants/{tenantId}/frameworks/{frameworkId}/controls:
+    put:
+      tags:
+        - Compliance Frameworks
+      operationId: putTenantFrameworkDecisionsBulk
+      summary: Record or clear the same decision across multiple controls in one request.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+        - *a20
+      responses:
+        "200":
+          description: Updated or cleared decisions.
+        "400":
+          description: Invalid field.
+          content: *a19
+        "404":
+          description: Unknown framework or control.
+          content: *a19
+      x-permission: Compliance.Frameworks.ReadWrite
+  /tenants/{tenantId}/frameworks/{frameworkId}/controls/{controlId}:
+    put:
+      tags:
+        - Compliance Frameworks
+      operationId: putTenantFrameworkControlDecision
+      summary: Record an operator decision/attestation for one framework control.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+        - *a20
+        - &a21
+          name: controlId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Saved control decision.
+        "400":
+          description: Invalid field.
+          content: *a19
+        "404":
+          description: Unknown framework or control.
+          content: *a19
+      x-permission: Compliance.Frameworks.ReadWrite
+    delete:
+      tags:
+        - Compliance Frameworks
+      operationId: deleteTenantFrameworkControlDecision
+      summary: Clear a recorded control decision so automated/default status applies again.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a18
+        - *a20
+        - *a21
+      responses:
+        "204":
+          description: Cleared.
+        "404":
+          description: No decision recorded.
+          content: *a19
+      x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/groups:
     post:
       operationId: postTenantsTenantIdGroups
@@ -7509,13 +7667,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a16
+        - &a22
           name: tenantId
           in: path
           required: true
           schema:
             type: string
-        - &a17
+        - &a23
           name: Idempotency-Key
           in: header
           required: true
@@ -7527,7 +7685,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: &a18
+            schema: &a24
               type: object
               additionalProperties: false
               required:
@@ -7566,19 +7724,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LicenseChangeOutcome"
-        "400": &a19
+        "400": &a25
           description: Missing Idempotency-Key, confirmation, plan preview, or invalid body.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "401": &a20
+        "401": &a26
           description: Unauthenticated.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "403": &a21
+        "403": &a27
           description: Forbidden or tenant out of scope.
           content:
             application/json:
@@ -7635,13 +7793,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a16
-        - *a17
+        - *a22
+        - *a23
       requestBody:
         required: true
         content:
           application/json:
-            schema: *a18
+            schema: *a24
       responses:
         "200":
           description: The plan preview (dry run) or the per-row results (applied).
@@ -7649,9 +7807,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LicenseChangeOutcome"
-        "400": *a19
-        "401": *a20
-        "403": *a21
+        "400": *a25
+        "401": *a26
+        "403": *a27
       x-permission: Tenant.Licenses.ReadWrite
   /tenants/{tenantId}/mail/encryption:
     get:
@@ -11441,9 +11599,9 @@ components:
       required:
         - confirm
       properties:
-        confirm: *a22
-        dryRun: *a23
-        reason: *a24
+        confirm: *a28
+        dryRun: *a29
+        reason: *a30
     DomainActionOutcome:
       type: object
       additionalProperties: false

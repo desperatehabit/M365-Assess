@@ -1,8 +1,23 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-08 (PRs #78–#81 merged to `main`: structured CIS finding evidence & JSON export, CMMC `/ssp` guided remediation & shared compliance-worksheet primitives, `/remediation` UX alignment, and `MASTER_PLAN.md` multi-surface roadmap update)._
+_Last updated: 2026-12-08 (Phase 4A/4B multi-surface compliance foundation on branch `feat/phase-4a-environment-profile-and-frameworks`: per-client Environment Profile, 40-control multi-surface manual catalog with vendor playbooks, unified framework rollup engine & API, CIS Controls v8 IG1/IG2 worksheet, and `/frameworks` Hub across all 15 shipped frameworks)._
 
-## Completed & Merged Batch (2026-12-08)
+## Completed Batch (Phase 4A + Core 4B — `feat/phase-4a-environment-profile-and-frameworks`)
+
+### 1. Per-Client Environment Profile (DB + BFF + Tenant Settings UI)
+- **Contracts & Migration:** Added `portal/contracts/src/environment-profile.ts` (`@m365-assess/contracts/environment-profile`), forward-only migration `portal/db/migrations/0139_tenant_environment_profile.sql`, and `SqliteEnvironmentProfileRepository` with `audit_events` logging.
+- **BFF & OpenAPI:** Mounted `GET`/`PUT /v1/tenants/:tenantId/environment-profile` (`portal/bff/src/routes/environment-profile.ts`), registered RBAC (`Tenant.Administration.Read` / `ReadWrite`) and OpenAPI (`portal.v1.yaml`).
+- **UI:** Added `Environment Profile` tab to Tenant Detail (`portal/web/src/app/tenants/[id]/page.tsx` + `TenantEnvironmentProfilePanel.tsx`, honoring `?tab=environment`) and reusable `EnvironmentProfileChip.tsx` shown across compliance worksheets.
+
+### 2. Multi-Surface Manual Control Catalog & Unified Rollup Engine
+- **Catalog (`src/M365-Assess/controls/manual-controls.json`, added to `M365-Assess.psd1` `FileList`):** Authored 40 multi-surface controls across Windows/macOS endpoints (`WIN-*`, `MAC-*`), Windows & Linux servers (`SVR-*`, `LNX-*`), VMware & Hyper-V hypervisors (`HYP-*`), firewalls/switches (`NET-*` including SonicWall FIPS mode), wireless (`WIFI-*`), and governance docs (`DOC-*`), mapped to **CIS Controls v8 (IG1/IG2)** and cross-mapped across CMMC 2.0, HIPAA, PCI DSS, NIST 800-53/CSF, SOC 2, ISO 27001/27002, Essential Eight, and DISA STIG — each with applicability rules, verification steps, evidence prompts, and vendor-tailored playbooks.
+- **Persistence & Rollup Engine:** Added migration `0140_framework_control_decisions.sql` (`SqliteFrameworkDecisionsRepository`), `@m365-assess/contracts/frameworks`, and `portal/bff/src/domain/frameworks/{catalog,cis-v8-safeguards,rollup}.ts` supporting Environment Profile auto-N/A scoping, vendor playbook resolution, decision review-date expiry, and seamless `manual` → `automated` checkId upgrades when future collectors emit findings.
+- **BFF API:** Mounted `GET /v1/tenants/:tenantId/frameworks`, `GET /v1/tenants/:tenantId/frameworks/:frameworkId`, `PUT/DELETE .../controls/:controlId`, and bulk `PUT .../controls` (`Compliance.Frameworks.Read` / `ReadWrite`).
+
+### 3. CIS Controls v8 (IG1/IG2) Worksheet & Unified `/frameworks` Hub
+- **Pages & Components (`portal/web/src/app/frameworks/`, `portal/web/src/components/frameworks/`):** Added `/frameworks` Hub card grid with per-framework readiness and surface coverage pills, plus `/frameworks/[frameworkId]` (featuring `/frameworks/cis-controls-v8`) built on the shared `compliance-worksheet` primitives with IG/profile filters, surface & collection-mode filters, vendor playbook cards, Auto-N/A badges, inline guided remediation, `FindingDetailDrawer`, sticky `PendingReassessBanner`, Walkthrough mode, bulk actions, and framework-specific metadata slots (HIPAA Required/Addressable, PCI Compensating Control, ISO 27001 SoA, Essential Eight ML1–3, CISA SCuBA Shall/Should, STIG CAT I–III). Wired into `AppNav.tsx`.
+
+## Previously Completed & Merged Batch (2026-12-08)
 
 All changes below are verified by CI and merged to `main` (remember to rebuild `portal` and restart `node scripts/dev.mjs` after pulling `main` so the BFF loads the rebuilt `portal/bff/dist`). Nothing in this batch bumps the module version.
 

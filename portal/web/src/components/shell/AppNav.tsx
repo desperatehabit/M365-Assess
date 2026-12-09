@@ -108,6 +108,16 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           description: "Past remediation actions and their outcomes.",
         },
         {
+          href: "/frameworks",
+          label: "Compliance frameworks",
+          description: "Multi-surface compliance hub across CIS v8, CMMC, HIPAA, PCI DSS, NIST, SOC 2, ISO, and STIG.",
+        },
+        {
+          href: "/frameworks/cis-controls-v8",
+          label: "CIS Controls v8",
+          description: "Standard MSP multi-surface baseline (IG1/IG2) across M365, endpoints, servers, hypervisors, and network.",
+        },
+        {
           href: "/ssp",
           label: "CMMC SSP",
           description: "CMMC Level 2 questionnaire and System Security Plan.",

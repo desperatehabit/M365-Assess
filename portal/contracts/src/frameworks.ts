@@ -1,0 +1,167 @@
+// Unified multi-surface compliance framework contracts (MASTER_PLAN Phase 4A/4B, EPIC-042).
+//
+// Combines automated M365/Intune findings, manual-first multi-surface controls
+// (Windows/macOS workstations, Windows/Linux servers, VMware/Hyper-V hypervisors,
+// network firewalls/switches, wireless, documentation), the tenant's Environment
+// Profile (auto-scoping & vendor playbook resolution), and recorded operator
+// decisions into one consistent model shared by the BFF and Web UI.
+import type { CisAutomatedOutcome, CisCheckContext, CisDecision, CisFinding, CisRunRef } from "./cis.js";
+import type { EnvironmentSurface, TenantEnvironmentProfile } from "./environment-profile.js";
+
+export const CONTROL_FINDING_SOURCES = [
+  "m365",
+  "intune",
+  "rmm",
+  "network",
+  "agent",
+  "policy",
+  "manual",
+] as const;
+export type ControlFindingSource = (typeof CONTROL_FINDING_SOURCES)[number];
+
+export const CONTROL_COLLECTION_MODES = ["automated", "hybrid", "manual"] as const;
+export type ControlCollectionMode = (typeof CONTROL_COLLECTION_MODES)[number];
+
+export type FrameworkEffectiveStatus =
+  | "in-place"
+  | "failed"
+  | "partial"
+  | "needs-decision"
+  | "accepted-risk"
+  | "not-applicable"
+  | "not-licensed"
+  | "not-assessed";
+
+export interface FrameworkProfileMeta {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface FrameworkMeta {
+  readonly frameworkId: string;
+  readonly label: string;
+  readonly version: string;
+  readonly description: string;
+  readonly scoringMethod: string;
+  readonly groupLabel: string;
+  readonly totalCatalogControls: number;
+  readonly profiles: readonly FrameworkProfileMeta[];
+  /** Dedicated first-class worksheet route if one exists (e.g. /cis-benchmark, /ssp). */
+  readonly dedicatedRoute: string | null;
+}
+
+export interface FrameworkControlDecisionRecord {
+  readonly tenantId: string;
+  readonly frameworkId: string;
+  readonly controlId: string;
+  readonly decision: CisDecision;
+  readonly justification: string;
+  readonly evidence: readonly string[];
+  readonly owner: string | null;
+  readonly reviewDate: string | null;
+  readonly metadata: Readonly<Record<string, unknown>>;
+  readonly updatedBy: string;
+  readonly updatedAt: string;
+}
+
+export interface FrameworkControlCheck {
+  readonly checkId: string;
+  readonly name: string;
+  readonly surface: EnvironmentSurface;
+  readonly source: ControlFindingSource;
+  readonly collectionMode: "automated" | "manual";
+  readonly remediationMode: "auto" | "manual";
+  readonly collector: string;
+  readonly severity: string;
+  /** Latest automated finding if any collector emitted one for this checkId. */
+  readonly finding: CisFinding | null;
+  /** Non-null when the tenant's Environment Profile scopes this check out. */
+  readonly autoScopeReason: string | null;
+  readonly verificationSteps: readonly string[];
+  readonly evidencePrompt: string | null;
+  /** Matched vendor key from the tenant's Environment Profile (e.g. sonicwall-fips, unifi, vmware). */
+  readonly playbookVendor: string | null;
+  readonly playbookSteps: readonly string[];
+}
+
+export interface FrameworkControlItem {
+  readonly id: string;
+  readonly title: string;
+  readonly groupId: string;
+  readonly groupTitle: string;
+  readonly profiles: readonly string[];
+  readonly surfaces: readonly EnvironmentSurface[];
+  readonly sources: readonly ControlFindingSource[];
+  readonly collectionMode: ControlCollectionMode;
+  readonly outcome: CisAutomatedOutcome;
+  readonly autoNotApplicable: boolean;
+  readonly autoScopeReason: string | null;
+  readonly effectiveStatus: FrameworkEffectiveStatus;
+  readonly checkIds: readonly string[];
+  readonly checks: readonly FrameworkControlCheck[];
+  readonly decision: FrameworkControlDecisionRecord | null;
+  /** True when decision.reviewDate is in the past. */
+  readonly decisionExpired: boolean;
+  /** Framework-specific badges/hints (e.g. HIPAA Required/Addressable, STIG CAT I–III). */
+  readonly frameworkMeta: Readonly<Record<string, string>>;
+}
+
+export interface FrameworkCountsSummary {
+  readonly total: number;
+  readonly inPlace: number;
+  readonly failed: number;
+  readonly partial: number;
+  readonly needsDecision: number;
+  readonly acceptedRisk: number;
+  readonly notApplicable: number;
+  readonly autoNotApplicable: number;
+  readonly notLicensed: number;
+  readonly notAssessed: number;
+  readonly automatedControls: number;
+  readonly hybridControls: number;
+  readonly manualControls: number;
+  /** Applicable controls (excluding not-applicable and not-licensed). */
+  readonly applicableTotal: number;
+  /** Rounded percentage of applicable controls currently in-place. */
+  readonly readinessPercent: number;
+}
+
+export interface SurfaceCoverageSummary {
+  readonly surface: EnvironmentSurface;
+  readonly total: number;
+  readonly automated: number;
+  readonly hybrid: number;
+  readonly manual: number;
+  readonly inPlace: number;
+  readonly failed: number;
+  readonly notApplicable: number;
+  readonly unanswered: number;
+}
+
+export interface FrameworkHubCard {
+  readonly framework: FrameworkMeta;
+  readonly summary: FrameworkCountsSummary;
+  readonly surfaceBreakdown: readonly SurfaceCoverageSummary[];
+}
+
+export interface FrameworkHubView {
+  readonly tenantId: string;
+  readonly tenantName: string | null;
+  readonly environmentProfile: TenantEnvironmentProfile;
+  readonly latestRun: CisRunRef | null;
+  readonly frameworks: readonly FrameworkHubCard[];
+}
+
+export interface FrameworkWorksheetView {
+  readonly framework: FrameworkMeta;
+  readonly tenantId: string;
+  readonly tenantName: string | null;
+  readonly environmentProfile: TenantEnvironmentProfile;
+  readonly latestRun: CisRunRef | null;
+  readonly groups: readonly { readonly id: string; readonly title: string }[];
+  readonly summary: FrameworkCountsSummary;
+  readonly surfaceBreakdown: readonly SurfaceCoverageSummary[];
+  readonly items: readonly FrameworkControlItem[];
+  readonly checkContexts: Readonly<Record<string, CisCheckContext>>;
+  readonly assessmentSections: readonly string[];
+}

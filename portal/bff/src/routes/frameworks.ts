@@ -1,0 +1,436 @@
+// Unified multi-surface compliance framework routes (MASTER_PLAN Phase 4A/4B, EPIC-042):
+//
+//   GET    /v1/tenants/:tenantId/frameworks                                    hub overview across all frameworks
+//   GET    /v1/tenants/:tenantId/frameworks/:frameworkId                       full multi-surface worksheet
+//   PUT    /v1/tenants/:tenantId/frameworks/:frameworkId/controls              bulk record/clear control decisions
+//   PUT    /v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId   record one control decision
+//   DELETE /v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId   clear one control decision
+import {
+  cisDecisionNeedsJustification,
+  isCisDecision,
+  type CisCheckContext,
+} from "@m365-assess/contracts/cis";
+import type { TenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
+import type {
+  FrameworkControlDecisionRecord,
+  FrameworkHubView,
+} from "@m365-assess/contracts/frameworks";
+import { CIS_MAX_RUNS_READ, type CisRunSource } from "./cis.js";
+import type { CisRunFindings } from "../domain/cis-benchmark/merge.js";
+import type { LoadedFrameworkCatalog } from "../domain/frameworks/catalog.js";
+import { buildFrameworkHubCards, buildFrameworkWorksheet } from "../domain/frameworks/rollup.js";
+import { AppError, ErrorCodes } from "../errors.js";
+import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import type { RequestContext, Route, RouteResponse } from "../server.js";
+
+export const FRAMEWORKS_HUB_PATH = "/v1/tenants/:tenantId/frameworks";
+export const FRAMEWORK_WORKSHEET_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId";
+export const FRAMEWORK_CONTROLS_BULK_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId/controls";
+export const FRAMEWORK_CONTROL_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId";
+
+export const FRAMEWORKS_PERMISSIONS = {
+  read: "Compliance.Frameworks.Read",
+  write: "Compliance.Frameworks.ReadWrite",
+} as const;
+
+export const FRAMEWORKS_UNAUTHENTICATED = "request.unauthenticated";
+export const FRAMEWORK_NOT_FOUND = "frameworks.framework_not_found";
+export const FRAMEWORK_CONTROL_NOT_FOUND = "frameworks.control_not_found";
+
+const MAX_JUSTIFICATION = 4_000;
+const MAX_EVIDENCE_ITEMS = 50;
+const MAX_EVIDENCE_LENGTH = 500;
+const MAX_OWNER = 200;
+const MAX_BULK_CONTROLS = 500;
+
+export interface FrameworkDecisionsStore {
+  listDecisions(tenantId: string, frameworkId?: string): Promise<readonly FrameworkControlDecisionRecord[]>;
+  upsertDecision(decision: FrameworkControlDecisionRecord): Promise<FrameworkControlDecisionRecord>;
+  deleteDecision(tenantId: string, frameworkId: string, controlId: string, actor: string): Promise<boolean>;
+}
+
+export interface FrameworksRouteOptions {
+  readonly store: FrameworkDecisionsStore;
+  readonly runs: CisRunSource;
+  readonly getEnvironmentProfile: (tenantId: string) => Promise<TenantEnvironmentProfile>;
+  readonly catalogs: () => readonly LoadedFrameworkCatalog[];
+  readonly checkContext?: (checkId: string) => CisCheckContext | undefined;
+  readonly tenantName?: (tenantId: string) => Promise<string | null>;
+  readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
+  readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
+  readonly now?: () => string;
+}
+
+function requireCaller(options: FrameworksRouteOptions, ctx: RequestContext): Caller {
+  const caller = options.resolveCaller(ctx);
+  if (!caller) throw new AppError(FRAMEWORKS_UNAUTHENTICATED, "authentication required", 401);
+  return caller;
+}
+
+async function authorize(options: FrameworksRouteOptions, caller: Caller, permission: string): Promise<void> {
+  if (options.authorize) {
+    await options.authorize(caller, permission);
+    return;
+  }
+  const permissions = caller.permissions ?? [];
+  if (!permissions.includes(permission) && !permissions.includes("*")) {
+    throw new AppError(ErrorCodes.forbidden, `forbidden: missing ${permission}`, 403);
+  }
+}
+
+function invalid(field: string, message: string): AppError {
+  return new AppError(ErrorCodes.validationFailed, message, 400, [{ field, reason: "invalid" }]);
+}
+
+function requireParam(ctx: RequestContext, name: string): string {
+  const value = ctx.params[name];
+  if (!value) throw invalid(name, `missing route parameter '${name}'`);
+  return decodeURIComponent(value);
+}
+
+function bodyRecord(ctx: RequestContext): Record<string, unknown> {
+  let body = ctx.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body) as unknown;
+    } catch {
+      throw invalid("body", "request body is not valid JSON");
+    }
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw invalid("body", "request body must be a JSON object");
+  }
+  return body as Record<string, unknown>;
+}
+
+function parseDecisionFields(body: Record<string, unknown>): {
+  decision: FrameworkControlDecisionRecord["decision"];
+  justification: string;
+  evidence: string[];
+  owner: string | null;
+  reviewDate: string | null;
+  metadata: Record<string, unknown>;
+} {
+  const rawDecision = body["decision"];
+  if (!isCisDecision(rawDecision)) {
+    throw invalid("decision", "decision must be implemented, not-implemented, accepted-risk, or not-applicable");
+  }
+
+  const rawJustification = body["justification"] ?? "";
+  if (typeof rawJustification !== "string" || rawJustification.length > MAX_JUSTIFICATION) {
+    throw invalid("justification", `justification must be a string up to ${MAX_JUSTIFICATION} characters`);
+  }
+  const justification = rawJustification.trim();
+  if (cisDecisionNeedsJustification(rawDecision) && justification.length === 0) {
+    throw invalid("justification", `justification is required when recording '${rawDecision}'`);
+  }
+
+  const rawEvidence = body["evidence"] ?? [];
+  if (!Array.isArray(rawEvidence) || rawEvidence.length > MAX_EVIDENCE_ITEMS) {
+    throw invalid("evidence", `evidence must be an array of up to ${MAX_EVIDENCE_ITEMS} strings`);
+  }
+  const evidence: string[] = [];
+  for (const item of rawEvidence) {
+    if (typeof item !== "string" || item.length > MAX_EVIDENCE_LENGTH) {
+      throw invalid("evidence", `each evidence item must be a string up to ${MAX_EVIDENCE_LENGTH} characters`);
+    }
+    const trimmed = item.trim();
+    if (trimmed) evidence.push(trimmed);
+  }
+
+  const rawOwner = body["owner"] ?? null;
+  if (rawOwner !== null && (typeof rawOwner !== "string" || rawOwner.length > MAX_OWNER)) {
+    throw invalid("owner", `owner must be null or a string up to ${MAX_OWNER} characters`);
+  }
+  const owner = rawOwner === null ? null : rawOwner.trim() || null;
+
+  const rawReview = body["reviewDate"] ?? null;
+  if (rawReview !== null && (typeof rawReview !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rawReview))) {
+    throw invalid("reviewDate", "reviewDate must be null or YYYY-MM-DD");
+  }
+
+  const rawMeta = body["metadata"] ?? {};
+  if (typeof rawMeta !== "object" || rawMeta === null || Array.isArray(rawMeta)) {
+    throw invalid("metadata", "metadata must be a JSON object");
+  }
+
+  return {
+    decision: rawDecision,
+    justification,
+    evidence,
+    owner,
+    reviewDate: rawReview,
+    metadata: rawMeta as Record<string, unknown>,
+  };
+}
+
+async function loadTenantRuns(runs: CisRunSource, tenantId: string): Promise<CisRunFindings[]> {
+  const listed = (await runs.listRuns(tenantId)).slice(0, CIS_MAX_RUNS_READ);
+  return Promise.all(
+    listed.map(async (run) => ({
+      run,
+      findings: await runs.listFindings(tenantId, run.id),
+    })),
+  );
+}
+
+export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[] {
+  const now = options.now ?? (() => new Date().toISOString());
+
+  function findCatalog(frameworkId: string): LoadedFrameworkCatalog {
+    const match = options.catalogs().find((c) => c.meta.frameworkId === frameworkId);
+    if (!match) {
+      throw new AppError(FRAMEWORK_NOT_FOUND, `unknown compliance framework '${frameworkId}'`, 404);
+    }
+    return match;
+  }
+
+  async function handleHub(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const [environmentProfile, runEntries, allDecisions, tenantName] = await Promise.all([
+      options.getEnvironmentProfile(tenantId),
+      loadTenantRuns(options.runs, tenantId),
+      options.store.listDecisions(tenantId),
+      options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
+    ]);
+
+    const frameworks = buildFrameworkHubCards({
+      catalogs: options.catalogs(),
+      tenantId,
+      tenantName,
+      environmentProfile,
+      runs: runEntries,
+      allDecisions,
+      now: now(),
+    });
+
+    const body: FrameworkHubView = {
+      tenantId,
+      tenantName,
+      environmentProfile,
+      latestRun: runEntries[0]?.run ?? null,
+      frameworks,
+    };
+    return { status: 200, body };
+  }
+
+  async function handleWorksheet(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    const frameworkId = requireParam(ctx, "frameworkId");
+    requireTenantInScope(caller, tenantId);
+
+    const catalog = findCatalog(frameworkId);
+    const [environmentProfile, runEntries, decisions, tenantName] = await Promise.all([
+      options.getEnvironmentProfile(tenantId),
+      loadTenantRuns(options.runs, tenantId),
+      options.store.listDecisions(tenantId, frameworkId),
+      options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
+    ]);
+
+    const view = buildFrameworkWorksheet({
+      catalog,
+      tenantId,
+      tenantName,
+      environmentProfile,
+      runs: runEntries,
+      decisions,
+      checkContext: options.checkContext,
+      now: now(),
+    });
+    return { status: 200, body: view };
+  }
+
+  async function handlePutControl(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
+    const tenantId = requireParam(ctx, "tenantId");
+    const frameworkId = requireParam(ctx, "frameworkId");
+    const controlId = requireParam(ctx, "controlId");
+    requireTenantInScope(caller, tenantId);
+
+    const catalog = findCatalog(frameworkId);
+    if (!catalog.controls.some((c) => c.id === controlId)) {
+      throw new AppError(FRAMEWORK_CONTROL_NOT_FOUND, `control '${controlId}' not found in '${frameworkId}'`, 404);
+    }
+
+    const fields = parseDecisionFields(bodyRecord(ctx));
+    const saved = await options.store.upsertDecision({
+      tenantId,
+      frameworkId,
+      controlId,
+      ...fields,
+      updatedBy: caller.userId ?? "system",
+      updatedAt: now(),
+    });
+    return { status: 200, body: saved };
+  }
+
+  async function handleDeleteControl(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
+    const tenantId = requireParam(ctx, "tenantId");
+    const frameworkId = requireParam(ctx, "frameworkId");
+    const controlId = requireParam(ctx, "controlId");
+    requireTenantInScope(caller, tenantId);
+
+    findCatalog(frameworkId);
+    const deleted = await options.store.deleteDecision(tenantId, frameworkId, controlId, caller.userId ?? "system");
+    if (!deleted) {
+      throw new AppError(FRAMEWORK_CONTROL_NOT_FOUND, `no decision recorded for '${controlId}'`, 404);
+    }
+    return { status: 204, body: undefined };
+  }
+
+  async function handleBulkControls(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
+    const tenantId = requireParam(ctx, "tenantId");
+    const frameworkId = requireParam(ctx, "frameworkId");
+    requireTenantInScope(caller, tenantId);
+
+    const catalog = findCatalog(frameworkId);
+    const known = new Set(catalog.controls.map((c) => c.id));
+    const body = bodyRecord(ctx);
+
+    const rawIds = body["controlIds"];
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > MAX_BULK_CONTROLS) {
+      throw invalid("controlIds", `controlIds must be a non-empty array of up to ${MAX_BULK_CONTROLS} IDs`);
+    }
+    const controlIds = Array.from(
+      new Set(
+        rawIds.map((item) => {
+          if (typeof item !== "string" || !item.trim()) {
+            throw invalid("controlIds", "every controlId must be a non-empty string");
+          }
+          return item.trim();
+        }),
+      ),
+    );
+    for (const id of controlIds) {
+      if (!known.has(id)) {
+        throw new AppError(FRAMEWORK_CONTROL_NOT_FOUND, `control '${id}' not found in '${frameworkId}'`, 404);
+      }
+    }
+
+    const actor = caller.userId ?? "system";
+    if (body["decision"] === null) {
+      let cleared = 0;
+      for (const controlId of controlIds) {
+        if (await options.store.deleteDecision(tenantId, frameworkId, controlId, actor)) {
+          cleared++;
+        }
+      }
+      return { status: 200, body: { cleared, updated: 0, items: [] } };
+    }
+
+    const fields = parseDecisionFields(body);
+    const timestamp = now();
+    const saved: FrameworkControlDecisionRecord[] = [];
+    for (const controlId of controlIds) {
+      saved.push(
+        await options.store.upsertDecision({
+          tenantId,
+          frameworkId,
+          controlId,
+          ...fields,
+          updatedBy: actor,
+          updatedAt: timestamp,
+        }),
+      );
+    }
+    return { status: 200, body: { cleared: 0, updated: saved.length, items: saved } };
+  }
+
+  return [
+    { method: "GET", path: FRAMEWORKS_HUB_PATH, handler: handleHub },
+    { method: "GET", path: FRAMEWORK_WORKSHEET_PATH, handler: handleWorksheet },
+    { method: "PUT", path: FRAMEWORK_CONTROLS_BULK_PATH, handler: handleBulkControls },
+    { method: "PUT", path: FRAMEWORK_CONTROL_PATH, handler: handlePutControl },
+    { method: "DELETE", path: FRAMEWORK_CONTROL_PATH, handler: handleDeleteControl },
+  ];
+}
+
+const errorResponse = { content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } };
+const tenantParam = { name: "tenantId", in: "path", required: true, schema: { type: "string" } };
+const frameworkParam = { name: "frameworkId", in: "path", required: true, schema: { type: "string" } };
+const controlParam = { name: "controlId", in: "path", required: true, schema: { type: "string" } };
+
+/** OpenAPI fragment; permission registry derives route permissions from it. */
+export const FRAMEWORKS_OPENAPI = {
+  "/tenants/{tenantId}/frameworks": {
+    get: {
+      tags: ["Compliance Frameworks"],
+      operationId: "listTenantFrameworks",
+      summary: "Multi-surface compliance hub across all 15 shipped frameworks with readiness and surface coverage.",
+      permission: FRAMEWORKS_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "200": { description: "Framework hub summary." },
+        "403": { description: "Missing permission or tenant out of scope.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/frameworks/{frameworkId}": {
+    get: {
+      tags: ["Compliance Frameworks"],
+      operationId: "getTenantFrameworkWorksheet",
+      summary: "Full multi-surface compliance worksheet merging automated findings, Environment Profile scoping, vendor playbooks, and recorded decisions.",
+      permission: FRAMEWORKS_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, frameworkParam],
+      responses: {
+        "200": { description: "Framework worksheet view." },
+        "404": { description: "Unknown framework.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/frameworks/{frameworkId}/controls": {
+    put: {
+      tags: ["Compliance Frameworks"],
+      operationId: "putTenantFrameworkDecisionsBulk",
+      summary: "Record or clear the same decision across multiple controls in one request.",
+      permission: FRAMEWORKS_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, frameworkParam],
+      responses: {
+        "200": { description: "Updated or cleared decisions." },
+        "400": { description: "Invalid field.", ...errorResponse },
+        "404": { description: "Unknown framework or control.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/frameworks/{frameworkId}/controls/{controlId}": {
+    put: {
+      tags: ["Compliance Frameworks"],
+      operationId: "putTenantFrameworkControlDecision",
+      summary: "Record an operator decision/attestation for one framework control.",
+      permission: FRAMEWORKS_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, frameworkParam, controlParam],
+      responses: {
+        "200": { description: "Saved control decision." },
+        "400": { description: "Invalid field.", ...errorResponse },
+        "404": { description: "Unknown framework or control.", ...errorResponse },
+      },
+    },
+    delete: {
+      tags: ["Compliance Frameworks"],
+      operationId: "deleteTenantFrameworkControlDecision",
+      summary: "Clear a recorded control decision so automated/default status applies again.",
+      permission: FRAMEWORKS_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, frameworkParam, controlParam],
+      responses: {
+        "204": { description: "Cleared." },
+        "404": { description: "No decision recorded.", ...errorResponse },
+      },
+    },
+  },
+} as const;
