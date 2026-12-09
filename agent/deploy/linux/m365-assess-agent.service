@@ -1,0 +1,60 @@
+# systemd unit for the M365-Assess portal agent.
+#
+# Install the binary to /usr/local/bin/m365-assess-agent, enrol once as root
+# (m365-assess-agent enrol --portal-url ... --token-file ...), then:
+#   install -m 0644 m365-assess-agent.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now m365-assess-agent
+#
+# The agent runs as root because three of its four Linux checks read more, or
+# read authoritatively, as root (sshd -T, nft list ruleset, auditctl -l; on
+# RHEL-family systems sshd_config itself is root-only). Everything below
+# narrows what that root process can do: it cannot write outside its state
+# directory, gain privileges, load kernel modules or listen on the network.
+
+[Unit]
+Description=M365-Assess portal agent (read-only posture collector)
+Documentation=https://github.com/desperatehabit/M365-Assess/tree/main/agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/m365-assess-agent run
+Restart=on-failure
+RestartSec=60
+
+# State: /var/lib/m365-assess-agent, mode 0700. The only writable path.
+StateDirectory=m365-assess-agent
+StateDirectoryMode=0700
+
+# Read-only view of the rest of the system.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+
+# Outbound connections only; no listening socket is ever opened by the agent.
+# AF_NETLINK is needed by nft and auditctl to read rules; AF_UNIX by systemctl.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+# Capabilities kept: reading any file (sshd_config and host keys for sshd -T),
+# and the ones `nft list ruleset` and `auditctl -l` require. Linux has no
+# read-only form of CAP_NET_ADMIN or CAP_AUDIT_CONTROL, so the kernel would let
+# this process change firewall and audit rules; the agent's command allowlist
+# contains nothing that does.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_NET_ADMIN CAP_AUDIT_CONTROL CAP_AUDIT_READ
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

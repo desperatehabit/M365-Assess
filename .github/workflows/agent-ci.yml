@@ -1,0 +1,266 @@
+name: Agent CI
+
+# The portal agent (agent/**) is a separate Go module. It has its own workflow
+# so the PowerShell and portal jobs in ci.yml do not run for agent changes, and
+# the agent jobs do not run for theirs.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'agent/**'
+      - '.github/workflows/agent-ci.yml'
+      - 'src/M365-Assess/controls/manual-controls.json'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'agent/**'
+      - '.github/workflows/agent-ci.yml'
+      - 'src/M365-Assess/controls/manual-controls.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Agent (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+
+      - name: Format
+        if: runner.os == 'Linux'
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt needed on: $unformatted"
+            exit 1
+          fi
+
+      - name: Module is tidy
+        if: runner.os == 'Linux'
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      - name: Vet
+        run: go vet -tags smoke ./...
+
+      - name: Vet and build for the other platforms
+        if: runner.os == 'Linux'
+        run: |
+          GOOS=windows go vet -tags smoke ./...
+          GOOS=darwin go build ./...
+          GOOS=linux GOARCH=arm64 go build ./...
+
+      # Fixture-based tests: every OS probe is mocked, nothing on the runner
+      # is read or changed. The Windows checks are tested on Linux and the
+      # Linux checks on Windows, because only the probe layer is OS-specific.
+      - name: Unit tests
+        run: go test -count=1 ./...
+
+      - name: Unit tests (race detector)
+        if: runner.os == 'Linux'
+        run: go test -count=1 -race ./...
+
+      - name: Build
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/m365-assess-agent${{ runner.os == 'Windows' && '.exe' || '' }}" ./cmd/m365-assess-agent
+          go build -o "$RUNNER_TEMP/stubportal${{ runner.os == 'Windows' && '.exe' || '' }}" ./internal/ci/stubportal
+
+      # Real probes, dry run: nothing is sent and nothing is written. This is
+      # the only place the Linux probes meet a real Linux system.
+      - name: Smoke test against the runner (dry run)
+        run: go test -count=1 -tags smoke -run TestSmokeRealHost -v ./internal/app
+
+      - name: Smoke test as root (dry run)
+        if: runner.os == 'Linux'
+        run: |
+          go test -c -tags smoke -o "$RUNNER_TEMP/smoke.test" ./internal/app
+          sudo "$RUNNER_TEMP/smoke.test" -test.run TestSmokeRealHost -test.v
+
+      # The shipped systemd unit sandboxes the agent heavily. Run one dry-run
+      # cycle under that exact sandbox and require the same results as an
+      # unsandboxed root run, so a hardening directive that blinds a probe
+      # fails here instead of at a client.
+      - name: systemd unit runs the probes inside its sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo install -m 0755 "$RUNNER_TEMP/m365-assess-agent" /usr/local/bin/m365-assess-agent
+          sudo install -m 0644 deploy/linux/m365-assess-agent.service /etc/systemd/system/m365-assess-agent.service
+          sudo systemd-analyze verify /etc/systemd/system/m365-assess-agent.service
+
+          sudo /usr/local/bin/m365-assess-agent run --dry-run --output json > "$RUNNER_TEMP/root.json"
+
+          sudo mkdir -p /etc/systemd/system/m365-assess-agent.service.d
+          printf '%s\n' \
+            '[Service]' \
+            'Type=oneshot' \
+            'Restart=no' \
+            'ExecStart=' \
+            'ExecStart=/usr/local/bin/m365-assess-agent run --dry-run --output json' \
+            'StandardOutput=file:/run/m365-assess-agent-sandbox.json' \
+            | sudo tee /etc/systemd/system/m365-assess-agent.service.d/dry-run.conf > /dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl start m365-assess-agent || { sudo journalctl -u m365-assess-agent --no-pager | tail -40; exit 1; }
+          sudo cat /run/m365-assess-agent-sandbox.json > "$RUNNER_TEMP/sandbox.json"
+
+          summarise='[.results[] | {checkId, status, summary}]'
+          jq -r '.results[] | "\(.checkId)\t\(.status)\t\(.summary)"' "$RUNNER_TEMP/sandbox.json"
+          jq -e '.elevated == true and (.results | length) == 4 and ([.results[] | select(.needsElevation)] | length) == 0' "$RUNNER_TEMP/sandbox.json" > /dev/null
+          if ! diff <(jq -S "$summarise" "$RUNNER_TEMP/root.json") <(jq -S "$summarise" "$RUNNER_TEMP/sandbox.json"); then
+            echo "::error::The systemd sandbox changed what the agent can read (see diff above)."
+            exit 1
+          fi
+          if [ -n "$(sudo ls -A /var/lib/m365-assess-agent)" ]; then
+            echo "::error::A dry run wrote into the state directory."
+            exit 1
+          fi
+          sudo rm -rf /etc/systemd/system/m365-assess-agent.service.d
+          sudo systemctl daemon-reload
+
+      # The unit as shipped, end to end: enrol against a loopback stand-in for
+      # the portal, start the service, see a check-in arrive, confirm the
+      # agent listens on nothing and can save its state from inside the
+      # sandbox, and stop it cleanly.
+      - name: systemd service enrols, checks in and stops
+        if: runner.os == 'Linux'
+        run: |
+          "$RUNNER_TEMP/stubportal" --addr 127.0.0.1:18080 --enrol-token ci-enrol-token \
+            --record "$RUNNER_TEMP/checkins.jsonl" > "$RUNNER_TEMP/stubportal.log" 2>&1 &
+          printf '%s' ci-enrol-token > "$RUNNER_TEMP/enrol-token"
+          for _ in $(seq 1 40); do
+            curl -s -o /dev/null http://127.0.0.1:18080/ && break
+            sleep 0.25
+          done
+          dump() { cat "$RUNNER_TEMP/stubportal.log"; sudo journalctl -u m365-assess-agent --no-pager | tail -40; }
+
+          sudo /usr/local/bin/m365-assess-agent enrol --portal-url http://127.0.0.1:18080 --token-file "$RUNNER_TEMP/enrol-token"
+          [ "$(sudo stat -c '%a %U' /var/lib/m365-assess-agent/state.json)" = "600 root" ]
+          [ "$(sudo stat -c '%a %U' /var/lib/m365-assess-agent)" = "700 root" ]
+
+          sudo systemctl start m365-assess-agent
+          for _ in $(seq 1 60); do
+            [ -s "$RUNNER_TEMP/checkins.jsonl" ] && break
+            sleep 1
+          done
+          if ! jq -e -s 'length >= 1 and .[0].agentId == "agent-ci" and .[0].facts == 4 and (.[0].checkIds | all(startswith("LNX-")))' "$RUNNER_TEMP/checkins.jsonl"; then
+            echo "::error::No check-in from the service."; dump; exit 1
+          fi
+          [ "$(systemctl is-active m365-assess-agent)" = "active" ] || { dump; exit 1; }
+
+          pid="$(systemctl show --property MainPID --value m365-assess-agent)"
+          if sudo ss -Hlntup | grep "pid=$pid,"; then
+            echo "::error::The agent has a listening socket."
+            exit 1
+          fi
+
+          # The stub answers with a different interval, so the agent has to
+          # rewrite its state file from inside the sandbox.
+          for _ in $(seq 1 20); do
+            sudo jq -e '.checkInIntervalSeconds == 1800' /var/lib/m365-assess-agent/state.json > /dev/null && break
+            sleep 0.5
+          done
+          sudo jq -e '.checkInIntervalSeconds == 1800' /var/lib/m365-assess-agent/state.json > /dev/null || { echo "::error::State not saved."; dump; exit 1; }
+          [ "$(sudo stat -c '%a %U' /var/lib/m365-assess-agent/state.json)" = "600 root" ]
+
+          sudo systemctl stop m365-assess-agent
+          [ "$(systemctl is-active m365-assess-agent)" = "inactive" ] || { dump; exit 1; }
+          sudo journalctl -u m365-assess-agent --no-pager | grep -q 'agent stopped' || { dump; exit 1; }
+
+      # The same on Windows, as a service under the Service Control Manager
+      # running as LocalSystem, installed with the command the README gives.
+      - name: Windows service enrols, checks in and stops
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $agent = Join-Path $env:RUNNER_TEMP 'm365-assess-agent.exe'
+          $record = Join-Path $env:RUNNER_TEMP 'checkins.jsonl'
+          $stubLog = Join-Path $env:RUNNER_TEMP 'stubportal.log'
+          $tokenFile = Join-Path $env:RUNNER_TEMP 'enrol-token'
+          $dataDir = Join-Path $env:ProgramData 'M365-Assess\Agent'
+          $statePath = Join-Path $dataDir 'state.json'
+          $logPath = Join-Path $dataDir 'agent.log'
+
+          $stub = Start-Process -FilePath (Join-Path $env:RUNNER_TEMP 'stubportal.exe') -PassThru -NoNewWindow `
+            -ArgumentList '--addr', '127.0.0.1:18080', '--enrol-token', 'ci-enrol-token', '--record', $record `
+            -RedirectStandardError $stubLog
+          try {
+            [IO.File]::WriteAllText($tokenFile, 'ci-enrol-token')
+            Start-Sleep -Seconds 2
+
+            & $agent enrol --portal-url http://127.0.0.1:18080 --token-file $tokenFile
+            if ($LASTEXITCODE -ne 0) { throw "enrol exited $LASTEXITCODE" }
+
+            # Only SYSTEM, Administrators and the enrolling account may touch the secret.
+            foreach ($path in $statePath, $dataDir) {
+              $acl = Get-Acl -LiteralPath $path
+              if (-not $acl.AreAccessRulesProtected) { throw "$path inherits permissions from its parent" }
+              $sddl = $acl.GetSecurityDescriptorSddlForm('Access')
+              if ($sddl -match ';(WD|AU|BU|IU|AN|BG)\)') { throw "$path is open to a broad group: $sddl" }
+            }
+            $owner = (Get-Acl -LiteralPath $statePath).GetOwner([Security.Principal.SecurityIdentifier]).Value
+            if ($owner -ne 'S-1-5-32-544') { throw "state.json is owned by $owner, not Administrators" }
+
+            New-Service -Name 'm365-assess-agent' -DisplayName 'M365-Assess Portal Agent' -StartupType Automatic `
+              -BinaryPathName "`"$agent`" run --log-file `"$logPath`"" | Out-Null
+            Start-Service -Name 'm365-assess-agent'
+
+            $deadline = (Get-Date).AddSeconds(180)
+            while ((Get-Date) -lt $deadline -and -not ((Test-Path $record) -and (Get-Item $record).Length -gt 0)) {
+              Start-Sleep -Seconds 1
+            }
+            if (-not (Test-Path $record)) { throw 'no check-in from the service' }
+            $checkin = Get-Content -LiteralPath $record -TotalCount 1 | ConvertFrom-Json
+            $checkin | ConvertTo-Json -Compress | Write-Host
+            # The runner is Windows Server, so the server check set applies.
+            if ($checkin.agentId -ne 'agent-ci' -or $checkin.facts -ne 3 -or ($checkin.checkIds | Where-Object { $_ -notlike 'SVR-*' })) {
+              throw 'unexpected check-in'
+            }
+            if ((Get-Service -Name 'm365-assess-agent').Status -ne 'Running') { throw 'the service is not running' }
+
+            $servicePid = (Get-CimInstance -ClassName Win32_Service -Filter "Name='m365-assess-agent'").ProcessId
+            $listening = @(Get-NetTCPConnection -State Listen -OwningProcess $servicePid -ErrorAction SilentlyContinue) +
+              @(Get-NetUDPEndpoint -OwningProcess $servicePid -ErrorAction SilentlyContinue)
+            if ($listening.Count -gt 0) { throw 'the agent has a listening socket' }
+
+            # The stub answers with a different interval, so the service
+            # (LocalSystem) has to rewrite the state an administrator created.
+            $deadline = (Get-Date).AddSeconds(15)
+            do {
+              Start-Sleep -Milliseconds 500
+              $interval = (Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json).checkInIntervalSeconds
+            } while ($interval -ne 1800 -and (Get-Date) -lt $deadline)
+            if ($interval -ne 1800) { throw "state not saved by the service (interval $interval)" }
+
+            Stop-Service -Name 'm365-assess-agent'
+            if ((Get-Service -Name 'm365-assess-agent').Status -ne 'Stopped') { throw 'the service did not stop' }
+            if (-not (Select-String -LiteralPath $logPath -Pattern 'agent stopped' -Quiet)) { throw 'no clean stop in the log' }
+          }
+          catch {
+            if (Test-Path $logPath) { Get-Content -LiteralPath $logPath -Tail 40 | Write-Host }
+            if (Test-Path $stubLog) { Get-Content -LiteralPath $stubLog -Tail 40 | Write-Host }
+            throw
+          }
+          finally {
+            Stop-Process -Id $stub.Id -Force -ErrorAction SilentlyContinue
+          }
