@@ -40,6 +40,7 @@ import {
   SqliteCisWorksheetRepository,
   SqliteEnvironmentProfileRepository,
   SqliteFrameworkDecisionsRepository,
+  SqliteFrameworkEnrolmentsRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -843,6 +844,8 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const environmentProfileRepo = new SqliteEnvironmentProfileRepository(db, schemaVersion);
   // Generic multi-surface framework control decisions (MASTER_PLAN Phase 4A/4B).
   const frameworkDecisionsRepo = new SqliteFrameworkDecisionsRepository(db, schemaVersion);
+  // Per-client framework enrolments (MASTER_PLAN Phase 4B).
+  const frameworkEnrolmentsRepo = new SqliteFrameworkEnrolmentsRepository(db, schemaVersion);
   // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
   // the remediation routes do; the db row calls it checkId.
   // Per-tenant remediation allowlist (T-0987): opt-in, so a tenant starts with nothing allowed.
@@ -1601,6 +1604,8 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         deleteDecision: (tenantId, frameworkId, controlId, actor) =>
           frameworkDecisionsRepo.deleteDecision(tenantId, frameworkId, controlId, actor),
       },
+      enrolments: frameworkEnrolmentsRepo,
+      listTenants: async () => await tenantStore.listTenants(),
       runs: createCisRunSource(repo),
       getEnvironmentProfile: async (tenantId) =>
         hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(tenantId)),

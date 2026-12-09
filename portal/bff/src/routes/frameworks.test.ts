@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { defaultTenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
-import type { FrameworkControlDecisionRecord, FrameworkHubView, FrameworkWorksheetView } from "@m365-assess/contracts/frameworks";
+import type {
+  FleetComplianceView,
+  FrameworkControlDecisionRecord,
+  FrameworkEnrolmentRecord,
+  FrameworkHubView,
+  FrameworkWorksheetView,
+} from "@m365-assess/contracts/frameworks";
 import { loadAllFrameworkCatalogs } from "../domain/frameworks/catalog.js";
-import { ALL_TENANTS } from "../rbac/scope.js";
+import { ALL_TENANTS, tenantScope } from "../rbac/scope.js";
 import type { Caller } from "../rbac/authorize.js";
 import type { RequestContext, Route } from "../server.js";
 import {
   FRAMEWORK_CONTROLS_BULK_PATH,
   FRAMEWORK_CONTROL_PATH,
+  FRAMEWORK_ENROLMENTS_PATH,
+  FRAMEWORK_ENROLMENT_ITEM_PATH,
   FRAMEWORK_WORKSHEET_PATH,
+  FRAMEWORKS_FLEET_PATH,
   FRAMEWORKS_HUB_PATH,
   FRAMEWORKS_PERMISSIONS,
   createFrameworksRoutes,
   type FrameworkDecisionsStore,
+  type FrameworkEnrolmentsStore,
 } from "./frameworks.js";
 
 function memoryDecisions(): FrameworkDecisionsStore {
@@ -29,6 +39,35 @@ function memoryDecisions(): FrameworkDecisionsStore {
     },
     async deleteDecision(tenantId, frameworkId, controlId) {
       return map.delete(`${tenantId}:${frameworkId}:${controlId}`);
+    },
+  };
+}
+
+function memoryEnrolments(): FrameworkEnrolmentsStore {
+  const map = new Map<string, FrameworkEnrolmentRecord>();
+  return {
+    async listEnrolments(tenantId) {
+      return [...map.values()].filter((e) => !tenantId || e.tenantId === tenantId);
+    },
+    async upsertEnrolment(input) {
+      const key = `${input.tenantId}:${input.frameworkId}`;
+      const existing = map.get(key);
+      const ts = input.timestamp ?? "2026-12-08T19:00:00.000Z";
+      const rec: FrameworkEnrolmentRecord = {
+        tenantId: input.tenantId,
+        frameworkId: input.frameworkId,
+        targetProfile: input.targetProfile,
+        scopeNote: input.scopeNote,
+        enrolledBy: existing?.enrolledBy ?? input.actor,
+        enrolledAt: existing?.enrolledAt ?? ts,
+        updatedBy: input.actor,
+        updatedAt: ts,
+      };
+      map.set(key, rec);
+      return rec;
+    },
+    async deleteEnrolment(tenantId, frameworkId) {
+      return map.delete(`${tenantId}:${frameworkId}`);
     },
   };
 }
@@ -142,5 +181,71 @@ describe("frameworks routes", () => {
       ctx({ tenantId: "t-1", frameworkId: "cis-controls-v8", controlId: "12.2" }),
     );
     expect(delOne.status).toBe(204);
+  });
+
+  it("manages per-client enrolments and builds caller-scoped fleet compliance matrix", async () => {
+    const store = memoryDecisions();
+    const enrolments = memoryEnrolments();
+    let currentCaller: Caller = caller;
+
+    const routes = createFrameworksRoutes({
+      store,
+      enrolments,
+      listTenants: async () => [
+        { id: "t-1", displayName: "Acme Corp", defaultDomain: "acme.example" },
+        { id: "t-2", displayName: "Beta Clinic", defaultDomain: "beta.example" },
+        { id: "t-excluded", displayName: "Excluded", defaultDomain: null, excluded: true },
+      ],
+      runs: { listRuns: async () => [], listFindings: async () => [] },
+      getEnvironmentProfile: async (tenantId) => defaultTenantEnvironmentProfile(tenantId),
+      catalogs: () => loadAllFrameworkCatalogs(),
+      resolveCaller: () => currentCaller,
+      now: () => "2026-12-08T19:00:00.000Z",
+    });
+
+    const putEnrol = await findHandler(routes, "PUT", FRAMEWORK_ENROLMENT_ITEM_PATH)(
+      ctx({ tenantId: "t-1", frameworkId: "cis-controls-v8" }, { targetProfile: "IG1", scopeNote: "Standard MSP" }),
+    );
+    expect(putEnrol.status).toBe(200);
+
+    // Rejects unknown targetProfile on a framework with profiles.
+    await expect(
+      findHandler(routes, "PUT", FRAMEWORK_ENROLMENT_ITEM_PATH)(
+        ctx({ tenantId: "t-1", frameworkId: "cis-controls-v8" }, { targetProfile: "INVALID" }),
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const listEnrol = await findHandler(routes, "GET", FRAMEWORK_ENROLMENTS_PATH)(ctx({ tenantId: "t-1" }));
+    expect(listEnrol.status).toBe(200);
+    expect((listEnrol.body as { items: FrameworkEnrolmentRecord[] }).items).toHaveLength(1);
+
+    // Fleet matrix with full scope returns both active non-excluded tenants.
+    const fleetAll = await findHandler(routes, "GET", FRAMEWORKS_FLEET_PATH)({
+      ...ctx({}),
+      query: new URLSearchParams("frameworkIds=cis-controls-v8,hipaa"),
+    } as RequestContext);
+    expect(fleetAll.status).toBe(200);
+    const view = fleetAll.body as FleetComplianceView;
+    expect(view.frameworks.map((f) => f.frameworkId)).toEqual(["cis-controls-v8", "hipaa"]);
+    expect(view.tenants.map((t) => t.tenantId)).toEqual(["t-1", "t-2"]);
+    expect(view.tenants[0].enrolledCount).toBe(1);
+    expect(view.tenants[0].frameworks["cis-controls-v8"].enrolled).toBe(true);
+    expect(view.tenants[0].frameworks["cis-controls-v8"].targetProfile).toBe("IG1");
+    expect(view.summary.enrolledTenants).toBe(1);
+
+    // Scoped caller only sees t-2.
+    currentCaller = { ...caller, tenantScope: tenantScope(["t-2"]) };
+    const fleetScoped = await findHandler(routes, "GET", FRAMEWORKS_FLEET_PATH)({
+      ...ctx({}),
+      query: new URLSearchParams("frameworkIds=cis-controls-v8"),
+    } as RequestContext);
+    expect((fleetScoped.body as FleetComplianceView).tenants.map((t) => t.tenantId)).toEqual(["t-2"]);
+
+    // Unenrol.
+    currentCaller = caller;
+    const delEnrol = await findHandler(routes, "DELETE", FRAMEWORK_ENROLMENT_ITEM_PATH)(
+      ctx({ tenantId: "t-1", frameworkId: "cis-controls-v8" }),
+    );
+    expect(delEnrol.status).toBe(204);
   });
 });

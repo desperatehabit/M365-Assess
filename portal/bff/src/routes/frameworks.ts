@@ -13,17 +13,26 @@ import {
 import type { TenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
 import type {
   FrameworkControlDecisionRecord,
+  FrameworkEnrolmentRecord,
   FrameworkHubView,
 } from "@m365-assess/contracts/frameworks";
 import { CIS_MAX_RUNS_READ, type CisRunSource } from "./cis.js";
 import type { CisRunFindings } from "../domain/cis-benchmark/merge.js";
 import type { LoadedFrameworkCatalog } from "../domain/frameworks/catalog.js";
-import { buildFrameworkHubCards, buildFrameworkWorksheet } from "../domain/frameworks/rollup.js";
+import {
+  buildFleetComplianceView,
+  buildFrameworkHubCards,
+  buildFrameworkWorksheet,
+} from "../domain/frameworks/rollup.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import { isTenantAllowed } from "../rbac/scope.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
+export const FRAMEWORKS_FLEET_PATH = "/v1/frameworks/fleet";
 export const FRAMEWORKS_HUB_PATH = "/v1/tenants/:tenantId/frameworks";
+export const FRAMEWORK_ENROLMENTS_PATH = "/v1/tenants/:tenantId/frameworks/enrolments";
+export const FRAMEWORK_ENROLMENT_ITEM_PATH = "/v1/tenants/:tenantId/frameworks/enrolments/:frameworkId";
 export const FRAMEWORK_WORKSHEET_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId";
 export const FRAMEWORK_CONTROLS_BULK_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId/controls";
 export const FRAMEWORK_CONTROL_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId";
@@ -49,8 +58,31 @@ export interface FrameworkDecisionsStore {
   deleteDecision(tenantId: string, frameworkId: string, controlId: string, actor: string): Promise<boolean>;
 }
 
+export interface FrameworkEnrolmentsStore {
+  listEnrolments(tenantId?: string): Promise<readonly FrameworkEnrolmentRecord[]>;
+  upsertEnrolment(input: {
+    tenantId: string;
+    frameworkId: string;
+    targetProfile: string | null;
+    scopeNote: string;
+    actor: string;
+    timestamp?: string;
+  }): Promise<FrameworkEnrolmentRecord>;
+  deleteEnrolment(tenantId: string, frameworkId: string, actor: string): Promise<boolean>;
+}
+
+export interface FleetTenantSummary {
+  readonly id: string;
+  readonly displayName: string | null;
+  readonly defaultDomain: string | null;
+  readonly excluded?: boolean;
+  readonly deletedAt?: string | null;
+}
+
 export interface FrameworksRouteOptions {
   readonly store: FrameworkDecisionsStore;
+  readonly enrolments?: FrameworkEnrolmentsStore;
+  readonly listTenants?: () => Promise<readonly FleetTenantSummary[]>;
   readonly runs: CisRunSource;
   readonly getEnvironmentProfile: (tenantId: string) => Promise<TenantEnvironmentProfile>;
   readonly catalogs: () => readonly LoadedFrameworkCatalog[];
@@ -191,10 +223,11 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const tenantId = requireParam(ctx, "tenantId");
     requireTenantInScope(caller, tenantId);
 
-    const [environmentProfile, runEntries, allDecisions, tenantName] = await Promise.all([
+    const [environmentProfile, runEntries, allDecisions, enrolments, tenantName] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
       loadTenantRuns(options.runs, tenantId),
       options.store.listDecisions(tenantId),
+      options.enrolments ? options.enrolments.listEnrolments(tenantId) : Promise.resolve([]),
       options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
 
@@ -205,6 +238,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       environmentProfile,
       runs: runEntries,
       allDecisions,
+      enrolments,
       now: now(),
     });
 
@@ -347,8 +381,140 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     return { status: 200, body: { cleared: 0, updated: saved.length, items: saved } };
   }
 
+  async function handleListEnrolments(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const items = options.enrolments ? await options.enrolments.listEnrolments(tenantId) : [];
+    return { status: 200, body: { items } };
+  }
+
+  async function handlePutEnrolment(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
+    const tenantId = requireParam(ctx, "tenantId");
+    const frameworkId = requireParam(ctx, "frameworkId");
+    requireTenantInScope(caller, tenantId);
+
+    const catalog = findCatalog(frameworkId);
+    const body = bodyRecord(ctx);
+    const rawProfile = body["targetProfile"] ?? null;
+    if (rawProfile !== null && typeof rawProfile !== "string") {
+      throw invalid("targetProfile", "targetProfile must be null or a string");
+    }
+    const targetProfile = rawProfile === null ? null : rawProfile.trim() || null;
+    if (
+      targetProfile !== null &&
+      catalog.meta.profiles.length > 0 &&
+      !catalog.meta.profiles.some((p) => p.id === targetProfile)
+    ) {
+      throw invalid("targetProfile", `unknown profile '${targetProfile}' for framework '${frameworkId}'`);
+    }
+
+    const rawScope = body["scopeNote"] ?? "";
+    if (typeof rawScope !== "string" || rawScope.length > MAX_JUSTIFICATION) {
+      throw invalid("scopeNote", `scopeNote must be a string up to ${MAX_JUSTIFICATION} characters`);
+    }
+
+    if (!options.enrolments) {
+      throw new AppError("server.not_implemented", "framework enrolments store not configured", 501);
+    }
+
+    const saved = await options.enrolments.upsertEnrolment({
+      tenantId,
+      frameworkId,
+      targetProfile,
+      scopeNote: rawScope.trim(),
+      actor: caller.userId ?? "system",
+      timestamp: now(),
+    });
+    return { status: 200, body: saved };
+  }
+
+  async function handleDeleteEnrolment(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
+    const tenantId = requireParam(ctx, "tenantId");
+    const frameworkId = requireParam(ctx, "frameworkId");
+    requireTenantInScope(caller, tenantId);
+
+    findCatalog(frameworkId);
+    if (!options.enrolments) {
+      throw new AppError("server.not_implemented", "framework enrolments store not configured", 501);
+    }
+    const deleted = await options.enrolments.deleteEnrolment(tenantId, frameworkId, caller.userId ?? "system");
+    if (!deleted) {
+      throw new AppError(FRAMEWORK_NOT_FOUND, `tenant is not enrolled in '${frameworkId}'`, 404);
+    }
+    return { status: 204, body: undefined };
+  }
+
+  async function handleFleet(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
+
+    const allTenants = options.listTenants ? await options.listTenants() : [];
+    const allowedTenants = allTenants.filter(
+      (t) => !t.deletedAt && !t.excluded && isTenantAllowed(caller.tenantScope, t.id),
+    );
+
+    const allCatalogs = options.catalogs();
+    const rawFwFilter = ctx.query?.get("frameworkIds");
+    const selectedIds = rawFwFilter
+      ? new Set(
+          rawFwFilter
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        )
+      : null;
+    const catalogs = selectedIds
+      ? allCatalogs.filter((c) => selectedIds.has(c.meta.frameworkId))
+      : allCatalogs;
+
+    const allEnrolments = options.enrolments ? await options.enrolments.listEnrolments() : [];
+    const enrolmentsByTenant = new Map<string, FrameworkEnrolmentRecord[]>();
+    for (const e of allEnrolments) {
+      const list = enrolmentsByTenant.get(e.tenantId) ?? [];
+      list.push(e);
+      enrolmentsByTenant.set(e.tenantId, list);
+    }
+
+    const tenantInputs = await Promise.all(
+      allowedTenants.map(async (t) => {
+        const [environmentProfile, runs, decisions] = await Promise.all([
+          options.getEnvironmentProfile(t.id),
+          loadTenantRuns(options.runs, t.id),
+          options.store.listDecisions(t.id),
+        ]);
+        return {
+          tenantId: t.id,
+          tenantName: t.displayName ?? t.defaultDomain ?? t.id,
+          defaultDomain: t.defaultDomain ?? null,
+          environmentProfile,
+          runs,
+          decisions,
+          enrolments: enrolmentsByTenant.get(t.id) ?? [],
+        };
+      }),
+    );
+
+    const view = buildFleetComplianceView({
+      catalogs,
+      tenants: tenantInputs,
+      now: now(),
+    });
+    return { status: 200, body: view };
+  }
+
   return [
+    { method: "GET", path: FRAMEWORKS_FLEET_PATH, handler: handleFleet },
     { method: "GET", path: FRAMEWORKS_HUB_PATH, handler: handleHub },
+    { method: "GET", path: FRAMEWORK_ENROLMENTS_PATH, handler: handleListEnrolments },
+    { method: "PUT", path: FRAMEWORK_ENROLMENT_ITEM_PATH, handler: handlePutEnrolment },
+    { method: "DELETE", path: FRAMEWORK_ENROLMENT_ITEM_PATH, handler: handleDeleteEnrolment },
     { method: "GET", path: FRAMEWORK_WORKSHEET_PATH, handler: handleWorksheet },
     { method: "PUT", path: FRAMEWORK_CONTROLS_BULK_PATH, handler: handleBulkControls },
     { method: "PUT", path: FRAMEWORK_CONTROL_PATH, handler: handlePutControl },
@@ -363,6 +529,28 @@ const controlParam = { name: "controlId", in: "path", required: true, schema: { 
 
 /** OpenAPI fragment; permission registry derives route permissions from it. */
 export const FRAMEWORKS_OPENAPI = {
+  "/frameworks/fleet": {
+    get: {
+      tags: ["Compliance Frameworks"],
+      operationId: "getFleetComplianceMatrix",
+      summary: "Cross-client compliance readiness matrix across caller-scoped tenants and compliance frameworks.",
+      permission: FRAMEWORKS_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        {
+          name: "frameworkIds",
+          in: "query",
+          required: false,
+          schema: { type: "string" },
+          description: "Optional comma-separated framework IDs to include.",
+        },
+      ],
+      responses: {
+        "200": { description: "Fleet compliance matrix." },
+        "403": { description: "Missing permission.", ...errorResponse },
+      },
+    },
+  },
   "/tenants/{tenantId}/frameworks": {
     get: {
       tags: ["Compliance Frameworks"],
@@ -374,6 +562,47 @@ export const FRAMEWORKS_OPENAPI = {
       responses: {
         "200": { description: "Framework hub summary." },
         "403": { description: "Missing permission or tenant out of scope.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/frameworks/enrolments": {
+    get: {
+      tags: ["Compliance Frameworks"],
+      operationId: "listTenantFrameworkEnrolments",
+      summary: "List compliance frameworks the tenant is actively enrolled in.",
+      permission: FRAMEWORKS_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "200": { description: "Enrolled frameworks." },
+        "403": { description: "Missing permission or tenant out of scope.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/frameworks/enrolments/{frameworkId}": {
+    put: {
+      tags: ["Compliance Frameworks"],
+      operationId: "putTenantFrameworkEnrolment",
+      summary: "Enrol a tenant in a compliance framework or update its target profile and scope note.",
+      permission: FRAMEWORKS_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, frameworkParam],
+      responses: {
+        "200": { description: "Saved enrolment." },
+        "400": { description: "Invalid field.", ...errorResponse },
+        "404": { description: "Unknown framework.", ...errorResponse },
+      },
+    },
+    delete: {
+      tags: ["Compliance Frameworks"],
+      operationId: "deleteTenantFrameworkEnrolment",
+      summary: "Remove a tenant's active enrolment from a compliance framework.",
+      permission: FRAMEWORKS_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, frameworkParam],
+      responses: {
+        "204": { description: "Unenrolled." },
+        "404": { description: "Enrolment not found.", ...errorResponse },
       },
     },
   },

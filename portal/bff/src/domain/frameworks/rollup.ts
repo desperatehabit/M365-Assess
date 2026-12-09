@@ -23,11 +23,15 @@ import {
 import type {
   ControlCollectionMode,
   ControlFindingSource,
+  FleetComplianceCell,
+  FleetComplianceTenantRow,
+  FleetComplianceView,
   FrameworkControlCheck,
   FrameworkControlDecisionRecord,
   FrameworkControlItem,
   FrameworkCountsSummary,
   FrameworkEffectiveStatus,
+  FrameworkEnrolmentRecord,
   FrameworkHubCard,
   FrameworkWorksheetView,
   SurfaceCoverageSummary,
@@ -482,6 +486,7 @@ export function buildFrameworkHubCards(input: {
   readonly environmentProfile: TenantEnvironmentProfile;
   readonly runs: readonly CisRunFindings[];
   readonly allDecisions: readonly FrameworkControlDecisionRecord[];
+  readonly enrolments?: readonly FrameworkEnrolmentRecord[];
   readonly now?: string;
 }): readonly FrameworkHubCard[] {
   const byFramework = new Map<string, FrameworkControlDecisionRecord[]>();
@@ -490,6 +495,7 @@ export function buildFrameworkHubCards(input: {
     arr.push(d);
     byFramework.set(d.frameworkId, arr);
   }
+  const enrolmentByFramework = new Map((input.enrolments ?? []).map((e) => [e.frameworkId, e]));
 
   return input.catalogs.map((catalog) => {
     const view = buildFrameworkWorksheet({
@@ -501,12 +507,117 @@ export function buildFrameworkHubCards(input: {
       decisions: byFramework.get(catalog.meta.frameworkId) ?? [],
       now: input.now,
     });
+    const enrolment = enrolmentByFramework.get(catalog.meta.frameworkId) ?? null;
     return {
       framework: view.framework,
+      enrolled: enrolment !== null,
+      enrolment,
       summary: view.summary,
       surfaceBreakdown: view.surfaceBreakdown,
     };
   });
+}
+
+export interface FleetTenantInput {
+  readonly tenantId: string;
+  readonly tenantName: string;
+  readonly defaultDomain: string | null;
+  readonly environmentProfile: TenantEnvironmentProfile;
+  readonly runs: readonly CisRunFindings[];
+  readonly decisions: readonly FrameworkControlDecisionRecord[];
+  readonly enrolments: readonly FrameworkEnrolmentRecord[];
+}
+
+export function buildFleetComplianceView(input: {
+  readonly catalogs: readonly LoadedFrameworkCatalog[];
+  readonly tenants: readonly FleetTenantInput[];
+  readonly now?: string;
+}): FleetComplianceView {
+  const rows: FleetComplianceTenantRow[] = [];
+  let enrolledTenants = 0;
+  let fleetReadinessSum = 0;
+  let fleetReadinessDenom = 0;
+  let totalOpenGaps = 0;
+
+  for (const tenant of input.tenants) {
+    const cards = buildFrameworkHubCards({
+      catalogs: input.catalogs,
+      tenantId: tenant.tenantId,
+      tenantName: tenant.tenantName,
+      environmentProfile: tenant.environmentProfile,
+      runs: tenant.runs,
+      allDecisions: tenant.decisions,
+      enrolments: tenant.enrolments,
+      now: input.now,
+    });
+
+    const frameworks: Record<string, FleetComplianceCell> = {};
+    let enrolledCount = 0;
+    let tenantOpenGaps = 0;
+    const enrolledScores: number[] = [];
+    const allScores: number[] = [];
+
+    for (const card of cards) {
+      const openGaps = card.summary.failed + card.summary.partial;
+      const unanswered = card.summary.needsDecision + card.summary.notAssessed;
+      frameworks[card.framework.frameworkId] = {
+        frameworkId: card.framework.frameworkId,
+        enrolled: card.enrolled,
+        targetProfile: card.enrolment?.targetProfile ?? null,
+        readinessPercent: card.summary.readinessPercent,
+        inPlace: card.summary.inPlace,
+        applicableTotal: card.summary.applicableTotal,
+        openGaps,
+        unanswered,
+        automatedControls: card.summary.automatedControls + card.summary.hybridControls,
+        manualControls: card.summary.manualControls,
+      };
+      allScores.push(card.summary.readinessPercent);
+      if (card.enrolled) {
+        enrolledCount++;
+        enrolledScores.push(card.summary.readinessPercent);
+        tenantOpenGaps += openGaps;
+      }
+    }
+
+    // If the tenant has not enrolled explicitly yet, use CIS Controls v8 (or all) for sorting/gaps.
+    const basisScores = enrolledScores.length > 0 ? enrolledScores : allScores.slice(0, 1);
+    const averageReadinessPercent =
+      basisScores.length > 0 ? Math.round(basisScores.reduce((a, b) => a + b, 0) / basisScores.length) : 0;
+    if (enrolledCount === 0) {
+      const anchor = frameworks["cis-controls-v8"];
+      if (anchor) tenantOpenGaps = anchor.openGaps;
+    } else {
+      enrolledTenants++;
+    }
+
+    fleetReadinessSum += averageReadinessPercent;
+    fleetReadinessDenom++;
+    totalOpenGaps += tenantOpenGaps;
+
+    rows.push({
+      tenantId: tenant.tenantId,
+      tenantName: tenant.tenantName,
+      defaultDomain: tenant.defaultDomain,
+      environmentProfile: tenant.environmentProfile,
+      latestRunAt: tenant.runs[0]?.run.finishedAt ?? null,
+      enrolledCount,
+      averageReadinessPercent,
+      totalOpenGaps: tenantOpenGaps,
+      frameworks,
+    });
+  }
+
+  return {
+    frameworks: input.catalogs.map((c) => c.meta),
+    tenants: rows,
+    summary: {
+      totalTenants: rows.length,
+      enrolledTenants,
+      averageReadinessPercent: fleetReadinessDenom > 0 ? Math.round(fleetReadinessSum / fleetReadinessDenom) : 0,
+      totalOpenGaps,
+    },
+  };
 }
 
 export type { CisFindingInput };

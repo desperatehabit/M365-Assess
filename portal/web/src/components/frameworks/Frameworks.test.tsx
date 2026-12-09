@@ -3,9 +3,10 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { defaultTenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
-import type { FrameworkHubView, FrameworkWorksheetView } from "@m365-assess/contracts/frameworks";
+import type { FleetComplianceView, FrameworkHubView, FrameworkWorksheetView } from "@m365-assess/contracts/frameworks";
 import { FrameworksHub } from "./FrameworksHub";
 import { FrameworkWorksheet } from "./FrameworkWorksheet";
+import { FleetComplianceMatrix } from "./FleetComplianceMatrix";
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -46,6 +47,17 @@ const HUB_FIXTURE: FrameworkHubView = {
           { id: "IG2", label: "Implementation Group 2" },
         ],
         dedicatedRoute: null,
+      },
+      enrolled: true,
+      enrolment: {
+        tenantId: "t-1",
+        frameworkId: "cis-controls-v8",
+        targetProfile: "IG1",
+        scopeNote: "Standard MSP",
+        enrolledBy: "op-1",
+        enrolledAt: "2026-12-08T19:00:00.000Z",
+        updatedBy: "op-1",
+        updatedAt: "2026-12-08T19:00:00.000Z",
       },
       summary: {
         total: 10,
@@ -223,5 +235,53 @@ describe("FrameworksHub & FrameworkWorksheet", () => {
     fireEvent.click(screen.getByTestId("profile-filter-IG1"));
     expect(screen.queryByTestId("control-row-12.6")).toBeNull();
     expect(screen.getByTestId("control-row-4.6")).toBeTruthy();
+  });
+
+  it("renders the cross-client Fleet Compliance Matrix with readiness cells and client vendor stacks", async () => {
+    const fleetFixture: FleetComplianceView = {
+      frameworks: [HUB_FIXTURE.frameworks[0].framework],
+      tenants: [
+        {
+          tenantId: "t-1",
+          tenantName: "Acme Healthcare",
+          defaultDomain: "acme.example",
+          environmentProfile: PROFILE,
+          latestRunAt: "2026-12-08T18:00:00.000Z",
+          enrolledCount: 1,
+          averageReadinessPercent: 84,
+          totalOpenGaps: 2,
+          frameworks: {
+            "cis-controls-v8": {
+              frameworkId: "cis-controls-v8",
+              enrolled: true,
+              targetProfile: "IG1",
+              readinessPercent: 84,
+              inPlace: 42,
+              applicableTotal: 50,
+              openGaps: 2,
+              unanswered: 6,
+              automatedControls: 30,
+              manualControls: 20,
+            },
+          },
+        },
+      ],
+      summary: {
+        totalTenants: 1,
+        enrolledTenants: 1,
+        averageReadinessPercent: 84,
+        totalOpenGaps: 2,
+      },
+    };
+    const fetcher = vi.fn(async () => json(200, fleetFixture));
+    render(<FleetComplianceMatrix fetcher={fetcher} />);
+
+    const row = await screen.findByTestId("fleet-row-t-1");
+    expect(row.textContent).toContain("Acme Healthcare");
+    expect(row.textContent).toContain("SonicWall (FIPS mode)");
+    const cell = screen.getByTestId("fleet-cell-t-1-cis-controls-v8");
+    expect(cell.textContent).toContain("84%");
+    expect(cell.textContent).toContain("IG1");
+    expect(cell.getAttribute("href")).toBe("/frameworks/cis-controls-v8?tenantId=t-1");
   });
 });

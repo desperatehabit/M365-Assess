@@ -341,13 +341,13 @@ Split into **4A** (immediate value for standard MSP clients across all surfaces 
       HIPAA, PCI DSS v4, NIST 800-53 r5, NIST CSF 2.0, SOC 2, ISO 27001/27002, CISA SCuBA,
       FedRAMP, Essential Eight, DISA STIG, MITRE ATT&CK) with framework-specific UI adapters
       (HIPAA Required/Addressable, PCI Compensating Control, ISO 27001 SoA, Essential Eight ML1–3,
-      CISA SCuBA Shall/Should, STIG CAT I–III). _Remaining: explicit per-client framework enrolment
-      opt-in filter._
+      CISA SCuBA Shall/Should, STIG CAT I–III).
 - [x] Applicability (manual + Environment Profile auto-scoped `not-applicable`, with justification)
       and manual attestation with expiry / review cadence.
 - [x] Coverage view: controls by surface (`automated` vs `manual` vs `no source`) so operators see
       exact manual vs automated coverage per client.
-- [ ] Per-client framework enrolment opt-in and fleet compliance view across clients.
+- [x] Per-client framework enrolment opt-in (`0141_tenant_framework_enrolments.sql`, target profile
+      & scope note) and cross-client Fleet Compliance Matrix (`/frameworks/fleet`, `GET /v1/frameworks/fleet`).
 
 **Exit:** a standard MSP client configured with its Environment Profile and enrolled in CIS
 Controls v8 (plus CMMC L2 / HIPAA where needed) shows every M365, endpoint, server (Windows &

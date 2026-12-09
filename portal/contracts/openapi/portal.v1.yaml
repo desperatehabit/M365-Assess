@@ -2059,6 +2059,31 @@ paths:
         "404":
           description: Filter template not found.
       x-permission: Exchange.SpamFilter.ReadWrite
+  /frameworks/fleet:
+    get:
+      tags:
+        - Compliance Frameworks
+      operationId: getFleetComplianceMatrix
+      summary: Cross-client compliance readiness matrix across caller-scoped tenants and compliance frameworks.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: frameworkIds
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional comma-separated framework IDs to include.
+      responses:
+        "200":
+          description: Fleet compliance matrix.
+        "403":
+          description: Missing permission.
+          content: &a18
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Compliance.Frameworks.Read
   /gdap/relationships:
     get:
       operationId: getGdapRelationships
@@ -6995,7 +7020,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a18
+        - &a19
           name: tenantId
           in: path
           required: true
@@ -7006,11 +7031,68 @@ paths:
           description: Framework hub summary.
         "403":
           description: Missing permission or tenant out of scope.
-          content: &a19
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          content: *a18
       x-permission: Compliance.Frameworks.Read
+  /tenants/{tenantId}/frameworks/enrolments:
+    get:
+      tags:
+        - Compliance Frameworks
+      operationId: listTenantFrameworkEnrolments
+      summary: List compliance frameworks the tenant is actively enrolled in.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a19
+      responses:
+        "200":
+          description: Enrolled frameworks.
+        "403":
+          description: Missing permission or tenant out of scope.
+          content: *a18
+      x-permission: Compliance.Frameworks.Read
+  /tenants/{tenantId}/frameworks/enrolments/{frameworkId}:
+    put:
+      tags:
+        - Compliance Frameworks
+      operationId: putTenantFrameworkEnrolment
+      summary: Enrol a tenant in a compliance framework or update its target profile and scope note.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a19
+        - &a20
+          name: frameworkId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Saved enrolment.
+        "400":
+          description: Invalid field.
+          content: *a18
+        "404":
+          description: Unknown framework.
+          content: *a18
+      x-permission: Compliance.Frameworks.ReadWrite
+    delete:
+      tags:
+        - Compliance Frameworks
+      operationId: deleteTenantFrameworkEnrolment
+      summary: Remove a tenant's active enrolment from a compliance framework.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a19
+        - *a20
+      responses:
+        "204":
+          description: Unenrolled.
+        "404":
+          description: Enrolment not found.
+          content: *a18
+      x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/frameworks/{frameworkId}:
     get:
       tags:
@@ -7020,19 +7102,14 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a18
-        - &a20
-          name: frameworkId
-          in: path
-          required: true
-          schema:
-            type: string
+        - *a19
+        - *a20
       responses:
         "200":
           description: Framework worksheet view.
         "404":
           description: Unknown framework.
-          content: *a19
+          content: *a18
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/{frameworkId}/controls:
     put:
@@ -7043,17 +7120,17 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a18
+        - *a19
         - *a20
       responses:
         "200":
           description: Updated or cleared decisions.
         "400":
           description: Invalid field.
-          content: *a19
+          content: *a18
         "404":
           description: Unknown framework or control.
-          content: *a19
+          content: *a18
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/frameworks/{frameworkId}/controls/{controlId}:
     put:
@@ -7064,7 +7141,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a18
+        - *a19
         - *a20
         - &a21
           name: controlId
@@ -7077,10 +7154,10 @@ paths:
           description: Saved control decision.
         "400":
           description: Invalid field.
-          content: *a19
+          content: *a18
         "404":
           description: Unknown framework or control.
-          content: *a19
+          content: *a18
       x-permission: Compliance.Frameworks.ReadWrite
     delete:
       tags:
@@ -7090,7 +7167,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a18
+        - *a19
         - *a20
         - *a21
       responses:
@@ -7098,7 +7175,7 @@ paths:
           description: Cleared.
         "404":
           description: No decision recorded.
-          content: *a19
+          content: *a18
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/groups:
     post:
