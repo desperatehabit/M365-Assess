@@ -532,7 +532,7 @@ function Get-IntuneBaselinePolicyKey {
     $slug
 }
 
-function Remove-IntuneBaselineTenantData {
+function Clear-IntuneBaselineTenantData {
     <#
     .SYNOPSIS
         Returns a copy of a policy body with tenant-specific identifiers and assignments removed.
@@ -558,7 +558,7 @@ function Remove-IntuneBaselineTenantData {
         Set for the policy object itself; top-level-only fields are removed there.
     .EXAMPLE
         $stats = @{}
-        $clean = Remove-IntuneBaselineTenantData -Node $policy -Stats $stats -TopLevel
+        $clean = Clear-IntuneBaselineTenantData -Node $policy -Stats $stats -TopLevel
     #>
     [CmdletBinding()]
     param(
@@ -647,14 +647,14 @@ function Remove-IntuneBaselineTenantData {
                 $clean[$name] = 'notEncrypted'
                 continue
             }
-            $clean[$name] = Remove-IntuneBaselineTenantData -Node $value -Stats $Stats
+            $clean[$name] = Clear-IntuneBaselineTenantData -Node $value -Stats $Stats
         }
         return $clean
     }
     if ($Node -is [array]) {
         $items = [System.Collections.Generic.List[object]]::new()
         foreach ($item in $Node) {
-            $items.Add((Remove-IntuneBaselineTenantData -Node $item -Stats $Stats))
+            $items.Add((Clear-IntuneBaselineTenantData -Node $item -Stats $Stats))
         }
         return , $items.ToArray()
     }
@@ -732,7 +732,7 @@ function Get-IntuneBaselinePlatform {
     'unknown'
 }
 
-function Add-IntuneBaselineSetting {
+function Register-IntuneBaselineSetting {
     <#
     .SYNOPSIS
         Appends one normalised leaf setting to a list, keeping setting keys unique.
@@ -750,7 +750,7 @@ function Add-IntuneBaselineSetting {
     .PARAMETER Value
         The setting value.
     .EXAMPLE
-        Add-IntuneBaselineSetting -Map $map -Key 'a' -DefinitionId 'a' -Path 'p' -ValueType 'simple' -Value 1
+        Register-IntuneBaselineSetting -Map $map -Key 'a' -DefinitionId 'a' -Path 'p' -ValueType 'simple' -Value 1
     #>
     [CmdletBinding()]
     param(
@@ -791,7 +791,7 @@ function Add-IntuneBaselineSetting {
     }
 }
 
-function New-IntuneBaselineEntry {
+function ConvertTo-IntuneBaselineEntry {
     <#
     .SYNOPSIS
         Builds one flattened Settings Catalog leaf, keyed relative to its parent.
@@ -807,7 +807,7 @@ function New-IntuneBaselineEntry {
     .PARAMETER Value
         The setting value.
     .EXAMPLE
-        New-IntuneBaselineEntry -Key 'a' -DefinitionId 'a' -Path 'p' -ValueType 'simple' -Value 1
+        ConvertTo-IntuneBaselineEntry -Key 'a' -DefinitionId 'a' -Path 'p' -ValueType 'simple' -Value 1
     #>
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -1018,7 +1018,7 @@ function Get-IntuneBaselineInstanceEntry {
             Key = $segment; DefinitionId = $definitionId; ValueType = 'choice'
             Path = "$Path.choiceSettingValue.value"; Value = [string]$choice['value']
         }
-        $entries.Add((New-IntuneBaselineEntry @add))
+        $entries.Add((ConvertTo-IntuneBaselineEntry @add))
         $children = Get-IntuneBaselineChildEntry -Children $choice['children'] -Path "$Path.choiceSettingValue.children"
         foreach ($child in $children) {
             $child.key = '{0}/{1}' -f $segment, $child.key
@@ -1044,7 +1044,7 @@ function Get-IntuneBaselineInstanceEntry {
             Key = $segment; DefinitionId = $definitionId
             Path = "$Path.simpleSettingValue.value"; ValueType = $valueType; Value = $value
         }
-        $entries.Add((New-IntuneBaselineEntry @add))
+        $entries.Add((ConvertTo-IntuneBaselineEntry @add))
     }
     elseif ($Instance['simpleSettingCollectionValue'] -is [array]) {
         # Order is not significant; the type marker keeps 1 and "1" in a fixed order.
@@ -1063,7 +1063,7 @@ function Get-IntuneBaselineInstanceEntry {
             Key = $segment; DefinitionId = $definitionId; ValueType = 'simpleCollection'
             Path = "$Path.simpleSettingCollectionValue"; Value = $sorted
         }
-        $entries.Add((New-IntuneBaselineEntry @add))
+        $entries.Add((ConvertTo-IntuneBaselineEntry @add))
     }
     elseif ($Instance['choiceSettingCollectionValue'] -is [array]) {
         $choices = [System.Collections.Generic.List[object]]::new()
@@ -1079,7 +1079,7 @@ function Get-IntuneBaselineInstanceEntry {
             Key = $segment; DefinitionId = $definitionId; ValueType = 'choiceCollection'
             Path = "$Path.choiceSettingCollectionValue"; Value = $orderedValues
         }
-        $entries.Add((New-IntuneBaselineEntry @add))
+        $entries.Add((ConvertTo-IntuneBaselineEntry @add))
         foreach ($choice in $orderedChoices) {
             $choiceKey = '{0}[{1}]' -f $segment, ([string]$choice['value']).ToLowerInvariant()
             $choicePath = '{0}.choiceSettingCollectionValue[value={1}].children' -f $Path, [string]$choice['value']
@@ -1095,7 +1095,7 @@ function Get-IntuneBaselineInstanceEntry {
             Key = $segment; DefinitionId = $definitionId; ValueType = 'groupCollection'
             Path = "$Path.groupSettingCollectionValue"; Value = '[configured]'
         }
-        $entries.Add((New-IntuneBaselineEntry @add))
+        $entries.Add((ConvertTo-IntuneBaselineEntry @add))
 
         $groups = [System.Collections.Generic.List[object]]::new()
         $signatures = [System.Collections.Generic.List[string]]::new()
@@ -1122,7 +1122,7 @@ function Get-IntuneBaselineInstanceEntry {
                     Key = $groupKey; DefinitionId = $definitionId; ValueType = 'group'
                     Path = $group.Path; Value = '[configured]'
                 }
-                $entries.Add((New-IntuneBaselineEntry @add))
+                $entries.Add((ConvertTo-IntuneBaselineEntry @add))
                 continue
             }
             foreach ($child in $group.Entries) {
@@ -1149,7 +1149,7 @@ function Get-IntuneBaselineSettingList {
     .SYNOPSIS
         Flattens a cleaned policy body into its leaf settings.
     .PARAMETER Policy
-        The policy body, after Remove-IntuneBaselineTenantData.
+        The policy body, after Clear-IntuneBaselineTenantData.
     .PARAMETER Format
         The policy format from Get-IntuneBaselinePolicyFormat.
     .EXAMPLE
@@ -1188,7 +1188,7 @@ function Get-IntuneBaselineSettingList {
                 Map = $map; Key = $entry.key; DefinitionId = $entry.settingDefinitionId
                 Path = $entry.path; ValueType = $entry.valueType; Value = $entry.value
             }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
     }
     elseif ($Format -eq 'endpointSecurityIntent') {
@@ -1207,7 +1207,7 @@ function Get-IntuneBaselineSettingList {
                 Map = $map; Key = $definitionId; DefinitionId = $definitionId; ValueType = 'intent'
                 Path = "settingsDelta[definitionId=$definitionId].value"; Value = $value
             }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
             $index++
         }
     }
@@ -1223,7 +1223,7 @@ function Get-IntuneBaselineSettingList {
                 Map = $map; Key = [string]$name; DefinitionId = $null; ValueType = 'property'
                 Path = [string]$name; Value = $value
             }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
     }
 
@@ -1270,7 +1270,7 @@ function ConvertTo-IntuneBaselinePolicy {
         assignments = 0; identifiers = 0; scopeTags = 0; tenantReferences = 0; secrets = 0; tenantState = 0
         encryptedSettings = [System.Collections.Generic.List[string]]::new()
     }
-    $clean = Remove-IntuneBaselineTenantData -Node $Policy -Stats $stats -TopLevel
+    $clean = Clear-IntuneBaselineTenantData -Node $Policy -Stats $stats -TopLevel
     $settings = @(Get-IntuneBaselineSettingList -Policy $clean -Format $format)
 
     $notes = [System.Collections.Generic.List[string]]::new()
@@ -1450,7 +1450,7 @@ function ConvertFrom-IntuneBaselineGpoReport {
             $value = Get-IntuneBaselineXmlChildText -Node $node -Name 'SettingNumber'
             if ($null -eq $value) { $value = Get-IntuneBaselineXmlChildText -Node $node -Name 'SettingBoolean' }
             $add = @{ Map = $map; Key = "$prefix/account/$settingName"; Path = "$scope/Account/$settingName"; ValueType = 'gpoAccount'; Value = $value }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
         foreach ($node in $scopeNode.SelectNodes("$extension/*[local-name()='SecurityOptions']")) {
             $settingName = Get-IntuneBaselineXmlChildText -Node $node -Name 'KeyName'
@@ -1464,7 +1464,7 @@ function ConvertFrom-IntuneBaselineGpoReport {
                 $value = Get-IntuneBaselineOrdinalSort -Items $strings
             }
             $add = @{ Map = $map; Key = "$prefix/securityoption/$settingName"; Path = "$scope/SecurityOptions/$settingName"; ValueType = 'gpoSecurityOption'; Value = $value }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
         foreach ($node in $scopeNode.SelectNodes("$extension/*[local-name()='UserRightsAssignment']")) {
             $settingName = Get-IntuneBaselineXmlChildText -Node $node -Name 'Name'
@@ -1475,14 +1475,14 @@ function ConvertFrom-IntuneBaselineGpoReport {
                 } | Where-Object { $_ })
             $members = Get-IntuneBaselineOrdinalSort -Items $names
             $add = @{ Map = $map; Key = "$prefix/userright/$settingName"; Path = "$scope/UserRightsAssignment/$settingName"; ValueType = 'gpoUserRight'; Value = $members }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
         foreach ($node in $scopeNode.SelectNodes("$extension/*[local-name()='AuditSetting']")) {
             $settingName = Get-IntuneBaselineXmlChildText -Node $node -Name 'SubcategoryGuid'
             if (-not $settingName) { $settingName = Get-IntuneBaselineXmlChildText -Node $node -Name 'SubcategoryName' }
             if (-not $settingName) { continue }
             $add = @{ Map = $map; Key = "$prefix/audit/$settingName"; Path = "$scope/AuditSetting/$settingName"; ValueType = 'gpoAudit'; Value = (Get-IntuneBaselineXmlChildText -Node $node -Name 'SettingValue') }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
         foreach ($node in $scopeNode.SelectNodes("$extension/*[local-name()='Policy']")) {
             $settingName = Get-IntuneBaselineXmlChildText -Node $node -Name 'Name'
@@ -1504,7 +1504,7 @@ function ConvertFrom-IntuneBaselineGpoReport {
                 }
             }
             $add = @{ Map = $map; Key = "$prefix/policy/$category/$settingName"; Path = "$scope/Policy/$category/$settingName"; ValueType = 'gpoPolicy'; Value = $value }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
         foreach ($node in $scopeNode.SelectNodes("$extension/*[local-name()='RegistrySetting']")) {
             $keyPath = Get-IntuneBaselineXmlChildText -Node $node -Name 'KeyPath'
@@ -1514,7 +1514,7 @@ function ConvertFrom-IntuneBaselineGpoReport {
             $value = Get-IntuneBaselineXmlChildText -Node $valueNode -Name 'Number'
             if ($null -eq $value) { $value = Get-IntuneBaselineXmlChildText -Node $valueNode -Name 'String' }
             $add = @{ Map = $map; Key = "$prefix/registry/$keyPath\$valueName"; Path = "$scope/RegistrySetting/$keyPath\$valueName"; ValueType = 'gpoRegistry'; Value = $value }
-            Add-IntuneBaselineSetting @add
+            Register-IntuneBaselineSetting @add
         }
     }
 

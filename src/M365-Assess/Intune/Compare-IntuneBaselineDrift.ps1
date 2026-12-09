@@ -587,7 +587,7 @@ $statusMap = @{ Aligned = 'Pass'; Drifted = 'Fail'; Missing = 'Fail'; Extra = 'I
 $kindMap = @{ Aligned = $null; Drifted = 'changed'; Missing = 'removed'; Extra = 'added' }
 $collectionMethod = 'Baseline package comparison (Compare-IntuneBaselineDrift)'
 
-function New-IntuneBaselineDriftFinding {
+function ConvertTo-IntuneBaselineDriftFinding {
     <#
     .SYNOPSIS
         Builds one drift finding in the portal compare and control-finding shape.
@@ -604,7 +604,7 @@ function New-IntuneBaselineDriftFinding {
     .PARAMETER Observed
         The live setting, when there is one.
     .EXAMPLE
-        New-IntuneBaselineDriftFinding -DriftStatus 'Drifted' -Scope 'setting' -Policy $policy -Live $live -Expected $a -Observed $b
+        ConvertTo-IntuneBaselineDriftFinding -DriftStatus 'Drifted' -Scope 'setting' -Policy $policy -Live $live -Expected $a -Observed $b
     #>
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -732,7 +732,7 @@ foreach ($policy in $baselinePolicies) {
     $live = if ($pair) { $pair.live } else { $null }
 
     if (-not $live) {
-        $findings.Add((New-IntuneBaselineDriftFinding -DriftStatus 'Missing' -Scope 'policy' -Policy $policy))
+        $findings.Add((ConvertTo-IntuneBaselineDriftFinding -DriftStatus 'Missing' -Scope 'policy' -Policy $policy))
     }
     # Line the live policy's group instances up with the baseline's before matching by key.
     $liveSettings = $null
@@ -747,14 +747,14 @@ foreach ($policy in $baselinePolicies) {
         else { 'Drifted' }
         $counts[$driftStatus]++
         $finding = @{ DriftStatus = $driftStatus; Scope = 'setting'; Policy = $policy; Live = $live; Expected = $expected; Observed = $observed }
-        $findings.Add((New-IntuneBaselineDriftFinding @finding))
+        $findings.Add((ConvertTo-IntuneBaselineDriftFinding @finding))
     }
     if ($null -ne $liveSettings) {
         foreach ($key in @($liveSettings.get_Keys())) {
             if ($policy.settings.Contains($key)) { continue }
             $counts['Extra']++
             $finding = @{ DriftStatus = 'Extra'; Scope = 'setting'; Policy = $policy; Live = $live; Observed = $liveSettings[$key] }
-            $findings.Add((New-IntuneBaselineDriftFinding @finding))
+            $findings.Add((ConvertTo-IntuneBaselineDriftFinding @finding))
         }
     }
 
@@ -780,7 +780,7 @@ foreach ($policy in $baselinePolicies) {
 $unmatchedLive = @($livePolicies | Where-Object { -not $_.matched })
 if ($IncludeUnmatchedLivePolicy) {
     foreach ($live in $unmatchedLive) {
-        $findings.Add((New-IntuneBaselineDriftFinding -DriftStatus 'Extra' -Scope 'policy' -Live $live))
+        $findings.Add((ConvertTo-IntuneBaselineDriftFinding -DriftStatus 'Extra' -Scope 'policy' -Live $live))
     }
 }
 
