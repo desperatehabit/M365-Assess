@@ -43,6 +43,7 @@ import {
   SqliteFrameworkEnrolmentsRepository,
   SqliteEvidenceRepository,
   SqlitePoliciesPoamRepository,
+  SqliteFleetDevicesRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -455,6 +456,15 @@ import { createEnvironmentProfileRoutes, hydrateEnvironmentProfile } from "./rou
 import { createFrameworksRoutes } from "./routes/frameworks.js";
 import { createEvidenceRoutes } from "./routes/evidence.js";
 import { createPoliciesPoamRoutes } from "./routes/policies-poam.js";
+import { createFleetDevicesRoutes } from "./routes/fleet-devices.js";
+import { buildDeviceFactFindings } from "./domain/fleet-devices/rollup-bridge.js";
+import type {
+  DeviceFactRecord,
+  DeviceKind,
+  DevicePlatform,
+  DeviceSourceKind,
+  FleetDeviceView,
+} from "@m365-assess/contracts/fleet-devices";
 import { withEvidenceCapture } from "./domain/evidence/capture.js";
 import { createFsEvidenceBlobStore } from "./domain/evidence/storage.js";
 import { loadAllFrameworkCatalogs } from "./domain/frameworks/catalog.js";
@@ -898,6 +908,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   };
   // Policies & POA&M (MASTER_PLAN Phase 9, EPIC-046).
   const policiesPoamRepo = new SqlitePoliciesPoamRepository(db, schemaVersion);
+  const fleetDevicesRepo = new SqliteFleetDevicesRepository(db);
   const policiesPoamStoreAdapter = {
     listPolicies: async (tenantId: string) =>
       (await policiesPoamRepo.listPolicies(tenantId)).map((d) => ({ ...d, state: d.state as PolicyState })),
@@ -1708,6 +1719,21 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       listTenants: async () => await tenantStore.listTenants(),
       getPolicyFindings: async (tenantId) =>
         publishedPolicyFindings(await policiesPoamStoreAdapter.listPolicies(tenantId)),
+      getDeviceFindings: async (tenantId) => {
+        const devices: FleetDeviceView[] = fleetDevicesRepo.listDevices(tenantId).map((row) => ({
+          ...row,
+          kind: row.kind as DeviceKind,
+          platform: row.platform as DevicePlatform,
+          sources: row.sources.map((s) => ({ ...s, source: s.source as DeviceSourceKind })),
+          facts: row.facts.map((f) => ({
+            ...f,
+            factKind: f.factKind as DeviceFactRecord["factKind"],
+            status: f.status as DeviceFactRecord["status"],
+            source: f.source as DeviceSourceKind,
+          })),
+        }));
+        return buildDeviceFactFindings(devices);
+      },
       runs: createCisRunSource(repo),
       getEnvironmentProfile: async (tenantId) =>
         hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(tenantId)),
@@ -1770,6 +1796,11 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       },
       evidenceStore: evidenceStoreAdapter,
       evidenceBlobs,
+      ...caller,
+    }),
+    // Unified Multi-Surface Fleet Devices, RMM/Network Connections & First-Party Agents (Phases 6/7/8).
+    ...createFleetDevicesRoutes({
+      repo: fleetDevicesRepo,
       ...caller,
     }),
     ...createJobRoutes({

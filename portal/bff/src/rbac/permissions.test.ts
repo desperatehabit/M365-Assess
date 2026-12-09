@@ -256,8 +256,10 @@ describe("permission taxonomy", () => {
       isPublicPermission(entry.permission),
     );
     // The OpenAPI contract (served as yaml and as json), the liveness probe (no tenant
-    // data), and the Graph notification receiver (Graph cannot carry a session; the
-    // subscription clientState is the credential) are the only open endpoints.
+    // data), the Graph notification receiver (Graph cannot carry a session; the
+    // subscription clientState is the credential), and the EPIC-048 first-party portal
+    // agent enrol/checkin endpoints (authenticated via SHA-256 enrolment token or
+    // per-device X-Agent-Token credential, never operator sessions) are the only open endpoints.
     expect(publicEntries.map((e) => `${e.method} ${e.path}`).sort()).toEqual(
       [
         "GET /v1/health",
@@ -265,6 +267,8 @@ describe("permission taxonomy", () => {
         "GET /openapi.json",
         "GET /v1/openapi.json",
         "POST /v1/webhooks/notify",
+        "POST /v1/agent/enrol",
+        "POST /v1/agent/checkin",
       ].sort(),
     );
   });

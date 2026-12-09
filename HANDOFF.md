@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-09 (Open PR train: **#83** Phase 4A Environment Profile + Multi-Surface Controls + CIS v8/Frameworks Hub, **#84** Phase 4B Enrolment + Fleet Compliance Matrix, **#85** Phase 5 Immutable Evidence Locker, **#86** Phase 4A Intune Quick Wins, and **#87** Phase 9 Policies Lifecycle + POA&M Console)._
+_Last updated: 2026-12-09 (Open PR train: **#83** Phase 4A Environment Profile + Multi-Surface Controls + CIS v8/Frameworks Hub, **#84** Phase 4B Enrolment + Fleet Compliance Matrix, **#85** Phase 5 Immutable Evidence Locker, **#86** Phase 4A Intune Quick Wins, **#87** Phase 9 Policies Lifecycle + POA&M Console; active build: Phases 6/7/8 Shared Device, RMM, Network & Agent Foundation)._
 
 ## Active PR Train (Ready for Review / Merge)
 
@@ -14,34 +14,147 @@ Merge order (zero conflicts between the portal train and the PowerShell Intune P
    - Cross-client **Fleet Compliance Matrix** (`GET /v1/frameworks/fleet` + `/frameworks/fleet` UI, caller-scoped, vendor stack summary, MSP Core vs All 15 toggle).
 3. **PR #85** (`feat/phase-5-evidence-locker`, stacked on #84)
    - **Immutable Evidence Locker (`EPIC-043`, Phase 5):** `0142_evidence_locker.sql`, write-once `SqliteEvidenceRepository`, content-addressed SHA-256 `EvidenceBlobStore` with read-time tamper detection (`EvidenceIntegrityError`), `withEvidenceCapture` middleware automatically capturing structured configuration snapshots from completed assessment runs & `remediation-before`/`remediation-after` applies across all 15 frameworks, freshness policies (`fresh` / `expiring-soon` / `stale`), offline-verifiable Auditor ZIP export (`README.txt`, `manifest.json`, `index.csv`, verified blobs), `/evidence` UI, and direct control-to-evidence links from `FrameworkWorksheet.tsx`.
-4. **PR #86** (`feat/intune-quick-wins-remediation` → `main`, **Claude**)
+4. **PR #86** (`feat/intune-quick-wins-remediation` → `main`, **Claude** — **MERGED**)
    - New `INTUNE-FIREWALL-001.ps1` remediation script, hardening + Pester coverage for the 15 existing `INTUNE-*` scripts (`src/M365-Assess/Remediate/Scripts/Intune/`). Ready for live test-tenant validation via `scripts/Invoke-RemediationValidation.ps1`.
 5. **PR #87** (`feat/phase-9-policies-and-poam`, stacked on #85)
    - **Phase 9 (`EPIC-046` — Policies & POA&M Portal):** migration `0143_policies_and_poam.sql`, `@m365-assess/contracts/policies`, `SqlitePoliciesPoamRepository`, template loader reading `src/M365-Assess/controls/policy-templates/index.json` (with 20-template fallback until Track B merges), variable substitution from tenant + Environment Profile, immutable SHA-256 published versions archived in the Evidence Locker (`source: "policy"`) and feeding `policy` findings into EPIC-042 rollup, POA&M auto-proposal from failing controls + live closure suggestions, Word/HTML/Markdown/CSV exports, and `/policies` + `/poam` consoles wired into `AppNav.tsx`.
+6. **PR #88** (`feat/phase-9-policy-templates` → `main`, **Claude**)
+   - **Phase 9 Track B:** Complete 20-document original MSP policy template library (`src/M365-Assess/controls/policy-templates/*.md` + `index.json`), Pester tests, and `M365-Assess.psd1` `FileList` registration.
+7. **PR #89 (Opening now — `feat/phase-6-8-devices-rmm-agent-foundation`, stacked on #87)**
+   - **Phases 6/7/8 Shared Device, RMM, Network & First-Party Agent Foundation:** migration `0144_unified_devices_and_agents.sql`, `@m365-assess/contracts/fleet-devices`, `SqliteFleetDevicesRepository`, vendor-neutral `RmmVendorAdapter` / `NetworkSourceAdapter` registry, cross-source reconciliation engine, posture-fact → EPIC-042 rollup bridge, `/v1/agent/enrol` & `/v1/agent/checkin` protocol, and `/devices/all` + `/devices/agents` consoles.
 
 > After merging PRs to `main`, rebuild `portal` and restart `node scripts/dev.mjs` so the BFF loads the rebuilt `portal/bff/dist`. Nothing in this batch bumps the module version.
 
 ---
 
-## Active Parallel Sprint — Phase 9 (`EPIC-046`: Policies, SSP & POA&M)
+## Active Parallel Sprint — Phases 6 / 7 / 8 (Unified Devices, RMM, Network & First-Party Agent)
 
-Two non-overlapping parallel tracks with **zero file overlap** and one agreed JSON contract:
+Zero-conflict file ownership across parallel worktrees:
+- **Antigravity (`portal/**`, branch `feat/phase-6-8-devices-rmm-agent-foundation` stacked on #87):** Exclusively owns `portal/**` (migration `0144_unified_devices_and_agents.sql`, contracts, BFF routes/engines, Web UI) + `MASTER_PLAN.md` / `HANDOFF.md`.
+- **Claude (separate git worktree off `origin/main`):** Exclusively owns non-portal directories (`src/M365-Assess/**`, `tests/**`, `agent/**`, `docs/adr/**`). Do **not** touch `portal/**`, `MASTER_PLAN.md`, or `HANDOFF.md`.
 
-### Track A — Antigravity (`portal/**`, branch `feat/phase-9-policies-and-poam` stacked on #85)
-**Exclusive ownership:** `portal/**` only (migrations `0143+`, contracts, BFF, Web UI).
-1. **Contracts & Migration (`0143_policies_and_poam.sql`):**
-   - `policy_documents`, `policy_versions` (immutable once published, SHA-256 hashed), `policy_control_map`
-   - `poam_items` & `poam_milestones` (linked to `(frameworkId, controlId)`, remediation plans, and evidence artifacts)
-2. **Policy Engine & Rollup Integration (`portal/bff/src/domain/policies/`):**
-   - Loads `src/M365-Assess/controls/policy-templates/index.json` + `.md` files (with a clean fallback catalog until Track B merges so PRs test independently!).
-   - Substitutes per-client variables (`{{clientName}}`, `{{m365TenantDomain}}`, `{{effectiveDate}}`, `{{securityOfficer}}`, `{{reviewCadence}}`, `{{firewallVendor}}`, `{{networkWirelessVendor}}`, `{{hypervisor}}`, plus custom tenant variables).
-   - Publishing a policy freezes a SHA-256-hashed version, stores it in the Evidence Locker (`source: "policy"`), and feeds `policy` findings into `portal/bff/src/domain/frameworks/rollup.ts` so mapped documentation controls turn `in-place` (and overdue reviews degrade cleanly to `partial`).
-3. **POA&M Engine & Exports (`portal/bff/src/domain/poam/`):**
-   - Auto-proposes POA&M items from failing/partial controls across any framework; proposes closure with newest passing evidence attached when the control passes.
-   - Exports Policies and POA&M as HTML & Word (`.docx`) using existing `document-html.ts` / `document-docx.ts`.
-4. **BFF Routes, OpenAPI & Web UI:**
-   - `/v1/policy-templates`, `/v1/tenants/:tenantId/policies*`, `/v1/tenants/:tenantId/poam*`
-   - `/policies` (`PoliciesConsole.tsx`) and `/poam` (`PoamConsole.tsx`), wired into `AppNav.tsx` and linked from `FrameworkWorksheet.tsx`.
+### Antigravity — Portal Foundation (`portal/**`, in progress)
+1. **Unified Device, RMM & Agent Schema (`0144_unified_devices_and_agents.sql`):**
+   - Shared `fleet_devices`, `device_source_links`, `device_facts`, `rmm_connections`, `rmm_client_maps`, `tenant_source_assignments`, `agent_enrolment_tokens` (SHA-256 hash only), and `portal_agents` tables.
+   - Cross-source device matching (by `(tenantId, source, externalId)` → normalized `serial` → `mac_address` → lowercase `hostname`) so Intune, Entra, RMM, Auvik, Agent, and Manual entries unify cleanly without duplicates.
+2. **Vendor-Neutral Adapters, Reconciliation & Rollup Bridge (`portal/bff/src/domain/fleet-devices/`):**
+   - `RmmVendorAdapter` & `NetworkSourceAdapter` interfaces + registry (`ninjaone`, `automate`, `auvik`).
+   - Device reconciliation engine comparing every device's sources against `TenantSourceAssignment` (`endpoint` / `network`).
+   - Posture-fact → `ControlFinding` bridge wired into `portal/bff/src/domain/frameworks/rollup.ts`, automatically upgrading `WIN-*`, `MAC-*`, `SVR-*`, `LNX-*`, `HYP-*`, `NET-*`, and `WIFI-*` controls from `manual` → `automated` (while stale facts degrade to `Review`).
+3. **BFF Routes & Web UI:**
+   - RMM/Network connections, unified `/v1/tenants/:tenantId/fleet-devices*` + `/reconciliation`, `/v1/tenants/:tenantId/agents*`, and machine-to-machine `/v1/agent/enrol` + `/v1/agent/checkin` endpoints.
+   - `/devices/all` (`AllDevicesConsole.tsx`) and `/devices/agents` (`AgentsConsole.tsx`), wired into `AppNav.tsx`.
+
+---
+
+### Claude — Next Parallel Tracks (Zero Conflict with `portal/**`)
+
+> **Track B (PR #88) is now open!** Claude is clear to pick up **Track C** (recommended next) and/or **Track D** immediately in fresh git worktrees off `origin/main` with **zero file overlap** against `portal/**`.
+
+#### Track C (Next Up) — Phase 7B (`EPIC-048`): First-Party Cross-Platform Read-Only Posture Collector Agent
+- **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/phase-7b-portal-agent-collector`.
+- **Exclusive ownership:** `agent/**` and `docs/adr/ADR-0020-portal-agent.md` (do **not** touch `portal/**`, `MASTER_PLAN.md`, or `HANDOFF.md`).
+- **Design constraints (`EPIC-048`):**
+  - Strictly **read-only** posture collector — no remote shell, no arbitrary command execution, no inbound listener; outbound HTTPS-only.
+  - Least privilege by default; clearly document which checks need elevated/SYSTEM/root read access vs unprivileged read access.
+  - Supports **Windows** (workstations & Windows Server) and **Linux** (Ubuntu/RHEL/Debian servers) with `--dry-run` / `--output json` local mode so it can be run and tested cleanly offline without a live portal server.
+- **Deliverables:**
+  1. `docs/adr/ADR-0020-portal-agent.md`: concise ADR covering runtime choice, read-only security boundary, enrolment/credential storage (`0600` / Windows ACL), check-set versioning, and Linux/Windows deployment (`systemd` / Windows Service / Intune / RMM).
+  2. `agent/` implementation covering exact `manual-controls.json` check IDs:
+     - **Windows Workstation (`WIN-*`):** `WIN-DISK-001` (BitLocker protection status), `WIN-ADMIN-001` (local Administrators membership), `WIN-EDR-001` (Defender/EDR real-time status), `WIN-PATCH-001` (Windows Update / hotfix recency), `WIN-FIREWALL-001` (Defender Firewall Domain/Private/Public profiles), `WIN-LOCK-001` (inactivity screen lock timeout).
+     - **Windows Server (`SVR-*`):** `SVR-PATCH-001` (OS patch recency), `SVR-HARDEN-001` (SMBv1 disabled, TLS 1.0/1.1 disabled, Windows Firewall enabled), `SVR-LOGGING-001` (Security event log & PowerShell Script Block Logging enabled).
+     - **Linux Server (`LNX-*`):** `LNX-SSH-001` (`PermitRootLogin no`, `PasswordAuthentication no` in `sshd_config`), `LNX-PATCH-001` (`unattended-upgrades` / `dnf-automatic` or pending security patch count), `LNX-FW-001` (`ufw` / `firewalld` / `nftables` active), `LNX-AUDIT-001` (`auditd` active).
+  3. Enrolment & check-in HTTP client speaking the exact Portal Wire Protocol below.
+  4. Unit tests under `agent/` using mocked OS probe outputs (zero host mutations, fast CI execution).
+
+##### Shared Wire Protocol: Portal Agent API (Agreed between Antigravity & Claude)
+- **`POST /v1/agent/enrol`** (no operator session; authenticated by one-time/limited `enrolmentToken`):
+  ```json
+  // Request
+  {
+    "enrolmentToken": "agtok_...",
+    "hostname": "WKSTN-01.contoso.example",
+    "serial": "SN-12345678",
+    "macAddress": "00:11:22:33:44:55",
+    "kind": "workstation",          // "workstation" | "server" | "hypervisor" | "network" | "wireless" | "other"
+    "platform": "windows",          // "windows" | "macos" | "linux" | "vmware-esxi" | "hyper-v" | "other"
+    "osName": "Windows 11 Pro",
+    "osVersion": "10.0.26100",
+    "agentVersion": "0.1.0"
+  }
+  // Response 201
+  {
+    "agentId": "uuid",
+    "deviceId": "uuid",
+    "tenantId": "tenant-id",
+    "agentSecret": "agsec_...",     // Store securely (0600 / restricted ACL); sent in X-Agent-Token on check-in
+    "role": "endpoint",             // "endpoint" | "collector"
+    "checkInIntervalSeconds": 3600,
+    "checkSetVersion": "1.0.0"
+  }
+  ```
+- **`POST /v1/agent/checkin`** (Header: `X-Agent-Token: agsec_...`):
+  ```json
+  // Request
+  {
+    "agentId": "uuid",
+    "agentVersion": "0.1.0",
+    "hostname": "WKSTN-01.contoso.example",
+    "osName": "Windows 11 Pro",
+    "osVersion": "10.0.26100",
+    "ipAddress": "192.0.2.10",
+    "facts": [
+      {
+        "factKind": "disk-encryption", // "os-patch"|"disk-encryption"|"av-edr"|"firewall"|"local-admins"|"ssh-hardening"|"firmware"|"support-status"|"management-exposure"|"config-backup"|"hypervisor-patching"|"wireless-encryption"|"custom"
+        "checkId": "WIN-DISK-001",
+        "status": "pass",              // "pass" | "fail" | "warning" | "review" | "unknown"
+        "summary": "BitLocker ProtectionStatus=On on C:",
+        "currentValue": "On (XTS-AES 256)",
+        "recommendedValue": "BitLocker enabled on all fixed drives",
+        "observedAt": "2026-12-09T18:00:00.000Z",
+        "raw": { "volume": "C:", "method": "XtsAes256" }
+      }
+    ],
+    "findings": [
+      {
+        "checkId": "WIN-DISK-001",
+        "status": "Pass",              // "Pass" | "Fail" | "Warning" | "Review"
+        "setting": "Windows Endpoint Full-Disk Encryption (BitLocker)",
+        "currentValue": "On (XTS-AES 256)",
+        "recommendedValue": "BitLocker enabled on all fixed drives",
+        "severity": "High",
+        "evidence": { "volume": "C:" }
+      }
+    ]
+  }
+  // Response 200
+  {
+    "agentId": "uuid",
+    "deviceId": "uuid",
+    "tenantId": "tenant-id",
+    "role": "endpoint",
+    "checkInIntervalSeconds": 3600,
+    "acceptedFacts": 1,
+    "acceptedFindings": 1,
+    "serverTime": "2026-12-09T18:00:01.000Z"
+  }
+  ```
+
+#### Track D (After Track C, or Parallel in a Second Worktree) — Phase 6 (`EPIC-044`): Intune CIS Build Kit & STIG Baseline Importer Helpers
+- **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/phase-6-intune-baseline-importer`.
+- **Exclusive ownership:** `src/M365-Assess/Intune/Import-IntuneBaselinePackage.ps1` (and helper files under `src/M365-Assess/Intune/`), `tests/Intune/Import-IntuneBaselinePackage.Tests.ps1`, and adding those paths to `src/M365-Assess/M365-Assess.psd1` `FileList` (do **not** touch `portal/**`).
+- **Licensing guardrail:** Zero copyrighted CIS Build Kit JSONs or DISA STIG benchmark prose committed to the repo — only parsers/normalizers/differs + synthetic `*.example` test fixtures!
+- **Deliverables:**
+  1. `Import-IntuneBaselinePackage.ps1`: reads a customer-supplied local folder or `.zip` containing Microsoft Security Baseline / CIS Intune Build Kit Settings Catalog JSON exports (or DISA STIG GPO/Intune XML), validates schema, strips tenant-specific IDs/assignments, and outputs normalized portable M365-Assess baseline policy objects with provenance metadata (`sourceKind`, `benchmarkVersion`, `sha256`, `importedAt`).
+  2. `Compare-IntuneBaselineDrift.ps1`: compares a normalized baseline package against live Intune Settings Catalog / Compliance policies (passed as objects or mocked in tests) and emits structured drift findings (`Missing`, `Drifted`, `Aligned`, `Extra`) compatible with the portal's Intune diff and `ControlFinding` pipeline.
+  3. Pester tests (`tests/Intune/`) passing with `pwsh` + PSScriptAnalyzer clean (`-Settings './PSScriptAnalyzerSettings.psd1'`) + `IfAssignmentUnroll.Tests.ps1` clean.
+
+---
+
+## Completed / In-Flight Phase 9 Reference (`EPIC-046`: Policies, SSP & POA&M)
+
+- **Track A — Antigravity (`portal/**`, PR #87):** Shipped and verified.
+- **Track B — Claude (`src/M365-Assess/controls/policy-templates/**` + `tests/controls/`, PR #88):** Shipped and open on GitHub. Keep the agreed contract below intact:
 
 ### Track B — Claude (`src/M365-Assess/controls/policy-templates/**` + `tests/controls/`, fresh worktree off `origin/main`)
 **Exclusive ownership:** `src/M365-Assess/controls/policy-templates/**`, `tests/controls/policy-templates.Tests.ps1`, and adding those paths to `src/M365-Assess/M365-Assess.psd1` `FileList` (do **not** touch `portal/**`, `MASTER_PLAN.md`, or `HANDOFF.md`).
@@ -152,5 +265,5 @@ pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recur
 - **T-0950 if-assignment unroll guard:** `tests/Common/IfAssignmentUnroll.Tests.ps1` fails CI if module PowerShell code assigns `$x = if (...) { @(...) }` and later counts/indexes `$x`; always wrap the whole statement as `$x = @(if (...) { ... })`.
 - **Pester 6.2.0 / 3.4.0 locally:** Prefer targeted file/folder Pester runs; full-suite local runs can trip over legacy Pester 5 mocks or `Get-LicenseReport.Tests.ps1` global `Test-Path` mock leakage.
 - **Web Vitest flake:** `src/components/settings/Settings.test.tsx` occasionally flakes under heavy jsdom load (both locally and in CI); rerun the file or failed CI job before treating it as a regression.
-- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0143_*` on `feat/phase-9-policies-and-poam`).
+- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0145_*` after `feat/phase-6-8-devices-rmm-agent-foundation`).
 - **Git & privacy rules:** Never commit tenant names, domains, or UPNs; never bump module version without explicit user approval; never force-push `main` (always use a feature branch + PR).
