@@ -2,6 +2,7 @@ package checks
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/desperatehabit/M365-Assess/agent/internal/probe"
@@ -67,10 +68,24 @@ func TestSSH(t *testing.T) {
 			return probetest.Linux().SetFile(probe.PathSshdConfig,
 				"PermitRootLogin no\nPasswordAuthentication no\nMatch User deploy\n  PasswordAuthentication yes\n")
 		}, StatusPass, nil},
+		// sshd keeps the first value it meets. An Include that cannot be read
+		// may set anything that follows it, so what follows is not known.
 		{"include outside /etc/ssh cannot be read", func() *probetest.Host {
 			return probetest.Linux().SetFile(probe.PathSshdConfig,
 				"Include /opt/site/sshd.conf\nPermitRootLogin no\nPasswordAuthentication no\n")
-		}, StatusReview, []string{"1 Include file was not read"}},
+		}, StatusUnknown, []string{"1 Include file was not read", "PermitRootLogin not determined", "PasswordAuthentication not determined"}},
+		{"values set before an unread include stand", func() *probetest.Host {
+			return probetest.Linux().SetFile(probe.PathSshdConfig,
+				"PermitRootLogin no\nPasswordAuthentication no\nInclude /opt/site/sshd.conf\n")
+		}, StatusPass, []string{"PermitRootLogin no; PasswordAuthentication no"}},
+		{"a definite failure before an unread include still fails", func() *probetest.Host {
+			return probetest.Linux().SetFile(probe.PathSshdConfig,
+				"PermitRootLogin yes\nInclude /opt/site/sshd.conf\nPasswordAuthentication no\n")
+		}, StatusFail, []string{"PermitRootLogin yes", "PasswordAuthentication not determined"}},
+		{"a default cannot be assumed past an unread include", func() *probetest.Host {
+			return probetest.Linux().SetFile(probe.PathSshdConfig,
+				"PasswordAuthentication no\nInclude /opt/site/sshd.conf\n")
+		}, StatusUnknown, []string{"PermitRootLogin not determined", "PasswordAuthentication no"}},
 		{"config unreadable without root", func() *probetest.Host {
 			h := probetest.Linux()
 			h.FileErrors[probe.PathSshdConfig] = probe.ErrPermission
@@ -90,6 +105,26 @@ func TestSSH(t *testing.T) {
 			}
 		})
 	}
+
+	// Seen on a real Ubuntu cloud image: the drop-in that turns password
+	// authentication on is root-only, and the main file says "no" after it.
+	t.Run("an unreadable drop-in is not read past", func(t *testing.T) {
+		h := probetest.Linux().
+			SetFile(probe.PathSshdConfig, "Include /etc/ssh/sshd_config.d/*.conf\nPasswordAuthentication no\n").
+			SetFile("/etc/ssh/sshd_config.d/50-cloud-init.conf", "PasswordAuthentication yes\n")
+		h.FileErrors["/etc/ssh/sshd_config.d/50-cloud-init.conf"] = probe.ErrPermission
+		r := run(t, h, "LNX-SSH-001", Options{})
+		wantStatus(t, r, StatusUnknown, "PasswordAuthentication not determined", "run the agent as root")
+		if said := strings.ReplaceAll(r.Summary+" "+r.CurrentValue, "not determined", "?"); strings.Contains(said, "PasswordAuthentication no") {
+			t.Errorf("reported a value the unread file overrides: %q | %q", r.Summary, r.CurrentValue)
+		}
+		if !r.NeedsElevation {
+			t.Error("NeedsElevation not set")
+		}
+		if r.Raw["passwordAuthentication"] != "unknown" {
+			t.Errorf("raw passwordAuthentication = %v", r.Raw["passwordAuthentication"])
+		}
+	})
 
 	t.Run("unprivileged agent never runs sshd -T", func(t *testing.T) {
 		h := probetest.Linux().SetFile(probe.PathSshdConfig, "PermitRootLogin no\nPasswordAuthentication no\n").

@@ -16,6 +16,10 @@ const maxSshdIncludeDepth = 8
 // configuration, keyed by lower-case keyword.
 type sshdConfig struct {
 	values map[string]string
+	// settled marks a keyword whose value was met before any Include had to
+	// be skipped. sshd keeps the first value it meets, so such a value
+	// stands; one met later could have been set first by the unread file.
+	settled map[string]bool
 	// skipped lists Include targets that could not be read, with the reason.
 	skipped []string
 }
@@ -50,7 +54,7 @@ func firstSshdArg(args string) string {
 // the first value given for a keyword wins, Include files are read in place in
 // lexical order, and a Match line ends the global section of that file.
 func parseSshdConfig(h probe.Host, file string) (*sshdConfig, error) {
-	cfg := &sshdConfig{values: map[string]string{}}
+	cfg := &sshdConfig{values: map[string]string{}, settled: map[string]bool{}}
 	if err := cfg.load(h, file, 0); err != nil {
 		return nil, err
 	}
@@ -81,6 +85,7 @@ func (c *sshdConfig) load(h probe.Host, file string, depth int) error {
 		default:
 			if _, seen := c.values[keyword]; !seen {
 				c.values[keyword] = firstSshdArg(args)
+				c.settled[keyword] = len(c.skipped) == 0
 			}
 		}
 	}

@@ -102,6 +102,7 @@ func readUnit(ctx context.Context, h probe.Host, unit string) unitState {
 func checkSSH(ctx context.Context, h probe.Host, _ Options) Outcome {
 	var (
 		values  map[string]string
+		settled map[string]bool
 		source  string
 		skipped []string
 	)
@@ -124,10 +125,16 @@ func checkSSH(ctx context.Context, h probe.Host, _ Options) Outcome {
 		case err != nil:
 			return unknown("The OpenSSH server configuration could not be read", map[string]any{"error": err.Error()})
 		}
-		values, source, skipped = cfg.values, "sshd_config", cfg.skipped
+		values, settled, source, skipped = cfg.values, cfg.settled, "sshd_config", cfg.skipped
 	}
 
+	// With an Include file unread, only a value met before it is known: the
+	// unread file could set any later keyword, or an absent one, first.
+	unsettled := func(keyword string) bool { return len(skipped) > 0 && !settled[keyword] }
 	describe := func(keyword, fallback string) (value, label string) {
+		if unsettled(keyword) {
+			return "", "not determined"
+		}
 		value = values[keyword]
 		if value == "" {
 			return fallback, fallback + " (OpenSSH default)"
@@ -161,24 +168,37 @@ func checkSSH(ctx context.Context, h probe.Host, _ Options) Outcome {
 	status := worst(rootStatus, passwordStatus)
 	current := fmt.Sprintf("PermitRootLogin %s; PasswordAuthentication %s", rootLabel, passwordLabel)
 	summary := current + " (from " + source + ")"
+	orUnknown := func(value string) string {
+		if value == "" {
+			return "unknown"
+		}
+		return value
+	}
 	raw := map[string]any{
 		"source":                 source,
-		"permitRootLogin":        root,
-		"passwordAuthentication": password,
+		"permitRootLogin":        orUnknown(root),
+		"passwordAuthentication": orUnknown(password),
 	}
 	for _, extra := range []string{"pubkeyauthentication", "kbdinteractiveauthentication"} {
-		if v := values[extra]; v != "" {
+		if v := values[extra]; v != "" && !unsettled(extra) {
 			raw[extra] = v
 		}
 	}
+	needsElev := false
 	if len(skipped) > 0 {
-		// An unread Include could set either keyword first, so the files that
-		// were read do not settle the answer.
 		raw["includesNotRead"] = skipped
-		status = worst(status, StatusReview)
-		summary += "; " + plural(len(skipped), "Include file was", "Include files were") + " not read"
+		if unsettled("permitrootlogin") || unsettled("passwordauthentication") {
+			note := plural(len(skipped), "Include file was", "Include files were") + " not read"
+			current += " (" + note + ")"
+			summary += "; " + note + " and could set what is not determined"
+			if !h.Elevated() {
+				// As root the agent reads the effective configuration instead.
+				needsElev = true
+				summary += "; run the agent as root to read the effective configuration"
+			}
+		}
 	}
-	return Outcome{Status: status, Summary: summary, CurrentValue: current, Raw: raw}
+	return Outcome{Status: status, Summary: summary, CurrentValue: current, Raw: raw, NeedsElevation: needsElev}
 }
 
 // ---- LNX-PATCH-001 ----

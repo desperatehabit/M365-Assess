@@ -91,7 +91,7 @@ The agent runs unprivileged and still reports. What it could not read comes back
 | `WIN-ADMIN-001`, `WIN-EDR-001`, `WIN-PATCH-001`, `WIN-FIREWALL-001`, `WIN-LOCK-001` | Full | Full |
 | `SVR-PATCH-001`, `SVR-LOGGING-001` | Full | Full |
 | `SVR-HARDEN-001` | Full where the SMB server configuration is readable; otherwise SMBv1 falls back to its explicit registry value, and is `unknown` if that is absent | Full |
-| `LNX-SSH-001` | Parses the global section of `sshd_config` and its `Include` files. `unknown` where that file is root-only (RHEL family) | Uses `sshd -T`, the effective configuration |
+| `LNX-SSH-001` | Parses the global section of `sshd_config` and its `Include` files. A value that an unreadable `Include` file could override is reported as not determined, so the check is `unknown` where `sshd_config` is root-only (RHEL family) or a drop-in is (the cloud-init drop-in on Ubuntu cloud images) | Uses `sshd -T`, the effective configuration |
 | `LNX-PATCH-001` | Full | Full |
 | `LNX-FW-001` | Service state and ufw defaults; the nftables ruleset is not read | Also reads the loaded ruleset |
 | `LNX-AUDIT-001` | Service state; loaded rules are not counted | Also counts loaded rules |
