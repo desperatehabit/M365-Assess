@@ -43,6 +43,10 @@
       "types": "./dist/evidence.d.ts",
       "import": "./dist/evidence.js"
     },
+    "./policies": {
+      "types": "./dist/policies.d.ts",
+      "import": "./dist/policies.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [

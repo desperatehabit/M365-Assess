@@ -42,6 +42,7 @@ import {
   SqliteFrameworkDecisionsRepository,
   SqliteFrameworkEnrolmentsRepository,
   SqliteEvidenceRepository,
+  SqlitePoliciesPoamRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -453,11 +454,15 @@ import { createCisRoutes } from "./routes/cis.js";
 import { createEnvironmentProfileRoutes, hydrateEnvironmentProfile } from "./routes/environment-profile.js";
 import { createFrameworksRoutes } from "./routes/frameworks.js";
 import { createEvidenceRoutes } from "./routes/evidence.js";
+import { createPoliciesPoamRoutes } from "./routes/policies-poam.js";
 import { withEvidenceCapture } from "./domain/evidence/capture.js";
 import { createFsEvidenceBlobStore } from "./domain/evidence/storage.js";
 import { loadAllFrameworkCatalogs } from "./domain/frameworks/catalog.js";
+import { loadPolicyTemplates } from "./domain/policies/templates.js";
+import { publishedPolicyFindings } from "./domain/policies/rollup-bridge.js";
 import type { CisDecision } from "@m365-assess/contracts/cis";
 import type { EvidenceSource } from "@m365-assess/contracts/evidence";
+import type { PoamSeverity, PoamState, PolicyState } from "@m365-assess/contracts/policies";
 import { createJobRoutes } from "./routes/jobs.js";
 import { createCisRunSource, createCisStore } from "./adapters/cis.js";
 import { loadCisCatalog } from "./domain/cis-benchmark/catalog.js";
@@ -890,6 +895,48 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     createExport: (input: Parameters<typeof evidenceRepo.createExport>[0]) => evidenceRepo.createExport(input),
     getExport: (tenantId: string, exportId: string) => evidenceRepo.getExport(tenantId, exportId),
     listExports: (tenantId: string) => evidenceRepo.listExports(tenantId),
+  };
+  // Policies & POA&M (MASTER_PLAN Phase 9, EPIC-046).
+  const policiesPoamRepo = new SqlitePoliciesPoamRepository(db, schemaVersion);
+  const policiesPoamStoreAdapter = {
+    listPolicies: async (tenantId: string) =>
+      (await policiesPoamRepo.listPolicies(tenantId)).map((d) => ({ ...d, state: d.state as PolicyState })),
+    getPolicy: async (tenantId: string, docId: string) => {
+      const d = await policiesPoamRepo.getPolicy(tenantId, docId);
+      return d ? { ...d, state: d.state as PolicyState } : undefined;
+    },
+    listVersions: (documentId: string) => policiesPoamRepo.listVersions(documentId),
+    countVersionsByDoc: (tenantId: string) => policiesPoamRepo.countVersionsByDoc(tenantId),
+    createPolicy: async (input: Parameters<typeof policiesPoamRepo.createPolicy>[0]) => {
+      const d = await policiesPoamRepo.createPolicy(input);
+      return { ...d, state: d.state as PolicyState };
+    },
+    updatePolicy: async (input: Parameters<typeof policiesPoamRepo.updatePolicy>[0]) => {
+      const d = await policiesPoamRepo.updatePolicy(input);
+      return d ? { ...d, state: d.state as PolicyState } : undefined;
+    },
+    publishPolicy: async (input: Parameters<typeof policiesPoamRepo.publishPolicy>[0]) => {
+      const res = await policiesPoamRepo.publishPolicy(input);
+      return res ? { ...res, document: { ...res.document, state: res.document.state as PolicyState } } : undefined;
+    },
+    listPoamItems: async (tenantId: string) =>
+      (await policiesPoamRepo.listPoamItems(tenantId)).map((i) => ({
+        ...i,
+        severity: i.severity as PoamSeverity,
+        state: i.state as PoamState,
+      })),
+    getPoamItem: async (tenantId: string, itemId: string) => {
+      const i = await policiesPoamRepo.getPoamItem(tenantId, itemId);
+      return i ? { ...i, severity: i.severity as PoamSeverity, state: i.state as PoamState } : undefined;
+    },
+    createPoamItem: async (input: Parameters<typeof policiesPoamRepo.createPoamItem>[0]) => {
+      const i = await policiesPoamRepo.createPoamItem(input);
+      return { ...i, severity: i.severity as PoamSeverity, state: i.state as PoamState };
+    },
+    updatePoamItem: async (input: Parameters<typeof policiesPoamRepo.updatePoamItem>[0]) => {
+      const i = await policiesPoamRepo.updatePoamItem(input);
+      return i ? { ...i, severity: i.severity as PoamSeverity, state: i.state as PoamState } : undefined;
+    },
   };
   // Per-tenant remediation inputs (T-0983). The store names the check `check`, as
   // the remediation routes do; the db row calls it checkId.
@@ -1659,6 +1706,8 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       },
       enrolments: frameworkEnrolmentsRepo,
       listTenants: async () => await tenantStore.listTenants(),
+      getPolicyFindings: async (tenantId) =>
+        publishedPolicyFindings(await policiesPoamStoreAdapter.listPolicies(tenantId)),
       runs: createCisRunSource(repo),
       getEnvironmentProfile: async (tenantId) =>
         hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(tenantId)),
@@ -1688,6 +1737,39 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       runs: createCisRunSource(repo),
       catalogs: () => loadAllFrameworkCatalogs(),
       tenantName: async (tenantId) => (await tenantStore.getTenant(tenantId))?.displayName ?? null,
+      ...caller,
+    }),
+    // Policies & POA&M (MASTER_PLAN Phase 9, EPIC-046).
+    ...createPoliciesPoamRoutes({
+      store: policiesPoamStoreAdapter,
+      templates: () => loadPolicyTemplates(),
+      catalogs: () => loadAllFrameworkCatalogs(),
+      getEnvironmentProfile: async (tenantId) =>
+        hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(tenantId)),
+      getTenantInfo: async (tenantId) => {
+        const t = await tenantStore.getTenant(tenantId);
+        return { displayName: t?.displayName ?? null, defaultDomain: t?.defaultDomain ?? null };
+      },
+      runs: createCisRunSource(repo),
+      decisions: {
+        listDecisions: async (tenantId, frameworkId) =>
+          (await frameworkDecisionsRepo.listDecisions(tenantId, frameworkId)).map((row) => ({
+            ...row,
+            decision: row.decision as CisDecision,
+          })),
+        upsertDecision: async (decision) => {
+          const row = await frameworkDecisionsRepo.upsertDecision({
+            ...decision,
+            evidence: [...decision.evidence],
+            metadata: { ...decision.metadata },
+          });
+          return { ...row, decision: row.decision as CisDecision };
+        },
+        deleteDecision: (tenantId, frameworkId, controlId, actor) =>
+          frameworkDecisionsRepo.deleteDecision(tenantId, frameworkId, controlId, actor),
+      },
+      evidenceStore: evidenceStoreAdapter,
+      evidenceBlobs,
       ...caller,
     }),
     ...createJobRoutes({

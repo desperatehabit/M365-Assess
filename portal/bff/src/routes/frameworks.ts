@@ -24,6 +24,7 @@ import {
   buildFrameworkHubCards,
   buildFrameworkWorksheet,
 } from "../domain/frameworks/rollup.js";
+import type { PublishedPolicyFinding } from "../domain/policies/rollup-bridge.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
 import { isTenantAllowed } from "../rbac/scope.js";
@@ -83,6 +84,7 @@ export interface FrameworksRouteOptions {
   readonly store: FrameworkDecisionsStore;
   readonly enrolments?: FrameworkEnrolmentsStore;
   readonly listTenants?: () => Promise<readonly FleetTenantSummary[]>;
+  readonly getPolicyFindings?: (tenantId: string) => Promise<readonly PublishedPolicyFinding[]>;
   readonly runs: CisRunSource;
   readonly getEnvironmentProfile: (tenantId: string) => Promise<TenantEnvironmentProfile>;
   readonly catalogs: () => readonly LoadedFrameworkCatalog[];
@@ -223,11 +225,12 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const tenantId = requireParam(ctx, "tenantId");
     requireTenantInScope(caller, tenantId);
 
-    const [environmentProfile, runEntries, allDecisions, enrolments, tenantName] = await Promise.all([
+    const [environmentProfile, runEntries, allDecisions, enrolments, policyFindings, tenantName] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
       loadTenantRuns(options.runs, tenantId),
       options.store.listDecisions(tenantId),
       options.enrolments ? options.enrolments.listEnrolments(tenantId) : Promise.resolve([]),
+      options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
       options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
 
@@ -239,6 +242,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       runs: runEntries,
       allDecisions,
       enrolments,
+      policyFindings,
       now: now(),
     });
 
@@ -260,10 +264,11 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     requireTenantInScope(caller, tenantId);
 
     const catalog = findCatalog(frameworkId);
-    const [environmentProfile, runEntries, decisions, tenantName] = await Promise.all([
+    const [environmentProfile, runEntries, decisions, policyFindings, tenantName] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
       loadTenantRuns(options.runs, tenantId),
       options.store.listDecisions(tenantId, frameworkId),
+      options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
       options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
 
@@ -274,6 +279,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       environmentProfile,
       runs: runEntries,
       decisions,
+      policyFindings,
       checkContext: options.checkContext,
       now: now(),
     });

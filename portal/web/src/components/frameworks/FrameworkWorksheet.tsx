@@ -1305,12 +1305,20 @@ export function FrameworkWorksheet({
                       <div style={{ fontSize: "12px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--text-soft)" }}>
                         Recorded Decision / Attestation
                       </div>
-                      <Link
-                        href={`/evidence?tenantId=${encodeURIComponent(tenantId)}&frameworkId=${encodeURIComponent(frameworkId)}&controlId=${encodeURIComponent(item.id)}`}
-                        style={{ fontSize: "12px", fontWeight: 600, color: "var(--accent-text, var(--accent))", textDecoration: "none" }}
-                      >
-                        Open Evidence Locker for {item.id} →
-                      </Link>
+                      <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+                        <Link
+                          href={`/poam?tenantId=${encodeURIComponent(tenantId)}&frameworkId=${encodeURIComponent(frameworkId)}&controlId=${encodeURIComponent(item.id)}`}
+                          style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-soft)", textDecoration: "none" }}
+                        >
+                          Open POA&amp;M →
+                        </Link>
+                        <Link
+                          href={`/evidence?tenantId=${encodeURIComponent(tenantId)}&frameworkId=${encodeURIComponent(frameworkId)}&controlId=${encodeURIComponent(item.id)}`}
+                          style={{ fontSize: "12px", fontWeight: 600, color: "var(--accent-text, var(--accent))", textDecoration: "none" }}
+                        >
+                          Open Evidence Locker for {item.id} →
+                        </Link>
+                      </div>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
                       <div>

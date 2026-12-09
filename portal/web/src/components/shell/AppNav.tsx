@@ -128,6 +128,16 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           description: "Immutable, SHA-256-hashed compliance evidence artifacts, freshness tracking, and auditor ZIP exports.",
         },
         {
+          href: "/policies",
+          label: "Policies",
+          description: "Client security policies generated from templates, approval versioning, and documentation control coverage.",
+        },
+        {
+          href: "/poam",
+          label: "POA&M",
+          description: "Plan of Action and Milestones tracking open control weaknesses, due dates, and closure proposals.",
+        },
+        {
           href: "/ssp",
           label: "CMMC SSP",
           description: "CMMC Level 2 questionnaire and System Security Plan.",

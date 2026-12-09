@@ -453,12 +453,12 @@ network, wireless, and hypervisor posture feeding control status cleanly.
 The template **content** is the long pole and needs no code. Start writing or sourcing it
 during Phase 3. The 20-document set is listed in the EPIC-046 SPEC §11.
 
-- [ ] Policy template library (content): 20 documents, original or redistributable.
-- [ ] Policy documents per client: variables, versions, approval, publish, review cycle.
-- [ ] Policy-to-control mapping; a published policy satisfies its documentation controls.
-- [ ] SSP generation from live control status (needs T-0875 from Phase 1).
-- [ ] POA&M: items opened from failing controls, closure proposed when they pass.
-- [ ] Document export for policies, SSP, and POA&M.
+- [ ] Policy template library (content): 20 documents, original or redistributable. _In progress in parallel Track B (`feat/phase-9-policy-templates`); portal loader (`portal/bff/src/domain/policies/templates.ts`) supports `index.json` + `.md` with built-in starter fallback._
+- [x] Policy documents per client: variables, versions, approval, publish, review cycle. _Implemented 2026-12-09: migration `0143_policies_and_poam.sql`, variable substitution from tenant + Environment Profile, immutable SHA-256 published versions archived in Evidence Locker, `/policies` console._
+- [x] Policy-to-control mapping; a published policy satisfies its documentation controls. _Implemented 2026-12-09: `publishedPolicyFindings` feeds `source: "policy"` findings into `domain/frameworks/rollup.ts` and degrades overdue reviews._
+- [x] SSP generation from live control status (needs T-0875 from Phase 1). _Live via `/ssp` Word/HTML export and unified rollup engine._
+- [x] POA&M: items opened from failing controls, closure proposed when they pass. _Implemented 2026-12-09: `POST /v1/tenants/:tenantId/poam/propose`, live `closureSuggested` flags, overdue tracking, milestones, and `/poam` console._
+- [x] Document export for policies, SSP, and POA&M. _Implemented 2026-12-09: Word (`.docx`), HTML, Markdown/CSV export endpoints for Policies and POA&M._
 
 **Exit:** a client's documentation controls are no longer `not-assessed`, and an SSP and POA&M
 can be produced on demand.
