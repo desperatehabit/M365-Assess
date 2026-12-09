@@ -81,6 +81,22 @@ export const SYSTEM_TIMERS: readonly SystemTimer[] = Object.freeze(
         timezone: "UTC",
         command: "Invoke-CredentialExpiryScan",
       },
+      {
+        name: "evidence-freshness",
+        cron: "0 30 4 * * *",
+        type: "report",
+        jobType: "maintenance",
+        timezone: "UTC",
+        command: "Invoke-EvidenceFreshnessScan",
+      },
+      {
+        name: "policy-review-overdue",
+        cron: "0 45 4 * * *",
+        type: "report",
+        jobType: "maintenance",
+        timezone: "UTC",
+        command: "Invoke-PolicyReviewScan",
+      },
     ] satisfies SystemTimer[]
   ).map((timer) => Object.freeze(timer)),
 );

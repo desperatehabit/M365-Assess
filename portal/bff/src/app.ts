@@ -202,12 +202,16 @@ import { buildJobFileArgs, createSupervisorRunner } from "./jobs/supervisor.js";
 import { createScheduler, type Scheduler } from "./scheduler/scheduler.js";
 import {
   CREDENTIAL_EXPIRY_COMMAND,
+  EVIDENCE_FRESHNESS_COMMAND,
+  POLICY_REVIEW_COMMAND,
   PORTAL_CLEANUP_COMMAND,
   WEBHOOK_RENEWAL_COMMAND,
   createCleanupCommand,
   createCleanupPorts,
   createCredentialExpiryCommand,
+  createEvidenceFreshnessCommand,
   createMaintenanceRunner,
+  createPolicyReviewCommand,
   createSystemTimerStateStore,
   createWebhookRenewalCommand,
 } from "./scheduler/maintenance.js";
@@ -1290,6 +1294,16 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         [CREDENTIAL_EXPIRY_COMMAND]: createCredentialExpiryCommand({
           tenants: repo,
           credentials: repo,
+          alerting: alertingRepo,
+        }),
+        [EVIDENCE_FRESHNESS_COMMAND]: createEvidenceFreshnessCommand({
+          tenants: repo,
+          evidence: evidenceStoreAdapter,
+          alerting: alertingRepo,
+        }),
+        [POLICY_REVIEW_COMMAND]: createPolicyReviewCommand({
+          tenants: repo,
+          policies: policiesPoamStoreAdapter,
           alerting: alertingRepo,
         }),
         [BACKUP_MAINTENANCE_COMMAND]: createBackupMaintenanceCommand({

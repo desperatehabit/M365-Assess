@@ -188,6 +188,8 @@ describe("system timers", () => {
       "webhooks",
       "cleanup",
       "credential-expiry",
+      "evidence-freshness",
+      "policy-review-overdue",
     ]);
     expect(getSystemTimer("standards")?.cron).toBe("0 0 */12 * * *");
     expect(getSystemTimer("drift")?.cron).toBe("0 15 */12 * * *");
@@ -228,11 +230,15 @@ describe("system timers", () => {
       "system-webhooks",
       "system-cleanup",
       "system-credential-expiry",
+      "system-evidence-freshness",
+      "system-policy-review-overdue",
     ]);
     expect(result.skippedRunning).toEqual(["system-drift"]);
     expect(result.failed).toEqual([]);
     expect(queue.envelopes.map((envelope) => envelope["jobType"])).toEqual([
       "standards",
+      "maintenance",
+      "maintenance",
       "maintenance",
       "maintenance",
       "maintenance",
@@ -242,6 +248,8 @@ describe("system timers", () => {
       "Invoke-WebhookRenewal",
       "Invoke-PortalCleanup",
       "Invoke-CredentialExpiryScan",
+      "Invoke-EvidenceFreshnessScan",
+      "Invoke-PolicyReviewScan",
     ]);
     for (const envelope of queue.envelopes) {
       expect(envelope["trigger"]).toBe("schedule");
@@ -263,6 +271,8 @@ describe("system timers", () => {
       ["webhooks", { nextRunAt: "2026-01-01T12:15:00.000Z" }],
       ["cleanup", { nextRunAt: "2026-01-02T03:00:00.000Z" }],
       ["credential-expiry", { nextRunAt: "2026-01-02T04:00:00.000Z" }],
+      ["evidence-freshness", { nextRunAt: "2026-01-02T04:30:00.000Z" }],
+      ["policy-review-overdue", { nextRunAt: "2026-01-02T04:45:00.000Z" }],
     ]);
     const result = await tickSchedules({
       queue,
