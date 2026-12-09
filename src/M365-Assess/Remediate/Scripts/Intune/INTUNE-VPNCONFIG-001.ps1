@@ -8,9 +8,9 @@
     Desired state: Intune policy "M365-Assess - Always-on VPN" exists with the required settings and is assigned
     Requires: Microsoft Graph (Connect-MgGraph); Graph scopes: DeviceManagementConfiguration.ReadWrite.All.
 
-    Certificate authentication also needs a SCEP/PKCS certificate profile on the devices. The
-    assessment check reads alwaysOn; Graph names the property enableAlwaysOn, so confirm the check
-    recognizes the profile.
+    Certificate authentication needs a SCEP or PKCS certificate profile on the devices: pass its
+    id as -IdentityCertificateProfileId so the VPN profile uses it. Without it the profile is
+    created but devices have no client certificate to connect with.
     Matched by display name: an existing policy with -ProfileName is updated and re-assigned.
 
     Triage bucket: Needs decision (Policy template (Intune)).
@@ -25,6 +25,9 @@
     VPN client / protocol.
 .PARAMETER AuthenticationMethod
     How devices authenticate to the VPN.
+.PARAMETER IdentityCertificateProfileId
+    ID of the Intune SCEP or PKCS certificate profile devices authenticate with. Use it with
+    certificate authentication.
 .PARAMETER AssignToGroupId
     Entra group object IDs to assign the policy to.
 .PARAMETER AssignToAll
@@ -50,12 +53,16 @@ param(
     [string]$ServerAddress,
 
     [Parameter(Mandatory)]
-    [ValidateSet('ikEv2', 'ciscoAnyConnect', 'paloAltoGlobalProtect', 'f5EdgeClient', 'pulseSecure', 'checkPointCapsuleVpn', 'citrix', 'microsoftTunnel', 'automatic')]
+    [ValidateSet('ikEv2', 'ciscoAnyConnect', 'paloAltoGlobalProtect', 'f5EdgeClient', 'pulseSecure', 'dellSonicWallMobileConnect', 'checkPointCapsuleVpn', 'citrix', 'microsoftTunnel', 'automatic')]
     [string]$ConnectionType,
 
     [Parameter()]
-    [ValidateSet('certificate', 'usernameAndPassword', 'azureAD', 'derivedCredential')]
+    [ValidateSet('certificate', 'usernameAndPassword', 'derivedCredential')]
     [string]$AuthenticationMethod = 'certificate',
+
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]$IdentityCertificateProfileId,
 
     [Parameter(Mandatory, ParameterSetName = 'Group')]
     [ValidateNotNullOrEmpty()]
@@ -69,12 +76,12 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath '../Common/RemediationScriptHelper.ps1')
 Assert-RemediationConnection -Service 'Graph' -GraphScope 'DeviceManagementConfiguration.ReadWrite.All'
 
-$targets = if ($AssignToAll.IsPresent) {
-    @(@{ target = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' } })
-}
-else {
-    @($AssignToGroupId | ForEach-Object { @{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $_ } } })
-}
+$targets = @(if ($AssignToAll.IsPresent) {
+        @{ target = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' } }
+    }
+    else {
+        $AssignToGroupId | ForEach-Object { @{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $_ } } }
+    })
 $profileBody = @{
     connectionName        = $ProfileName
     connectionType        = $ConnectionType
@@ -87,18 +94,26 @@ $profileBody = @{
 $profileBody['@odata.type'] = '#microsoft.graph.windows10VpnConfiguration'
 $profileBody['displayName'] = $ProfileName
 $profileBody['description'] = 'Created by M365-Assess remediation INTUNE-VPNCONFIG-001'
+if ($IdentityCertificateProfileId) {
+    $profileBody['identityCertificate@odata.bind'] = "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations('$IdentityCertificateProfileId')"
+}
+elseif ($AuthenticationMethod -eq 'certificate') {
+    Write-Warning 'Certificate authentication is selected without -IdentityCertificateProfileId: the VPN profile will have no client certificate to connect with.'
+}
+
+$nameFilter = [uri]::EscapeDataString("displayName eq '$($ProfileName.Replace("'", "''"))'")
 
 $step = @{
     CheckId   = 'INTUNE-VPNCONFIG-001'
     Target    = "Intune policy $ProfileName"
     Desired   = 'Exists, configured, assigned'
     GetState  = {
-        $escaped = $ProfileName.Replace("'", "''")
-        @((Invoke-MgGraphRequest -Method GET -Uri "/beta/deviceManagement/deviceConfigurations?`$filter=displayName eq '$escaped'&`$expand=assignments" -OutputType HashTable)['value']) | Where-Object { $_ } | Select-Object -First 1
+        @((Invoke-MgGraphRequest -Method GET -Uri "/beta/deviceManagement/deviceConfigurations?`$filter=$nameFilter&`$expand=assignments" -OutputType HashTable)['value']) |
+            Where-Object { $null -ne $_ -and $_['displayName'] -eq $ProfileName } | Select-Object -First 1
     }
     TestState = {
         param($State)
-        $null -ne $State -and @($State['assignments']).Count -gt 0 -and ($State['enableSplitTunneling'] -eq $false -and $State['enableAlwaysOn'] -eq $true)
+        $null -ne $State -and @($State['assignments'] | Where-Object { $null -ne $_ }).Count -gt 0 -and ($State['enableSplitTunneling'] -eq $false -and $State['enableAlwaysOn'] -eq $true)
     }
     SetState  = {
         param($State)
@@ -106,9 +121,7 @@ $step = @{
             (Invoke-MgGraphRequest -Method POST -Uri '/beta/deviceManagement/deviceConfigurations' -Body ($profileBody | ConvertTo-Json -Depth 20) -ContentType 'application/json' -OutputType HashTable)['id']
         }
         else {
-            $patch = $profileBody.Clone()
-            $patch.Remove('scheduledActionsForRule')
-            Invoke-MgGraphRequest -Method PATCH -Uri "/beta/deviceManagement/deviceConfigurations/$($State['id'])" -Body ($patch | ConvertTo-Json -Depth 20) -ContentType 'application/json' | Out-Null
+            Invoke-MgGraphRequest -Method PATCH -Uri "/beta/deviceManagement/deviceConfigurations/$($State['id'])" -Body ($profileBody | ConvertTo-Json -Depth 20) -ContentType 'application/json' | Out-Null
             $State['id']
         }
         Invoke-MgGraphRequest -Method POST -Uri "/beta/deviceManagement/deviceConfigurations/$id/assign" -Body (@{ assignments = @($targets) } | ConvertTo-Json -Depth 10) -ContentType 'application/json' | Out-Null

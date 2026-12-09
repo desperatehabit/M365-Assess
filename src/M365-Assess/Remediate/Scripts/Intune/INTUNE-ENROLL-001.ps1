@@ -43,8 +43,9 @@ $step = @{
     Target    = 'Default device platform restriction'
     Desired   = 'Personal enrollment blocked'
     GetState  = {
+        # The default restriction applies to every user and has priority 0.
         @((Invoke-MgGraphRequest -Method GET -Uri '/beta/deviceManagement/deviceEnrollmentConfigurations' -OutputType HashTable)['value']) |
-            Where-Object { $null -ne $_ -and $_['@odata.type'] -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' } | Select-Object -First 1
+            Where-Object { $null -ne $_ -and $_['@odata.type'] -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' } | Sort-Object -Property { [int]$_['priority'] } | Select-Object -First 1
     }
     TestState = {
         param($State)
@@ -52,6 +53,7 @@ $step = @{
     }
     SetState  = {
         param($State)
+        if ($null -eq $State) { throw 'Intune returned no default device platform restriction to change.' }
         $patch = @{ '@odata.type' = '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' }
         foreach ($p in $Platform) {
             if ($State[$p]) {

@@ -49,12 +49,12 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path -Path $PSScriptRoot -ChildPath '../Common/RemediationScriptHelper.ps1')
 Assert-RemediationConnection -Service 'Graph' -GraphScope 'DeviceManagementConfiguration.ReadWrite.All'
 
-$targets = if ($AssignToAll.IsPresent) {
-    @(@{ target = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' } })
-}
-else {
-    @($AssignToGroupId | ForEach-Object { @{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $_ } } })
-}
+$targets = @(if ($AssignToAll.IsPresent) {
+        @{ target = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' } }
+    }
+    else {
+        $AssignToGroupId | ForEach-Object { @{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $_ } } }
+    })
 $profileBody = @{
     omaSettings = @(@{
         '@odata.type' = '#microsoft.graph.omaSettingInteger'
@@ -67,17 +67,19 @@ $profileBody['@odata.type'] = '#microsoft.graph.windows10CustomConfiguration'
 $profileBody['displayName'] = $ProfileName
 $profileBody['description'] = 'Created by M365-Assess remediation INTUNE-FIPS-001'
 
+$nameFilter = [uri]::EscapeDataString("displayName eq '$($ProfileName.Replace("'", "''"))'")
+
 $step = @{
     CheckId   = 'INTUNE-FIPS-001'
     Target    = "Intune policy $ProfileName"
     Desired   = 'Exists, configured, assigned'
     GetState  = {
-        $escaped = $ProfileName.Replace("'", "''")
-        @((Invoke-MgGraphRequest -Method GET -Uri "/beta/deviceManagement/deviceConfigurations?`$filter=displayName eq '$escaped'&`$expand=assignments" -OutputType HashTable)['value']) | Where-Object { $_ } | Select-Object -First 1
+        @((Invoke-MgGraphRequest -Method GET -Uri "/beta/deviceManagement/deviceConfigurations?`$filter=$nameFilter&`$expand=assignments" -OutputType HashTable)['value']) |
+            Where-Object { $null -ne $_ -and $_['displayName'] -eq $ProfileName } | Select-Object -First 1
     }
     TestState = {
         param($State)
-        $null -ne $State -and @($State['assignments']).Count -gt 0 -and (@($State['omaSettings'] | Where-Object { "$($_['omaUri'])" -match 'Cryptography/AllowFipsAlgorithmPolicy' -and "$($_['value'])" -eq '1' }).Count -gt 0)
+        $null -ne $State -and @($State['assignments'] | Where-Object { $null -ne $_ }).Count -gt 0 -and (@($State['omaSettings'] | Where-Object { "$($_['omaUri'])" -match 'Cryptography/AllowFipsAlgorithmPolicy' -and "$($_['value'])" -eq '1' }).Count -gt 0)
     }
     SetState  = {
         param($State)
@@ -85,9 +87,7 @@ $step = @{
             (Invoke-MgGraphRequest -Method POST -Uri '/beta/deviceManagement/deviceConfigurations' -Body ($profileBody | ConvertTo-Json -Depth 20) -ContentType 'application/json' -OutputType HashTable)['id']
         }
         else {
-            $patch = $profileBody.Clone()
-            $patch.Remove('scheduledActionsForRule')
-            Invoke-MgGraphRequest -Method PATCH -Uri "/beta/deviceManagement/deviceConfigurations/$($State['id'])" -Body ($patch | ConvertTo-Json -Depth 20) -ContentType 'application/json' | Out-Null
+            Invoke-MgGraphRequest -Method PATCH -Uri "/beta/deviceManagement/deviceConfigurations/$($State['id'])" -Body ($profileBody | ConvertTo-Json -Depth 20) -ContentType 'application/json' | Out-Null
             $State['id']
         }
         Invoke-MgGraphRequest -Method POST -Uri "/beta/deviceManagement/deviceConfigurations/$id/assign" -Body (@{ assignments = @($targets) } | ConvertTo-Json -Depth 10) -ContentType 'application/json' | Out-Null

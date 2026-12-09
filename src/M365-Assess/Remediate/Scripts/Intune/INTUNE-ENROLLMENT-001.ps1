@@ -39,8 +39,10 @@ $step = @{
     Target    = 'Default device limit restriction'
     Desired   = "$Limit devices or fewer"
     GetState  = {
+        # The default restriction applies to every user and has priority 0; restrictions an
+        # administrator adds are numbered from 1.
         @((Invoke-MgGraphRequest -Method GET -Uri '/beta/deviceManagement/deviceEnrollmentConfigurations' -OutputType HashTable)['value']) |
-            Where-Object { $null -ne $_ -and $_['@odata.type'] -eq '#microsoft.graph.deviceEnrollmentLimitConfiguration' } | Sort-Object -Property { [int]$_['priority'] } -Descending | Select-Object -First 1
+            Where-Object { $null -ne $_ -and $_['@odata.type'] -eq '#microsoft.graph.deviceEnrollmentLimitConfiguration' } | Sort-Object -Property { [int]$_['priority'] } | Select-Object -First 1
     }
     TestState = {
         param($State)
@@ -48,6 +50,7 @@ $step = @{
     }
     SetState  = {
         param($State)
+        if ($null -eq $State) { throw 'Intune returned no device limit restriction to change.' }
         Set-RemediationGraphObject -Uri "/beta/deviceManagement/deviceEnrollmentConfigurations/$($State['id'])" -Body @{ '@odata.type' = '#microsoft.graph.deviceEnrollmentLimitConfiguration'; limit = $Limit }
     }
 }
