@@ -472,7 +472,9 @@ live, review the reconciliation and coverage views to close remaining gaps:
       checks still rely on manual attestation?
 - [ ] Decide whether to expand first-party agent capabilities (e.g., remote access / deeper
       benchmark automation / hypervisor probes) to replace remaining RMM dependencies, and record
-      the decision as an ADR.
+      the decision as an ADR. _Remote access decided 2026-12-10 (ADR 0021): embed MeshCentral,
+      with RustDesk as a loosely integrated fallback; the posture agent stays read-only. Deeper
+      benchmark automation and hypervisor probes are still open._
 - [ ] Complete security review and code-signing audit before widening automated remediation scope.
 
 ## Phase 11 — Production readiness
@@ -520,3 +522,4 @@ Phase 3 (design, overlaps 1-2) ─► Phase 4 ─┬─► Phase 5 ────�
 | 2026-12-08 | **Unified manual-first control model:** endpoint, Windows/Linux server, hypervisor, network, and wireless checks live in the same control catalog with `surface` + `collectionMode` (`automated` \| `manual`) so future Intune/RMM/Auvik/agent collectors flip the same control ID from `manual` to `automated` without losing customer history. |
 | 2026-12-08 | **Anchor framework + Intune quick wins:** lead multi-surface manual + automated rollout with **CIS Controls v8 (IG1/IG2)** for standard MSP customers (with CMMC 2.0, HIPAA, DoD STIG layering on the same controls), and validate/enable the 15 existing Intune scripts alongside Intune-first workstation migration. |
 | 2026-12-08 | **First-party agent promoted:** elevate EPIC-048 (cross-platform Windows & Linux collector/remote-access agent) to a co-equal track alongside Phase 7 RMM integrations due to RMM vendor support issues and critical Linux server coverage. |
+| 2026-12-10 | **Remote control is integrated, not built:** embed MeshCentral behind portal sign-in; stand up RustDesk as a separate, loosely integrated product if more is needed. Remote control stays out of the read-only posture agent (ADR 0021). |

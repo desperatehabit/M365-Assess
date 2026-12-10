@@ -47,6 +47,7 @@ When a later ADR overrides an earlier one, set the old one's status to `Supersed
 | [0016](0016-pdf-via-headless-chromium.md) | Report PDFs render via headless Chromium over the existing HTML report | Accepted | 2026-09-24 |
 | [0017](0017-gdap-optional-tenant-source.md) | GDAP is an optional tenant source; direct onboarding ships first | Accepted | 2026-09-24 |
 | [0020](ADR-0020-portal-agent.md) | The portal agent is a read-only Go binary with a compiled-in check set | Proposed | 2026-12-09 |
+| [0021](0021-remote-control-via-embedded-meshcentral.md) | Remote control is provided by embedding MeshCentral, not by the posture agent | Accepted | 2026-12-10 |
 
 ---
 
