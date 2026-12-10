@@ -104,7 +104,9 @@ jobs:
             -o "$work/agent-release$ext" ./cmd/m365-assess-agent
 
           printf 'a stand-in for the next agent binary\n' > "$work/next.bin"
-          digest="$(sha256sum "$work/next.bin" | cut -d' ' -f1)"
+          # From stdin: given a file name containing a backslash (the Windows
+          # runner's temp path), sha256sum prefixes the digest with one.
+          digest="$(sha256sum < "$work/next.bin" | cut -d' ' -f1)"
           printf 'm365-assess-agent release v1\nversion=%s\nplatform=%s\nsha256=%s\n' 9.0.0 "$goos" "$digest" > "$work/statement.txt"
           openssl pkeyutl -sign -inkey "$work/release-key.pem" -rawin -in "$work/statement.txt" -out "$work/signature.bin"
           signature="$(openssl base64 -A -in "$work/signature.bin")"

@@ -243,7 +243,7 @@ go build -trimpath -o m365-assess-agent \
   ./cmd/m365-assess-agent
 
 # Every release, per platform: sign the statement.
-digest=$(sha256sum m365-assess-agent | cut -d' ' -f1)
+digest=$(sha256sum < m365-assess-agent | cut -d' ' -f1)
 printf 'm365-assess-agent release v1\nversion=%s\nplatform=%s\nsha256=%s\n' 0.3.0 linux "$digest" > statement.txt
 openssl pkeyutl -sign -inkey release-key.pem -rawin -in statement.txt | openssl base64 -A
 ```
