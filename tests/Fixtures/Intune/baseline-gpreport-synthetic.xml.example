@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<GPO xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://www.microsoft.com/GroupPolicy/Settings">
+  <Identifier>
+    <Identifier xmlns="http://www.microsoft.com/GroupPolicy/Types">{11111111-1111-1111-1111-111111111111}</Identifier>
+    <Domain xmlns="http://www.microsoft.com/GroupPolicy/Types">synthetic.example</Domain>
+  </Identifier>
+  <Name>SYNTHETIC Example GPO Baseline</Name>
+  <CreatedTime>2026-01-01T00:00:00</CreatedTime>
+  <ModifiedTime>2026-02-02T00:00:00</ModifiedTime>
+  <Computer>
+    <VersionDirectory>1</VersionDirectory>
+    <Enabled>true</Enabled>
+    <ExtensionData>
+      <Extension xmlns:q1="http://www.microsoft.com/GroupPolicy/Settings/Security" xsi:type="q1:SecuritySettings">
+        <q1:Account>
+          <q1:Name>SyntheticMinimumWidgetLength</q1:Name>
+          <q1:SettingNumber>14</q1:SettingNumber>
+          <q1:Type>Password</q1:Type>
+        </q1:Account>
+        <q1:SecurityOptions>
+          <q1:KeyName>MACHINE\Software\SyntheticExample\Widget\SyntheticLevel</q1:KeyName>
+          <q1:SettingNumber>5</q1:SettingNumber>
+          <q1:Display>
+            <q1:Name>Synthetic placeholder display text (must not be imported)</q1:Name>
+          </q1:Display>
+        </q1:SecurityOptions>
+        <q1:UserRightsAssignment>
+          <q1:Name>SeSyntheticExampleRight</q1:Name>
+          <q1:Member>
+            <Name xmlns="http://www.microsoft.com/GroupPolicy/Types">SYNTHETIC\Example Admins</Name>
+            <SID xmlns="http://www.microsoft.com/GroupPolicy/Types">S-1-5-21-1111111111-2222222222-3333333333-512</SID>
+          </q1:Member>
+          <q1:Member>
+            <Name xmlns="http://www.microsoft.com/GroupPolicy/Types">BUILTIN\Administrators</Name>
+            <SID xmlns="http://www.microsoft.com/GroupPolicy/Types">S-1-5-32-544</SID>
+          </q1:Member>
+        </q1:UserRightsAssignment>
+      </Extension>
+      <Name>Security</Name>
+    </ExtensionData>
+    <ExtensionData>
+      <Extension xmlns:q2="http://www.microsoft.com/GroupPolicy/Settings/Registry" xsi:type="q2:RegistrySettings">
+        <q2:Policy>
+          <q2:Name>Synthetic example policy alpha</q2:Name>
+          <q2:State>Enabled</q2:State>
+          <q2:Explain>Synthetic placeholder explanation (must not be imported)</q2:Explain>
+          <q2:Supported>Synthetic placeholder support text</q2:Supported>
+          <q2:Category>Synthetic Components/Example</q2:Category>
+          <q2:DropDownList>
+            <q2:Name>Synthetic mode</q2:Name>
+            <q2:State>Enabled</q2:State>
+            <q2:Value>
+              <q2:Name>Strict</q2:Name>
+            </q2:Value>
+          </q2:DropDownList>
+          <q2:Numeric>
+            <q2:Name>Synthetic limit</q2:Name>
+            <q2:State>Enabled</q2:State>
+            <q2:Value>30</q2:Value>
+          </q2:Numeric>
+        </q2:Policy>
+        <q2:RegistrySetting>
+          <q2:KeyPath>SOFTWARE\Policies\SyntheticExample\Widget</q2:KeyPath>
+          <q2:AdmSetting>false</q2:AdmSetting>
+          <q2:Value>
+            <q2:Name>SyntheticValue</q2:Name>
+            <q2:Number>1</q2:Number>
+          </q2:Value>
+        </q2:RegistrySetting>
+      </Extension>
+      <Name>Registry</Name>
+    </ExtensionData>
+    <ExtensionData>
+      <Extension xmlns:q3="http://www.microsoft.com/GroupPolicy/Settings/Auditing" xsi:type="q3:AuditSettings">
+        <q3:AuditSetting>
+          <q3:PolicyTarget>System</q3:PolicyTarget>
+          <q3:SubcategoryName>Synthetic Example Subcategory</q3:SubcategoryName>
+          <q3:SubcategoryGuid>{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}</q3:SubcategoryGuid>
+          <q3:SettingValue>3</q3:SettingValue>
+        </q3:AuditSetting>
+      </Extension>
+      <Name>Advanced Audit Configuration</Name>
+    </ExtensionData>
+  </Computer>
+  <User>
+    <VersionDirectory>1</VersionDirectory>
+    <Enabled>true</Enabled>
+  </User>
+  <LinksTo>
+    <SOMName>synthetic</SOMName>
+    <SOMPath>synthetic.example</SOMPath>
+    <Enabled>true</Enabled>
+    <NoOverride>false</NoOverride>
+  </LinksTo>
+</GPO>

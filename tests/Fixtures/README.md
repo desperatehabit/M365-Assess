@@ -21,6 +21,10 @@ tests/Fixtures/
 - `Graph/users-throttled.json` — represents a 429 throttle response (used to test retry behavior)
 - `Graph/users-missing-permission.json` — represents a 403 (used to test the `Unknown` status path)
 
+### Baseline package fixtures (`Intune/*.example`)
+
+`Intune/baseline-*-synthetic.*.example` feed the Intune baseline importer and drift tests. They are invented from scratch: made-up setting ids, repeating-digit GUIDs, and no benchmark text. Real benchmark exports (CIS Build Kits, STIG packages) are licensed and must never be added here. The `.example` extension keeps them from being mistaken for a real export; a test copies one into `TestDrive` under `.json` or `.xml` before importing it.
+
 ## Loading a fixture
 
 ```powershell
