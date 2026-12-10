@@ -1013,7 +1013,31 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
       rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
         ? (rawParams as Record<string, unknown>)
         : {};
+    // Reject prototype-pollution keys and oversized parameter blobs (Phase 11 security hardening).
+    const FORBIDDEN_PARAM_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+    const checkParamSafety = (node: unknown, depth = 0): void => {
+      if (depth > 8) throw invalid("params", "params nesting depth exceeds maximum of 8");
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) checkParamSafety(item, depth + 1);
+        return;
+      }
+      for (const key of Object.keys(node as Record<string, unknown>)) {
+        if (FORBIDDEN_PARAM_KEYS.has(key)) {
+          throw new AppError(ErrorCodes.forbidden, `disallowed parameter key '${key}'`, 403);
+        }
+        checkParamSafety((node as Record<string, unknown>)[key], depth + 1);
+      }
+    };
+    checkParamSafety(params);
+    if (Buffer.byteLength(JSON.stringify(params), "utf8") > 16_384) {
+      throw invalid("params", "params payload exceeds 16 KB limit");
+    }
+
     const checkId = optionalString(body, "checkId", 64);
+    if (checkId && !/^[A-Za-z0-9._-]+$/.test(checkId)) {
+      throw invalid("checkId", "checkId contains invalid characters");
+    }
 
     // Reject any attempt to supply arbitrary script text (EPIC-045 §8).
     if (body["scriptText"] !== undefined || body["command"] !== undefined || body["code"] !== undefined) {
@@ -1033,6 +1057,19 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
       throw new AppError(
         ErrorCodes.forbidden,
         "script dispatch is disabled for this RMM connection (off by default per EPIC-045)",
+        403,
+      );
+    }
+
+    // Enforce tenant-to-connection isolation when explicit RMM source assignments exist for this tenant.
+    const assignments = options.repo.listSourceAssignments(tenantId);
+    const assignedConnectionIds = assignments
+      .filter((a) => a.enabled && a.connectionId && a.source === conn.vendor)
+      .map((a) => a.connectionId);
+    if (assignedConnectionIds.length > 0 && !assignedConnectionIds.includes(conn.id)) {
+      throw new AppError(
+        ErrorCodes.forbidden,
+        `RMM connection '${conn.displayName}' is not assigned for tenant '${tenantId}'`,
         403,
       );
     }

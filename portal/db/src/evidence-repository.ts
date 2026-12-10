@@ -66,6 +66,7 @@ export interface EvidencePolicyDbRow {
   frameworkId: string;
   controlId: string;
   intervalDays: number;
+  retentionDays: number;
   updatedBy: string;
   updatedAt: string;
 }
@@ -198,11 +199,13 @@ export class SqliteEvidenceRepository implements EvidenceRepository {
   }
 
   private mapPolicy(row: Row): EvidencePolicyDbRow {
+    const rawRetention = Number(row["retentionDays"]);
     return {
       tenantId: String(row["tenantId"]),
       frameworkId: String(row["frameworkId"]),
       controlId: String(row["controlId"]),
       intervalDays: Number(row["intervalDays"]),
+      retentionDays: Number.isFinite(rawRetention) && rawRetention > 0 ? rawRetention : 2190,
       updatedBy: String(row["updatedBy"]),
       updatedAt: String(row["updatedAt"]),
     };
@@ -409,6 +412,7 @@ export class SqliteEvidenceRepository implements EvidenceRepository {
     frameworkId: string;
     controlId: string;
     intervalDays: number;
+    retentionDays?: number;
     actor: string;
     updatedAt?: string;
   }): Promise<EvidencePolicyDbRow> {
@@ -418,17 +422,27 @@ export class SqliteEvidenceRepository implements EvidenceRepository {
         .prepare("SELECT * FROM evidence_policies WHERE tenantId = ? AND frameworkId = ? AND controlId = ?")
         .get(input.tenantId, input.frameworkId, input.controlId) as Row | undefined;
       const before = beforeRow ? this.mapPolicy(beforeRow) : null;
+      const retentionDays = input.retentionDays ?? before?.retentionDays ?? 2190;
 
       this.db
         .prepare(
-          `INSERT INTO evidence_policies (tenantId, frameworkId, controlId, intervalDays, updatedBy, updatedAt)
-           VALUES (?, ?, ?, ?, ?, ?)
+          `INSERT INTO evidence_policies (tenantId, frameworkId, controlId, intervalDays, retentionDays, updatedBy, updatedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(tenantId, frameworkId, controlId) DO UPDATE SET
              intervalDays = excluded.intervalDays,
+             retentionDays = excluded.retentionDays,
              updatedBy = excluded.updatedBy,
              updatedAt = excluded.updatedAt`,
         )
-        .run(input.tenantId, input.frameworkId, input.controlId, input.intervalDays, input.actor, updatedAt);
+        .run(
+          input.tenantId,
+          input.frameworkId,
+          input.controlId,
+          input.intervalDays,
+          retentionDays,
+          input.actor,
+          updatedAt,
+        );
 
       const afterRow = this.db
         .prepare("SELECT * FROM evidence_policies WHERE tenantId = ? AND frameworkId = ? AND controlId = ?")

@@ -1,6 +1,7 @@
 // Pure evidence freshness evaluation & library summary helpers (EPIC-043).
 import {
   DEFAULT_EVIDENCE_INTERVAL_DAYS,
+  DEFAULT_EVIDENCE_RETENTION_DAYS,
   EVIDENCE_EXPIRING_SOON_WINDOW_DAYS,
   type EvidenceArtifactRecord,
   type EvidenceArtifactView,
@@ -69,20 +70,58 @@ export function computeArtifactFreshness(
   return { freshness, ageDays, expiresAt };
 }
 
+/**
+ * Resolves the strictest (longest) applicable retention period in days for an artifact,
+ * falling back to framework default -> tenant default -> 2,190 days (6 years).
+ */
+export function resolveArtifactRetentionDays(
+  artifact: Pick<EvidenceArtifactRecord, "links">,
+  policies: readonly EvidencePolicyRecord[],
+): number {
+  const byKey = new Map<string, number>();
+  for (const p of policies) {
+    if (typeof p.retentionDays === "number" && Number.isFinite(p.retentionDays) && p.retentionDays > 0) {
+      byKey.set(`${p.frameworkId}::${p.controlId}`, p.retentionDays);
+    }
+  }
+  const tenantDefault = byKey.get("*::*") ?? DEFAULT_EVIDENCE_RETENTION_DAYS;
+  if (artifact.links.length === 0) return tenantDefault;
+
+  let longest: number | null = null;
+  for (const link of artifact.links) {
+    const candidate =
+      byKey.get(`${link.frameworkId}::${link.controlId}`) ??
+      byKey.get(`${link.frameworkId}::*`) ??
+      tenantDefault;
+    if (longest === null || candidate > longest) {
+      longest = candidate;
+    }
+  }
+  return longest ?? tenantDefault;
+}
+
 export function enrichArtifactsWithFreshness(
   artifacts: readonly EvidenceArtifactRecord[],
   policies: readonly EvidencePolicyRecord[],
   nowIso: string = new Date().toISOString(),
 ): EvidenceArtifactView[] {
+  const nowMs = Date.parse(nowIso);
   return artifacts.map((artifact) => {
     const intervalDays = resolveArtifactIntervalDays(artifact, policies);
     const { freshness, ageDays, expiresAt } = computeArtifactFreshness(artifact.collectedAt, intervalDays, nowIso);
+    const retentionDays = resolveArtifactRetentionDays(artifact, policies);
+    const collectedMs = Date.parse(artifact.collectedAt);
+    const safeCollected = Number.isFinite(collectedMs) ? collectedMs : nowMs;
+    const retentionExpiresMs = safeCollected + retentionDays * MS_PER_DAY;
     return {
       ...artifact,
       freshness,
       ageDays,
       intervalDays,
       expiresAt,
+      retentionDays,
+      retentionExpiresAt: new Date(retentionExpiresMs).toISOString(),
+      underRetentionHold: retentionExpiresMs > nowMs,
     };
   });
 }

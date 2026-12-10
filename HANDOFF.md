@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97**, **#98**, **#99**; Open PR: Antigravity Phase 10 `feat/phase-10-coverage-gap-dashboard`)._
+_Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97**, **#98**, **#99**, **#100**; Open PR: Antigravity Phase 11 `feat/phase-11-production-readiness`)._
 
 ## Recently Merged on `main` (2026-12-09 – 2026-12-10)
 
@@ -10,11 +10,15 @@ _Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 - **PR #97 (Claude Track D):** `Import-IntuneBaselinePackage.ps1`, `Compare-IntuneBaselineDrift.ps1`, `IntuneBaselineHelper.ps1`, synthetic fixtures, and Pester tests.
 - **PR #98 (Claude ADR-0021):** `docs/adr/0021-remote-control-via-embedded-meshcentral.md` (embed MeshCentral for remote control with RustDesk fallback; keep posture agent read-only).
 - **PR #99 (Antigravity Phase 6B / EPIC-044, migration `0149`):** Live Intune baseline Graph workers (`deploy-intune-baseline.ps1`, `sync-intune-baseline-drift.ps1`), Track D drift sync + per-device status readback (`POST /v1/tenants/:tenantId/intune-baselines/drift/sync`), pre-deploy conflict preview (`POST .../preview`), and native `baseline:<packageId>:<policyKey>` refs in `/v1/tenants/:tenantId/intune/compare`.
+- **PR #100 (Antigravity Phase 10 / EPIC-048):** Cross-Client Coverage Gap Dashboard (`GET /v1/frameworks/coverage-gaps`, `/frameworks/coverage-gaps` wired into `AppNav.tsx` and `/frameworks/fleet`) breaking down Manual vs. Automated coverage by surface, OS (with Linux server spotlight), telemetry source mix, client heatmap, and top manual checks.
 
 ## Open / Ready PR
 
-- **Phase 10 (`feat/phase-10-coverage-gap-dashboard` → `main`):**
-  - Cross-Client Coverage Gap Dashboard (`GET /v1/frameworks/coverage-gaps` + `/frameworks/coverage-gaps` wired into `AppNav.tsx` and `/frameworks/fleet`) showing fleet-wide Manual vs. Automated coverage by surface & OS (including Linux server spotlight), active telemetry source mix (`m365` / `intune` / `rmm` / `agent` / `network` / `policy` / `manual`), Client × Surface automation heatmap with per-client collector recommendations, and ranked top manual checks across clients.
+- **Phase 11 (`feat/phase-11-production-readiness` → `main`, migration `0150`):**
+  - 6-year Evidence Locker retention policy (`0150_evidence_retention_policy.sql`, default `2190` days, configurable 365–3,650 days, `underRetentionHold` & `retentionExpiresAt` on Evidence Locker views).
+  - Portal Self-Backup & Verified Restore (`portal/bff/src/backup/portal-snapshot.ts`, global-admin `/v1/admin/portal-snapshots` routes, and offline DR CLI `portal/scripts/portal-backup.mjs`) packing WAL-safe SQLite (`VACUUM INTO`) + Evidence Locker blobs with SHA-256 verification while strictly excluding OS keystore secrets.
+  - Security audit pass & automated regression suite (`portal/bff/src/security-audit.test.ts`): hardened RMM script dispatch parameter safety & tenant-to-connection binding, verified credential isolation, cross-tenant scoping, and Evidence Locker immutability/tamper detection.
+  - Production deployment, DR & M365 Business Premium client onboarding runbook (`docs/portal/PRODUCTION-READINESS-RUNBOOK.md`).
 
 ---
 
@@ -51,10 +55,8 @@ _Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 
 ## Antigravity — Next Session Queue (Strictly `portal/**`)
 
-1. **Phase 11 Production Readiness & Security Hardening (`portal/**`):**
-   - Security audit pass across RMM script dispatch, credential isolation, tenant scoping, and Evidence Locker artifact access/retention (6-year policy support).
-   - Portal self-backup & restore workflow for SQLite DB + Evidence Locker blobs.
-   - Operator deployment & Business Premium client onboarding runbook.
+1. **Live Test-Tenant Dry Run & Phase 2 Closeout:** Walk the portal live against the test tenant (and Business Premium pilot client per `docs/portal/PRODUCTION-READINESS-RUNBOOK.md`), validate remaining environment-unblocked CIS & 15 Intune remediation scripts (`T-0976`), and close `fixed-unverified` tickets.
+2. **Embedded MeshCentral Integration (ADR-0021):** Once MeshCentral hosting/auth details are finalized, wire the portal remote-control launch panel behind portal sign-in on `/devices/all` while keeping the posture agent read-only.
 
 ---
 
@@ -130,5 +132,5 @@ pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recur
 - **BFF guard test:** `portal/bff/src/guard.test.ts` bans collector constructs (`securityconfighelper`, `Initialize-SecurityConfig`, `Add-Setting`, raw PowerShell cmdlet calls) inside `portal/bff/src`.
 - **T-0950 if-assignment unroll guard:** `tests/Common/IfAssignmentUnroll.Tests.ps1` fails CI if module PowerShell code assigns `$x = if (...) { @(...) }` and later counts/indexes `$x`; always wrap the whole statement as `$x = @(if (...) { ... })`.
 - **Web Vitest / BFF load flakes:** `Settings.test.tsx` (Web) and `branding.test.ts` (BFF) can occasionally flake under heavy parallel load; rerun the single file before treating as a regression.
-- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0150_*` after Phase 6B).
+- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0151_*` after Phase 11).
 - **Git & privacy rules:** Never commit tenant names, domains, or UPNs; never bump module version without explicit user approval; never force-push `main` (always use a feature branch + PR).

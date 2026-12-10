@@ -187,14 +187,14 @@ function crc32(buffer: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-interface ZipEntry {
+export interface ZipEntry {
   readonly name: string;
   readonly data: Buffer;
 }
 
 // Stored (uncompressed) entries: JSON dumps are small and a stored container is
 // a valid ZIP while keeping the byte layout stable for integrity checks.
-function buildZip(entries: readonly ZipEntry[]): Buffer {
+export function buildZip(entries: readonly ZipEntry[]): Buffer {
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   const dosTime = 0;
@@ -266,7 +266,7 @@ function findEndOfCentralDirectory(buffer: Buffer): number {
   return -1;
 }
 
-function readZip(buffer: Buffer): Map<string, Buffer> {
+export function readZip(buffer: Buffer): Map<string, Buffer> {
   const eocd = findEndOfCentralDirectory(buffer);
   if (eocd < 0) {
     throw invalid("archive is not a valid ZIP container", "archive");

@@ -29,6 +29,10 @@ export type EvidenceFreshnessState = (typeof EVIDENCE_FRESHNESS_STATES)[number];
 
 export const DEFAULT_EVIDENCE_INTERVAL_DAYS = 90;
 export const EVIDENCE_EXPIRING_SOON_WINDOW_DAYS = 14;
+/** Default immutable retention window: 6 years (2,190 days) for HIPAA / CMMC / SOC 2 compliance. */
+export const DEFAULT_EVIDENCE_RETENTION_DAYS = 2190;
+export const MIN_EVIDENCE_RETENTION_DAYS = 365;
+export const MAX_EVIDENCE_RETENTION_DAYS = 3650;
 
 export function isEvidenceSource(value: unknown): value is EvidenceSource {
   return typeof value === "string" && (EVIDENCE_SOURCES as readonly string[]).includes(value);
@@ -71,6 +75,10 @@ export interface EvidenceArtifactView extends EvidenceArtifactRecord {
   readonly ageDays: number;
   readonly intervalDays: number;
   readonly expiresAt: string;
+  /** Applicable retention window in days (default 2,190 = 6 years). */
+  readonly retentionDays?: number;
+  readonly retentionExpiresAt?: string;
+  readonly underRetentionHold?: boolean;
 }
 
 export interface EvidencePolicyRecord {
@@ -80,6 +88,7 @@ export interface EvidencePolicyRecord {
   /** Control ID, or "*" for a framework-wide default interval. */
   readonly controlId: string;
   readonly intervalDays: number;
+  readonly retentionDays?: number;
   readonly updatedBy: string;
   readonly updatedAt: string;
 }
@@ -112,6 +121,7 @@ export interface EvidenceLibraryView {
   readonly tenantId: string;
   readonly tenantName: string | null;
   readonly defaultIntervalDays: number;
+  readonly defaultRetentionDays?: number;
   readonly summary: EvidenceLibrarySummary;
   readonly artifacts: readonly EvidenceArtifactView[];
   readonly policies: readonly EvidencePolicyRecord[];
