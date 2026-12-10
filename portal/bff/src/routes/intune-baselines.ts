@@ -1,0 +1,777 @@
+// Phase 6: Intune CIS & STIG Baseline Console Routes (EPIC-044).
+//
+// Portal-wide Baseline Package Registry:
+//   GET    /v1/intune-baselines/packages
+//   POST   /v1/intune-baselines/packages
+//   GET    /v1/intune-baselines/packages/:packageId
+//   DELETE /v1/intune-baselines/packages/:packageId
+//
+// Tenant Staged Ring Deployments (pilot -> broad -> all + rollback):
+//   GET    /v1/tenants/:tenantId/intune-baselines/deployments
+//   POST   /v1/tenants/:tenantId/intune-baselines/deployments
+//   POST   /v1/tenants/:tenantId/intune-baselines/deployments/:deploymentId/advance
+//   POST   /v1/tenants/:tenantId/intune-baselines/deployments/:deploymentId/rollback
+//
+// Tenant Time-Bound Expiring Exceptions:
+//   GET    /v1/tenants/:tenantId/intune-baselines/exceptions
+//   POST   /v1/tenants/:tenantId/intune-baselines/exceptions
+//   DELETE /v1/tenants/:tenantId/intune-baselines/exceptions/:exceptionId
+//
+// Tenant Baseline Drift Readbacks & Per-Device Compliance:
+//   GET    /v1/tenants/:tenantId/intune-baselines/drift
+//   POST   /v1/tenants/:tenantId/intune-baselines/drift
+//   GET    /v1/tenants/:tenantId/intune-baselines/devices
+//   POST   /v1/tenants/:tenantId/intune-baselines/devices
+import type { EvidenceLinkInput } from "@m365-assess/contracts/evidence";
+import type {
+  ImportIntuneBaselinePackageInput,
+  IntuneBaselineConflictNote,
+  IntuneBaselineDeviceSettingState,
+  IntuneBaselineDriftFinding,
+  IntuneBaselineDriftPolicySummary,
+  IntuneBaselineDriftSummary,
+} from "@m365-assess/contracts/intune-baselines";
+import type { SqliteIntuneBaselinesRepository } from "@m365-assess/db";
+import type { EvidenceBlobStore } from "../domain/evidence/storage.js";
+import type { EvidenceStore } from "./evidence.js";
+import {
+  applyExceptionsToTrackDDriftReport,
+  buildIntuneBaselineRollupFindings,
+  evaluateBaselineDrift,
+  normalizeBaselinePackageInput,
+  type LiveIntunePolicyInput,
+} from "../domain/intune-baselines/evaluate.js";
+import { AppError, ErrorCodes } from "../errors.js";
+import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import type { RequestContext, Route, RouteResponse } from "../server.js";
+
+export const INTUNE_BASELINE_PACKAGES_PATH = "/v1/intune-baselines/packages";
+export const INTUNE_BASELINE_PACKAGE_ITEM_PATH = "/v1/intune-baselines/packages/:packageId";
+export const INTUNE_BASELINE_DEPLOYMENTS_PATH = "/v1/tenants/:tenantId/intune-baselines/deployments";
+export const INTUNE_BASELINE_DEPLOYMENT_ADVANCE_PATH =
+  "/v1/tenants/:tenantId/intune-baselines/deployments/:deploymentId/advance";
+export const INTUNE_BASELINE_DEPLOYMENT_ROLLBACK_PATH =
+  "/v1/tenants/:tenantId/intune-baselines/deployments/:deploymentId/rollback";
+export const INTUNE_BASELINE_EXCEPTIONS_PATH = "/v1/tenants/:tenantId/intune-baselines/exceptions";
+export const INTUNE_BASELINE_EXCEPTION_ITEM_PATH =
+  "/v1/tenants/:tenantId/intune-baselines/exceptions/:exceptionId";
+export const INTUNE_BASELINE_DRIFT_PATH = "/v1/tenants/:tenantId/intune-baselines/drift";
+export const INTUNE_BASELINE_DEVICES_PATH = "/v1/tenants/:tenantId/intune-baselines/devices";
+
+export const INTUNE_BASELINES_PERMISSIONS = {
+  read: "Intune.Baselines.Read",
+  deploy: "Intune.Baselines.ReadWrite",
+  manage: "Intune.Baselines.ReadWrite",
+} as const;
+
+export interface IntuneBaselinesRouteOptions {
+  readonly repo: SqliteIntuneBaselinesRepository;
+  readonly evidenceStore?: EvidenceStore;
+  readonly evidenceBlobs?: EvidenceBlobStore;
+  readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
+  readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
+  readonly now?: () => string;
+}
+
+function invalid(field: string, message: string): AppError {
+  return new AppError(ErrorCodes.validationFailed, message, 400, [{ field, reason: "invalid" }]);
+}
+
+function requireCaller(options: IntuneBaselinesRouteOptions, ctx: RequestContext): Caller {
+  const caller = options.resolveCaller(ctx);
+  if (!caller) throw new AppError("request.unauthenticated", "authentication required", 401);
+  return caller;
+}
+
+async function authorize(
+  options: IntuneBaselinesRouteOptions,
+  caller: Caller,
+  permission: string,
+): Promise<void> {
+  if (options.authorize) {
+    await options.authorize(caller, permission);
+    return;
+  }
+  const perms = caller.permissions ?? [];
+  if (!perms.includes(permission) && !perms.includes("*")) {
+    throw new AppError(ErrorCodes.forbidden, `forbidden: missing ${permission}`, 403);
+  }
+}
+
+function requireParam(ctx: RequestContext, name: string): string {
+  const val = ctx.params[name];
+  if (!val) throw invalid(name, `missing route parameter '${name}'`);
+  return decodeURIComponent(val);
+}
+
+function bodyRecord(ctx: RequestContext): Record<string, unknown> {
+  let body = ctx.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body) as unknown;
+    } catch {
+      throw invalid("body", "request body is not valid JSON");
+    }
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw invalid("body", "request body must be a JSON object");
+  }
+  return body as Record<string, unknown>;
+}
+
+function requireString(body: Record<string, unknown>, field: string, maxLen = 500): string {
+  const raw = body[field];
+  if (typeof raw !== "string" || !raw.trim() || raw.length > maxLen) {
+    throw invalid(field, `${field} is required (string up to ${maxLen} characters)`);
+  }
+  return raw.trim();
+}
+
+function optionalString(body: Record<string, unknown>, field: string, maxLen = 500): string | null {
+  const raw = body[field];
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string" || raw.length > maxLen) {
+    throw invalid(field, `${field} must be a string up to ${maxLen} characters`);
+  }
+  return raw.trim() || null;
+}
+
+function isIsoDateLike(value: string): boolean {
+  return !Number.isNaN(Date.parse(value));
+}
+
+export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions): Route[] {
+  const now = options.now ?? (() => new Date().toISOString());
+
+  // ---- Packages ----
+
+  async function handleListPackages(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.read);
+    return { status: 200, body: { items: options.repo.listPackages() } };
+  }
+
+  async function handleImportPackage(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.manage);
+    const body = bodyRecord(ctx) as unknown as ImportIntuneBaselinePackageInput;
+    const timestamp = now();
+    const normalized = normalizeBaselinePackageInput(body, timestamp);
+    if (!normalized.ok) {
+      throw invalid(normalized.field, normalized.message);
+    }
+    const saved = options.repo.importPackage({
+      ...normalized.value,
+      importedBy: caller.userId ?? "system",
+      now: timestamp,
+    });
+    return { status: 201, body: saved };
+  }
+
+  async function handleGetPackage(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.read);
+    const packageId = requireParam(ctx, "packageId");
+    const pkg = options.repo.getPackage(packageId);
+    if (!pkg) {
+      throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
+    }
+    return { status: 200, body: pkg };
+  }
+
+  async function handleDeletePackage(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.manage);
+    const packageId = requireParam(ctx, "packageId");
+    const deleted = options.repo.deletePackage(packageId);
+    if (!deleted) {
+      throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
+    }
+    return { status: 204 };
+  }
+
+  // ---- Staged Ring Deployments ----
+
+  async function handleListDeployments(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+    return { status: 200, body: { items: options.repo.listDeployments(tenantId) } };
+  }
+
+  async function handleCreateDeployment(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.deploy);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const packageId = requireString(body, "packageId", 200);
+    const pkg = options.repo.getPackage(packageId);
+    if (!pkg) {
+      throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
+    }
+
+    // Pilot ring is mandatory first stage (EPIC-044 §4 & §9) — never straight to all devices.
+    const pilotGroupId = requireString(body, "pilotGroupId", 200);
+    const pilotGroupName = optionalString(body, "pilotGroupName", 200);
+    const broadGroupId = optionalString(body, "broadGroupId", 200);
+    const broadGroupName = optionalString(body, "broadGroupName", 200);
+    const note = optionalString(body, "note", 1000);
+    const policyIds = Array.isArray(body["policyIds"])
+      ? (body["policyIds"] as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : pkg.policies.map((p) => p.policyKey);
+    const conflictSummary = Array.isArray(body["conflictSummary"])
+      ? (body["conflictSummary"] as IntuneBaselineConflictNote[])
+      : [];
+
+    const dep = options.repo.createDeployment({
+      tenantId,
+      packageId,
+      pilotGroupId,
+      pilotGroupName,
+      broadGroupId,
+      broadGroupName,
+      policyIds,
+      conflictSummary,
+      note,
+      actor: caller.userId ?? "system",
+      now: now(),
+    });
+    return { status: 201, body: dep };
+  }
+
+  async function handleAdvanceDeployment(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.deploy);
+    const tenantId = requireParam(ctx, "tenantId");
+    const deploymentId = requireParam(ctx, "deploymentId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = ctx.body ? bodyRecord(ctx) : {};
+    const res = options.repo.advanceDeployment(tenantId, deploymentId, {
+      actor: caller.userId ?? "system",
+      note: optionalString(body, "note", 1000),
+      broadGroupId: optionalString(body, "broadGroupId", 200),
+      broadGroupName: optionalString(body, "broadGroupName", 200),
+      now: now(),
+    });
+    if (!res.deployment) {
+      if (res.error === "not-found") {
+        throw new AppError("intune_baselines.deployment_not_found", `deployment '${deploymentId}' not found`, 404);
+      }
+      throw invalid("stage", res.error ?? "cannot advance deployment");
+    }
+    return { status: 200, body: res.deployment };
+  }
+
+  async function handleRollbackDeployment(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.deploy);
+    const tenantId = requireParam(ctx, "tenantId");
+    const deploymentId = requireParam(ctx, "deploymentId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const reason = requireString(body, "reason", 1000);
+    const res = options.repo.rollbackDeployment(tenantId, deploymentId, {
+      reason,
+      actor: caller.userId ?? "system",
+      now: now(),
+    });
+    if (!res.deployment) {
+      if (res.error === "not-found") {
+        throw new AppError("intune_baselines.deployment_not_found", `deployment '${deploymentId}' not found`, 404);
+      }
+      throw invalid("state", res.error ?? "cannot rollback deployment");
+    }
+    return { status: 200, body: res.deployment };
+  }
+
+  // ---- Time-Bound Expiring Exceptions ----
+
+  async function handleListExceptions(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const includeExpired = ctx.query?.get("includeExpired") !== "false";
+    const includeRevoked = ctx.query?.get("includeRevoked") === "true";
+    const items = options.repo.listExceptions(tenantId, {
+      includeExpired,
+      includeRevoked,
+      now: now(),
+    });
+    return { status: 200, body: { items } };
+  }
+
+  async function handleCreateException(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.manage);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const reason = requireString(body, "reason", 1000);
+    const expiresAt = requireString(body, "expiresAt", 64);
+    if (!isIsoDateLike(expiresAt)) {
+      throw invalid("expiresAt", "expiresAt must be a valid ISO-8601 date or timestamp");
+    }
+    const timestamp = now();
+    if (Date.parse(expiresAt) <= Date.parse(timestamp)) {
+      throw invalid("expiresAt", "expiresAt must be in the future");
+    }
+
+    const packageId = optionalString(body, "packageId", 200);
+    const policyKey = optionalString(body, "policyKey", 200);
+    const settingKey = optionalString(body, "settingKey", 300);
+    const checkId = optionalString(body, "checkId", 64);
+    if (!policyKey && !settingKey && !checkId) {
+      throw invalid("checkId", "at least one of policyKey, settingKey, or checkId is required");
+    }
+
+    const saved = options.repo.createException({
+      tenantId,
+      packageId,
+      policyKey,
+      settingKey,
+      checkId,
+      groupId: optionalString(body, "groupId", 200),
+      groupName: optionalString(body, "groupName", 200),
+      reason,
+      expiresAt,
+      actor: caller.userId ?? "system",
+      now: timestamp,
+    });
+    return { status: 201, body: saved };
+  }
+
+  async function handleDeleteException(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.manage);
+    const tenantId = requireParam(ctx, "tenantId");
+    const exceptionId = requireParam(ctx, "exceptionId");
+    requireTenantInScope(caller, tenantId);
+
+    const revoked = options.repo.revokeException(tenantId, exceptionId, caller.userId ?? "system", now());
+    if (!revoked) {
+      throw new AppError("intune_baselines.exception_not_found", `exception '${exceptionId}' not found`, 404);
+    }
+    return { status: 204 };
+  }
+
+  // ---- Drift Readbacks & EPIC-042 Rollup Preview ----
+
+  async function handleListDrift(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const packageId = ctx.query?.get("packageId") || undefined;
+    const timestamp = now();
+    const runs = options.repo.listDriftRuns(tenantId, packageId);
+    const exceptions = options.repo.listExceptions(tenantId, {
+      includeExpired: true,
+      includeRevoked: false,
+      now: timestamp,
+    });
+    const rollupFindings = buildIntuneBaselineRollupFindings(runs, exceptions, timestamp);
+    return { status: 200, body: { items: runs, rollupFindings } };
+  }
+
+  async function handleRecordDrift(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.deploy);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const packageId = requireString(body, "packageId", 200);
+    const pkg = options.repo.getPackage(packageId);
+    if (!pkg) {
+      throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
+    }
+
+    const deploymentId = optionalString(body, "deploymentId", 200);
+    const timestamp = now();
+    const exceptions = options.repo.listExceptions(tenantId, {
+      includeExpired: false,
+      includeRevoked: false,
+      now: timestamp,
+    });
+
+    const matchBy = body["matchBy"] === "BestOverlap" ? "BestOverlap" : "Name";
+    const evaluated = Array.isArray(body["livePolicies"])
+      ? evaluateBaselineDrift({
+          pkg,
+          livePolicies: body["livePolicies"] as LiveIntunePolicyInput[],
+          exceptions,
+          matchBy,
+          nowIso: timestamp,
+        })
+      : applyExceptionsToTrackDDriftReport({
+          packageId,
+          report: {
+            comparedAt: optionalString(body, "comparedAt", 64) ?? timestamp,
+            matchBy,
+            summary: (body["summary"] as Partial<IntuneBaselineDriftSummary> | undefined) ?? undefined,
+            policies: (body["policies"] as IntuneBaselineDriftPolicySummary[] | undefined) ?? [],
+            findings: (body["findings"] as IntuneBaselineDriftFinding[] | undefined) ?? [],
+          },
+          exceptions,
+          nowIso: timestamp,
+        });
+
+    let evidenceArtifactId: string | null = null;
+    if (options.evidenceStore && options.evidenceBlobs) {
+      const payloadBytes = Buffer.from(
+        JSON.stringify(
+          {
+            packageId,
+            packageName: pkg.name,
+            benchmarkVersion: pkg.benchmarkVersion,
+            sourceKind: pkg.sourceKind,
+            comparedAt: evaluated.comparedAt,
+            summary: evaluated.summary,
+            controlFindings: evaluated.controlFindings,
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+      const stored = await options.evidenceBlobs.putBlob(tenantId, payloadBytes);
+      const links: EvidenceLinkInput[] = evaluated.controlFindings.map((cf) => ({
+        frameworkId: "cis-controls-v8",
+        controlId: cf.checkId,
+        checkId: cf.checkId,
+        findingId: null,
+      }));
+      const artifact = await options.evidenceStore.createArtifact({
+        tenantId,
+        filename: `intune-baseline-drift-${pkg.id.slice(0, 12)}.json`,
+        title: `Intune Baseline Drift Readback — ${pkg.name} (${pkg.benchmarkVersion})`,
+        description: `Aligned: ${evaluated.summary.aligned}, Drifted: ${evaluated.summary.drifted}, Missing: ${evaluated.summary.missing}, Waived: ${evaluated.summary.waived}.`,
+        sha256: stored.sha256,
+        mediaType: "application/json",
+        sizeBytes: stored.sizeBytes,
+        source: "scheduled-collect",
+        sourceRef: `intune-baseline:${pkg.id}`,
+        collectedAt: evaluated.comparedAt,
+        collectedBy: caller.userId ?? "system",
+        storageRef: stored.storageRef,
+        links,
+      });
+      evidenceArtifactId = artifact.id;
+    }
+
+    const saved = options.repo.recordDriftRun({
+      tenantId,
+      packageId,
+      deploymentId,
+      comparedAt: evaluated.comparedAt,
+      matchBy: evaluated.matchBy,
+      summary: evaluated.summary,
+      policies: evaluated.policies,
+      findings: evaluated.findings,
+      controlFindings: evaluated.controlFindings,
+      evidenceArtifactId,
+      recordedBy: caller.userId ?? "system",
+      now: timestamp,
+    });
+    return { status: 201, body: saved };
+  }
+
+  // ---- Per-Device Compliance Readbacks ----
+
+  async function handleListDeviceResults(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+    const packageId = ctx.query?.get("packageId") || undefined;
+    return { status: 200, body: { items: options.repo.listDeviceResults(tenantId, packageId) } };
+  }
+
+  async function handleUpsertDeviceResults(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.deploy);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const packageId = requireString(body, "packageId", 200);
+    if (!options.repo.getPackage(packageId)) {
+      throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
+    }
+    const deploymentId = optionalString(body, "deploymentId", 200);
+    const rawDevices = body["devices"];
+    if (!Array.isArray(rawDevices) || rawDevices.length === 0 || rawDevices.length > 5000) {
+      throw invalid("devices", "devices must be a non-empty array (up to 5000 entries)");
+    }
+    const timestamp = now();
+    const mapped = rawDevices.map((raw, idx) => {
+      if (!raw || typeof raw !== "object") {
+        throw invalid(`devices[${idx}]`, "device entry must be an object");
+      }
+      const d = raw as Record<string, unknown>;
+      const deviceId = requireString(d, "deviceId", 200);
+      const deviceName = requireString(d, "deviceName", 200);
+      const settings = Array.isArray(d["settings"])
+        ? (d["settings"] as IntuneBaselineDeviceSettingState[])
+        : [];
+      const passCount = typeof d["passCount"] === "number"
+        ? d["passCount"]
+        : settings.filter((s) => s.status === "pass").length;
+      const failCount = typeof d["failCount"] === "number"
+        ? d["failCount"]
+        : settings.filter((s) => s.status === "fail" || s.status === "error").length;
+      const waivedCount = typeof d["waivedCount"] === "number"
+        ? d["waivedCount"]
+        : settings.filter((s) => s.status === "waived").length;
+      const notApplicableCount = typeof d["notApplicableCount"] === "number"
+        ? d["notApplicableCount"]
+        : settings.filter((s) => s.status === "not-applicable").length;
+      const denom = passCount + failCount + waivedCount;
+      const passRate =
+        typeof d["passRate"] === "number"
+          ? Math.max(0, Math.min(100, Math.round(d["passRate"])))
+          : denom > 0
+            ? Math.round(((passCount + waivedCount) / denom) * 100)
+            : 100;
+      return {
+        tenantId,
+        packageId,
+        deploymentId,
+        deviceId,
+        deviceName,
+        userPrincipalName: optionalString(d, "userPrincipalName", 300),
+        osVersion: optionalString(d, "osVersion", 120),
+        passCount,
+        failCount,
+        waivedCount,
+        notApplicableCount,
+        passRate,
+        settings,
+        observedAt: optionalString(d, "observedAt", 64) ?? timestamp,
+        now: timestamp,
+      };
+    });
+
+    const saved = options.repo.upsertDeviceResults(mapped);
+    return { status: 200, body: { items: saved, count: saved.length } };
+  }
+
+  return [
+    { method: "GET", path: INTUNE_BASELINE_PACKAGES_PATH, handler: handleListPackages },
+    { method: "POST", path: INTUNE_BASELINE_PACKAGES_PATH, handler: handleImportPackage },
+    { method: "GET", path: INTUNE_BASELINE_PACKAGE_ITEM_PATH, handler: handleGetPackage },
+    { method: "DELETE", path: INTUNE_BASELINE_PACKAGE_ITEM_PATH, handler: handleDeletePackage },
+    { method: "GET", path: INTUNE_BASELINE_DEPLOYMENTS_PATH, handler: handleListDeployments },
+    { method: "POST", path: INTUNE_BASELINE_DEPLOYMENTS_PATH, handler: handleCreateDeployment },
+    { method: "POST", path: INTUNE_BASELINE_DEPLOYMENT_ADVANCE_PATH, handler: handleAdvanceDeployment },
+    { method: "POST", path: INTUNE_BASELINE_DEPLOYMENT_ROLLBACK_PATH, handler: handleRollbackDeployment },
+    { method: "GET", path: INTUNE_BASELINE_EXCEPTIONS_PATH, handler: handleListExceptions },
+    { method: "POST", path: INTUNE_BASELINE_EXCEPTIONS_PATH, handler: handleCreateException },
+    { method: "DELETE", path: INTUNE_BASELINE_EXCEPTION_ITEM_PATH, handler: handleDeleteException },
+    { method: "GET", path: INTUNE_BASELINE_DRIFT_PATH, handler: handleListDrift },
+    { method: "POST", path: INTUNE_BASELINE_DRIFT_PATH, handler: handleRecordDrift },
+    { method: "GET", path: INTUNE_BASELINE_DEVICES_PATH, handler: handleListDeviceResults },
+    { method: "POST", path: INTUNE_BASELINE_DEVICES_PATH, handler: handleUpsertDeviceResults },
+  ];
+}
+
+const errorResponse = { content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } };
+const tenantParam = { name: "tenantId", in: "path", required: true, schema: { type: "string" } };
+const packageParam = { name: "packageId", in: "path", required: true, schema: { type: "string" } };
+const deploymentParam = { name: "deploymentId", in: "path", required: true, schema: { type: "string" } };
+const exceptionParam = { name: "exceptionId", in: "path", required: true, schema: { type: "string" } };
+
+export const INTUNE_BASELINES_OPENAPI = {
+  "/intune-baselines/packages": {
+    get: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "listIntuneBaselinePackages",
+      summary: "List customer-imported CIS Build Kit, Microsoft Security Baseline, and DISA STIG packages.",
+      permission: INTUNE_BASELINES_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      responses: { "200": { description: "Imported baseline packages." } },
+    },
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "importIntuneBaselinePackage",
+      summary: "Import a customer-supplied normalized Intune baseline package JSON (Track D schema).",
+      permission: INTUNE_BASELINES_PERMISSIONS.manage,
+      security: [{ bearerAuth: [] }],
+      responses: {
+        "201": { description: "Imported baseline package." },
+        "400": { description: "Validation failed.", ...errorResponse },
+      },
+    },
+  },
+  "/intune-baselines/packages/{packageId}": {
+    get: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "getIntuneBaselinePackage",
+      summary: "Get normalized policies and settings for an imported Intune baseline package.",
+      permission: INTUNE_BASELINES_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [packageParam],
+      responses: {
+        "200": { description: "Baseline package detail." },
+        "404": { description: "Package not found.", ...errorResponse },
+      },
+    },
+    delete: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "deleteIntuneBaselinePackage",
+      summary: "Delete an imported Intune baseline package.",
+      permission: INTUNE_BASELINES_PERMISSIONS.manage,
+      security: [{ bearerAuth: [] }],
+      parameters: [packageParam],
+      responses: {
+        "204": { description: "Deleted." },
+        "404": { description: "Package not found.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/deployments": {
+    get: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "listTenantIntuneBaselineDeployments",
+      summary: "List staged ring baseline deployments (pilot -> broad -> all) for a tenant.",
+      permission: INTUNE_BASELINES_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: { "200": { description: "Baseline deployments." } },
+    },
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "createTenantIntuneBaselineDeployment",
+      summary: "Start a staged ring deployment of an imported baseline package beginning at the mandatory pilot ring.",
+      permission: INTUNE_BASELINES_PERMISSIONS.deploy,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "201": { description: "Deployment created in pilot ring." },
+        "400": { description: "Validation failed.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/deployments/{deploymentId}/advance": {
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "advanceTenantIntuneBaselineDeployment",
+      summary: "Advance an active Intune baseline deployment to the next ring (pilot -> broad -> all).",
+      permission: INTUNE_BASELINES_PERMISSIONS.deploy,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, deploymentParam],
+      responses: {
+        "200": { description: "Deployment advanced." },
+        "400": { description: "Cannot advance.", ...errorResponse },
+        "404": { description: "Deployment not found.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/deployments/{deploymentId}/rollback": {
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "rollbackTenantIntuneBaselineDeployment",
+      summary: "Roll back an Intune baseline deployment and record the rollback reason and history.",
+      permission: INTUNE_BASELINES_PERMISSIONS.deploy,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, deploymentParam],
+      responses: {
+        "200": { description: "Deployment rolled back." },
+        "400": { description: "Validation failed.", ...errorResponse },
+        "404": { description: "Deployment not found.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/exceptions": {
+    get: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "listTenantIntuneBaselineExceptions",
+      summary: "List time-bound expiring exceptions for Intune baseline settings/controls.",
+      permission: INTUNE_BASELINES_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: { "200": { description: "Baseline exceptions." } },
+    },
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "createTenantIntuneBaselineException",
+      summary: "Create a time-bound expiring exception with a required reason and future expiry date.",
+      permission: INTUNE_BASELINES_PERMISSIONS.manage,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "201": { description: "Exception created." },
+        "400": { description: "Validation failed.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/exceptions/{exceptionId}": {
+    delete: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "revokeTenantIntuneBaselineException",
+      summary: "Revoke a time-bound Intune baseline exception.",
+      permission: INTUNE_BASELINES_PERMISSIONS.manage,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, exceptionParam],
+      responses: {
+        "204": { description: "Revoked." },
+        "404": { description: "Exception not found.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/drift": {
+    get: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "listTenantIntuneBaselineDrift",
+      summary: "List recorded Intune baseline drift readbacks and their EPIC-042 WIN-* control rollup findings.",
+      permission: INTUNE_BASELINES_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: { "200": { description: "Drift runs and WIN-* rollup findings." } },
+    },
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "recordTenantIntuneBaselineDrift",
+      summary: "Evaluate live Intune policies or ingest a Track D drift report, apply active exceptions, archive to Evidence Locker, and feed EPIC-042 WIN-* controls.",
+      permission: INTUNE_BASELINES_PERMISSIONS.deploy,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "201": { description: "Drift readback recorded." },
+        "400": { description: "Validation failed.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/devices": {
+    get: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "listTenantIntuneBaselineDevices",
+      summary: "List per-device Intune baseline compliance readback results.",
+      permission: INTUNE_BASELINES_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: { "200": { description: "Per-device compliance results." } },
+    },
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "upsertTenantIntuneBaselineDevices",
+      summary: "Ingest per-device Intune baseline compliance readback results.",
+      permission: INTUNE_BASELINES_PERMISSIONS.deploy,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "200": { description: "Saved per-device compliance results." },
+        "400": { description: "Validation failed.", ...errorResponse },
+      },
+    },
+  },
+} as const;
