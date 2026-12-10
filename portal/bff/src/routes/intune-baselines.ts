@@ -6,7 +6,8 @@
 //   GET    /v1/intune-baselines/packages/:packageId
 //   DELETE /v1/intune-baselines/packages/:packageId
 //
-// Tenant Staged Ring Deployments (pilot -> broad -> all + rollback):
+// Tenant Staged Ring Deployments (pilot -> broad -> all + rollback + live conflict preview):
+//   POST   /v1/tenants/:tenantId/intune-baselines/preview
 //   GET    /v1/tenants/:tenantId/intune-baselines/deployments
 //   POST   /v1/tenants/:tenantId/intune-baselines/deployments
 //   POST   /v1/tenants/:tenantId/intune-baselines/deployments/:deploymentId/advance
@@ -20,18 +21,25 @@
 // Tenant Baseline Drift Readbacks & Per-Device Compliance:
 //   GET    /v1/tenants/:tenantId/intune-baselines/drift
 //   POST   /v1/tenants/:tenantId/intune-baselines/drift
+//   POST   /v1/tenants/:tenantId/intune-baselines/drift/sync
 //   GET    /v1/tenants/:tenantId/intune-baselines/devices
 //   POST   /v1/tenants/:tenantId/intune-baselines/devices
 import type { EvidenceLinkInput } from "@m365-assess/contracts/evidence";
 import type {
   ImportIntuneBaselinePackageInput,
   IntuneBaselineConflictNote,
+  IntuneBaselineDeployedPolicyRef,
   IntuneBaselineDeviceSettingState,
   IntuneBaselineDriftFinding,
   IntuneBaselineDriftPolicySummary,
   IntuneBaselineDriftSummary,
+  IntuneBaselineExecutionMode,
 } from "@m365-assess/contracts/intune-baselines";
 import type { SqliteIntuneBaselinesRepository } from "@m365-assess/db";
+import {
+  buildOfflineConflictPreview,
+  type IntuneBaselinesLiveProvider,
+} from "../adapters/intune-baselines.js";
 import type { EvidenceBlobStore } from "../domain/evidence/storage.js";
 import type { EvidenceStore } from "./evidence.js";
 import {
@@ -47,6 +55,7 @@ import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const INTUNE_BASELINE_PACKAGES_PATH = "/v1/intune-baselines/packages";
 export const INTUNE_BASELINE_PACKAGE_ITEM_PATH = "/v1/intune-baselines/packages/:packageId";
+export const INTUNE_BASELINE_PREVIEW_PATH = "/v1/tenants/:tenantId/intune-baselines/preview";
 export const INTUNE_BASELINE_DEPLOYMENTS_PATH = "/v1/tenants/:tenantId/intune-baselines/deployments";
 export const INTUNE_BASELINE_DEPLOYMENT_ADVANCE_PATH =
   "/v1/tenants/:tenantId/intune-baselines/deployments/:deploymentId/advance";
@@ -56,6 +65,7 @@ export const INTUNE_BASELINE_EXCEPTIONS_PATH = "/v1/tenants/:tenantId/intune-bas
 export const INTUNE_BASELINE_EXCEPTION_ITEM_PATH =
   "/v1/tenants/:tenantId/intune-baselines/exceptions/:exceptionId";
 export const INTUNE_BASELINE_DRIFT_PATH = "/v1/tenants/:tenantId/intune-baselines/drift";
+export const INTUNE_BASELINE_DRIFT_SYNC_PATH = "/v1/tenants/:tenantId/intune-baselines/drift/sync";
 export const INTUNE_BASELINE_DEVICES_PATH = "/v1/tenants/:tenantId/intune-baselines/devices";
 
 export const INTUNE_BASELINES_PERMISSIONS = {
@@ -66,6 +76,7 @@ export const INTUNE_BASELINES_PERMISSIONS = {
 
 export interface IntuneBaselinesRouteOptions {
   readonly repo: SqliteIntuneBaselinesRepository;
+  readonly liveProvider?: IntuneBaselinesLiveProvider;
   readonly evidenceStore?: EvidenceStore;
   readonly evidenceBlobs?: EvidenceBlobStore;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
@@ -190,6 +201,110 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     return { status: 204 };
   }
 
+  // ---- Pre-Deploy Conflict Preview ----
+
+  async function archiveExecutionSnapshots(args: {
+    tenantId: string;
+    packageId: string;
+    action: "deploy" | "advance" | "rollback";
+    stage: string;
+    actor: string;
+    executedAt: string;
+    beforeSnapshots: readonly Record<string, unknown>[];
+    afterSnapshots: readonly Record<string, unknown>[];
+  }): Promise<void> {
+    if (!options.evidenceStore || !options.evidenceBlobs) return;
+    const pairs: Array<{
+      kind: "remediation-before" | "remediation-after";
+      label: string;
+      snapshots: readonly Record<string, unknown>[];
+    }> = [
+      { kind: "remediation-before", label: "Before", snapshots: args.beforeSnapshots },
+      { kind: "remediation-after", label: "After", snapshots: args.afterSnapshots },
+    ];
+    for (const entry of pairs) {
+      if (entry.snapshots.length === 0) continue;
+      const bytes = Buffer.from(
+        JSON.stringify(
+          {
+            packageId: args.packageId,
+            action: args.action,
+            stage: args.stage,
+            executedAt: args.executedAt,
+            snapshots: entry.snapshots,
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+      const stored = await options.evidenceBlobs.putBlob(args.tenantId, bytes);
+      await options.evidenceStore.createArtifact({
+        tenantId: args.tenantId,
+        filename: `intune-baseline-${args.action}-${args.stage}-${entry.label.toLowerCase()}.json`,
+        title: `Intune Baseline ${args.action} (${args.stage}) — ${entry.label} Snapshot`,
+        description: `Live Intune Graph ${entry.label.toLowerCase()} snapshot captured during baseline ${args.action} (${args.stage} ring).`,
+        sha256: stored.sha256,
+        mediaType: "application/json",
+        sizeBytes: stored.sizeBytes,
+        source: entry.kind,
+        sourceRef: `intune-baseline:${args.packageId}:${args.action}:${args.stage}`,
+        collectedAt: args.executedAt,
+        collectedBy: args.actor,
+        storageRef: stored.storageRef,
+        links: [],
+      });
+    }
+  }
+
+  async function handlePreviewConflicts(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.read);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const packageId = requireString(body, "packageId", 200);
+    const pkg = options.repo.getPackage(packageId);
+    if (!pkg) {
+      throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
+    }
+    const overwrite = body["overwrite"] === true;
+    const policyKeys = Array.isArray(body["policyKeys"])
+      ? (body["policyKeys"] as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : undefined;
+
+    if (Array.isArray(body["livePolicies"])) {
+      const preview = buildOfflineConflictPreview({
+        tenantId,
+        pkg,
+        livePolicies: body["livePolicies"] as Array<{
+          id: string;
+          name?: string;
+          displayName?: string;
+          policyType?: string;
+          platform?: string;
+          body?: Record<string, unknown>;
+          assignments?: readonly unknown[];
+        }>,
+        overwrite,
+        policyKeys,
+        previewedAt: now(),
+      });
+      return { status: 200, body: preview };
+    }
+
+    if (!options.liveProvider) {
+      throw new AppError(
+        "intune_baselines.live_worker_unavailable",
+        "Live Intune baseline worker is not configured on this BFF instance",
+        501,
+      );
+    }
+    const preview = await options.liveProvider.previewConflicts(tenantId, pkg, { overwrite, policyKeys });
+    return { status: 200, body: preview };
+  }
+
   // ---- Staged Ring Deployments ----
 
   async function handleListDeployments(ctx: RequestContext): Promise<RouteResponse> {
@@ -219,23 +334,101 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     const broadGroupId = optionalString(body, "broadGroupId", 200);
     const broadGroupName = optionalString(body, "broadGroupName", 200);
     const note = optionalString(body, "note", 1000);
+    const executeLive = body["executeLive"] === true;
+    const overwrite = body["overwrite"] === true;
     const policyIds = Array.isArray(body["policyIds"])
       ? (body["policyIds"] as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
       : pkg.policies.map((p) => p.policyKey);
-    const conflictSummary = Array.isArray(body["conflictSummary"])
-      ? (body["conflictSummary"] as IntuneBaselineConflictNote[])
+    const conflictSummary: IntuneBaselineConflictNote[] = Array.isArray(body["conflictSummary"])
+      ? [...(body["conflictSummary"] as IntuneBaselineConflictNote[])]
       : [];
+
+    let executionMode: IntuneBaselineExecutionMode = "tracked";
+    let deployedPolicies: readonly IntuneBaselineDeployedPolicyRef[] = [];
+    let lastExecutionAt: string | null = null;
+    let initialState: "active" | "failed" = "active";
+
+    if (executeLive) {
+      if (!options.liveProvider) {
+        throw new AppError(
+          "intune_baselines.live_worker_unavailable",
+          "Live Intune baseline worker is not configured on this BFF instance",
+          501,
+        );
+      }
+      const actor = caller.userId ?? "system";
+      const exec = await options.liveProvider.deployPilot(tenantId, pkg, {
+        pilotGroupId,
+        policyKeys: policyIds,
+        overwrite,
+        actor,
+      });
+      await archiveExecutionSnapshots({
+        tenantId,
+        packageId,
+        action: "deploy",
+        stage: "pilot",
+        actor,
+        executedAt: exec.executedAt ?? now(),
+        beforeSnapshots: exec.beforeSnapshots ?? [],
+        afterSnapshots: exec.afterSnapshots ?? [],
+      });
+
+      const deployedCount = exec.deployedPolicies.filter((p) => p.status === "deployed").length;
+      const conflictPolicies = exec.deployedPolicies.filter((p) => p.status === "conflict");
+      const failedPolicies = exec.deployedPolicies.filter((p) => p.status === "failed");
+
+      if (deployedCount === 0 && conflictPolicies.length > 0) {
+        throw new AppError(
+          "intune_baselines.conflict_detected",
+          `Live pilot deploy blocked by ${conflictPolicies.length} existing policy conflict(s): ${conflictPolicies.map((p) => p.name).join(", ")}. Run Preview Conflicts or enable overwrite.`,
+          409,
+        );
+      }
+      if (deployedCount === 0 && failedPolicies.length > 0) {
+        throw new AppError(
+          "intune_baselines.live_deploy_failed",
+          `Live pilot deploy failed: ${failedPolicies.map((p) => `${p.name}: ${p.error ?? "unknown error"}`).join("; ")}`,
+          502,
+        );
+      }
+
+      for (const cp of conflictPolicies) {
+        conflictSummary.push({
+          policyKey: cp.policyKey,
+          existingPolicyName: cp.name,
+          severity: "conflict",
+          message: cp.error ?? "Existing policy conflict",
+        });
+      }
+      for (const fp of failedPolicies) {
+        conflictSummary.push({
+          policyKey: fp.policyKey,
+          existingPolicyName: fp.name,
+          severity: "warning",
+          message: fp.error ?? "Graph write failed",
+        });
+      }
+      executionMode = "live";
+      deployedPolicies = exec.deployedPolicies;
+      lastExecutionAt = exec.executedAt ?? now();
+      initialState = exec.success ? "active" : "failed";
+    }
 
     const dep = options.repo.createDeployment({
       tenantId,
       packageId,
+      executionMode,
+      state: initialState,
       pilotGroupId,
       pilotGroupName,
       broadGroupId,
       broadGroupName,
       policyIds,
+      deployedPolicies,
       conflictSummary,
       note,
+      lastExecutionAt,
       actor: caller.userId ?? "system",
       now: now(),
     });
@@ -250,11 +443,76 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     requireTenantInScope(caller, tenantId);
 
     const body = ctx.body ? bodyRecord(ctx) : {};
+    const existing = options.repo.getDeployment(tenantId, deploymentId);
+    if (!existing) {
+      throw new AppError("intune_baselines.deployment_not_found", `deployment '${deploymentId}' not found`, 404);
+    }
+    if (existing.state !== "active" && existing.state !== "planned") {
+      throw invalid("stage", `cannot advance deployment in state '${existing.state}'`);
+    }
+    const nextStage: "broad" | "all" | null = existing.stage === "pilot" ? "broad" : existing.stage === "broad" ? "all" : null;
+    if (!nextStage) {
+      throw invalid("stage", "deployment is already at final stage 'all'");
+    }
+    const broadGroupId = optionalString(body, "broadGroupId", 200) ?? existing.broadGroupId;
+    const broadGroupName = optionalString(body, "broadGroupName", 200) ?? existing.broadGroupName;
+    if (nextStage === "broad" && !broadGroupId) {
+      throw invalid("stage", "broadGroupId is required to advance to 'broad' ring");
+    }
+
+    const hasGraphPolicies = (existing.deployedPolicies ?? []).some((p) => Boolean(p.graphPolicyId));
+    const shouldExecuteLive =
+      body["executeLive"] === true ||
+      (body["executeLive"] !== false && existing.executionMode === "live" && Boolean(options.liveProvider) && hasGraphPolicies);
+
+    let updatedPolicies: readonly IntuneBaselineDeployedPolicyRef[] | undefined;
+    let lastExecutionAt: string | null | undefined;
+    let executionMode: IntuneBaselineExecutionMode | undefined;
+    const actor = caller.userId ?? "system";
+
+    if (shouldExecuteLive) {
+      if (!options.liveProvider) {
+        throw new AppError(
+          "intune_baselines.live_worker_unavailable",
+          "Live Intune baseline worker is not configured on this BFF instance",
+          501,
+        );
+      }
+      const exec = await options.liveProvider.advanceRing(tenantId, existing, nextStage, {
+        broadGroupId,
+        actor,
+      });
+      await archiveExecutionSnapshots({
+        tenantId,
+        packageId: existing.packageId,
+        action: "advance",
+        stage: nextStage,
+        actor,
+        executedAt: exec.executedAt ?? now(),
+        beforeSnapshots: exec.beforeSnapshots ?? [],
+        afterSnapshots: exec.afterSnapshots ?? [],
+      });
+      if (!exec.success) {
+        const failed = exec.deployedPolicies.filter((p) => p.status === "failed");
+        throw new AppError(
+          "intune_baselines.live_advance_failed",
+          `Live ring advance to '${nextStage}' failed: ${failed.map((p) => `${p.name}: ${p.error ?? "unknown error"}`).join("; ")}`,
+          502,
+        );
+      }
+      updatedPolicies = exec.deployedPolicies;
+      lastExecutionAt = exec.executedAt ?? now();
+      executionMode = "live";
+    }
+
     const res = options.repo.advanceDeployment(tenantId, deploymentId, {
-      actor: caller.userId ?? "system",
+      actor,
       note: optionalString(body, "note", 1000),
-      broadGroupId: optionalString(body, "broadGroupId", 200),
-      broadGroupName: optionalString(body, "broadGroupName", 200),
+      broadGroupId,
+      broadGroupName,
+      deployedPolicies: updatedPolicies,
+      executionMode,
+      lastExecutionAt,
       now: now(),
     });
     if (!res.deployment) {
@@ -275,9 +533,62 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
 
     const body = bodyRecord(ctx);
     const reason = requireString(body, "reason", 1000);
+    const existing = options.repo.getDeployment(tenantId, deploymentId);
+    if (!existing) {
+      throw new AppError("intune_baselines.deployment_not_found", `deployment '${deploymentId}' not found`, 404);
+    }
+    if (existing.state === "rolled-back") {
+      throw invalid("state", "deployment is already rolled back");
+    }
+
+    const hasGraphPolicies = (existing.deployedPolicies ?? []).some((p) => Boolean(p.graphPolicyId));
+    const shouldExecuteLive =
+      body["executeLive"] === true ||
+      (body["executeLive"] !== false && existing.executionMode === "live" && Boolean(options.liveProvider) && hasGraphPolicies);
+
+    let updatedPolicies: readonly IntuneBaselineDeployedPolicyRef[] | undefined;
+    let lastExecutionAt: string | null | undefined;
+    const actor = caller.userId ?? "system";
+
+    if (shouldExecuteLive) {
+      if (!options.liveProvider) {
+        throw new AppError(
+          "intune_baselines.live_worker_unavailable",
+          "Live Intune baseline worker is not configured on this BFF instance",
+          501,
+        );
+      }
+      const exec = await options.liveProvider.rollbackDeployment(tenantId, existing, {
+        deletePolicies: body["deletePolicies"] === true,
+        actor,
+      });
+      await archiveExecutionSnapshots({
+        tenantId,
+        packageId: existing.packageId,
+        action: "rollback",
+        stage: existing.stage,
+        actor,
+        executedAt: exec.executedAt ?? now(),
+        beforeSnapshots: exec.beforeSnapshots ?? [],
+        afterSnapshots: exec.afterSnapshots ?? [],
+      });
+      if (!exec.success) {
+        const failed = exec.deployedPolicies.filter((p) => p.status === "failed");
+        throw new AppError(
+          "intune_baselines.live_rollback_failed",
+          `Live rollback failed: ${failed.map((p) => `${p.name}: ${p.error ?? "unknown error"}`).join("; ")}`,
+          502,
+        );
+      }
+      updatedPolicies = exec.deployedPolicies;
+      lastExecutionAt = exec.executedAt ?? now();
+    }
+
     const res = options.repo.rollbackDeployment(tenantId, deploymentId, {
       reason,
-      actor: caller.userId ?? "system",
+      actor,
+      deployedPolicies: updatedPolicies,
+      lastExecutionAt,
       now: now(),
     });
     if (!res.deployment) {
@@ -485,6 +796,191 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     return { status: 201, body: saved };
   }
 
+  async function handleSyncLiveDrift(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.deploy);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    if (!options.liveProvider) {
+      throw new AppError(
+        "intune_baselines.live_worker_unavailable",
+        "Live Intune baseline drift worker is not configured on this BFF instance",
+        501,
+      );
+    }
+
+    const body = bodyRecord(ctx);
+    const packageId = requireString(body, "packageId", 200);
+    const pkg = options.repo.getPackage(packageId);
+    if (!pkg) {
+      throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
+    }
+
+    const deploymentId = optionalString(body, "deploymentId", 200);
+    const matchBy = body["matchBy"] === "BestOverlap" ? "BestOverlap" : "Name";
+    const includeDevices = body["includeDevices"] !== false;
+    const policyMap =
+      body["policyMap"] && typeof body["policyMap"] === "object" && !Array.isArray(body["policyMap"])
+        ? (body["policyMap"] as Record<string, string>)
+        : undefined;
+    const checkIdMap =
+      body["checkIdMap"] && typeof body["checkIdMap"] === "object" && !Array.isArray(body["checkIdMap"])
+        ? (body["checkIdMap"] as Record<string, string>)
+        : undefined;
+
+    const synced = await options.liveProvider.syncDrift(tenantId, pkg, {
+      matchBy,
+      policyMap,
+      checkIdMap,
+      includeDevices,
+    });
+
+    const timestamp = now();
+    const exceptions = options.repo.listExceptions(tenantId, {
+      includeExpired: false,
+      includeRevoked: false,
+      now: timestamp,
+    });
+
+    const evaluated = applyExceptionsToTrackDDriftReport({
+      packageId,
+      report: {
+        comparedAt: synced.driftReport?.comparedAt ?? timestamp,
+        matchBy: synced.driftReport?.matchBy ?? matchBy,
+        summary: synced.driftReport?.summary,
+        policies: synced.driftReport?.policies ?? [],
+        findings: synced.driftReport?.findings ?? [],
+      },
+      exceptions,
+      nowIso: timestamp,
+    });
+
+    let evidenceArtifactId: string | null = null;
+    if (options.evidenceStore && options.evidenceBlobs) {
+      const payloadBytes = Buffer.from(
+        JSON.stringify(
+          {
+            packageId,
+            packageName: pkg.name,
+            benchmarkVersion: pkg.benchmarkVersion,
+            sourceKind: pkg.sourceKind,
+            comparedAt: evaluated.comparedAt,
+            livePolicyCount: synced.livePolicyCount,
+            summary: evaluated.summary,
+            controlFindings: evaluated.controlFindings,
+            warnings: synced.warnings,
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+      const stored = await options.evidenceBlobs.putBlob(tenantId, payloadBytes);
+      const links: EvidenceLinkInput[] = evaluated.controlFindings.map((cf) => ({
+        frameworkId: "cis-controls-v8",
+        controlId: cf.checkId,
+        checkId: cf.checkId,
+        findingId: null,
+      }));
+      const artifact = await options.evidenceStore.createArtifact({
+        tenantId,
+        filename: `intune-baseline-live-drift-${pkg.id.slice(0, 12)}.json`,
+        title: `Intune Live Baseline Drift Readback — ${pkg.name} (${pkg.benchmarkVersion})`,
+        description: `Live Graph sync (${synced.livePolicyCount} policies). Aligned: ${evaluated.summary.aligned}, Drifted: ${evaluated.summary.drifted}, Missing: ${evaluated.summary.missing}, Waived: ${evaluated.summary.waived}.`,
+        sha256: stored.sha256,
+        mediaType: "application/json",
+        sizeBytes: stored.sizeBytes,
+        source: "scheduled-collect",
+        sourceRef: `intune-baseline-live:${pkg.id}`,
+        collectedAt: evaluated.comparedAt,
+        collectedBy: caller.userId ?? "system",
+        storageRef: stored.storageRef,
+        links,
+      });
+      evidenceArtifactId = artifact.id;
+    }
+
+    const driftRun = options.repo.recordDriftRun({
+      tenantId,
+      packageId,
+      deploymentId,
+      comparedAt: evaluated.comparedAt,
+      matchBy: evaluated.matchBy,
+      summary: evaluated.summary,
+      policies: evaluated.policies,
+      findings: evaluated.findings,
+      controlFindings: evaluated.controlFindings,
+      evidenceArtifactId,
+      recordedBy: caller.userId ?? "system",
+      now: timestamp,
+    });
+
+    let devicesCount = 0;
+    if (Array.isArray(synced.devices) && synced.devices.length > 0) {
+      const deviceRows = synced.devices.map((d) => {
+        const settings: readonly IntuneBaselineDeviceSettingState[] = Array.isArray(d.settings)
+          ? (d.settings as readonly IntuneBaselineDeviceSettingState[])
+          : [];
+        const passCount = typeof d.passCount === "number" ? d.passCount : settings.filter((s) => s.status === "pass").length;
+        const failCount =
+          typeof d.failCount === "number"
+            ? d.failCount
+            : settings.filter((s) => s.status === "fail" || s.status === "error").length;
+        const waivedCount = typeof d.waivedCount === "number" ? d.waivedCount : settings.filter((s) => s.status === "waived").length;
+        const notApplicableCount =
+          typeof d.notApplicableCount === "number"
+            ? d.notApplicableCount
+            : settings.filter((s) => s.status === "not-applicable").length;
+        const denom = passCount + failCount + waivedCount;
+        const passRate =
+          typeof d.passRate === "number"
+            ? Math.max(0, Math.min(100, Math.round(d.passRate)))
+            : denom > 0
+              ? Math.round(((passCount + waivedCount) / denom) * 100)
+              : 100;
+        return {
+          tenantId,
+          packageId,
+          deploymentId,
+          deviceId: d.deviceId,
+          deviceName: d.deviceName,
+          userPrincipalName: d.userPrincipalName ?? null,
+          osVersion: d.osVersion ?? null,
+          passCount,
+          failCount,
+          waivedCount,
+          notApplicableCount,
+          passRate,
+          settings,
+          observedAt: d.observedAt ?? timestamp,
+          now: timestamp,
+        };
+      });
+      const savedDevices = options.repo.upsertDeviceResults(deviceRows);
+      devicesCount = savedDevices.length;
+    }
+
+    const allRuns = options.repo.listDriftRuns(tenantId, packageId);
+    const allExceptions = options.repo.listExceptions(tenantId, {
+      includeExpired: true,
+      includeRevoked: false,
+      now: timestamp,
+    });
+    const rollupFindings = buildIntuneBaselineRollupFindings(allRuns, allExceptions, timestamp);
+
+    return {
+      status: 201,
+      body: {
+        driftRun,
+        devicesCount,
+        livePolicyCount: synced.livePolicyCount,
+        rollupFindings,
+        warnings: synced.warnings ?? [],
+      },
+    };
+  }
+
   // ---- Per-Device Compliance Readbacks ----
 
   async function handleListDeviceResults(ctx: RequestContext): Promise<RouteResponse> {
@@ -570,6 +1066,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     { method: "POST", path: INTUNE_BASELINE_PACKAGES_PATH, handler: handleImportPackage },
     { method: "GET", path: INTUNE_BASELINE_PACKAGE_ITEM_PATH, handler: handleGetPackage },
     { method: "DELETE", path: INTUNE_BASELINE_PACKAGE_ITEM_PATH, handler: handleDeletePackage },
+    { method: "POST", path: INTUNE_BASELINE_PREVIEW_PATH, handler: handlePreviewConflicts },
     { method: "GET", path: INTUNE_BASELINE_DEPLOYMENTS_PATH, handler: handleListDeployments },
     { method: "POST", path: INTUNE_BASELINE_DEPLOYMENTS_PATH, handler: handleCreateDeployment },
     { method: "POST", path: INTUNE_BASELINE_DEPLOYMENT_ADVANCE_PATH, handler: handleAdvanceDeployment },
@@ -579,6 +1076,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     { method: "DELETE", path: INTUNE_BASELINE_EXCEPTION_ITEM_PATH, handler: handleDeleteException },
     { method: "GET", path: INTUNE_BASELINE_DRIFT_PATH, handler: handleListDrift },
     { method: "POST", path: INTUNE_BASELINE_DRIFT_PATH, handler: handleRecordDrift },
+    { method: "POST", path: INTUNE_BASELINE_DRIFT_SYNC_PATH, handler: handleSyncLiveDrift },
     { method: "GET", path: INTUNE_BASELINE_DEVICES_PATH, handler: handleListDeviceResults },
     { method: "POST", path: INTUNE_BASELINE_DEVICES_PATH, handler: handleUpsertDeviceResults },
   ];
@@ -635,6 +1133,22 @@ export const INTUNE_BASELINES_OPENAPI = {
       responses: {
         "204": { description: "Deleted." },
         "404": { description: "Package not found.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/preview": {
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "previewTenantIntuneBaselineConflicts",
+      summary: "Preview live Intune policy naming conflicts and structural setting diffs before deploying a baseline package.",
+      permission: INTUNE_BASELINES_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "200": { description: "Pre-deploy conflict preview and structural policy diffs." },
+        "400": { description: "Validation failed.", ...errorResponse },
+        "404": { description: "Baseline package not found.", ...errorResponse },
+        "501": { description: "Live Intune worker not configured.", ...errorResponse },
       },
     },
   },
@@ -748,6 +1262,22 @@ export const INTUNE_BASELINES_OPENAPI = {
       responses: {
         "201": { description: "Drift readback recorded." },
         "400": { description: "Validation failed.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/intune-baselines/drift/sync": {
+    post: {
+      tags: ["Intune CIS Baselines"],
+      operationId: "syncTenantIntuneBaselineDrift",
+      summary: "Run live Graph Intune baseline drift readback via Track D Compare-IntuneBaselineDrift.ps1, capture Evidence Locker artifact, sync per-device statuses, and update EPIC-042 WIN-* controls.",
+      permission: INTUNE_BASELINES_PERMISSIONS.deploy,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "201": { description: "Live drift readback and per-device status synced." },
+        "400": { description: "Validation failed.", ...errorResponse },
+        "404": { description: "Baseline package not found.", ...errorResponse },
+        "501": { description: "Live Intune worker not configured.", ...errorResponse },
       },
     },
   },

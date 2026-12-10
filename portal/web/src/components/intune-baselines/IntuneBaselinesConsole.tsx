@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState, type CSSProperties, type React
 import Link from "next/link";
 import type {
   ImportIntuneBaselinePackageInput,
+  IntuneBaselineConflictPreview,
   IntuneBaselineDeploymentRecord,
   IntuneBaselineDeviceResultRecord,
   IntuneBaselineDriftRunRecord,
@@ -24,9 +25,11 @@ import {
   fetchBaselinePackageDetail,
   fetchBaselinePackages,
   importBaselinePackage,
+  previewBaselineConflicts,
   recordBaselineDrift,
   revokeBaselineException,
   rollbackBaselineDeployment,
+  syncLiveBaselineDrift,
   type BaselineDriftRollupFindingView,
 } from "../../lib/intuneBaselinesApi";
 import type { Fetcher } from "../../lib/remediationApi";
@@ -136,11 +139,15 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
   const [pilotGroupName, setPilotGroupName] = useState("");
   const [broadGroupId, setBroadGroupId] = useState("");
   const [broadGroupName, setBroadGroupName] = useState("");
+  const [executeLiveDeploy, setExecuteLiveDeploy] = useState(false);
+  const [overwriteLivePolicies, setOverwriteLivePolicies] = useState(false);
+  const [conflictPreview, setConflictPreview] = useState<IntuneBaselineConflictPreview | null>(null);
   const [rollbackTargetId, setRollbackTargetId] = useState<string | null>(null);
   const [rollbackReason, setRollbackReason] = useState("");
 
-  // Drift JSON ingest state
+  // Drift JSON ingest & live readback state
   const [driftPackageId, setDriftPackageId] = useState("");
+  const [driftMatchBy, setDriftMatchBy] = useState<"Name" | "BestOverlap">("Name");
   const [driftJson, setDriftJson] = useState("");
 
   // Exception form state
@@ -227,6 +234,28 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
     }
   }
 
+  async function handlePreviewConflicts(): Promise<void> {
+    if (!depPackageId) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const preview = await previewBaselineConflicts(
+        tenantId,
+        { packageId: depPackageId, overwrite: overwriteLivePolicies },
+        fetcher,
+      );
+      setConflictPreview(preview);
+      setNotice(
+        `Scanned ${preview.livePolicyCount} live Intune policies: ${preview.conflicts.length} conflict/warning note(s), ${preview.policyDiffs.length} structural policy diff(s).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCreateDeployment(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     setBusy(true);
@@ -241,6 +270,8 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
           pilotGroupName: pilotGroupName || undefined,
           broadGroupId: broadGroupId || undefined,
           broadGroupName: broadGroupName || undefined,
+          executeLive: executeLiveDeploy,
+          overwrite: overwriteLivePolicies,
         },
         fetcher,
       );
@@ -248,7 +279,12 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
       setPilotGroupName("");
       setBroadGroupId("");
       setBroadGroupName("");
-      setNotice(`Started staged deployment ${created.id} in pilot ring.`);
+      setConflictPreview(null);
+      setNotice(
+        created.executionMode === "live"
+          ? `Deployed ${created.deployedPolicies?.filter((p) => p.status === "deployed").length ?? 0} live Intune policies to pilot ring (${created.id}).`
+          : `Started staged deployment ${created.id} in pilot ring.`,
+      );
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -262,8 +298,17 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
     setError(null);
     setNotice(null);
     try {
-      const updated = await advanceBaselineDeployment(tenantId, dep.id, {}, fetcher);
-      setNotice(`Advanced deployment to "${updated.stage}" ring.`);
+      const updated = await advanceBaselineDeployment(
+        tenantId,
+        dep.id,
+        { executeLive: dep.executionMode === "live" },
+        fetcher,
+      );
+      setNotice(
+        updated.executionMode === "live"
+          ? `Advanced live Intune assignments to "${updated.stage}" ring.`
+          : `Advanced deployment to "${updated.stage}" ring.`,
+      );
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -272,15 +317,47 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
     }
   }
 
-  async function handleConfirmRollback(deploymentId: string): Promise<void> {
+  async function handleConfirmRollback(dep: IntuneBaselineDeploymentRecord): Promise<void> {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await rollbackBaselineDeployment(tenantId, deploymentId, rollbackReason, fetcher);
+      await rollbackBaselineDeployment(
+        tenantId,
+        dep.id,
+        rollbackReason,
+        fetcher,
+        { executeLive: dep.executionMode === "live" },
+      );
       setRollbackTargetId(null);
       setRollbackReason("");
-      setNotice("Deployment rolled back and recorded in stage history.");
+      setNotice(
+        dep.executionMode === "live"
+          ? "Live Intune policy assignments removed and rollback recorded in stage history."
+          : "Deployment rolled back and recorded in stage history.",
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRunLiveDriftSync(): Promise<void> {
+    if (!driftPackageId) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await syncLiveBaselineDrift(
+        tenantId,
+        { packageId: driftPackageId, matchBy: driftMatchBy, includeDevices: true },
+        fetcher,
+      );
+      setNotice(
+        `Live Intune readback complete (${res.livePolicyCount} live policies, ${res.devicesCount} devices): ${res.driftRun.summary.aligned} aligned, ${res.driftRun.summary.drifted} drifted, ${res.driftRun.summary.missing} missing, ${res.driftRun.summary.waived} waived.`,
+      );
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -590,12 +667,101 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                 />
               </label>
             </div>
-            <div style={{ marginTop: "12px" }}>
+            <div style={{ marginTop: "10px", display: "flex", gap: "16px", flexWrap: "wrap", alignItems: "center", fontSize: "13px" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={executeLiveDeploy}
+                  onChange={(e) => setExecuteLiveDeploy(e.target.checked)}
+                />
+                Execute live in Microsoft Graph Intune (uses operator credential)
+              </label>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={overwriteLivePolicies}
+                  onChange={(e) => setOverwriteLivePolicies(e.target.checked)}
+                />
+                Overwrite existing live policies with matching names
+              </label>
+            </div>
+            <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                style={buttonStyle}
+                disabled={busy || !depPackageId}
+                onClick={() => void handlePreviewConflicts()}
+              >
+                Preview Live Conflicts
+              </button>
               <button type="submit" style={primaryButtonStyle} disabled={busy || !depPackageId || !pilotGroupId.trim()}>
-                Deploy to Pilot Ring
+                {executeLiveDeploy ? "Deploy Live to Pilot Ring" : "Deploy to Pilot Ring"}
               </button>
             </div>
           </form>
+
+          {conflictPreview && (
+            <div style={cardStyle}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <h2 style={{ margin: 0, fontSize: "15px" }}>
+                  Pre-Deploy Conflict Preview — {conflictPreview.packageName}{" "}
+                  <span style={pill(conflictPreview.canDeploy ? "pass" : "fail")}>
+                    {conflictPreview.canDeploy ? "Ready to Deploy" : "Conflicts Detected"}
+                  </span>
+                </h2>
+                <button type="button" style={buttonStyle} onClick={() => setConflictPreview(null)}>
+                  Dismiss
+                </button>
+              </div>
+              <div style={{ fontSize: "12px", color: "var(--text-soft)", marginTop: "6px" }}>
+                Scanned {conflictPreview.livePolicyCount} live Intune policies at {conflictPreview.previewedAt}.
+              </div>
+              {conflictPreview.conflicts.length === 0 ? (
+                <div style={{ marginTop: "8px", fontSize: "13px", color: "var(--success-text)" }}>
+                  No naming or setting conflicts detected against live tenant policies.
+                </div>
+              ) : (
+                <ul style={{ margin: "10px 0 0", paddingLeft: "18px", fontSize: "13px" }}>
+                  {conflictPreview.conflicts.map((c, idx) => (
+                    <li key={`${c.policyKey}-${idx}`} style={{ marginBottom: "4px" }}>
+                      <span style={pill(c.severity === "conflict" ? "fail" : c.severity === "warning" ? "warn" : "neutral")}>
+                        {c.severity}
+                      </span>{" "}
+                      <strong>{c.existingPolicyName}</strong>: {c.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {conflictPreview.policyDiffs.length > 0 && (
+                <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {conflictPreview.policyDiffs.map((pd) => (
+                    <div key={pd.policyKey} style={{ border: "1px solid var(--border)", borderRadius: "6px", padding: "10px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
+                        <strong>{pd.baselineName}</strong>
+                        <span style={{ fontSize: "12px", color: "var(--text-soft)" }}>
+                          {pd.identical
+                            ? "Identical settings"
+                            : `+${pd.summary.added} added, -${pd.summary.removed} removed, ~${pd.summary.changed} changed`}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "11px", fontFamily: "monospace", color: "var(--text-soft)", marginTop: "4px" }}>
+                        Compare refs: {pd.compareLeftRef} &harr; {pd.compareRightRef}
+                      </div>
+                      {pd.settings.length > 0 && (
+                        <ul style={{ margin: "6px 0 0", paddingLeft: "18px", fontSize: "12px", fontFamily: "monospace" }}>
+                          {pd.settings.slice(0, 12).map((s, sIdx) => (
+                            <li key={`${s.path}-${sIdx}`}>
+                              {s.kind === "added" ? "+" : s.kind === "removed" ? "-" : "~"} {s.path}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={cardStyle}>
             <h2 style={{ margin: "0 0 10px", fontSize: "15px" }}>Tenant Ring Rollouts</h2>
@@ -612,6 +778,9 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                           <strong>{dep.packageName ?? dep.packageId}</strong>{" "}
                           <span style={pill(dep.state === "active" ? "pass" : dep.state === "rolled-back" ? "warn" : "fail")}>
                             {dep.state}
+                          </span>{" "}
+                          <span style={pill(dep.executionMode === "live" ? "pass" : "neutral")}>
+                            {dep.executionMode === "live" ? "Live Graph" : "Tracked"}
                           </span>
                         </div>
                         <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
@@ -643,6 +812,9 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                       <div style={{ fontSize: "12px", color: "var(--text-soft)", marginTop: "6px" }}>
                         Pilot: {dep.pilotGroupName ?? dep.pilotGroupId}
                         {dep.broadGroupId ? ` | Broad: ${dep.broadGroupName ?? dep.broadGroupId}` : ""}
+                        {dep.deployedPolicies && dep.deployedPolicies.length > 0
+                          ? ` | Graph policies: ${dep.deployedPolicies.filter((p) => Boolean(p.graphPolicyId)).length}/${dep.deployedPolicies.length}`
+                          : ""}
                         {dep.rollbackReason ? ` | Rollback reason: ${dep.rollbackReason}` : ""}
                       </div>
 
@@ -659,7 +831,7 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                             type="button"
                             style={primaryButtonStyle}
                             disabled={busy || !rollbackReason.trim()}
-                            onClick={() => void handleConfirmRollback(dep.id)}
+                            onClick={() => void handleConfirmRollback(dep)}
                           >
                             Confirm Rollback
                           </button>
@@ -680,6 +852,51 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
       {/* TAB 3: READBACK & DEVICES */}
       {!loading && tab === "drift" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <div style={cardStyle}>
+            <h2 style={{ margin: "0 0 8px", fontSize: "15px" }}>Run Live Intune Drift &amp; Device Readback</h2>
+            <p style={{ margin: "0 0 10px", fontSize: "12px", color: "var(--text-soft)" }}>
+              Queries Microsoft Graph Intune policies (read-only), evaluates drift with <code>Compare-IntuneBaselineDrift.ps1</code>, applies active expiring exceptions, archives evidence to the Evidence Locker, and updates per-device compliance &amp; EPIC-042 <code>WIN-*</code> controls.
+            </p>
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "flex-end" }}>
+              <label style={{ fontSize: "12px", minWidth: "240px" }}>
+                Baseline Package
+                <select
+                  aria-label="Live Readback Baseline Package"
+                  style={inputStyle}
+                  value={driftPackageId}
+                  onChange={(e) => setDriftPackageId(e.target.value)}
+                >
+                  <option value="">Select package...</option>
+                  {packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.benchmarkVersion})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ fontSize: "12px", minWidth: "160px" }}>
+                Policy Matching
+                <select
+                  aria-label="Live Readback Match Mode"
+                  style={inputStyle}
+                  value={driftMatchBy}
+                  onChange={(e) => setDriftMatchBy(e.target.value === "BestOverlap" ? "BestOverlap" : "Name")}
+                >
+                  <option value="Name">Exact Name</option>
+                  <option value="BestOverlap">Best Setting Overlap</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                style={primaryButtonStyle}
+                disabled={busy || !driftPackageId}
+                onClick={() => void handleRunLiveDriftSync()}
+              >
+                Run Live Intune Readback
+              </button>
+            </div>
+          </div>
+
           <div style={cardStyle}>
             <h2 style={{ margin: "0 0 8px", fontSize: "15px" }}>EPIC-042 WIN-* Controls Fed by Intune Baselines</h2>
             {rollupFindings.length === 0 ? (

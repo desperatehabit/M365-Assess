@@ -70,6 +70,29 @@ describe("IntuneBaselinesConsole", () => {
           ],
         });
       }
+      if (url.includes("/intune-baselines/drift/sync")) {
+        return mockJsonResponse({
+          driftRun: {
+            id: "dr-1",
+            tenantId: "tenant-1",
+            packageId: "pkg-1",
+            deploymentId: null,
+            comparedAt: "2026-12-10T15:05:00.000Z",
+            matchBy: "Name",
+            summary: { aligned: 2, drifted: 0, missing: 0, extra: 0, waived: 0, policiesCompared: 1, policiesMissing: 0, livePoliciesUnmatched: 0, identical: true },
+            policies: [],
+            findings: [],
+            controlFindings: [],
+            evidenceArtifactId: "ev-1",
+            recordedBy: "admin@contoso.example",
+            createdAt: "2026-12-10T15:05:00.000Z",
+          },
+          devicesCount: 3,
+          livePolicyCount: 5,
+          rollupFindings: [],
+          warnings: [],
+        }, 201);
+      }
       if (url.includes("/intune-baselines/drift")) {
         return mockJsonResponse({
           items: [],
@@ -88,6 +111,26 @@ describe("IntuneBaselinesConsole", () => {
       }
       if (url.includes("/intune-baselines/devices")) {
         return mockJsonResponse({ items: [] });
+      }
+      if (url.includes("/intune-baselines/preview")) {
+        return mockJsonResponse({
+          tenantId: "tenant-1",
+          packageId: "pkg-1",
+          packageName: "Synthetic Windows 11 CIS L1",
+          previewedAt: "2026-12-10T15:00:00.000Z",
+          livePolicyCount: 5,
+          canDeploy: false,
+          conflicts: [
+            {
+              policyKey: "win-bitlocker",
+              existingPolicyName: "Existing BitLocker Policy",
+              severity: "conflict",
+              message: "Live policy already exists",
+            },
+          ],
+          policyDiffs: [],
+          warnings: [],
+        });
       }
       if (url.includes("/intune-baselines/exceptions")) {
         return mockJsonResponse({
@@ -125,8 +168,19 @@ describe("IntuneBaselinesConsole", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Ring Deployments/i }));
     expect(screen.getByText(/Advance to broad/i)).toBeTruthy();
 
+    fireEvent.click(screen.getByRole("button", { name: /Preview Live Conflicts/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Pre-Deploy Conflict Preview/i)).toBeTruthy();
+      expect(screen.getByText(/Existing BitLocker Policy/i)).toBeTruthy();
+    });
+
     fireEvent.click(screen.getByRole("tab", { name: /Readback & Devices/i }));
     expect(screen.getByText("WIN-DISK-001")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Run Live Intune Readback/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Live Intune readback complete/i)).toBeTruthy();
+    });
 
     fireEvent.click(screen.getByRole("tab", { name: /Expiring Exceptions/i }));
     expect(screen.getByText("Digital signage display")).toBeTruthy();

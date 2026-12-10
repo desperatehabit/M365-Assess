@@ -1,26 +1,20 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-09 (Merged on `main`: PRs **#83–#91**; Open & CI-green on GitHub: Claude Track C **PR #92**, Antigravity stacked portal train **PRs #93–#96**; in-flight local worktree: Claude Track D `feat/phase-6-intune-baseline-importer`)._
+_Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97**, **#98**; In-progress/ready PR: Antigravity Phase 6B `feat/phase-6b-intune-baseline-workers`)._
 
-## Open PR Train (Ready to Merge — Zero Conflicts Between Tracks)
+## Recently Merged on `main` (2026-12-09 – 2026-12-10)
 
-### Claude PRs (Non-Portal)
-1. **PR #92** (`feat/phase-7b-portal-agent-collector` → `main`, **CI GREEN** — `Agent (ubuntu-latest)`, `Agent (windows-latest)`, `Docs Gates`, `CI`)
-   - First-party read-only Go posture collector agent (`agent/**`, `docs/adr/ADR-0020-portal-agent.md`, `.github/workflows/agent-ci.yml`) covering all 13 `WIN-*` / `SVR-*` / `LNX-*` controls over `POST /v1/agent/enrol` & `POST /v1/agent/checkin`.
-2. **Track D (In-Flight Worktree: `C:/Projects/M365-Assess-intune-baseline`, branch `feat/phase-6-intune-baseline-importer`)**
-   - `src/M365-Assess/Intune/Import-IntuneBaselinePackage.ps1`, `Compare-IntuneBaselineDrift.ps1`, `IntuneBaselineHelper.ps1`, synthetic `.example` fixtures, and Pester tests. Ready to open PR once final polish finishes.
+- **PR #92 (Claude Track C):** First-party read-only Go posture collector agent (`agent/**`, `docs/adr/ADR-0020-portal-agent.md`, `.github/workflows/agent-ci.yml`).
+- **PR #93 (Antigravity Phase 6 / EPIC-044, migration `0146`):** Intune CIS & STIG Baseline Console, package registry, staged ring rollouts, expiring exceptions, and `WIN-*` rollup.
+- **PR #96 (Antigravity Phase 7A/7B + Hardening, migrations `0147`–`0148`):** Live NinjaOne / ConnectWise Automate / Auvik HTTP adapters, gated RMM script allow-list & dispatch UI (`/devices/all`), `POST /v1/agent/evidence`, signed `pilot → all` agent release channels (`/devices/agents`), daily evidence freshness & policy review overdue alert timers, and multi-host abort-aware worker pool.
+- **PR #97 (Claude Track D):** `Import-IntuneBaselinePackage.ps1`, `Compare-IntuneBaselineDrift.ps1`, `IntuneBaselineHelper.ps1`, synthetic fixtures, and Pester tests.
+- **PR #98 (Claude ADR-0021):** `docs/adr/0021-remote-control-via-embedded-meshcentral.md` (embed MeshCentral for remote control with RustDesk fallback; keep posture agent read-only).
 
-### Antigravity Stacked Portal PRs (Merge in Exact Order: #93 → #94 → #95 → #96)
-1. **PR #93** (`feat/phase-6-intune-cis-baselines` → `main`, **CI GREEN** — `Portal (build, typecheck, test)` + `CI`)
-   - **Phase 6 (`EPIC-044`, migration `0146`):** Baseline Package Registry (`@m365-assess/contracts/intune-baselines`, `SqliteIntuneBaselinesRepository`) accepting Track D normalized JSON packages (zero copyrighted CIS/STIG content committed), Staged Ring Deployments (`pilot → broad → all` + rollback), Time-Bound Expiring Exceptions, Baseline Drift Readback feeding `WIN-*` controls in EPIC-042 (`source: "intune"`), and `/intune/cis-baselines` UI wired into `AppNav.tsx`.
-2. **PR #94** (`feat/phase-7a-rmm-live-adapters` → `feat/phase-6-intune-cis-baselines`)
-   - **Phase 7A (`EPIC-045` / `EPIC-047`, migration `0147`):** Live HTTP clients behind `RmmVendorAdapter` / `NetworkSourceAdapter` for NinjaOne (OAuth2/bearer), ConnectWise Automate (REST v1), and Auvik (Basic Auth) fetching credentials via `CredentialStore` by `secretRef` (with recorded-fixture contract tests), plus Approved Script Allow-List & Gated Dispatch (`rmm_scripts` / `rmm_dispatches`, off by default per connection, separate `Endpoint.RmmScriptDispatch.ReadWrite` RBAC permission, Evidence Locker archival of output).
-3. **PR #95** (`feat/phase-7b-agent-evidence-releases` → `feat/phase-7a-rmm-live-adapters`)
-   - **Phase 7B (`EPIC-048`, migration `0148`):** `POST /v1/agent/evidence` (on-device artifact upload with SHA-256 verification straight into Evidence Locker), `GET/PUT /v1/agent-releases` (signed `pilot → all` release channel promotion on `/devices/agents`), and Track C wire-level E2E integration test (`agent-e2e.test.ts`) verifying `WIN-*` / `SVR-*` / `LNX-*` flip in `/frameworks/cis-controls-v8` from `manual` → `automated`.
-4. **PR #96** (`feat/phase-hardening-freshness-scheduler` → `feat/phase-7b-agent-evidence-releases`)
-   - **Hardening & UI Completion:** Daily `evidence-freshness` (`Invoke-EvidenceFreshnessScan`, EPIC-043) & `policy-review-overdue` (`Invoke-PolicyReviewScan`, EPIC-046) recurring background alert timers raising deduplicated EPIC-029 alerts; resolved single-warm-worker-host finding in `portal/bff/src/jobs/worker-pool.ts` (2 parallel warm hosts/tenant, isolated `report` lane, immediate queue cancellation on `AbortSignal`); Approved Script Allow-List & Gated Dispatch UI on `/devices/all`; `MASTER_PLAN.md` & `HANDOFF.md` updates.
+## Open / Ready PR
 
-> Note: GitHub CI runs `Portal (build, typecheck, test)` on PRs targeting `main`. After merging #93, retarget #94 → `main` (GitHub auto-retargets when the base branch is deleted on merge) so CI runs cleanly on each PR in sequence. After merging to `main`, rebuild `portal` and restart `node scripts/dev.mjs`.
+- **Phase 6B (`feat/phase-6b-intune-baseline-workers` → `main`, migration `0149`):**
+  - Live Intune baseline Graph workers (`portal/workers/deploy-intune-baseline.ps1`, `sync-intune-baseline-drift.ps1`) wiring `/intune/cis-baselines` ring deploy (`pilot` mandatory first), advance (`broad`/`all`), rollback (unassign/optional delete), Evidence Locker before/after snapshots, and live Track D `Compare-IntuneBaselineDrift.ps1` + per-device status sync (`POST /v1/tenants/:tenantId/intune-baselines/drift/sync`).
+  - Pre-deploy conflict preview (`POST /v1/tenants/:tenantId/intune-baselines/preview`) and native `baseline:<packageId>:<policyKey>` support in `GET /v1/tenants/:tenantId/intune/compare`.
 
 ---
 
@@ -57,10 +51,8 @@ _Last updated: 2026-12-09 (Merged on `main`: PRs **#83–#91**; Open & CI-green 
 
 ## Antigravity — Next Session Queue (Strictly `portal/**`)
 
-1. **PR Train Closeout & CI Verification:** Once PRs #93–#96 (and Claude's PR #92 + Track D) merge to `main`, resolve any CI/rebase edge cases, rebuild `portal`, and refresh `HANDOFF.md`.
-2. **Live Intune Baseline Worker Execution (`EPIC-044` Phase 6B):** Wire `/intune/cis-baselines` ring deploy / advance / rollback and live drift readback to actual Graph Intune Settings Catalog & Compliance policy workers (`portal/workers/` + Track D's `Compare-IntuneBaselineDrift.ps1`) plus pre-deploy conflict preview via `/v1/intune/compare`.
-3. **Phase 10 Cross-Client Coverage Gap Dashboard (`portal/**`):** Build the fleet-wide Manual vs. Automated surface/OS coverage gap view so MSP operators can immediately see which clients/surfaces still rely on manual attestation vs. Intune/RMM/Agent/Auvik telemetry.
-4. **Phase 11 Production Readiness & Security Hardening (`portal/**`):**
+1. **Phase 10 Cross-Client Coverage Gap Dashboard (`portal/**`):** Build the fleet-wide Manual vs. Automated surface/OS coverage gap view so MSP operators can immediately see which clients/surfaces still rely on manual attestation vs. Intune/RMM/Agent/Auvik telemetry.
+2. **Phase 11 Production Readiness & Security Hardening (`portal/**`):**
    - Security audit pass across RMM script dispatch, credential isolation, tenant scoping, and Evidence Locker artifact access/retention (6-year policy support).
    - Portal self-backup & restore workflow for SQLite DB + Evidence Locker blobs.
    - Operator deployment & Business Premium client onboarding runbook.
@@ -139,5 +131,5 @@ pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recur
 - **BFF guard test:** `portal/bff/src/guard.test.ts` bans collector constructs (`securityconfighelper`, `Initialize-SecurityConfig`, `Add-Setting`, raw PowerShell cmdlet calls) inside `portal/bff/src`.
 - **T-0950 if-assignment unroll guard:** `tests/Common/IfAssignmentUnroll.Tests.ps1` fails CI if module PowerShell code assigns `$x = if (...) { @(...) }` and later counts/indexes `$x`; always wrap the whole statement as `$x = @(if (...) { ... })`.
 - **Web Vitest / BFF load flakes:** `Settings.test.tsx` (Web) and `branding.test.ts` (BFF) can occasionally flake under heavy parallel load; rerun the single file before treating as a regression.
-- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0149_*` after PR #95).
+- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0150_*` after Phase 6B).
 - **Git & privacy rules:** Never commit tenant names, domains, or UPNs; never bump module version without explicit user approval; never force-push `main` (always use a feature branch + PR).

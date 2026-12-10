@@ -39,7 +39,7 @@ export interface AssignmentDiff {
 export interface CompareSubject {
   readonly ref: string;
   readonly label: string;
-  readonly source: "policy" | "template";
+  readonly source: "policy" | "template" | "baseline";
   readonly kind: string;
   readonly platform: string;
   readonly body: Record<string, unknown>;

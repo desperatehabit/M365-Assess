@@ -8500,6 +8500,29 @@ paths:
           description: Validation failed.
           content: *a3
       x-permission: Intune.Baselines.ReadWrite
+  /tenants/{tenantId}/intune-baselines/drift/sync:
+    post:
+      tags:
+        - Intune CIS Baselines
+      operationId: syncTenantIntuneBaselineDrift
+      summary: Run live Graph Intune baseline drift readback via Track D Compare-IntuneBaselineDrift.ps1, capture Evidence Locker artifact, sync per-device statuses, and update EPIC-042 WIN-* controls.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a31
+      responses:
+        "201":
+          description: Live drift readback and per-device status synced.
+        "400":
+          description: Validation failed.
+          content: *a3
+        "404":
+          description: Baseline package not found.
+          content: *a3
+        "501":
+          description: Live Intune worker not configured.
+          content: *a3
+      x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/exceptions:
     get:
       tags:
@@ -8552,6 +8575,29 @@ paths:
           description: Exception not found.
           content: *a3
       x-permission: Intune.Baselines.ReadWrite
+  /tenants/{tenantId}/intune-baselines/preview:
+    post:
+      tags:
+        - Intune CIS Baselines
+      operationId: previewTenantIntuneBaselineConflicts
+      summary: Preview live Intune policy naming conflicts and structural setting diffs before deploying a baseline package.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a31
+      responses:
+        "200":
+          description: Pre-deploy conflict preview and structural policy diffs.
+        "400":
+          description: Validation failed.
+          content: *a3
+        "404":
+          description: Baseline package not found.
+          content: *a3
+        "501":
+          description: Live Intune worker not configured.
+          content: *a3
+      x-permission: Intune.Baselines.Read
   /tenants/{tenantId}/intune/assignment-filters:
     get:
       operationId: getTenantsTenantIdIntuneAssignmentFilters

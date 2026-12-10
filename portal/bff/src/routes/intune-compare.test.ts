@@ -83,9 +83,14 @@ function ctx(query: string, tenantId = T1, permissions?: readonly string[]): Com
 }
 
 describe("parseCompareRef (T-0310)", () => {
-  it("parses policy and template references", () => {
+  it("parses policy, template, and baseline references", () => {
     expect(parseCompareRef("policy:compliance:p1", "left", T1)).toEqual({ source: "policy", kind: "compliance", id: "p1" });
     expect(parseCompareRef("template:tpl-1", "right", T1)).toEqual({ source: "template", id: "tpl-1" });
+    expect(parseCompareRef("baseline:ibpkg_1:win-lock", "right", T1)).toEqual({
+      source: "baseline",
+      packageId: "ibpkg_1",
+      policyKey: "win-lock",
+    });
     expect(parseCompareRef(`policy:compliance:p1@${T1}`, "left", T1)).toMatchObject({ id: "p1" });
   });
 
@@ -118,6 +123,68 @@ describe("GET /v1/tenants/:tenantId/intune/compare (T-0310)", () => {
     expect(body.settings).toEqual([{ path: "bitLockerEnabled", kind: "added", right: true }]);
     expect(body.assignments).toEqual([]);
     expect(body.right).toMatchObject({ source: "template", platform: "windows10" });
+  });
+
+  it("diffs a live policy against an imported Intune baseline package policy (Phase 6B)", async () => {
+    const provider = new FakeProvider();
+    const templates = new InMemoryIntuneTemplateRepository();
+    const route = createIntuneCompareRoute({
+      provider,
+      templates,
+      baselinePackages: {
+        getPackage: (id) =>
+          id === "ibpkg_1"
+            ? {
+                id: "ibpkg_1",
+                name: "Synthetic CIS Win11",
+                sourceKind: "cis-intune-build-kit",
+                benchmarkVersion: "3.0.1",
+                platform: "windows10",
+                level: "L1",
+                schemaVersion: "1.0.0",
+                sha256: "a".repeat(64),
+                sourceName: null,
+                policyCount: 1,
+                settingCount: 1,
+                warnings: [],
+                importedBy: "admin",
+                importedAt: "2026-12-10T00:00:00Z",
+                createdAt: "2026-12-10T00:00:00Z",
+                policies: [
+                  {
+                    id: "ibpol_1",
+                    packageId: "ibpkg_1",
+                    policyKey: "win-compliance",
+                    name: "Win Compliance Baseline",
+                    description: "",
+                    platform: "windows10",
+                    policyType: "compliance",
+                    format: "compliance",
+                    technologies: "mdm",
+                    policyJson: {
+                      "@odata.type": "#microsoft.graph.windows10CompliancePolicy",
+                      displayName: "Win Compliance Baseline",
+                      passwordRequired: true,
+                      passwordMinimumLength: 14,
+                    },
+                    settings: [],
+                    settingCount: 0,
+                    contentHash: "h1",
+                    provenance: {},
+                    checkIdMap: {},
+                  },
+                ],
+              }
+            : null,
+      },
+      resolveCaller: () => ({ roles: ["operator"], tenantScope: tenantScope([T1]) }),
+    });
+
+    const res = await route.handler(ctx("left=policy:compliance:p1&right=baseline:ibpkg_1:win-compliance"));
+    expect(res.status).toBe(200);
+    const body = res.body as PolicyCompareResult;
+    expect(body.settings).toEqual([{ path: "passwordMinimumLength", kind: "changed", left: 8, right: 14 }]);
+    expect(body.right).toMatchObject({ source: "baseline", label: "Win Compliance Baseline" });
   });
 
   it("rejects cross-tenant compare as deferred (501)", async () => {
