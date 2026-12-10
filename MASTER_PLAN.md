@@ -277,7 +277,7 @@ No code. This phase can overlap Phases 1 and 2.
 - [ ] Answer the remaining open questions that shape the model:
   - [ ] CMMC assessment objectives: control level, or objective level (800-171A)?
   - [ ] Inherited controls: a distinct `inherited` state?
-  - [ ] Evidence retention period (proposed: 6 years).
+  - [x] Evidence retention period (proposed: 6 years). _Implemented 2026-12-10: migration `0150_evidence_retention_policy.sql`, `DEFAULT_EVIDENCE_RETENTION_DAYS = 2190` (6 years, configurable 365–3,650 days per tenant/framework/control), and `underRetentionHold` / `retentionExpiresAt` on Evidence Locker views._
   - [ ] Intune policy state versus on-device assessment: which will the assessor accept?
   - [x] Policy template source: existing set, or write one? (Start this early; see Phase 9.) _Decided 2026-12-09: written for this project. The 20 templates are in `src/M365-Assess/controls/policy-templates/` (branch `feat/phase-9-policy-templates`)._
   - [ ] Policy approval: recorded by the operator, or signed by the client in the portal?
@@ -478,11 +478,11 @@ live, review the reconciliation and coverage views to close remaining gaps:
 
 ## Phase 11 — Production readiness
 
-- [ ] Security review of the whole portal, with attention to RMM script dispatch, credential
-      storage, tenant isolation, and evidence containing client data.
-- [ ] Hosting and deployment model, backup and restore of the portal's own data.
+- [x] Security review of the whole portal, with attention to RMM script dispatch, credential
+      storage, tenant isolation, and evidence containing client data. _Completed 2026-12-10: hardened RMM dispatch param safety (prototype-pollution & 16 KB cap) and tenant-to-connection assignment enforcement, added 6-year Evidence Locker retention policy, and locked invariants in `portal/bff/src/security-audit.test.ts` (independent external review still recommended before broad client rollout)._
+- [x] Hosting and deployment model, backup and restore of the portal's own data. _Implemented 2026-12-10: WAL-safe SQLite (`VACUUM INTO`) + Evidence Locker blob self-backup & verified atomic restore (`portal/bff/src/backup/portal-snapshot.ts`, global-admin `/v1/admin/portal-snapshots` routes, and offline DR CLI `portal/scripts/portal-backup.mjs`)._
 - [ ] Decide whether the portal remains in this public repository.
-- [ ] Operator documentation and client onboarding runbook.
+- [x] Operator documentation and client onboarding runbook. _Published 2026-12-10 at `docs/portal/PRODUCTION-READINESS-RUNBOOK.md` (hosting, TLS/reverse-proxy hardening, DR procedures, security audit matrix, and M365 Business Premium client onboarding walkthrough)._
 - [ ] Full dry run with one real client: enrol, assess, collect evidence, remediate, produce
       the assessor package.
 

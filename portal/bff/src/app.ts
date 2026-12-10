@@ -466,6 +466,7 @@ import { createPoliciesPoamRoutes } from "./routes/policies-poam.js";
 import { createFleetDevicesRoutes } from "./routes/fleet-devices.js";
 import { createNetworkPostureRoutes } from "./routes/network-posture.js";
 import { createIntuneBaselinesRoutes } from "./routes/intune-baselines.js";
+import { createPortalSnapshotsRoutes } from "./routes/portal-snapshots.js";
 import { buildIntuneBaselineRollupFindings } from "./domain/intune-baselines/evaluate.js";
 import { buildDeviceFactFindings } from "./domain/fleet-devices/rollup-bridge.js";
 import {
@@ -1870,6 +1871,13 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       liveProvider: createIntuneBaselinesProvider(run, credentialRows),
       evidenceStore: evidenceStoreAdapter,
       evidenceBlobs,
+      ...caller,
+    }),
+    // Phase 11 Full Portal Self-Backup & Verification (SQLite DB + Evidence Locker blobs).
+    ...createPortalSnapshotsRoutes({
+      db,
+      artifactRoot: config.artifactPath,
+      instanceVersion: backupInstanceVersion,
       ...caller,
     }),
     ...createJobRoutes({

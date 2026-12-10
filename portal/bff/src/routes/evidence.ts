@@ -12,6 +12,9 @@
 // Deliberately exposes no DELETE endpoint: artifacts are immutable; retention is handled by cleanup policy.
 import {
   DEFAULT_EVIDENCE_INTERVAL_DAYS,
+  DEFAULT_EVIDENCE_RETENTION_DAYS,
+  MAX_EVIDENCE_RETENTION_DAYS,
+  MIN_EVIDENCE_RETENTION_DAYS,
   isEvidenceSource,
   type EvidenceArtifactRecord,
   type EvidenceExportRecord,
@@ -65,6 +68,7 @@ export interface EvidenceStore extends EvidenceCaptureStore {
     frameworkId: string;
     controlId: string;
     intervalDays: number;
+    retentionDays?: number;
     actor: string;
     updatedAt?: string;
   }): Promise<EvidencePolicyRecord>;
@@ -174,6 +178,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
       tenantId,
       tenantName,
       defaultIntervalDays: tenantPolicy?.intervalDays ?? DEFAULT_EVIDENCE_INTERVAL_DAYS,
+      defaultRetentionDays: tenantPolicy?.retentionDays ?? DEFAULT_EVIDENCE_RETENTION_DAYS,
       summary: summarizeEvidenceLibrary(enrichedAll),
       artifacts,
       policies,
@@ -359,10 +364,12 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     requireTenantInScope(caller, tenantId);
 
     const policies = await options.store.listPolicies(tenantId);
+    const tenantPolicy = policies.find((p) => p.frameworkId === "*" && p.controlId === "*");
     return {
       status: 200,
       body: {
         defaultIntervalDays: DEFAULT_EVIDENCE_INTERVAL_DAYS,
+        defaultRetentionDays: tenantPolicy?.retentionDays ?? DEFAULT_EVIDENCE_RETENTION_DAYS,
         items: policies,
       },
     };
@@ -387,11 +394,29 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
       throw invalid("intervalDays", "intervalDays must be an integer between 1 and 3650");
     }
 
+    let retentionDays: number | undefined;
+    if (body["retentionDays"] !== undefined) {
+      const rawRet = body["retentionDays"];
+      if (
+        typeof rawRet !== "number" ||
+        !Number.isInteger(rawRet) ||
+        rawRet < MIN_EVIDENCE_RETENTION_DAYS ||
+        rawRet > MAX_EVIDENCE_RETENTION_DAYS
+      ) {
+        throw invalid(
+          "retentionDays",
+          `retentionDays must be an integer between ${MIN_EVIDENCE_RETENTION_DAYS} (1 year) and ${MAX_EVIDENCE_RETENTION_DAYS} (10 years)`,
+        );
+      }
+      retentionDays = rawRet;
+    }
+
     const saved = await options.store.upsertPolicy({
       tenantId,
       frameworkId,
       controlId,
       intervalDays,
+      ...(retentionDays !== undefined ? { retentionDays } : {}),
       actor: caller.userId ?? "system",
       updatedAt: now(),
     });
