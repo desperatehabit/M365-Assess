@@ -136,6 +136,57 @@ export interface IntuneBaselineConflictNote {
   readonly message: string;
 }
 
+export type IntuneBaselineExecutionMode = "tracked" | "live";
+
+export interface IntuneBaselineDeployedPolicyRef {
+  readonly policyKey: string;
+  readonly name: string;
+  readonly policyType: string;
+  readonly graphPolicyId: string | null;
+  readonly status: "deployed" | "skipped" | "conflict" | "rolled-back" | "failed";
+  readonly actionTaken?: string | null;
+  readonly assignments?: readonly string[];
+  readonly error?: string | null;
+}
+
+export interface IntuneBaselinePolicyDiffSetting {
+  readonly path: string;
+  readonly kind: "added" | "removed" | "changed";
+  readonly left?: unknown;
+  readonly right?: unknown;
+}
+
+export interface IntuneBaselinePolicyDiffPreview {
+  readonly policyKey: string;
+  readonly baselineName: string;
+  readonly livePolicyId: string;
+  readonly livePolicyName: string;
+  readonly compareKind: string;
+  readonly compareLeftRef: string;
+  readonly compareRightRef: string;
+  readonly identical: boolean;
+  readonly summary: {
+    readonly added: number;
+    readonly removed: number;
+    readonly changed: number;
+    readonly assignmentsAdded: number;
+    readonly assignmentsRemoved: number;
+  };
+  readonly settings: readonly IntuneBaselinePolicyDiffSetting[];
+}
+
+export interface IntuneBaselineConflictPreview {
+  readonly tenantId: string;
+  readonly packageId: string;
+  readonly packageName: string;
+  readonly previewedAt: string;
+  readonly livePolicyCount: number;
+  readonly canDeploy: boolean;
+  readonly conflicts: readonly IntuneBaselineConflictNote[];
+  readonly policyDiffs: readonly IntuneBaselinePolicyDiffPreview[];
+  readonly warnings: readonly string[];
+}
+
 export interface IntuneBaselineDeploymentRecord {
   readonly id: string;
   readonly tenantId: string;
@@ -143,16 +194,19 @@ export interface IntuneBaselineDeploymentRecord {
   readonly packageName?: string;
   readonly stage: IntuneBaselineRingStage;
   readonly state: IntuneBaselineDeploymentState;
+  readonly executionMode?: IntuneBaselineExecutionMode;
   readonly pilotGroupId: string;
   readonly pilotGroupName: string | null;
   readonly broadGroupId: string | null;
   readonly broadGroupName: string | null;
   readonly policyIds: readonly string[];
+  readonly deployedPolicies?: readonly IntuneBaselineDeployedPolicyRef[];
   readonly conflictSummary: readonly IntuneBaselineConflictNote[];
   readonly stageHistory: readonly IntuneBaselineStageEvent[];
   readonly rollbackReason: string | null;
   readonly rolledBackBy: string | null;
   readonly rolledBackAt: string | null;
+  readonly lastExecutionAt?: string | null;
   readonly createdBy: string;
   readonly createdAt: string;
   readonly updatedBy: string;

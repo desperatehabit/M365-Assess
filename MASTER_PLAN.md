@@ -375,9 +375,9 @@ Intune-first management. Builds on the 15+ Intune remediation scripts validated 
 - [x] Confirm the CIS Build Kit format from SecureSuite; build the importer. No CIS content is
       committed to this public repository. _Implemented 2026-12-09: Track D `Import-IntuneBaselinePackage.ps1` + `Compare-IntuneBaselineDrift.ps1` + Portal migration `0146_intune_cis_baselines.sql` & `/intune/cis-baselines` Package Registry._
 - [x] Shared `Device` model migration (if Phase 7 has not already landed it). _Implemented 2026-12-09: `0144_unified_devices_and_agents.sql`._
-- [x] Staged deployment (pilot ring, then wider) through the remediation engine, with rollback. _Implemented 2026-12-09: `pilot → broad → all` ring progression + audited rollback tracking on `/intune/cis-baselines`._
+- [x] Staged deployment (pilot ring, then wider) through the remediation engine, with rollback. _Implemented 2026-12-09/10: `pilot → broad → all` ring progression + audited rollback tracking on `/intune/cis-baselines`, wired to live Graph Intune workers (`deploy-intune-baseline.ps1`, migration `0149`) with pre-deploy conflict preview (`/v1/tenants/:tenantId/intune-baselines/preview` & `/v1/tenants/:tenantId/intune/compare` `baseline:` refs) and Evidence Locker before/after snapshots._
 - [x] Per-device, per-setting readback from Intune into control findings (upgrading Phase 4A
-      manual Windows workstation controls from `manual` to `automated`). _Implemented 2026-12-09: `buildIntuneBaselineRollupFindings` feeds `WIN-*` controls (`source: "intune"`) into EPIC-042._
+      manual Windows workstation controls from `manual` to `automated`). _Implemented 2026-12-09/10: `sync-intune-baseline-drift.ps1` runs Track D `Compare-IntuneBaselineDrift.ps1` against live Graph Intune policies + collects per-device status rows (`POST /v1/tenants/:tenantId/intune-baselines/drift/sync`), feeding `WIN-*` controls (`source: "intune"`) into EPIC-042._
 - [x] Map benchmark recommendations to `WIN-*` checks; widen `sync-scope.json` only when an
       endpoint source is enabled.
 - [x] Exceptions with reason and expiry. _Implemented 2026-12-09: time-bound waivers with required reason & future expiry date (auto-fail on expiry)._

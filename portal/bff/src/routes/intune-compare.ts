@@ -8,6 +8,7 @@
 // assignments (domain/policy-compare). v1 compares policy<->policy and
 // policy<->template within one tenant; cross-tenant compare is deferred (SPEC §11.4)
 // and answers 501. Both sides must be the same policy kind.
+import type { IntuneBaselinePackageDetail } from "@m365-assess/contracts/intune-baselines";
 import { isKnownKind } from "../domain/intune-policy-types.js";
 import { comparePolicies, type CompareSubject } from "../domain/policy-compare.js";
 import { AppError, ErrorCodes } from "../errors.js";
@@ -41,16 +42,22 @@ export interface CompareRequestContext extends RequestContext {
   readonly permissions?: readonly string[];
 }
 
+export interface BaselinePackageLookup {
+  getPackage(packageId: string): IntuneBaselinePackageDetail | null;
+}
+
 export interface IntuneCompareRouteOptions {
   readonly provider: ComparePolicyProvider;
   readonly templates: IntuneTemplateRepository;
+  readonly baselinePackages?: BaselinePackageLookup;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
   readonly authorize?: (ctx: CompareRequestContext, permission: string) => boolean;
 }
 
 export type CompareRef =
   | { readonly source: "policy"; readonly kind: string; readonly id: string }
-  | { readonly source: "template"; readonly id: string };
+  | { readonly source: "template"; readonly id: string }
+  | { readonly source: "baseline"; readonly packageId: string; readonly policyKey: string };
 
 function badRef(field: string, reason: string): AppError {
   return new AppError(ErrorCodes.validationFailed, `invalid ${field} reference: ${reason}`, 400, [{ field, reason }]);
@@ -79,7 +86,14 @@ export function parseCompareRef(raw: string | null, field: string, tenantId: str
     if (!id) throw badRef(field, "missing template id");
     return { source: "template", id };
   }
-  throw badRef(field, "must start with 'policy:' or 'template:'");
+  if (source === "baseline") {
+    const [packageId, ...keyParts] = rest;
+    const policyKey = keyParts.join(":");
+    if (!packageId) throw badRef(field, "missing baseline package id");
+    if (!policyKey) throw badRef(field, "missing baseline policyKey");
+    return { source: "baseline", packageId, policyKey };
+  }
+  throw badRef(field, "must start with 'policy:', 'template:', or 'baseline:'");
 }
 
 function crossTenantDeferred(): AppError {
@@ -91,7 +105,9 @@ function crossTenantDeferred(): AppError {
 }
 
 function refString(ref: CompareRef): string {
-  return ref.source === "policy" ? `policy:${ref.kind}:${ref.id}` : `template:${ref.id}`;
+  if (ref.source === "policy") return `policy:${ref.kind}:${ref.id}`;
+  if (ref.source === "baseline") return `baseline:${ref.packageId}:${ref.policyKey}`;
+  return `template:${ref.id}`;
 }
 
 function defaultAuthorize(ctx: CompareRequestContext, permission: string): boolean {
@@ -116,6 +132,27 @@ export function createIntuneCompareRoute(options: IntuneCompareRouteOptions): Ro
         platform: policy.platform,
         body: policy.body,
         assignments: policy.assignments,
+      };
+    }
+    if (ref.source === "baseline") {
+      const pkg = options.baselinePackages?.getPackage(ref.packageId) ?? null;
+      const bp = pkg?.policies.find((p) => p.policyKey === ref.policyKey);
+      if (!pkg || !bp) {
+        throw new AppError(
+          ErrorCodesCompareNotFound,
+          `Intune baseline policy '${ref.packageId}:${ref.policyKey}' not found`,
+          404,
+        );
+      }
+      const kind = bp.policyType === "compliance" ? "compliance" : "configuration";
+      return {
+        ref: refString(ref),
+        label: bp.name,
+        source: "baseline",
+        kind,
+        platform: bp.platform,
+        body: { ...bp.policyJson },
+        assignments: [],
       };
     }
     const template = await options.templates.get(ref.id);
@@ -152,8 +189,8 @@ export function createIntuneCompareRoute(options: IntuneCompareRouteOptions): Ro
 
       const leftRef = parseCompareRef(ctx.query.get("left"), "left", tenantId);
       const rightRef = parseCompareRef(ctx.query.get("right"), "right", tenantId);
-      if (leftRef.source === "template" && rightRef.source === "template") {
-        throw badRef("right", "v1 compares policy<->policy or policy<->template; at least one side must be a policy");
+      if (leftRef.source !== "policy" && rightRef.source !== "policy") {
+        throw badRef("right", "v1 compares policy<->policy, policy<->template, or policy<->baseline; at least one side must be a policy");
       }
       if (refString(leftRef) === refString(rightRef)) throw badRef("right", "must differ from left");
 

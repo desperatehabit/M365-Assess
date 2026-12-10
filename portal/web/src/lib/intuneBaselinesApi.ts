@@ -1,6 +1,7 @@
 // Web API client for Phase 6: Intune CIS & STIG Baseline Console (EPIC-044).
 import type {
   ImportIntuneBaselinePackageInput,
+  IntuneBaselineConflictPreview,
   IntuneBaselineDeploymentRecord,
   IntuneBaselineDeviceResultRecord,
   IntuneBaselineDriftRunRecord,
@@ -80,6 +81,22 @@ export async function fetchBaselineDeployments(
   return data.items ?? [];
 }
 
+export async function previewBaselineConflicts(
+  tenantId: string,
+  payload: {
+    packageId: string;
+    overwrite?: boolean;
+    policyKeys?: readonly string[];
+  },
+  fetcher?: Fetcher,
+): Promise<IntuneBaselineConflictPreview> {
+  return requestJson<IntuneBaselineConflictPreview>(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/preview`,
+    { method: "POST", body: JSON.stringify(payload) },
+    fetcher,
+  );
+}
+
 export async function createBaselineDeployment(
   tenantId: string,
   payload: {
@@ -89,6 +106,8 @@ export async function createBaselineDeployment(
     broadGroupId?: string;
     broadGroupName?: string;
     note?: string;
+    executeLive?: boolean;
+    overwrite?: boolean;
   },
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeploymentRecord> {
@@ -102,7 +121,7 @@ export async function createBaselineDeployment(
 export async function advanceBaselineDeployment(
   tenantId: string,
   deploymentId: string,
-  payload: { note?: string; broadGroupId?: string; broadGroupName?: string },
+  payload: { note?: string; broadGroupId?: string; broadGroupName?: string; executeLive?: boolean },
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeploymentRecord> {
   return requestJson<IntuneBaselineDeploymentRecord>(
@@ -117,10 +136,18 @@ export async function rollbackBaselineDeployment(
   deploymentId: string,
   reason: string,
   fetcher?: Fetcher,
+  options?: { executeLive?: boolean; deletePolicies?: boolean },
 ): Promise<IntuneBaselineDeploymentRecord> {
   return requestJson<IntuneBaselineDeploymentRecord>(
     `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/deployments/${encodeURIComponent(deploymentId)}/rollback`,
-    { method: "POST", body: JSON.stringify({ reason }) },
+    {
+      method: "POST",
+      body: JSON.stringify({
+        reason,
+        ...(options?.executeLive !== undefined ? { executeLive: options.executeLive } : {}),
+        ...(options?.deletePolicies !== undefined ? { deletePolicies: options.deletePolicies } : {}),
+      }),
+    },
     fetcher,
   );
 }
@@ -187,6 +214,31 @@ export async function fetchBaselineDrift(
   return requestJson<{ items: IntuneBaselineDriftRunRecord[]; rollupFindings: BaselineDriftRollupFindingView[] }>(
     `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/drift`,
     {},
+    fetcher,
+  );
+}
+
+export interface LiveBaselineDriftSyncResponse {
+  readonly driftRun: IntuneBaselineDriftRunRecord;
+  readonly devicesCount: number;
+  readonly livePolicyCount: number;
+  readonly rollupFindings: BaselineDriftRollupFindingView[];
+  readonly warnings: readonly string[];
+}
+
+export async function syncLiveBaselineDrift(
+  tenantId: string,
+  payload: {
+    packageId: string;
+    deploymentId?: string;
+    matchBy?: "Name" | "BestOverlap";
+    includeDevices?: boolean;
+  },
+  fetcher?: Fetcher,
+): Promise<LiveBaselineDriftSyncResponse> {
+  return requestJson<LiveBaselineDriftSyncResponse>(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/intune-baselines/drift/sync`,
+    { method: "POST", body: JSON.stringify(payload) },
     fetcher,
   );
 }

@@ -107,6 +107,7 @@ import {
 import { createDirectoryResolveProvider } from "./adapters/directory-resolve.js";
 import { createGroupProviders } from "./adapters/groups.js";
 import { createIntuneProviders } from "./adapters/intune.js";
+import { createIntuneBaselinesProvider } from "./adapters/intune-baselines.js";
 import {
   APP_UPLOAD_JOB_TYPE,
   createAppUploadQueue,
@@ -1863,9 +1864,10 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       evidenceBlobs,
       ...caller,
     }),
-    // Phase 6 Intune CIS & STIG Baseline Console (EPIC-044).
+    // Phase 6 Intune CIS & STIG Baseline Console (EPIC-044 + Phase 6B live Graph workers).
     ...createIntuneBaselinesRoutes({
       repo: intuneBaselinesRepo,
+      liveProvider: createIntuneBaselinesProvider(run, credentialRows),
       evidenceStore: evidenceStoreAdapter,
       evidenceBlobs,
       ...caller,
@@ -1997,7 +1999,13 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     // EPIC-016 Intune (T-0820). Order matters: the server takes the first match, and the
     // generic /intune/:kind policy routes would otherwise capture compare,
     // reusable-settings, and assignment-filters.
-    createIntuneCompareRoute({ provider: intune.compare, templates: intuneTemplates, resolveCaller, authorize: authorizeContext }),
+    createIntuneCompareRoute({
+      provider: intune.compare,
+      templates: intuneTemplates,
+      baselinePackages: intuneBaselinesRepo,
+      resolveCaller,
+      authorize: authorizeContext,
+    }),
     ...createReusableSettingsRoutes({
       repository: new SqliteReusableSettingTemplateRepository(db),
       provider: intune.reusableSettings,

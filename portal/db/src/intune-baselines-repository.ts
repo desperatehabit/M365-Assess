@@ -4,6 +4,7 @@ import Database from "better-sqlite3";
 import type {
   IntuneBaselineConflictNote,
   IntuneBaselineControlFinding,
+  IntuneBaselineDeployedPolicyRef,
   IntuneBaselineDeploymentRecord,
   IntuneBaselineDeploymentState,
   IntuneBaselineDeviceResultRecord,
@@ -13,6 +14,7 @@ import type {
   IntuneBaselineDriftRunRecord,
   IntuneBaselineDriftSummary,
   IntuneBaselineExceptionRecord,
+  IntuneBaselineExecutionMode,
   IntuneBaselinePackageDetail,
   IntuneBaselinePackageSummary,
   IntuneBaselinePolicyProvenance,
@@ -89,6 +91,8 @@ function mapPolicyRow(row: Row): IntuneBaselinePolicyRecord {
 }
 
 function mapDeploymentRow(row: Row): IntuneBaselineDeploymentRecord {
+  const modeRaw = String(row["execution_mode"] ?? "tracked");
+  const executionMode: IntuneBaselineExecutionMode = modeRaw === "live" ? "live" : "tracked";
   return {
     id: String(row["id"]),
     tenantId: String(row["tenant_id"]),
@@ -96,16 +100,19 @@ function mapDeploymentRow(row: Row): IntuneBaselineDeploymentRecord {
     ...(row["package_name"] != null ? { packageName: String(row["package_name"]) } : {}),
     stage: String(row["stage"]) as IntuneBaselineRingStage,
     state: String(row["state"]) as IntuneBaselineDeploymentState,
+    executionMode,
     pilotGroupId: String(row["pilot_group_id"]),
     pilotGroupName: row["pilot_group_name"] == null ? null : String(row["pilot_group_name"]),
     broadGroupId: row["broad_group_id"] == null ? null : String(row["broad_group_id"]),
     broadGroupName: row["broad_group_name"] == null ? null : String(row["broad_group_name"]),
     policyIds: parseJson<string[]>(row["policy_ids_json"], []),
+    deployedPolicies: parseJson<IntuneBaselineDeployedPolicyRef[]>(row["deployed_policies_json"], []),
     conflictSummary: parseJson<IntuneBaselineConflictNote[]>(row["conflict_summary_json"], []),
     stageHistory: parseJson<IntuneBaselineStageEvent[]>(row["stage_history_json"], []),
     rollbackReason: row["rollback_reason"] == null ? null : String(row["rollback_reason"]),
     rolledBackBy: row["rolled_back_by"] == null ? null : String(row["rolled_back_by"]),
     rolledBackAt: row["rolled_back_at"] == null ? null : String(row["rolled_back_at"]),
+    lastExecutionAt: row["last_execution_at"] == null ? null : String(row["last_execution_at"]),
     createdBy: String(row["created_by"]),
     createdAt: String(row["created_at"]),
     updatedBy: String(row["updated_by"]),
@@ -207,13 +214,17 @@ export interface CreateBaselinePackageDbInput {
 export interface CreateBaselineDeploymentDbInput {
   readonly tenantId: string;
   readonly packageId: string;
+  readonly executionMode?: IntuneBaselineExecutionMode;
+  readonly state?: IntuneBaselineDeploymentState;
   readonly pilotGroupId: string;
   readonly pilotGroupName?: string | null;
   readonly broadGroupId?: string | null;
   readonly broadGroupName?: string | null;
   readonly policyIds?: readonly string[];
+  readonly deployedPolicies?: readonly IntuneBaselineDeployedPolicyRef[];
   readonly conflictSummary?: readonly IntuneBaselineConflictNote[];
   readonly note?: string | null;
+  readonly lastExecutionAt?: string | null;
   readonly actor: string;
   readonly now?: string;
 }
@@ -425,22 +436,26 @@ export class SqliteIntuneBaselinesRepository {
     this.db
       .prepare(
         `INSERT INTO intune_baseline_deployments
-          (id, tenant_id, package_id, stage, state, pilot_group_id, pilot_group_name,
-           broad_group_id, broad_group_name, policy_ids_json, conflict_summary_json,
-           stage_history_json, created_by, created_at, updated_by, updated_at)
-         VALUES (?, ?, ?, 'pilot', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, tenant_id, package_id, stage, state, execution_mode, pilot_group_id, pilot_group_name,
+           broad_group_id, broad_group_name, policy_ids_json, deployed_policies_json, conflict_summary_json,
+           stage_history_json, last_execution_at, created_by, created_at, updated_by, updated_at)
+         VALUES (?, ?, ?, 'pilot', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.tenantId,
         input.packageId,
+        input.state ?? "active",
+        input.executionMode ?? "tracked",
         input.pilotGroupId.trim(),
         optionalText(input.pilotGroupName),
         optionalText(input.broadGroupId),
         optionalText(input.broadGroupName),
         JSON.stringify(input.policyIds ?? []),
+        JSON.stringify(input.deployedPolicies ?? []),
         JSON.stringify(input.conflictSummary ?? []),
         JSON.stringify(initialHistory),
+        optionalText(input.lastExecutionAt),
         input.actor,
         now,
         input.actor,
@@ -483,6 +498,9 @@ export class SqliteIntuneBaselinesRepository {
       note?: string | null;
       broadGroupId?: string | null;
       broadGroupName?: string | null;
+      deployedPolicies?: readonly IntuneBaselineDeployedPolicyRef[];
+      executionMode?: IntuneBaselineExecutionMode;
+      lastExecutionAt?: string | null;
       now?: string;
     },
   ): { deployment: IntuneBaselineDeploymentRecord | null; error?: string } {
@@ -516,18 +534,25 @@ export class SqliteIntuneBaselinesRepository {
       },
     ];
 
+    const deployedPolicies = options.deployedPolicies ?? existing.deployedPolicies ?? [];
+    const executionMode = options.executionMode ?? existing.executionMode ?? "tracked";
+    const lastExecutionAt = options.lastExecutionAt !== undefined ? options.lastExecutionAt : existing.lastExecutionAt ?? null;
+
     this.db
       .prepare(
         `UPDATE intune_baseline_deployments
-         SET stage = ?, state = 'active', broad_group_id = ?, broad_group_name = ?,
-             stage_history_json = ?, updated_by = ?, updated_at = ?
+         SET stage = ?, state = 'active', execution_mode = ?, broad_group_id = ?, broad_group_name = ?,
+             deployed_policies_json = ?, stage_history_json = ?, last_execution_at = ?, updated_by = ?, updated_at = ?
          WHERE tenant_id = ? AND id = ?`,
       )
       .run(
         nextStage,
+        executionMode,
         broadGroupId,
         broadGroupName,
+        JSON.stringify(deployedPolicies),
         JSON.stringify(history),
+        lastExecutionAt,
         options.actor,
         now,
         tenantId,
@@ -543,6 +568,8 @@ export class SqliteIntuneBaselinesRepository {
     options: {
       reason: string;
       actor: string;
+      deployedPolicies?: readonly IntuneBaselineDeployedPolicyRef[];
+      lastExecutionAt?: string | null;
       now?: string;
     },
   ): { deployment: IntuneBaselineDeploymentRecord | null; error?: string } {
@@ -563,18 +590,23 @@ export class SqliteIntuneBaselinesRepository {
       },
     ];
 
+    const deployedPolicies = options.deployedPolicies ?? existing.deployedPolicies ?? [];
+    const lastExecutionAt = options.lastExecutionAt !== undefined ? options.lastExecutionAt : existing.lastExecutionAt ?? null;
+
     this.db
       .prepare(
         `UPDATE intune_baseline_deployments
          SET state = 'rolled-back', rollback_reason = ?, rolled_back_by = ?, rolled_back_at = ?,
-             stage_history_json = ?, updated_by = ?, updated_at = ?
+             deployed_policies_json = ?, stage_history_json = ?, last_execution_at = ?, updated_by = ?, updated_at = ?
          WHERE tenant_id = ? AND id = ?`,
       )
       .run(
         options.reason.trim(),
         options.actor,
         now,
+        JSON.stringify(deployedPolicies),
         JSON.stringify(history),
+        lastExecutionAt,
         options.actor,
         now,
         tenantId,
