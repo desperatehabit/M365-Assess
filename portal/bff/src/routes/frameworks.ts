@@ -21,6 +21,7 @@ import type { CisRunFindings } from "../domain/cis-benchmark/merge.js";
 import type { LoadedFrameworkCatalog } from "../domain/frameworks/catalog.js";
 import {
   buildFleetComplianceView,
+  buildFleetCoverageGapView,
   buildFrameworkHubCards,
   buildFrameworkWorksheet,
 } from "../domain/frameworks/rollup.js";
@@ -32,6 +33,7 @@ import { isTenantAllowed } from "../rbac/scope.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const FRAMEWORKS_FLEET_PATH = "/v1/frameworks/fleet";
+export const FRAMEWORKS_COVERAGE_GAPS_PATH = "/v1/frameworks/coverage-gaps";
 export const FRAMEWORKS_HUB_PATH = "/v1/tenants/:tenantId/frameworks";
 export const FRAMEWORK_ENROLMENTS_PATH = "/v1/tenants/:tenantId/frameworks/enrolments";
 export const FRAMEWORK_ENROLMENT_ITEM_PATH = "/v1/tenants/:tenantId/frameworks/enrolments/:frameworkId";
@@ -526,8 +528,67 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     return { status: 200, body: view };
   }
 
+  async function handleCoverageGaps(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
+
+    const allTenants = options.listTenants ? await options.listTenants() : [];
+    const allowedTenants = allTenants.filter(
+      (t) => !t.deletedAt && !t.excluded && isTenantAllowed(caller.tenantScope, t.id),
+    );
+
+    const allCatalogs = options.catalogs();
+    const requestedFrameworkId = ctx.query?.get("frameworkId")?.trim() || "cis-controls-v8";
+    const catalog =
+      allCatalogs.find((c) => c.meta.frameworkId === requestedFrameworkId) ??
+      (ctx.query?.get("frameworkId") ? undefined : allCatalogs[0]);
+    if (!catalog) {
+      throw new AppError(FRAMEWORK_NOT_FOUND, `framework '${requestedFrameworkId}' not found`, 404);
+    }
+
+    const allEnrolments = options.enrolments ? await options.enrolments.listEnrolments() : [];
+    const enrolmentsByTenant = new Map<string, FrameworkEnrolmentRecord[]>();
+    for (const e of allEnrolments) {
+      const list = enrolmentsByTenant.get(e.tenantId) ?? [];
+      list.push(e);
+      enrolmentsByTenant.set(e.tenantId, list);
+    }
+
+    const tenantInputs = await Promise.all(
+      allowedTenants.map(async (t) => {
+        const [environmentProfile, runs, decisions, policyFindings, deviceFindings] = await Promise.all([
+          options.getEnvironmentProfile(t.id),
+          loadTenantRuns(options.runs, t.id),
+          options.store.listDecisions(t.id, catalog.meta.frameworkId),
+          options.getPolicyFindings ? options.getPolicyFindings(t.id) : Promise.resolve([]),
+          options.getDeviceFindings ? options.getDeviceFindings(t.id) : Promise.resolve([]),
+        ]);
+        return {
+          tenantId: t.id,
+          tenantName: t.displayName ?? t.defaultDomain ?? t.id,
+          defaultDomain: t.defaultDomain ?? null,
+          environmentProfile,
+          runs,
+          decisions,
+          enrolments: enrolmentsByTenant.get(t.id) ?? [],
+          policyFindings,
+          deviceFindings,
+        };
+      }),
+    );
+
+    const view = buildFleetCoverageGapView({
+      catalog,
+      allCatalogs,
+      tenants: tenantInputs,
+      now: now(),
+    });
+    return { status: 200, body: view };
+  }
+
   return [
     { method: "GET", path: FRAMEWORKS_FLEET_PATH, handler: handleFleet },
+    { method: "GET", path: FRAMEWORKS_COVERAGE_GAPS_PATH, handler: handleCoverageGaps },
     { method: "GET", path: FRAMEWORKS_HUB_PATH, handler: handleHub },
     { method: "GET", path: FRAMEWORK_ENROLMENTS_PATH, handler: handleListEnrolments },
     { method: "PUT", path: FRAMEWORK_ENROLMENT_ITEM_PATH, handler: handlePutEnrolment },
@@ -565,6 +626,28 @@ export const FRAMEWORKS_OPENAPI = {
       responses: {
         "200": { description: "Fleet compliance matrix." },
         "403": { description: "Missing permission.", ...errorResponse },
+      },
+    },
+  },
+  "/frameworks/coverage-gaps": {
+    get: {
+      tags: ["Compliance Frameworks"],
+      operationId: "getFleetCoverageGaps",
+      summary: "Phase 10 cross-client Manual vs. Automated surface/OS coverage gap dashboard across caller-scoped tenants.",
+      permission: FRAMEWORKS_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        {
+          name: "frameworkId",
+          in: "query",
+          required: false,
+          schema: { type: "string" },
+          description: "Compliance framework ID to evaluate (defaults to cis-controls-v8).",
+        },
+      ],
+      responses: {
+        "200": { description: "Cross-client surface, OS, telemetry source, and manual check coverage gap breakdown." },
+        "404": { description: "Framework not found.", ...errorResponse },
       },
     },
   },

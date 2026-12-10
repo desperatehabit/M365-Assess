@@ -467,8 +467,8 @@ can be produced on demand.
 With Phase 7 (Track 7A RMM and/or Track 7B initial first-party Windows/Linux agent) and Phase 8
 live, review the reconciliation and coverage views to close remaining gaps:
 
-- [ ] Read the coverage view across clients: which surfaces, OSes (especially Linux servers), and
-      checks still rely on manual attestation?
+- [x] Read the coverage view across clients: which surfaces, OSes (especially Linux servers), and
+      checks still rely on manual attestation? _Implemented 2026-12-10: `GET /v1/frameworks/coverage-gaps` & `/frameworks/coverage-gaps` Cross-Client Coverage Gap Dashboard breaking down Manual vs. Automated coverage by surface, OS (with Linux Server spotlight), telemetry source mix, client heatmap, and ranked top manual checks._
 - [ ] Decide whether to expand first-party agent capabilities (e.g., remote access / deeper
       benchmark automation / hypervisor probes) to replace remaining RMM dependencies, and record
       the decision as an ADR. _Remote access decided 2026-12-10 (ADR 0021): embed MeshCentral,

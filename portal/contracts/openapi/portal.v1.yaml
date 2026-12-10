@@ -2130,6 +2130,31 @@ paths:
         "404":
           description: Filter template not found.
       x-permission: Exchange.SpamFilter.ReadWrite
+  /frameworks/coverage-gaps:
+    get:
+      tags:
+        - Compliance Frameworks
+      operationId: getFleetCoverageGaps
+      summary: Phase 10 cross-client Manual vs. Automated surface/OS coverage gap dashboard across caller-scoped tenants.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: frameworkId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Compliance framework ID to evaluate (defaults to cis-controls-v8).
+      responses:
+        "200":
+          description: Cross-client surface, OS, telemetry source, and manual check coverage gap breakdown.
+        "404":
+          description: Framework not found.
+          content: &a2
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-permission: Compliance.Frameworks.Read
   /frameworks/fleet:
     get:
       tags:
@@ -2150,10 +2175,7 @@ paths:
           description: Fleet compliance matrix.
         "403":
           description: Missing permission.
-          content: &a27
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          content: *a2
       x-permission: Compliance.Frameworks.Read
   /gdap/relationships:
     get:
@@ -2398,7 +2420,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a2
+        - &a3
           name: connectionId
           in: path
           required: true
@@ -2419,7 +2441,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "200":
           description: Updated connection.
@@ -2435,7 +2457,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "204":
           description: Deleted.
@@ -2452,7 +2474,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "200":
           description: Client mappings.
@@ -2468,7 +2490,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "200":
           description: Saved client mappings.
@@ -2485,7 +2507,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "200":
           description: RMM scripts list.
@@ -2499,7 +2521,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "200":
           description: Synced RMM scripts.
@@ -2513,7 +2535,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
         - name: scriptId
           in: path
           required: true
@@ -2535,7 +2557,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "200":
           description: Sync summary.
@@ -2552,7 +2574,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a2
+        - *a3
       responses:
         "200":
           description: Test result.
@@ -2641,7 +2663,7 @@ paths:
           description: Imported baseline package.
         "400":
           description: Validation failed.
-          content: &a3
+          content: &a4
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
@@ -2655,7 +2677,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a4
+        - &a5
           name: packageId
           in: path
           required: true
@@ -2666,7 +2688,7 @@ paths:
           description: Baseline package detail.
         "404":
           description: Package not found.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.Read
     delete:
       tags:
@@ -2676,13 +2698,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a4
+        - *a5
       responses:
         "204":
           description: Deleted.
         "404":
           description: Package not found.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /intune-reusable-setting-templates:
     get:
@@ -3620,13 +3642,13 @@ paths:
           description: Built-in templates followed by saved templates.
         "401":
           description: Unauthenticated.
-          content: &a5
+          content: &a6
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
           description: Forbidden.
-          content: *a5
+          content: *a6
       x-permission: Tenant.Runs.Read
     post:
       tags:
@@ -3646,13 +3668,13 @@ paths:
           description: Created.
         "400":
           description: Invalid body.
-          content: *a5
+          content: *a6
         "401":
           description: Unauthenticated.
-          content: *a5
+          content: *a6
         "403":
           description: Forbidden.
-          content: *a5
+          content: *a6
       x-permission: Tenant.Runs.ReadWrite
   /run-templates/{templateId}:
     get:
@@ -3663,7 +3685,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a6
+        - &a7
           name: templateId
           in: path
           required: true
@@ -3674,7 +3696,7 @@ paths:
           description: Template.
         "404":
           description: Not found.
-          content: *a5
+          content: *a6
       x-permission: Tenant.Runs.Read
     patch:
       tags:
@@ -3684,19 +3706,19 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a6
+        - *a7
       responses:
         "200":
           description: Updated.
         "400":
           description: Invalid body.
-          content: *a5
+          content: *a6
         "403":
           description: Built-in template is locked.
-          content: *a5
+          content: *a6
         "404":
           description: Not found.
-          content: *a5
+          content: *a6
       x-permission: Tenant.Runs.ReadWrite
     delete:
       tags:
@@ -3706,16 +3728,16 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a6
+        - *a7
       responses:
         "204":
           description: Deleted.
         "403":
           description: Built-in template is locked.
-          content: *a5
+          content: *a6
         "404":
           description: Not found.
-          content: *a5
+          content: *a6
       x-permission: Tenant.Runs.ReadWrite
   /run-templates/{templateId}/copy:
     post:
@@ -3726,13 +3748,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a6
+        - *a7
       responses:
         "201":
           description: Copied.
         "404":
           description: Not found.
-          content: *a5
+          content: *a6
       x-permission: Tenant.Runs.ReadWrite
   /runs:
     get:
@@ -5154,7 +5176,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a7
+        - &a8
           name: tenantId
           in: path
           required: true
@@ -5173,7 +5195,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
+        - *a8
       responses:
         "200":
           description: Enrolment token metadata.
@@ -5186,7 +5208,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
+        - *a8
       responses:
         "201":
           description: Created enrolment token.
@@ -5200,8 +5222,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
-        - &a8
+        - *a8
+        - &a9
           name: agentId
           in: path
           required: true
@@ -5223,8 +5245,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
         - *a8
+        - *a9
       responses:
         "200":
           description: Updated agent.
@@ -6969,13 +6991,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a12
+        - &a13
           name: tenantId
           in: path
           required: true
           schema:
             type: string
-        - &a13
+        - &a14
           name: Idempotency-Key
           in: header
           required: true
@@ -7013,19 +7035,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DomainActionOutcome"
-        "400": &a14
+        "400": &a15
           description: Missing Idempotency-Key, confirmation, or invalid body.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "401": &a15
+        "401": &a16
           description: Unauthenticated.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "403": &a16
+        "403": &a17
           description: Forbidden or tenant out of scope.
           content:
             application/json:
@@ -7041,7 +7063,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a9
+        - &a10
           name: tenantId
           in: path
           required: true
@@ -7050,9 +7072,9 @@ paths:
       responses:
         "200":
           description: The domain analysis schedule, or null.
-        "401": &a10
+        "401": &a11
           description: Authentication required.
-        "403": &a11
+        "403": &a12
           description: The caller lacks Tenant.Domains.Read/Tenant.Domains.ReadWrite or the tenant is out of scope.
       x-permission: Tenant.Domains.Read
     post:
@@ -7063,7 +7085,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a9
+        - *a10
       requestBody:
         required: true
         content:
@@ -7089,8 +7111,8 @@ paths:
           description: The created or updated domain analysis schedule.
         "400":
           description: Invalid cron, timezone, or body.
-        "401": *a10
-        "403": *a11
+        "401": *a11
+        "403": *a12
         "404":
           description: The referenced schedule was not found.
       x-permission: Tenant.Domains.ReadWrite
@@ -7103,14 +7125,14 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a12
-        - &a17
+        - *a13
+        - &a18
           name: domain
           in: path
           required: true
           schema:
             type: string
-        - *a13
+        - *a14
       requestBody:
         required: true
         content:
@@ -7124,9 +7146,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DomainActionOutcome"
-        "400": *a14
-        "401": *a15
-        "403": *a16
+        "400": *a15
+        "401": *a16
+        "403": *a17
       x-permission: Tenant.Domains.ReadWrite
   /tenants/{tenantId}/domains/{domain}/check-dns:
     post:
@@ -7137,13 +7159,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a18
+        - &a19
           name: tenantId
           in: path
           required: true
           schema:
             type: string
-        - &a19
+        - &a20
           name: domain
           in: path
           required: true
@@ -7152,9 +7174,9 @@ paths:
       responses:
         "200":
           description: The persisted DNS analysis, or the cached result inside the TTL.
-        "401": &a20
+        "401": &a21
           description: Authentication required.
-        "403": &a21
+        "403": &a22
           description: The caller lacks Tenant.Domains.Read or the tenant is out of scope.
       x-permission: Tenant.Domains.Read
   /tenants/{tenantId}/domains/{domain}/default:
@@ -7166,9 +7188,9 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a12
-        - *a17
         - *a13
+        - *a18
+        - *a14
       requestBody:
         required: true
         content:
@@ -7182,9 +7204,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DomainActionOutcome"
-        "400": *a14
-        "401": *a15
-        "403": *a16
+        "400": *a15
+        "401": *a16
+        "403": *a17
       x-permission: Tenant.Domains.ReadWrite
   /tenants/{tenantId}/domains/{domain}/history:
     get:
@@ -7195,13 +7217,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a18
         - *a19
+        - *a20
       responses:
         "200":
           description: The domain's stored checks ordered by time.
-        "401": *a20
-        "403": *a21
+        "401": *a21
+        "403": *a22
       x-permission: Tenant.Domains.Read
   /tenants/{tenantId}/domains/{domain}/recommendations:
     get:
@@ -7239,9 +7261,9 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a12
-        - *a17
         - *a13
+        - *a18
+        - *a14
       requestBody:
         required: true
         content:
@@ -7255,9 +7277,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DomainActionOutcome"
-        "400": *a14
-        "401": *a15
-        "403": *a16
+        "400": *a15
+        "401": *a16
+        "403": *a17
       x-permission: Tenant.Domains.ReadWrite
   /tenants/{tenantId}/enrollment-profiles:
     get:
@@ -7316,7 +7338,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a22
+        - &a23
           name: tenantId
           in: path
           required: true
@@ -7327,7 +7349,7 @@ paths:
           description: Tenant Environment Profile.
         "403":
           description: Missing permission or tenant out of scope.
-          content: &a23
+          content: &a24
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
@@ -7340,16 +7362,16 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a22
+        - *a23
       responses:
         "200":
           description: Saved Environment Profile.
         "400":
           description: Invalid field.
-          content: *a23
+          content: *a24
         "403":
           description: Missing permission or tenant out of scope.
-          content: *a23
+          content: *a24
       x-permission: Tenant.Administration.ReadWrite
   /tenants/{tenantId}/evidence:
     get:
@@ -7360,7 +7382,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - &a24
+        - &a25
           name: tenantId
           in: path
           required: true
@@ -7371,7 +7393,7 @@ paths:
           description: Evidence library view.
         "403":
           description: Missing permission or tenant out of scope.
-          content: &a25
+          content: &a26
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
@@ -7384,13 +7406,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a24
+        - *a25
       responses:
         "201":
           description: Stored evidence artifact.
         "400":
           description: Invalid field or oversized file.
-          content: *a25
+          content: *a26
       x-permission: Compliance.Evidence.ReadWrite
   /tenants/{tenantId}/evidence/collect:
     post:
@@ -7401,7 +7423,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a24
+        - *a25
       responses:
         "200":
           description: Collection summary.
@@ -7415,13 +7437,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a24
+        - *a25
       responses:
         "201":
           description: Created auditor export record.
         "400":
           description: Invalid export request.
-          content: *a25
+          content: *a26
       x-permission: Compliance.Evidence.ReadWrite
   /tenants/{tenantId}/evidence/exports/{exportId}:
     get:
@@ -7432,7 +7454,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a24
+        - *a25
         - name: exportId
           in: path
           required: true
@@ -7443,7 +7465,7 @@ paths:
           description: ZIP package bytes.
         "404":
           description: Export not found.
-          content: *a25
+          content: *a26
       x-permission: Compliance.Evidence.Read
   /tenants/{tenantId}/evidence/policy:
     get:
@@ -7454,7 +7476,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a24
+        - *a25
       responses:
         "200":
           description: Evidence freshness policies.
@@ -7467,13 +7489,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a24
+        - *a25
       responses:
         "200":
           description: Saved freshness policy.
         "400":
           description: Invalid interval.
-          content: *a25
+          content: *a26
       x-permission: Compliance.Evidence.ReadWrite
   /tenants/{tenantId}/evidence/{artifactId}:
     get:
@@ -7484,7 +7506,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a24
+        - *a25
         - name: artifactId
           in: path
           required: true
@@ -7495,7 +7517,7 @@ paths:
           description: Artifact metadata or verified file bytes.
         "404":
           description: Artifact not found.
-          content: *a25
+          content: *a26
       x-permission: Compliance.Evidence.Read
   /tenants/{tenantId}/filters/{filterType}:
     get:
@@ -7650,7 +7672,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
+        - *a8
       responses:
         "200":
           description: Fleet device list.
@@ -7666,7 +7688,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
+        - *a8
       responses:
         "201":
           description: Reconciled device.
@@ -7683,7 +7705,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
+        - *a8
       responses:
         "200":
           description: Reconciliation report.
@@ -7700,8 +7722,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
-        - &a26
+        - *a8
+        - &a27
           name: deviceId
           in: path
           required: true
@@ -7722,8 +7744,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
-        - *a26
+        - *a8
+        - *a27
       responses:
         "200":
           description: Updated device.
@@ -7739,8 +7761,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
-        - *a26
+        - *a8
+        - *a27
       responses:
         "204":
           description: Deleted.
@@ -7757,8 +7779,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
-        - *a26
+        - *a8
+        - *a27
       responses:
         "201":
           description: Recorded posture fact.
@@ -7775,8 +7797,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
-        - *a26
+        - *a8
+        - *a27
       responses:
         "201":
           description: Script dispatched and audited.
@@ -7793,8 +7815,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
-        - *a26
+        - *a8
+        - *a27
       responses:
         "200":
           description: Device RMM dispatch history.
@@ -7819,7 +7841,7 @@ paths:
           description: Framework hub summary.
         "403":
           description: Missing permission or tenant out of scope.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/enrolments:
     get:
@@ -7836,7 +7858,7 @@ paths:
           description: Enrolled frameworks.
         "403":
           description: Missing permission or tenant out of scope.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/enrolments/{frameworkId}:
     put:
@@ -7859,10 +7881,10 @@ paths:
           description: Saved enrolment.
         "400":
           description: Invalid field.
-          content: *a27
+          content: *a2
         "404":
           description: Unknown framework.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.ReadWrite
     delete:
       tags:
@@ -7879,7 +7901,7 @@ paths:
           description: Unenrolled.
         "404":
           description: Enrolment not found.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/frameworks/{frameworkId}:
     get:
@@ -7897,7 +7919,7 @@ paths:
           description: Framework worksheet view.
         "404":
           description: Unknown framework.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/{frameworkId}/controls:
     put:
@@ -7915,10 +7937,10 @@ paths:
           description: Updated or cleared decisions.
         "400":
           description: Invalid field.
-          content: *a27
+          content: *a2
         "404":
           description: Unknown framework or control.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/frameworks/{frameworkId}/controls/{controlId}:
     put:
@@ -7942,10 +7964,10 @@ paths:
           description: Saved control decision.
         "400":
           description: Invalid field.
-          content: *a27
+          content: *a2
         "404":
           description: Unknown framework or control.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.ReadWrite
     delete:
       tags:
@@ -7963,7 +7985,7 @@ paths:
           description: Cleared.
         "404":
           description: No decision recorded.
-          content: *a27
+          content: *a2
       x-permission: Compliance.Frameworks.ReadWrite
   /tenants/{tenantId}/groups:
     post:
@@ -8391,7 +8413,7 @@ paths:
           description: Deployment created in pilot ring.
         "400":
           description: Validation failed.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/deployments/{deploymentId}/advance:
     post:
@@ -8414,10 +8436,10 @@ paths:
           description: Deployment advanced.
         "400":
           description: Cannot advance.
-          content: *a3
+          content: *a4
         "404":
           description: Deployment not found.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/deployments/{deploymentId}/rollback:
     post:
@@ -8435,10 +8457,10 @@ paths:
           description: Deployment rolled back.
         "400":
           description: Validation failed.
-          content: *a3
+          content: *a4
         "404":
           description: Deployment not found.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/devices:
     get:
@@ -8468,7 +8490,7 @@ paths:
           description: Saved per-device compliance results.
         "400":
           description: Validation failed.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/drift:
     get:
@@ -8498,7 +8520,7 @@ paths:
           description: Drift readback recorded.
         "400":
           description: Validation failed.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/drift/sync:
     post:
@@ -8515,13 +8537,13 @@ paths:
           description: Live drift readback and per-device status synced.
         "400":
           description: Validation failed.
-          content: *a3
+          content: *a4
         "404":
           description: Baseline package not found.
-          content: *a3
+          content: *a4
         "501":
           description: Live Intune worker not configured.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/exceptions:
     get:
@@ -8551,7 +8573,7 @@ paths:
           description: Exception created.
         "400":
           description: Validation failed.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/exceptions/{exceptionId}:
     delete:
@@ -8573,7 +8595,7 @@ paths:
           description: Revoked.
         "404":
           description: Exception not found.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.ReadWrite
   /tenants/{tenantId}/intune-baselines/preview:
     post:
@@ -8590,13 +8612,13 @@ paths:
           description: Pre-deploy conflict preview and structural policy diffs.
         "400":
           description: Validation failed.
-          content: *a3
+          content: *a4
         "404":
           description: Baseline package not found.
-          content: *a3
+          content: *a4
         "501":
           description: Live Intune worker not configured.
-          content: *a3
+          content: *a4
       x-permission: Intune.Baselines.Read
   /tenants/{tenantId}/intune/assignment-filters:
     get:
@@ -11026,7 +11048,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
+        - *a8
       responses:
         "200":
           description: Assigned sources.
@@ -11039,7 +11061,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - *a7
+        - *a8
       responses:
         "200":
           description: Saved source assignments.

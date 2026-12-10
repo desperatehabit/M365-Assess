@@ -171,21 +171,38 @@ export function FleetComplianceMatrix({ fetcher }: FleetComplianceMatrixProps): 
             actively enrolled frameworks; click any cell to open that client&apos;s worksheet.
           </p>
         </div>
-        <Link
-          href="/frameworks"
-          style={{
-            padding: "8px 14px",
-            borderRadius: "6px",
-            border: "1px solid var(--border)",
-            background: "var(--bg-elev)",
-            color: "var(--text)",
-            fontSize: "13px",
-            fontWeight: 600,
-            textDecoration: "none",
-          }}
-        >
-          Single-client hub →
-        </Link>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <Link
+            href="/frameworks/coverage-gaps"
+            style={{
+              padding: "8px 14px",
+              borderRadius: "6px",
+              border: "1px solid var(--border)",
+              background: "var(--bg-elev)",
+              color: "var(--text)",
+              fontSize: "13px",
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Coverage gaps &rarr;
+          </Link>
+          <Link
+            href="/frameworks"
+            style={{
+              padding: "8px 14px",
+              borderRadius: "6px",
+              border: "1px solid var(--border)",
+              background: "var(--bg-elev)",
+              color: "var(--text)",
+              fontSize: "13px",
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Single-client hub →
+          </Link>
+        </div>
       </div>
 
       {/* KPI Strip */}

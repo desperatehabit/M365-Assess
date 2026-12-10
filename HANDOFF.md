@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97**, **#98**; In-progress/ready PR: Antigravity Phase 6B `feat/phase-6b-intune-baseline-workers`)._
+_Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97**, **#98**, **#99**; Open PR: Antigravity Phase 10 `feat/phase-10-coverage-gap-dashboard`)._
 
 ## Recently Merged on `main` (2026-12-09 – 2026-12-10)
 
@@ -9,12 +9,12 @@ _Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 - **PR #96 (Antigravity Phase 7A/7B + Hardening, migrations `0147`–`0148`):** Live NinjaOne / ConnectWise Automate / Auvik HTTP adapters, gated RMM script allow-list & dispatch UI (`/devices/all`), `POST /v1/agent/evidence`, signed `pilot → all` agent release channels (`/devices/agents`), daily evidence freshness & policy review overdue alert timers, and multi-host abort-aware worker pool.
 - **PR #97 (Claude Track D):** `Import-IntuneBaselinePackage.ps1`, `Compare-IntuneBaselineDrift.ps1`, `IntuneBaselineHelper.ps1`, synthetic fixtures, and Pester tests.
 - **PR #98 (Claude ADR-0021):** `docs/adr/0021-remote-control-via-embedded-meshcentral.md` (embed MeshCentral for remote control with RustDesk fallback; keep posture agent read-only).
+- **PR #99 (Antigravity Phase 6B / EPIC-044, migration `0149`):** Live Intune baseline Graph workers (`deploy-intune-baseline.ps1`, `sync-intune-baseline-drift.ps1`), Track D drift sync + per-device status readback (`POST /v1/tenants/:tenantId/intune-baselines/drift/sync`), pre-deploy conflict preview (`POST .../preview`), and native `baseline:<packageId>:<policyKey>` refs in `/v1/tenants/:tenantId/intune/compare`.
 
 ## Open / Ready PR
 
-- **Phase 6B (`feat/phase-6b-intune-baseline-workers` → `main`, migration `0149`):**
-  - Live Intune baseline Graph workers (`portal/workers/deploy-intune-baseline.ps1`, `sync-intune-baseline-drift.ps1`) wiring `/intune/cis-baselines` ring deploy (`pilot` mandatory first), advance (`broad`/`all`), rollback (unassign/optional delete), Evidence Locker before/after snapshots, and live Track D `Compare-IntuneBaselineDrift.ps1` + per-device status sync (`POST /v1/tenants/:tenantId/intune-baselines/drift/sync`).
-  - Pre-deploy conflict preview (`POST /v1/tenants/:tenantId/intune-baselines/preview`) and native `baseline:<packageId>:<policyKey>` support in `GET /v1/tenants/:tenantId/intune/compare`.
+- **Phase 10 (`feat/phase-10-coverage-gap-dashboard` → `main`):**
+  - Cross-Client Coverage Gap Dashboard (`GET /v1/frameworks/coverage-gaps` + `/frameworks/coverage-gaps` wired into `AppNav.tsx` and `/frameworks/fleet`) showing fleet-wide Manual vs. Automated coverage by surface & OS (including Linux server spotlight), active telemetry source mix (`m365` / `intune` / `rmm` / `agent` / `network` / `policy` / `manual`), Client × Surface automation heatmap with per-client collector recommendations, and ranked top manual checks across clients.
 
 ---
 
@@ -51,8 +51,7 @@ _Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 
 ## Antigravity — Next Session Queue (Strictly `portal/**`)
 
-1. **Phase 10 Cross-Client Coverage Gap Dashboard (`portal/**`):** Build the fleet-wide Manual vs. Automated surface/OS coverage gap view so MSP operators can immediately see which clients/surfaces still rely on manual attestation vs. Intune/RMM/Agent/Auvik telemetry.
-2. **Phase 11 Production Readiness & Security Hardening (`portal/**`):**
+1. **Phase 11 Production Readiness & Security Hardening (`portal/**`):**
    - Security audit pass across RMM script dispatch, credential isolation, tenant scoping, and Evidence Locker artifact access/retention (6-year policy support).
    - Portal self-backup & restore workflow for SQLite DB + Evidence Locker blobs.
    - Operator deployment & Business Premium client onboarding runbook.
