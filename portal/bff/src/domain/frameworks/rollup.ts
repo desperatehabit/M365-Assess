@@ -26,6 +26,11 @@ import type {
   FleetComplianceCell,
   FleetComplianceTenantRow,
   FleetComplianceView,
+  FleetCoverageCheckGap,
+  FleetCoverageGapView,
+  FleetCoverageSurfaceStat,
+  FleetCoverageTenantRow,
+  FleetCoverageTenantSurfaceCell,
   FrameworkControlCheck,
   FrameworkControlDecisionRecord,
   FrameworkControlItem,
@@ -734,6 +739,401 @@ export function buildFleetComplianceView(input: {
       averageReadinessPercent: fleetReadinessDenom > 0 ? Math.round(fleetReadinessSum / fleetReadinessDenom) : 0,
       totalOpenGaps,
     },
+  };
+}
+
+const SURFACE_UPGRADE_GUIDANCE: Record<EnvironmentSurface, { path: string; route: string }> = {
+  m365: {
+    path: "Run scheduled M365 assessment scans against the tenant.",
+    route: "/runs",
+  },
+  "endpoint-windows": {
+    path: "Deploy Intune CIS/STIG Baselines, connect NinjaOne/Automate RMM, or enrol the Windows posture agent.",
+    route: "/intune/cis-baselines",
+  },
+  "endpoint-macos": {
+    path: "Connect NinjaOne/Automate RMM or Intune macOS compliance policies.",
+    route: "/devices/all",
+  },
+  "server-windows": {
+    path: "Enrol the read-only Windows Server posture agent or connect NinjaOne/Automate RMM.",
+    route: "/devices/agents",
+  },
+  "server-linux": {
+    path: "Deploy the read-only Linux systemd posture agent (covers SSH, firewall, patch, sudoers, auditd) or NinjaOne Linux.",
+    route: "/devices/agents",
+  },
+  hypervisor: {
+    path: "Record hypervisor posture or connect vendor/RMM hypervisor telemetry.",
+    route: "/devices/network",
+  },
+  network: {
+    path: "Connect Auvik or NinjaOne NMS and confirm WAN exposure scope.",
+    route: "/devices/network",
+  },
+  wireless: {
+    path: "Connect Auvik or NinjaOne NMS for AP firmware and SSID posture.",
+    route: "/devices/network",
+  },
+  documentation: {
+    path: "Generate and publish approved client policies from the 20-template library.",
+    route: "/policies",
+  },
+};
+
+function recommendTenantAction(
+  profile: TenantEnvironmentProfile,
+  surfaces: Readonly<Partial<Record<EnvironmentSurface, FleetCoverageTenantSurfaceCell>>>,
+  manualGapSurfaces: readonly EnvironmentSurface[],
+): string {
+  if (manualGapSurfaces.length === 0) {
+    return "All active surfaces have automated telemetry coverage.";
+  }
+  const linux = surfaces["server-linux"];
+  if (linux && linux.manual > 0 && linux.automationPercent < 50) {
+    return "Enrol Linux servers with the first-party posture agent (/devices/agents).";
+  }
+  const winEndpoint = surfaces["endpoint-windows"];
+  if (winEndpoint && winEndpoint.manual > 0 && winEndpoint.automationPercent < 50) {
+    return profile.endpointManagement === "intune-only"
+      ? "Deploy an Intune CIS baseline & run live drift readback (/intune/cis-baselines)."
+      : "Assign Intune CIS baselines, RMM sync, or Windows posture agent (/devices/all).";
+  }
+  const winServer = surfaces["server-windows"];
+  if (winServer && winServer.manual > 0 && winServer.automationPercent < 50) {
+    return "Enrol Windows servers with the posture agent or connect NinjaOne/Automate RMM.";
+  }
+  const net = surfaces["network"];
+  const wifi = surfaces["wireless"];
+  if ((net && net.manual > 0 && net.automationPercent < 50) || (wifi && wifi.manual > 0 && wifi.automationPercent < 50)) {
+    return "Connect Auvik or NinjaOne NMS to automate firewall, switch, and wireless checks (/devices/network).";
+  }
+  const docs = surfaces["documentation"];
+  if (docs && docs.manual > 0) {
+    return "Publish approved client policies to satisfy documentation controls (/policies).";
+  }
+  const firstGap = manualGapSurfaces[0]!;
+  return SURFACE_UPGRADE_GUIDANCE[firstGap].path;
+}
+
+/**
+ * Phase 10: Cross-Client Coverage Gap rollup across all caller-scoped tenants.
+ * Deduplicates checks per tenant by `checkId`, excludes Environment Profile auto-N/A
+ * checks, and breaks down Automated vs. Manual attestation by surface, OS, telemetry
+ * source, client, and individual checkId.
+ */
+export function buildFleetCoverageGapView(input: {
+  readonly catalog: LoadedFrameworkCatalog;
+  readonly allCatalogs: readonly LoadedFrameworkCatalog[];
+  readonly tenants: readonly FleetTenantInput[];
+  readonly now?: string;
+}): FleetCoverageGapView {
+  const generatedAt = input.now ?? new Date().toISOString();
+
+  const surfaceAgg = new Map<
+    EnvironmentSurface,
+    {
+      activeTenants: Set<string>;
+      totalChecks: number;
+      automatedChecks: number;
+      manualChecks: number;
+      unansweredManualChecks: number;
+      sources: Partial<Record<ControlFindingSource, number>>;
+    }
+  >();
+  for (const s of ENVIRONMENT_SURFACES) {
+    surfaceAgg.set(s, {
+      activeTenants: new Set<string>(),
+      totalChecks: 0,
+      automatedChecks: 0,
+      manualChecks: 0,
+      unansweredManualChecks: 0,
+      sources: {},
+    });
+  }
+
+  const checkAgg = new Map<
+    string,
+    {
+      checkId: string;
+      name: string;
+      surface: EnvironmentSurface;
+      severity: string;
+      collector: string;
+      applicableTenants: number;
+      automatedTenants: number;
+      manualTenants: number;
+      unansweredTenants: number;
+      manualTenantNames: string[];
+      activeSources: Set<ControlFindingSource>;
+    }
+  >();
+
+  const globalSources: Partial<Record<ControlFindingSource, number>> = {};
+  let totalApplicableChecks = 0;
+  let totalAutomatedChecks = 0;
+  let totalManualChecks = 0;
+  let totalUnansweredManual = 0;
+  let clientsWithLinuxServers = 0;
+  let linuxTotalChecks = 0;
+  let linuxAutomatedChecks = 0;
+
+  const tenantRows: FleetCoverageTenantRow[] = [];
+
+  for (const tenant of input.tenants) {
+    const fwDecisions = tenant.decisions.filter((d) => d.frameworkId === input.catalog.meta.frameworkId);
+    const worksheet = buildFrameworkWorksheet({
+      catalog: input.catalog,
+      tenantId: tenant.tenantId,
+      tenantName: tenant.tenantName,
+      environmentProfile: tenant.environmentProfile,
+      runs: tenant.runs,
+      decisions: fwDecisions,
+      policyFindings: tenant.policyFindings,
+      deviceFindings: tenant.deviceFindings,
+      now: generatedAt,
+    });
+
+    // Deduplicate applicable checks per tenant by checkId; remember whether any parent control has a manual decision.
+    const uniqueChecks = new Map<
+      string,
+      {
+        check: FrameworkControlCheck;
+        hasManualDecision: boolean;
+      }
+    >();
+
+    for (const item of worksheet.items) {
+      if (item.effectiveStatus === "not-applicable" && item.autoNotApplicable) continue;
+      const controlHasDecision = item.decision !== null && !item.decisionExpired;
+      for (const ck of item.checks) {
+        if (ck.autoScopeReason !== null) continue;
+        const key = ck.checkId.toUpperCase();
+        const existing = uniqueChecks.get(key);
+        if (!existing) {
+          uniqueChecks.set(key, { check: ck, hasManualDecision: controlHasDecision });
+        } else {
+          // Prefer automated instance if seen, and preserve decision presence
+          const nextCheck =
+            existing.check.collectionMode === "manual" && ck.collectionMode === "automated" ? ck : existing.check;
+          uniqueChecks.set(key, {
+            check: nextCheck,
+            hasManualDecision: existing.hasManualDecision || controlHasDecision,
+          });
+        }
+      }
+    }
+
+    const tenantSurfaceMap = new Map<
+      EnvironmentSurface,
+      {
+        applicable: number;
+        automated: number;
+        manual: number;
+        unansweredManual: number;
+        activeSources: Set<ControlFindingSource>;
+      }
+    >();
+    const tenantActiveSources = new Set<ControlFindingSource>();
+    let tenantApplicable = 0;
+    let tenantAutomated = 0;
+    let tenantManual = 0;
+    let tenantUnansweredManual = 0;
+
+    for (const { check, hasManualDecision } of uniqueChecks.values()) {
+      const isAuto = check.collectionMode === "automated";
+      const src: ControlFindingSource = isAuto ? check.source : "manual";
+
+      tenantApplicable++;
+      totalApplicableChecks++;
+      globalSources[src] = (globalSources[src] ?? 0) + 1;
+
+      if (isAuto) {
+        tenantAutomated++;
+        totalAutomatedChecks++;
+        if (src !== "manual") tenantActiveSources.add(src);
+      } else {
+        tenantManual++;
+        totalManualChecks++;
+        if (!hasManualDecision) {
+          tenantUnansweredManual++;
+          totalUnansweredManual++;
+        }
+      }
+
+      // Per-tenant surface bucket
+      let ts = tenantSurfaceMap.get(check.surface);
+      if (!ts) {
+        ts = { applicable: 0, automated: 0, manual: 0, unansweredManual: 0, activeSources: new Set() };
+        tenantSurfaceMap.set(check.surface, ts);
+      }
+      ts.applicable++;
+      if (isAuto) {
+        ts.automated++;
+        if (src !== "manual") ts.activeSources.add(src);
+      } else {
+        ts.manual++;
+        if (!hasManualDecision) ts.unansweredManual++;
+      }
+
+      // Fleet surface bucket
+      const sa = surfaceAgg.get(check.surface)!;
+      sa.activeTenants.add(tenant.tenantId);
+      sa.totalChecks++;
+      sa.sources[src] = (sa.sources[src] ?? 0) + 1;
+      if (isAuto) {
+        sa.automatedChecks++;
+      } else {
+        sa.manualChecks++;
+        if (!hasManualDecision) sa.unansweredManualChecks++;
+      }
+
+      // Fleet per-checkId bucket
+      const ckKey = check.checkId.toUpperCase();
+      let ca = checkAgg.get(ckKey);
+      if (!ca) {
+        ca = {
+          checkId: check.checkId,
+          name: check.name,
+          surface: check.surface,
+          severity: check.severity,
+          collector: check.collector,
+          applicableTenants: 0,
+          automatedTenants: 0,
+          manualTenants: 0,
+          unansweredTenants: 0,
+          manualTenantNames: [],
+          activeSources: new Set(),
+        };
+        checkAgg.set(ckKey, ca);
+      }
+      ca.applicableTenants++;
+      if (isAuto) {
+        ca.automatedTenants++;
+        if (src !== "manual") ca.activeSources.add(src);
+      } else {
+        ca.manualTenants++;
+        if (!hasManualDecision) ca.unansweredTenants++;
+        if (ca.manualTenantNames.length < 10) {
+          ca.manualTenantNames.push(tenant.tenantName);
+        }
+      }
+    }
+
+    const surfacesRecord: Partial<Record<EnvironmentSurface, FleetCoverageTenantSurfaceCell>> = {};
+    const manualGapSurfaces: EnvironmentSurface[] = [];
+    for (const s of ENVIRONMENT_SURFACES) {
+      const ts = tenantSurfaceMap.get(s);
+      if (!ts || ts.applicable === 0) continue;
+      const pct = Math.round((ts.automated / ts.applicable) * 100);
+      surfacesRecord[s] = {
+        applicable: ts.applicable,
+        automated: ts.automated,
+        manual: ts.manual,
+        unansweredManual: ts.unansweredManual,
+        automationPercent: pct,
+        activeSources: [...ts.activeSources].sort(),
+      };
+      if (ts.manual > 0 && pct < 80) {
+        manualGapSurfaces.push(s);
+      }
+    }
+
+    const linuxCell = surfacesRecord["server-linux"];
+    if (
+      linuxCell ||
+      (tenant.environmentProfile.hasOnPremServers &&
+        (tenant.environmentProfile.serverOs === "linux" || tenant.environmentProfile.serverOs === "both"))
+    ) {
+      clientsWithLinuxServers++;
+      if (linuxCell) {
+        linuxTotalChecks += linuxCell.applicable;
+        linuxAutomatedChecks += linuxCell.automated;
+      }
+    }
+
+    tenantRows.push({
+      tenantId: tenant.tenantId,
+      tenantName: tenant.tenantName,
+      defaultDomain: tenant.defaultDomain,
+      environmentProfile: tenant.environmentProfile,
+      latestRunAt: tenant.runs[0]?.run.finishedAt ?? null,
+      totalApplicableChecks: tenantApplicable,
+      automatedChecks: tenantAutomated,
+      manualChecks: tenantManual,
+      unansweredManualChecks: tenantUnansweredManual,
+      automationPercent: tenantApplicable > 0 ? Math.round((tenantAutomated / tenantApplicable) * 100) : 100,
+      activeTelemetrySources: [...tenantActiveSources].sort(),
+      surfaces: surfacesRecord,
+      manualGapSurfaces,
+      topRecommendedAction: recommendTenantAction(tenant.environmentProfile, surfacesRecord, manualGapSurfaces),
+    });
+  }
+
+  const surfaces: FleetCoverageSurfaceStat[] = ENVIRONMENT_SURFACES.map((surface) => {
+    const sa = surfaceAgg.get(surface)!;
+    const guidance = SURFACE_UPGRADE_GUIDANCE[surface];
+    return {
+      surface,
+      activeTenants: sa.activeTenants.size,
+      totalChecks: sa.totalChecks,
+      automatedChecks: sa.automatedChecks,
+      manualChecks: sa.manualChecks,
+      unansweredManualChecks: sa.unansweredManualChecks,
+      automationPercent: sa.totalChecks > 0 ? Math.round((sa.automatedChecks / sa.totalChecks) * 100) : 0,
+      sources: sa.sources,
+      recommendedUpgradePath: guidance.path,
+      recommendedRoute: guidance.route,
+    };
+  });
+
+  const topManualChecks: FleetCoverageCheckGap[] = [...checkAgg.values()]
+    .filter((c) => c.manualTenants > 0)
+    .sort((a, b) => {
+      if (b.manualTenants !== a.manualTenants) return b.manualTenants - a.manualTenants;
+      if (b.unansweredTenants !== a.unansweredTenants) return b.unansweredTenants - a.unansweredTenants;
+      return a.checkId.localeCompare(b.checkId);
+    })
+    .slice(0, 60)
+    .map((c) => ({
+      checkId: c.checkId,
+      name: c.name,
+      surface: c.surface,
+      severity: c.severity,
+      collector: c.collector,
+      applicableTenants: c.applicableTenants,
+      automatedTenants: c.automatedTenants,
+      manualTenants: c.manualTenants,
+      unansweredTenants: c.unansweredTenants,
+      manualTenantNames: c.manualTenantNames,
+      activeSources: [...c.activeSources].sort(),
+    }));
+
+  return {
+    frameworkId: input.catalog.meta.frameworkId,
+    frameworkLabel: input.catalog.meta.label,
+    availableFrameworks: input.allCatalogs.map((c) => ({
+      frameworkId: c.meta.frameworkId,
+      label: c.meta.label,
+      version: c.meta.version,
+    })),
+    generatedAt,
+    summary: {
+      totalTenants: tenantRows.length,
+      totalApplicableChecks,
+      automatedChecks: totalAutomatedChecks,
+      manualChecks: totalManualChecks,
+      unansweredManualChecks: totalUnansweredManual,
+      overallAutomationPercent:
+        totalApplicableChecks > 0 ? Math.round((totalAutomatedChecks / totalApplicableChecks) * 100) : 0,
+      clientsWithLinuxServers,
+      linuxServerAutomationPercent:
+        linuxTotalChecks > 0 ? Math.round((linuxAutomatedChecks / linuxTotalChecks) * 100) : 0,
+      sourceCounts: globalSources,
+    },
+    surfaces,
+    tenants: tenantRows,
+    topManualChecks,
   };
 }
 

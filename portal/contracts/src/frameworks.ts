@@ -201,6 +201,81 @@ export interface FleetComplianceView {
   };
 }
 
+// Phase 10: Cross-Client Coverage Gap Dashboard (EPIC-048 / MASTER_PLAN Phase 10).
+export interface FleetCoverageSurfaceStat {
+  readonly surface: EnvironmentSurface;
+  readonly activeTenants: number;
+  readonly totalChecks: number;
+  readonly automatedChecks: number;
+  readonly manualChecks: number;
+  readonly unansweredManualChecks: number;
+  readonly automationPercent: number;
+  readonly sources: Readonly<Partial<Record<ControlFindingSource, number>>>;
+  readonly recommendedUpgradePath: string;
+  readonly recommendedRoute: string;
+}
+
+export interface FleetCoverageCheckGap {
+  readonly checkId: string;
+  readonly name: string;
+  readonly surface: EnvironmentSurface;
+  readonly severity: string;
+  readonly collector: string;
+  readonly applicableTenants: number;
+  readonly automatedTenants: number;
+  readonly manualTenants: number;
+  readonly unansweredTenants: number;
+  readonly manualTenantNames: readonly string[];
+  readonly activeSources: readonly ControlFindingSource[];
+}
+
+export interface FleetCoverageTenantSurfaceCell {
+  readonly applicable: number;
+  readonly automated: number;
+  readonly manual: number;
+  readonly unansweredManual: number;
+  readonly automationPercent: number;
+  readonly activeSources: readonly ControlFindingSource[];
+}
+
+export interface FleetCoverageTenantRow {
+  readonly tenantId: string;
+  readonly tenantName: string;
+  readonly defaultDomain: string | null;
+  readonly environmentProfile: TenantEnvironmentProfile;
+  readonly latestRunAt: string | null;
+  readonly totalApplicableChecks: number;
+  readonly automatedChecks: number;
+  readonly manualChecks: number;
+  readonly unansweredManualChecks: number;
+  readonly automationPercent: number;
+  readonly activeTelemetrySources: readonly ControlFindingSource[];
+  readonly surfaces: Readonly<Partial<Record<EnvironmentSurface, FleetCoverageTenantSurfaceCell>>>;
+  readonly manualGapSurfaces: readonly EnvironmentSurface[];
+  readonly topRecommendedAction: string;
+}
+
+export interface FleetCoverageGapView {
+  readonly frameworkId: string;
+  readonly frameworkLabel: string;
+  readonly availableFrameworks: readonly Pick<FrameworkMeta, "frameworkId" | "label" | "version">[];
+  readonly generatedAt: string;
+  readonly summary: {
+    readonly totalTenants: number;
+    readonly totalApplicableChecks: number;
+    readonly automatedChecks: number;
+    readonly manualChecks: number;
+    readonly unansweredManualChecks: number;
+    readonly overallAutomationPercent: number;
+    readonly clientsWithLinuxServers: number;
+    readonly linuxServerAutomationPercent: number;
+    readonly sourceCounts: Readonly<Partial<Record<ControlFindingSource, number>>>;
+  };
+  readonly surfaces: readonly FleetCoverageSurfaceStat[];
+  readonly tenants: readonly FleetCoverageTenantRow[];
+  readonly topManualChecks: readonly FleetCoverageCheckGap[];
+}
+
 export interface FrameworkWorksheetView {
   readonly framework: FrameworkMeta;
   readonly tenantId: string;

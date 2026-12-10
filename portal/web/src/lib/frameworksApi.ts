@@ -2,6 +2,7 @@
 import type { CisDecision } from "@m365-assess/contracts/cis";
 import type {
   FleetComplianceView,
+  FleetCoverageGapView,
   FrameworkControlDecisionRecord,
   FrameworkEnrolmentRecord,
   FrameworkHubView,
@@ -41,6 +42,15 @@ export async function fetchFleetCompliance(
       : "";
   const res = await fetcher(`/v1/frameworks/fleet${query}`);
   return parseJsonOrThrow<FleetComplianceView>(res, "Failed to load fleet compliance matrix");
+}
+
+export async function fetchFleetCoverageGaps(
+  frameworkId?: string,
+  fetcher: Fetcher = fetch,
+): Promise<FleetCoverageGapView> {
+  const query = frameworkId ? `?frameworkId=${encodeURIComponent(frameworkId)}` : "";
+  const res = await fetcher(`/v1/frameworks/coverage-gaps${query}`);
+  return parseJsonOrThrow<FleetCoverageGapView>(res, "Failed to load fleet coverage gap dashboard");
 }
 
 export async function enrolTenantFramework(

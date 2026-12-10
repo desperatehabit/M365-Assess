@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defaultTenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
 import type {
   FleetComplianceView,
+  FleetCoverageGapView,
   FrameworkControlDecisionRecord,
   FrameworkEnrolmentRecord,
   FrameworkHubView,
@@ -17,6 +18,7 @@ import {
   FRAMEWORK_ENROLMENTS_PATH,
   FRAMEWORK_ENROLMENT_ITEM_PATH,
   FRAMEWORK_WORKSHEET_PATH,
+  FRAMEWORKS_COVERAGE_GAPS_PATH,
   FRAMEWORKS_FLEET_PATH,
   FRAMEWORKS_HUB_PATH,
   FRAMEWORKS_PERMISSIONS,
@@ -247,5 +249,73 @@ describe("frameworks routes", () => {
       ctx({ tenantId: "t-1", frameworkId: "cis-controls-v8" }),
     );
     expect(delEnrol.status).toBe(204);
+  });
+
+  it("computes Phase 10 cross-client coverage gaps across surfaces, Linux servers, and automated vs manual telemetry", async () => {
+    const store = memoryDecisions();
+    const enrolments = memoryEnrolments();
+    const routes = createFrameworksRoutes({
+      store,
+      enrolments,
+      listTenants: async () => [
+        { id: "t-linux-agent", displayName: "Alpha Linux Corp", defaultDomain: "alpha.example" },
+        { id: "t-linux-manual", displayName: "Bravo Clinic", defaultDomain: "bravo.example" },
+      ],
+      runs: { listRuns: async () => [], listFindings: async () => [] },
+      getEnvironmentProfile: async (tenantId) => {
+        const base = defaultTenantEnvironmentProfile(tenantId);
+        return {
+          ...base,
+          surfaces: [...base.surfaces, "server-linux"],
+          hasOnPremServers: true,
+          serverOs: "linux",
+        };
+      },
+      getDeviceFindings: async (tenantId) =>
+        tenantId === "t-linux-agent"
+          ? [
+              {
+                checkId: "LNX-SSH-001",
+                status: "Pass",
+                setting: "SSH hardened",
+                currentValue: "PermitRootLogin no",
+                recommendedValue: "Key-only SSH",
+                source: "agent",
+                collector: "PortalAgent",
+                collectedAt: "2026-12-10T15:00:00.000Z",
+              },
+            ]
+          : [],
+      catalogs: () => loadAllFrameworkCatalogs(),
+      resolveCaller: () => caller,
+      now: () => "2026-12-10T16:00:00.000Z",
+    });
+
+    const res = await findHandler(routes, "GET", FRAMEWORKS_COVERAGE_GAPS_PATH)({
+      ...ctx({}),
+      query: new URLSearchParams("frameworkId=cis-controls-v8"),
+    } as RequestContext);
+    expect(res.status).toBe(200);
+    const view = res.body as FleetCoverageGapView;
+
+    expect(view.frameworkId).toBe("cis-controls-v8");
+    expect(view.summary.totalTenants).toBe(2);
+    expect(view.summary.clientsWithLinuxServers).toBe(2);
+    expect(view.summary.sourceCounts.agent).toBeGreaterThanOrEqual(1);
+
+    const alpha = view.tenants.find((t) => t.tenantId === "t-linux-agent")!;
+    const bravo = view.tenants.find((t) => t.tenantId === "t-linux-manual")!;
+    expect(alpha.activeTelemetrySources).toContain("agent");
+    expect(bravo.activeTelemetrySources).not.toContain("agent");
+    expect((alpha.surfaces["server-linux"]?.automated ?? 0)).toBeGreaterThan(
+      bravo.surfaces["server-linux"]?.automated ?? 0,
+    );
+
+    const sshGap = view.topManualChecks.find((c) => c.checkId === "LNX-SSH-001");
+    expect(sshGap).toBeDefined();
+    expect(sshGap!.automatedTenants).toBe(1);
+    expect(sshGap!.manualTenants).toBe(1);
+    expect(sshGap!.activeSources).toContain("agent");
+    expect(sshGap!.manualTenantNames).toContain("Bravo Clinic");
   });
 });

@@ -3,10 +3,16 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { defaultTenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
-import type { FleetComplianceView, FrameworkHubView, FrameworkWorksheetView } from "@m365-assess/contracts/frameworks";
+import type {
+  FleetComplianceView,
+  FleetCoverageGapView,
+  FrameworkHubView,
+  FrameworkWorksheetView,
+} from "@m365-assess/contracts/frameworks";
 import { FrameworksHub } from "./FrameworksHub";
 import { FrameworkWorksheet } from "./FrameworkWorksheet";
 import { FleetComplianceMatrix } from "./FleetComplianceMatrix";
+import { FleetCoverageGapDashboard } from "./FleetCoverageGapDashboard";
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -283,5 +289,118 @@ describe("FrameworksHub & FrameworkWorksheet", () => {
     expect(cell.textContent).toContain("84%");
     expect(cell.textContent).toContain("IG1");
     expect(cell.getAttribute("href")).toBe("/frameworks/cis-controls-v8?tenantId=t-1");
+  });
+
+  it("renders Phase 10 Cross-Client Coverage Gap Dashboard and filters by surface", async () => {
+    const coverageFixture: FleetCoverageGapView = {
+      frameworkId: "cis-controls-v8",
+      frameworkLabel: "CIS Controls v8.1",
+      availableFrameworks: [
+        { frameworkId: "cis-controls-v8", label: "CIS Controls v8.1", version: "8.1" },
+        { frameworkId: "cmmc", label: "CMMC 2.0", version: "2.0" },
+      ],
+      generatedAt: "2026-12-10T16:00:00.000Z",
+      summary: {
+        totalTenants: 2,
+        totalApplicableChecks: 40,
+        automatedChecks: 25,
+        manualChecks: 15,
+        unansweredManualChecks: 9,
+        overallAutomationPercent: 63,
+        clientsWithLinuxServers: 2,
+        linuxServerAutomationPercent: 50,
+        sourceCounts: { m365: 20, agent: 5, manual: 15 },
+      },
+      surfaces: [
+        {
+          surface: "m365",
+          activeTenants: 2,
+          totalChecks: 20,
+          automatedChecks: 20,
+          manualChecks: 0,
+          unansweredManualChecks: 0,
+          automationPercent: 100,
+          sources: { m365: 20 },
+          recommendedUpgradePath: "Run scheduled M365 scans.",
+          recommendedRoute: "/runs",
+        },
+        {
+          surface: "server-linux",
+          activeTenants: 2,
+          totalChecks: 10,
+          automatedChecks: 5,
+          manualChecks: 5,
+          unansweredManualChecks: 4,
+          automationPercent: 50,
+          sources: { agent: 5, manual: 5 },
+          recommendedUpgradePath: "Deploy Linux posture agent.",
+          recommendedRoute: "/devices/agents",
+        },
+      ],
+      tenants: [
+        {
+          tenantId: "t-1",
+          tenantName: "Alpha Linux Corp",
+          defaultDomain: "alpha.example",
+          environmentProfile: PROFILE,
+          latestRunAt: "2026-12-10T12:00:00.000Z",
+          totalApplicableChecks: 20,
+          automatedChecks: 15,
+          manualChecks: 5,
+          unansweredManualChecks: 2,
+          automationPercent: 75,
+          activeTelemetrySources: ["m365", "agent"],
+          surfaces: {
+            m365: { applicable: 10, automated: 10, manual: 0, unansweredManual: 0, automationPercent: 100, activeSources: ["m365"] },
+            "server-linux": { applicable: 5, automated: 5, manual: 0, unansweredManual: 0, automationPercent: 100, activeSources: ["agent"] },
+          },
+          manualGapSurfaces: [],
+          topRecommendedAction: "All active surfaces have automated telemetry coverage.",
+        },
+        {
+          tenantId: "t-2",
+          tenantName: "Bravo Clinic",
+          defaultDomain: "bravo.example",
+          environmentProfile: PROFILE,
+          latestRunAt: null,
+          totalApplicableChecks: 20,
+          automatedChecks: 10,
+          manualChecks: 10,
+          unansweredManualChecks: 7,
+          automationPercent: 50,
+          activeTelemetrySources: ["m365"],
+          surfaces: {
+            m365: { applicable: 10, automated: 10, manual: 0, unansweredManual: 0, automationPercent: 100, activeSources: ["m365"] },
+            "server-linux": { applicable: 5, automated: 0, manual: 5, unansweredManual: 4, automationPercent: 0, activeSources: [] },
+          },
+          manualGapSurfaces: ["server-linux"],
+          topRecommendedAction: "Enrol Linux servers with the first-party posture agent (/devices/agents).",
+        },
+      ],
+      topManualChecks: [
+        {
+          checkId: "LNX-SSH-001",
+          name: "Linux SSH hardened",
+          surface: "server-linux",
+          severity: "High",
+          collector: "Linux Hardening",
+          applicableTenants: 2,
+          automatedTenants: 1,
+          manualTenants: 1,
+          unansweredTenants: 1,
+          manualTenantNames: ["Bravo Clinic"],
+          activeSources: ["agent"],
+        },
+      ],
+    };
+
+    const fetcher = vi.fn(async () => json(200, coverageFixture));
+    render(<FleetCoverageGapDashboard fetcher={fetcher} />);
+
+    const root = await screen.findByTestId("fleet-coverage-gap-dashboard");
+    expect(root.textContent).toContain("63%");
+    expect(root.textContent).toContain("Bravo Clinic");
+    expect(root.textContent).toContain("LNX-SSH-001");
+    expect(root.textContent).toContain("Enrol Linux servers with the first-party posture agent");
   });
 });
