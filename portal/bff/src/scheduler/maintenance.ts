@@ -21,9 +21,18 @@ import {
 import type { RunWorkerFn } from "../jobs/queue.js";
 import type { TenantRecord, TenantStore } from "../routes/tenants.js";
 
+import {
+  scanEvidenceFreshness,
+  scanPolicyReviewOverdue,
+  type EvidenceFreshnessScanDeps,
+  type PolicyReviewScanDeps,
+} from "./compliance-alerts.js";
+
 export const WEBHOOK_RENEWAL_COMMAND = "Invoke-WebhookRenewal";
 export const PORTAL_CLEANUP_COMMAND = "Invoke-PortalCleanup";
 export const CREDENTIAL_EXPIRY_COMMAND = "Invoke-CredentialExpiryScan";
+export const EVIDENCE_FRESHNESS_COMMAND = "Invoke-EvidenceFreshnessScan";
+export const POLICY_REVIEW_COMMAND = "Invoke-PolicyReviewScan";
 
 export const MAINTENANCE_COMMAND_MISSING = "maintenance.command_missing";
 export const MAINTENANCE_COMMAND_UNKNOWN = "maintenance.command_unknown";
@@ -467,5 +476,59 @@ export function createCredentialExpiryCommand(
       exitCode: 0,
       message: `scanned ${result.scannedCount} tenant(s): ${result.expiringCount} expiring, ${result.expiredCount} expired, ${result.alertsRaised} alert(s) raised`,
     };
+  };
+}
+
+/**
+ * The `Invoke-EvidenceFreshnessScan` timer (EPIC-043). Scans non-excluded tenants'
+ * evidence artifacts and raises deduplicated EPIC-029 alerts for stale / expiring-soon items.
+ */
+export function createEvidenceFreshnessCommand(
+  deps: EvidenceFreshnessScanDeps,
+): MaintenanceCommandHandler {
+  return async (_envelope, signal) => {
+    if (signal.aborted) {
+      return { status: "failed", exitCode: 1, message: "the evidence freshness scan job was cancelled" };
+    }
+    try {
+      const result = await scanEvidenceFreshness(deps, signal);
+      if (signal.aborted) {
+        return { status: "failed", exitCode: 1, message: "the evidence freshness scan job was cancelled" };
+      }
+      return {
+        status: "succeeded",
+        exitCode: 0,
+        message: `scanned ${result.scannedTenants} tenant(s): ${result.staleArtifacts} stale, ${result.expiringSoonArtifacts} expiring-soon, ${result.alertsRaised} alert(s) raised`,
+      };
+    } catch (error) {
+      return { status: "failed", exitCode: 1, message: errorMessage(error) };
+    }
+  };
+}
+
+/**
+ * The `Invoke-PolicyReviewScan` timer (EPIC-046). Scans non-excluded tenants'
+ * published policies and raises deduplicated EPIC-029 alerts for overdue / due-soon reviews.
+ */
+export function createPolicyReviewCommand(
+  deps: PolicyReviewScanDeps,
+): MaintenanceCommandHandler {
+  return async (_envelope, signal) => {
+    if (signal.aborted) {
+      return { status: "failed", exitCode: 1, message: "the policy review scan job was cancelled" };
+    }
+    try {
+      const result = await scanPolicyReviewOverdue(deps, signal);
+      if (signal.aborted) {
+        return { status: "failed", exitCode: 1, message: "the policy review scan job was cancelled" };
+      }
+      return {
+        status: "succeeded",
+        exitCode: 0,
+        message: `scanned ${result.scannedTenants} tenant(s): ${result.overduePolicies} overdue, ${result.dueSoonPolicies} due-soon, ${result.alertsRaised} alert(s) raised`,
+      };
+    } catch (error) {
+      return { status: "failed", exitCode: 1, message: errorMessage(error) };
+    }
   };
 }

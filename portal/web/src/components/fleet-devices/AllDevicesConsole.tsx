@@ -16,15 +16,24 @@ import {
   type DeviceSourceKind,
   type FleetDeviceView,
   type RmmConnectionRecord,
+  type RmmDispatchRecord,
+  type RmmScriptRecord,
   type RmmVendor,
 } from "@m365-assess/contracts/fleet-devices";
 import {
   createRmmConnection,
+  dispatchDeviceRmmScript,
+  fetchDeviceRmmDispatches,
   fetchRmmConnections,
+  fetchRmmScripts,
   fetchTenantFleetDevices,
   fetchTenantReconciliation,
   recordTenantDeviceFact,
+  setRmmScriptApproval,
+  syncRmmConnection,
+  syncRmmScripts,
   testRmmConnection,
+  updateRmmConnection,
   upsertTenantFleetDevice,
 } from "../../lib/fleetDevicesApi";
 import type { Fetcher } from "../../lib/remediationApi";
@@ -118,6 +127,16 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
   const [factDevice, setFactDevice] = useState<FleetDeviceView | null>(null);
   const [factKind, setFactKind] = useState<DeviceFactKind>("disk-encryption");
   const [factCheckId, setFactCheckId] = useState("");
+
+  // RMM Script Allow-List & Gated Dispatch state (Phase 7A)
+  const [scriptConn, setScriptConn] = useState<RmmConnectionRecord | null>(null);
+  const [connScripts, setConnScripts] = useState<RmmScriptRecord[]>([]);
+  const [dispatchDevice, setDispatchDevice] = useState<FleetDeviceView | null>(null);
+  const [dispatchConnId, setDispatchConnId] = useState("");
+  const [dispatchScriptId, setDispatchScriptId] = useState("");
+  const [dispatchCheckId, setDispatchCheckId] = useState("");
+  const [approvedScripts, setApprovedScripts] = useState<RmmScriptRecord[]>([]);
+  const [deviceDispatches, setDeviceDispatches] = useState<RmmDispatchRecord[]>([]);
   const [factStatus, setFactStatus] = useState<DeviceFactStatus>("pass");
   const [factSummary, setFactSummary] = useState("");
 
@@ -261,6 +280,133 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
     try {
       const res = await testRmmConnection(connId, fetcher);
       setNotice(`${res.ok ? "OK" : "FAILED"}: ${res.message}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleDispatch(conn: RmmConnectionRecord): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await updateRmmConnection(conn.id, { dispatchEnabled: !conn.dispatchEnabled }, fetcher);
+      setNotice(
+        updated.dispatchEnabled
+          ? `Script dispatch enabled on "${updated.displayName}". Only allow-listed scripts can run.`
+          : `Script dispatch disabled on "${updated.displayName}".`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncConnection(connectionId: string): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await syncRmmConnection(connectionId, fetcher);
+      setNotice(`Synced ${res.syncedDevices} device(s) and ${res.syncedFacts} posture fact(s).`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpenScripts(conn: RmmConnectionRecord): Promise<void> {
+    setScriptConn(conn);
+    setError(null);
+    try {
+      const items = await fetchRmmScripts(conn.id, false, fetcher);
+      setConnScripts(items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleSyncScripts(connectionId: string): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const items = await syncRmmScripts(connectionId, fetcher);
+      setConnScripts(items);
+      setNotice(`Synced ${items.length} script(s) from RMM (new scripts default to unapproved).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSetScriptApproval(connectionId: string, script: RmmScriptRecord): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await setRmmScriptApproval(connectionId, script.id, !script.approved, fetcher);
+      const items = await fetchRmmScripts(connectionId, false, fetcher);
+      setConnScripts(items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpenDispatch(device: FleetDeviceView): Promise<void> {
+    const rmmLink = device.sources.find((s) => s.source === "ninjaone" || s.source === "automate");
+    const conn =
+      connections.find((c) => c.id === rmmLink?.connectionId) ??
+      connections.find((c) => c.vendor === rmmLink?.source);
+    if (!conn) return;
+    setDispatchDevice(device);
+    setDispatchConnId(conn.id);
+    setDispatchScriptId("");
+    setDispatchCheckId("");
+    setError(null);
+    try {
+      const [scripts, dispatches] = await Promise.all([
+        fetchRmmScripts(conn.id, true, fetcher),
+        fetchDeviceRmmDispatches(tenantId, device.id, fetcher),
+      ]);
+      setApprovedScripts(scripts);
+      setDeviceDispatches(dispatches);
+      if (scripts.length > 0) setDispatchScriptId(scripts[0]!.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleDispatchSubmit(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!dispatchDevice || !dispatchConnId || !dispatchScriptId) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const rec = await dispatchDeviceRmmScript(
+        tenantId,
+        dispatchDevice.id,
+        {
+          connectionId: dispatchConnId,
+          scriptId: dispatchScriptId,
+          checkId: dispatchCheckId.trim() || undefined,
+        },
+        fetcher,
+      );
+      setNotice(
+        `Dispatched "${rec.scriptName ?? rec.externalScriptId}" on ${dispatchDevice.hostname} (${rec.state})${rec.evidenceArtifactId ? ` — archived as Evidence ${rec.evidenceArtifactId}` : ""}.`,
+      );
+      const dispatches = await fetchDeviceRmmDispatches(tenantId, dispatchDevice.id, fetcher);
+      setDeviceDispatches(dispatches);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -534,26 +680,86 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
                         {d.lastSeenAt ? d.lastSeenAt.slice(0, 10) : "—"}
                       </td>
                       <td style={{ padding: "8px" }}>
-                        <button
-                          type="button"
-                          onClick={() => setFactDevice(d)}
-                          style={{
-                            padding: "4px 8px",
-                            borderRadius: "6px",
-                            border: "1px solid var(--border)",
-                            background: "var(--bg)",
-                            color: "var(--text)",
-                            fontSize: "12px",
-                            cursor: "pointer",
-                          }}
-                        >
-                          + Fact
-                        </button>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={() => setFactDevice(d)}
+                            style={{
+                              padding: "4px 8px",
+                              borderRadius: "6px",
+                              border: "1px solid var(--border)",
+                              background: "var(--bg)",
+                              color: "var(--text)",
+                              fontSize: "12px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            + Fact
+                          </button>
+                          {d.sources.some((s) => s.source === "ninjaone" || s.source === "automate") && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenDispatch(d)}
+                              style={{
+                                padding: "4px 8px",
+                                borderRadius: "6px",
+                                border: "1px solid var(--border)",
+                                background: "var(--bg)",
+                                color: "var(--text)",
+                                fontSize: "12px",
+                                cursor: "pointer",
+                              }}
+                            >
+                              Run Script
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {dispatchDevice && (
+            <div style={{ marginTop: "14px", padding: "14px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                <strong>Gated RMM Script Dispatch — {dispatchDevice.hostname}</strong>
+                <button type="button" onClick={() => setDispatchDevice(null)} style={{ padding: "4px 8px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg-elev)", color: "var(--text)", fontSize: "12px", cursor: "pointer" }}>
+                  Close
+                </button>
+              </div>
+              {approvedScripts.length === 0 ? (
+                <p style={{ margin: "0 0 10px", fontSize: "13px", color: "var(--text-soft)" }}>
+                  No approved allow-listed scripts for this connection. Approve scripts on the RMM &amp; Network Connections tab first.
+                </p>
+              ) : (
+                <form onSubmit={(e) => void handleDispatchSubmit(e)} style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginBottom: "12px" }}>
+                  <select aria-label="Approved RMM Script" style={{ ...inputStyle, maxWidth: "280px" }} value={dispatchScriptId} onChange={(e) => setDispatchScriptId(e.target.value)} required>
+                    {approvedScripts.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                  <input aria-label="Optional Check ID" style={{ ...inputStyle, maxWidth: "180px" }} value={dispatchCheckId} onChange={(e) => setDispatchCheckId(e.target.value)} placeholder="Check ID (e.g. WIN-DISK-001)" />
+                  <button type="submit" disabled={busy} style={{ padding: "7px 14px", borderRadius: "6px", border: "none", background: "var(--accent)", color: "#fff", fontWeight: 600, fontSize: "12px", cursor: "pointer" }}>
+                    Confirm &amp; Dispatch
+                  </button>
+                </form>
+              )}
+              {deviceDispatches.length > 0 && (
+                <div style={{ fontSize: "12px" }}>
+                  <div style={{ fontWeight: 600, marginBottom: "4px" }}>Recent Audited Dispatches ({deviceDispatches.length})</div>
+                  {deviceDispatches.slice(0, 5).map((rec) => (
+                    <div key={rec.id} style={{ padding: "6px 0", borderTop: "1px solid var(--border)" }}>
+                      <span style={badgeStyle(rec.state === "succeeded" ? "pass" : rec.state === "failed" ? "fail" : "warn")}>{rec.state}</span>{" "}
+                      <strong>{rec.scriptName ?? rec.externalScriptId}</strong> by {rec.requestedBy} ({rec.requestedAt.slice(0, 16)}Z)
+                      {rec.evidenceArtifactId ? ` | Evidence: ${rec.evidenceArtifactId}` : ""}
+                      {rec.output ? <div style={{ color: "var(--text-soft)", marginTop: "2px", fontFamily: "monospace" }}>{rec.output.slice(0, 200)}</div> : null}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -640,7 +846,8 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
                     <th style={{ padding: "8px" }}>Vendor</th>
                     <th style={{ padding: "8px" }}>Base URL</th>
                     <th style={{ padding: "8px" }}>Last Sync</th>
-                    <th style={{ padding: "8px" }}>Action</th>
+                    <th style={{ padding: "8px" }}>Script Dispatch</th>
+                    <th style={{ padding: "8px" }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -651,6 +858,11 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
                       <td style={{ padding: "8px" }}>{c.baseUrl}</td>
                       <td style={{ padding: "8px", color: "var(--text-soft)" }}>{c.lastSyncStatus} ({c.deviceCount} devices)</td>
                       <td style={{ padding: "8px" }}>
+                        <span style={badgeStyle(c.dispatchEnabled ? "warn" : "neutral")}>
+                          {c.dispatchEnabled ? "Enabled" : "Off (default)"}
+                        </span>
+                      </td>
+                      <td style={{ padding: "8px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
                         <button
                           type="button"
                           disabled={busy}
@@ -659,6 +871,34 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
                         >
                           Test
                         </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSyncConnection(c.id)}
+                          style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: "12px" }}
+                        >
+                          Sync
+                        </button>
+                        {c.vendor !== "auvik" && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleDispatch(c)}
+                              style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: "12px" }}
+                            >
+                              {c.dispatchEnabled ? "Disable Dispatch" : "Enable Dispatch"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleOpenScripts(c)}
+                              style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: "12px" }}
+                            >
+                              Script Allow-List
+                            </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -666,6 +906,74 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
               </table>
             )}
           </div>
+
+          {scriptConn && (
+            <div style={cardStyle}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", flexWrap: "wrap", gap: "8px" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "15px" }}>Approved Script Allow-List — {scriptConn.displayName}</h3>
+                  <p style={{ margin: "2px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
+                    Synced scripts default to unapproved. Only explicitly approved scripts may be dispatched, with output archived into the Evidence Locker.
+                  </p>
+                </div>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSyncScripts(scriptConn.id)}
+                    style={{ padding: "6px 12px", borderRadius: "6px", border: "none", background: "var(--accent)", color: "#fff", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+                  >
+                    Sync Script Catalog
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScriptConn(null)}
+                    style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: "12px", cursor: "pointer" }}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+              {connScripts.length === 0 ? (
+                <p style={{ margin: 0, fontSize: "13px", color: "var(--text-soft)" }}>No scripts synced yet for this connection.</p>
+              ) : (
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                  <thead>
+                    <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border)", color: "var(--text-soft)" }}>
+                      <th style={{ padding: "8px" }}>Script</th>
+                      <th style={{ padding: "8px" }}>External ID</th>
+                      <th style={{ padding: "8px" }}>Allow-List</th>
+                      <th style={{ padding: "8px" }}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {connScripts.map((s) => (
+                      <tr key={s.id} style={{ borderBottom: "1px solid var(--border)" }}>
+                        <td style={{ padding: "8px", fontWeight: 600 }}>
+                          {s.name}
+                          {s.description && <div style={{ fontSize: "11px", fontWeight: 400, color: "var(--text-soft)" }}>{s.description}</div>}
+                        </td>
+                        <td style={{ padding: "8px", fontFamily: "monospace", fontSize: "12px" }}>{s.externalScriptId}</td>
+                        <td style={{ padding: "8px" }}>
+                          <span style={badgeStyle(s.approved ? "pass" : "neutral")}>{s.approved ? "Approved" : "Unapproved"}</span>
+                        </td>
+                        <td style={{ padding: "8px" }}>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleSetScriptApproval(scriptConn.id, s)}
+                            style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: "12px", cursor: "pointer" }}
+                          >
+                            {s.approved ? "Revoke" : "Approve"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

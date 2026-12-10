@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { FeatureWorkerError } from "./feature-worker.js";
+import { JobCancelledError } from "./supervisor.js";
 import { FeatureWorkerPool } from "./worker-pool.js";
 
 const REPO_WORKERS_DIR = path.resolve(
@@ -49,6 +50,28 @@ async function makeTempWorkersDir(): Promise<string> {
     [
       "param([Parameter(Mandatory)][string]$JobFile)",
       "throw 'simulated worker failure'",
+    ].join("\n"),
+    "utf8",
+  );
+
+  // Slow worker: sleeps for a requested delay so we can test parallel slots & queue abort.
+  await writeFile(
+    path.join(dir, "slow-worker.ps1"),
+    [
+      "param([Parameter(Mandatory)][string]$JobFile)",
+      "$job = Get-Content -LiteralPath $JobFile -Raw | ConvertFrom-Json",
+      "Start-Sleep -Milliseconds ([int]$job.delayMs)",
+      "[ordered]@{ workerPid = $PID; seq = $job.seq } | ConvertTo-Json -Compress",
+    ].join("\n"),
+    "utf8",
+  );
+
+  // Report-lane worker: isolated from interactive reads.
+  await writeFile(
+    path.join(dir, "get-demo-report.ps1"),
+    [
+      "param([Parameter(Mandatory)][string]$JobFile)",
+      "[ordered]@{ workerPid = $PID; lane = 'report' } | ConvertTo-Json -Compress",
     ].join("\n"),
     "utf8",
   );
@@ -115,9 +138,9 @@ describe("FeatureWorkerPool", () => {
     expect(pool.activeHostCount).toBe(0);
   }, 30_000);
 
-  it("serializes concurrent calls on the same host and recovers cleanly after a script error", async () => {
+  it("serializes concurrent calls on a single host when maxHostsPerTenant=1 and recovers cleanly after a script error", async () => {
     const workersDir = await makeTempWorkersDir();
-    const pool = new FeatureWorkerPool({ workersDir });
+    const pool = new FeatureWorkerPool({ workersDir, maxHostsPerTenant: 1 });
     activePools.push(pool);
 
     const [a, b, c] = await Promise.all([
@@ -160,4 +183,39 @@ describe("FeatureWorkerPool", () => {
 
     await expect(pool.run("../escape.ps1", { tenantId: "tenant-a" })).rejects.toBeInstanceOf(FeatureWorkerError);
   }, 30_000);
+
+  it("fans out concurrent reads across 2 warm hosts per tenant, isolates report lanes, and drops aborted queued reads immediately", async () => {
+    const workersDir = await makeTempWorkersDir();
+    const pool = new FeatureWorkerPool({ workersDir, maxHostsPerTenant: 2 });
+    activePools.push(pool);
+
+    // Two concurrent reads for the same tenant run across 2 distinct warm hosts
+    const [r1, r2] = await Promise.all([
+      pool.run<{ workerPid: number; seq: number }>("slow-worker.ps1", { tenantId: "tenant-a", delayMs: 600, seq: 1 }),
+      pool.run<{ workerPid: number; seq: number }>("slow-worker.ps1", { tenantId: "tenant-a", delayMs: 600, seq: 2 }),
+    ]);
+    expect(r1.workerPid).not.toBe(r2.workerPid);
+
+    // Report entrypoint runs in its own isolated lane
+    const rep = await pool.run<{ workerPid: number; lane: string }>("get-demo-report.ps1", { tenantId: "tenant-a" });
+    expect(rep.lane).toBe("report");
+    expect(rep.workerPid).not.toBe(r1.workerPid);
+    expect(rep.workerPid).not.toBe(r2.workerPid);
+
+    // Abort while queued behind a slow job drops out immediately without waiting for the slow job
+    const singlePool = new FeatureWorkerPool({ workersDir, maxHostsPerTenant: 1 });
+    activePools.push(singlePool);
+    const slowPromise = singlePool.run<{ workerPid: number }>("slow-worker.ps1", {
+      tenantId: "tenant-c",
+      delayMs: 2500,
+      seq: 100,
+    });
+    const controller = new AbortController();
+    const queuedPromise = singlePool.run("echo-pid.ps1", { tenantId: "tenant-c", seq: 101 }, { signal: controller.signal });
+    setTimeout(() => controller.abort(), 100);
+    const started = Date.now();
+    await expect(queuedPromise).rejects.toBeInstanceOf(JobCancelledError);
+    expect(Date.now() - started).toBeLessThan(2000);
+    await slowPromise;
+  }, 45_000);
 });

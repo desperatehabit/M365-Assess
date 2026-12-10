@@ -334,3 +334,96 @@ export interface AgentCheckinResponse {
   readonly acceptedFindings: number;
   readonly serverTime: string;
 }
+
+export const RMM_DISPATCH_STATES = ["queued", "running", "succeeded", "failed"] as const;
+export type RmmDispatchState = (typeof RMM_DISPATCH_STATES)[number];
+
+export interface RmmScriptRecord {
+  readonly id: string;
+  readonly connectionId: string;
+  readonly externalScriptId: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly approved: boolean;
+  readonly approvedBy: string | null;
+  readonly approvedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface RmmDispatchRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly deviceId: string;
+  readonly connectionId: string;
+  readonly scriptId: string;
+  readonly scriptName?: string | null;
+  readonly externalDeviceId: string;
+  readonly externalScriptId: string;
+  readonly runRef: string | null;
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly state: RmmDispatchState;
+  readonly output: string;
+  readonly evidenceArtifactId: string | null;
+  readonly requestedBy: string;
+  readonly requestedAt: string;
+  readonly completedAt: string | null;
+}
+
+export const AGENT_RELEASE_CHANNELS = ["pilot", "all"] as const;
+export type AgentReleaseChannel = (typeof AGENT_RELEASE_CHANNELS)[number];
+
+export interface AgentPlatformBinaryArtifact {
+  readonly url: string;
+  readonly sha256: string;
+  readonly signature: string;
+}
+
+export interface AgentReleaseChannelRecord {
+  readonly channel: AgentReleaseChannel;
+  readonly version: string;
+  readonly artifacts: Readonly<{
+    readonly windows?: AgentPlatformBinaryArtifact;
+    readonly linux?: AgentPlatformBinaryArtifact;
+  }>;
+  readonly minSupportedVersion: string | null;
+  readonly releaseNotes: string;
+  readonly promotedFrom: AgentReleaseChannel | null;
+  readonly publishedBy: string;
+  readonly publishedAt: string;
+  readonly updatedAt: string;
+}
+
+export interface AgentReleaseHistoryEvent {
+  readonly id: string;
+  readonly channel: AgentReleaseChannel;
+  readonly version: string;
+  readonly action: "published" | "promoted" | "rolled-back";
+  readonly actor: string;
+  readonly at: string;
+  readonly notes: string;
+}
+
+export interface AgentEvidenceUploadRequest {
+  readonly agentId: string;
+  readonly filename: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly mediaType?: string;
+  readonly contentBase64?: string;
+  readonly contentText?: string;
+  readonly expectedSha256?: string;
+  readonly checkIds?: readonly string[];
+}
+
+export interface AgentEvidenceUploadResponse {
+  readonly uploadId: string;
+  readonly artifactId: string;
+  readonly tenantId: string;
+  readonly deviceId: string;
+  readonly filename: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly checkIds: readonly string[];
+  readonly uploadedAt: string;
+}

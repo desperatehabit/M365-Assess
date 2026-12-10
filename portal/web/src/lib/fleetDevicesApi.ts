@@ -2,6 +2,8 @@
 import type {
   AgentEnrolmentTokenRecord,
   AgentRecord,
+  AgentReleaseChannelRecord,
+  AgentReleaseHistoryEvent,
   AgentRole,
   CreatedAgentEnrolmentToken,
   DeviceFactKind,
@@ -13,6 +15,8 @@ import type {
   DeviceSourceKind,
   FleetDeviceView,
   RmmConnectionRecord,
+  RmmDispatchRecord,
+  RmmScriptRecord,
   RmmVendor,
   SourceAssignmentRole,
   TenantSourceAssignmentRecord,
@@ -217,4 +221,135 @@ export async function revokeTenantAgent(
     { method: "POST" },
   );
   return parseJsonOrThrow(res, "Failed to revoke agent");
+}
+
+export async function fetchAgentReleases(
+  fetcher: Fetcher = fetch,
+): Promise<{ channels: AgentReleaseChannelRecord[]; history: AgentReleaseHistoryEvent[] }> {
+  const res = await fetcher("/v1/agent-releases");
+  return parseJsonOrThrow(res, "Failed to load agent release channels");
+}
+
+export async function publishAgentRelease(
+  payload: {
+    readonly channel: "pilot" | "all";
+    readonly version: string;
+    readonly minSupportedVersion?: string;
+    readonly releaseNotes?: string;
+    readonly artifacts: {
+      readonly windows?: { url: string; sha256: string; signature: string };
+      readonly linux?: { url: string; sha256: string; signature: string };
+    };
+  },
+  fetcher: Fetcher = fetch,
+): Promise<AgentReleaseChannelRecord> {
+  const res = await fetcher("/v1/agent-releases", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, "Failed to publish signed agent release");
+}
+
+export async function promotePilotReleaseToAll(
+  releaseNotes?: string,
+  fetcher: Fetcher = fetch,
+): Promise<AgentReleaseChannelRecord> {
+  const res = await fetcher("/v1/agent-releases", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ promoteFrom: "pilot", channel: "all", releaseNotes }),
+  });
+  return parseJsonOrThrow(res, "Failed to promote pilot release to all");
+}
+
+export async function updateRmmConnection(
+  connectionId: string,
+  patch: { readonly enabled?: boolean; readonly dispatchEnabled?: boolean; readonly displayName?: string },
+  fetcher: Fetcher = fetch,
+): Promise<RmmConnectionRecord> {
+  const res = await fetcher(`/v1/integrations/rmm/connections/${encodeURIComponent(connectionId)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  return parseJsonOrThrow(res, "Failed to update RMM connection");
+}
+
+export async function syncRmmConnection(
+  connectionId: string,
+  fetcher: Fetcher = fetch,
+): Promise<{ syncedDevices: number; syncedFacts: number }> {
+  const res = await fetcher(`/v1/integrations/rmm/connections/${encodeURIComponent(connectionId)}/sync`, {
+    method: "POST",
+  });
+  return parseJsonOrThrow(res, "Failed to sync RMM connection");
+}
+
+export async function fetchRmmScripts(
+  connectionId: string,
+  approvedOnly = false,
+  fetcher: Fetcher = fetch,
+): Promise<RmmScriptRecord[]> {
+  const q = approvedOnly ? "?approvedOnly=true" : "";
+  const res = await fetcher(`/v1/integrations/rmm/connections/${encodeURIComponent(connectionId)}/scripts${q}`);
+  const data = await parseJsonOrThrow<{ items: RmmScriptRecord[] }>(res, "Failed to load RMM scripts");
+  return data.items;
+}
+
+export async function syncRmmScripts(
+  connectionId: string,
+  fetcher: Fetcher = fetch,
+): Promise<RmmScriptRecord[]> {
+  const res = await fetcher(`/v1/integrations/rmm/connections/${encodeURIComponent(connectionId)}/scripts/sync`, {
+    method: "POST",
+  });
+  const data = await parseJsonOrThrow<{ items: RmmScriptRecord[] }>(res, "Failed to sync RMM scripts");
+  return data.items;
+}
+
+export async function setRmmScriptApproval(
+  connectionId: string,
+  scriptId: string,
+  approved: boolean,
+  fetcher: Fetcher = fetch,
+): Promise<RmmScriptRecord> {
+  const res = await fetcher(
+    `/v1/integrations/rmm/connections/${encodeURIComponent(connectionId)}/scripts/${encodeURIComponent(scriptId)}`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ approved }),
+    },
+  );
+  return parseJsonOrThrow(res, "Failed to update script approval");
+}
+
+export async function fetchDeviceRmmDispatches(
+  tenantId: string,
+  deviceId: string,
+  fetcher: Fetcher = fetch,
+): Promise<RmmDispatchRecord[]> {
+  const res = await fetcher(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/fleet-devices/${encodeURIComponent(deviceId)}/rmm-dispatches`,
+  );
+  const data = await parseJsonOrThrow<{ items: RmmDispatchRecord[] }>(res, "Failed to load script dispatch history");
+  return data.items;
+}
+
+export async function dispatchDeviceRmmScript(
+  tenantId: string,
+  deviceId: string,
+  input: { readonly connectionId: string; readonly scriptId: string; readonly checkId?: string },
+  fetcher: Fetcher = fetch,
+): Promise<RmmDispatchRecord> {
+  const res = await fetcher(
+    `/v1/tenants/${encodeURIComponent(tenantId)}/fleet-devices/${encodeURIComponent(deviceId)}/rmm-dispatch`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+  return parseJsonOrThrow(res, "Failed to dispatch RMM script");
 }

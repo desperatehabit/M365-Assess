@@ -226,4 +226,185 @@ describe("Fleet Devices, RMM & First-Party Agent BFF routes", () => {
       repo.close();
     }
   });
+
+  it("enforces RMM script allow-list, dispatchEnabled toggle, separate RBAC permission, and archives output into Evidence Locker", async () => {
+    const repo = SqliteFleetDevicesRepository.open(":memory:");
+    try {
+      let currentCaller: Caller = {
+        userId: "operator@contoso.example",
+        roles: ["editor"],
+        permissions: [
+          "Integrations.Rmm.Read",
+          "Integrations.Rmm.ReadWrite",
+          "Endpoint.Fleet.Read",
+          "Endpoint.Fleet.ReadWrite",
+        ],
+        tenantScope: { all: true, tenantIds: [] },
+      };
+
+      const archivedBlobs: string[] = [];
+      const createdArtifacts: Array<{ id: string; title: string; source: string }> = [];
+
+      const routes = createFleetDevicesRoutes({
+        repo,
+        adapters: {
+          list: () => [],
+          get: () => ({
+            vendor: "ninjaone",
+            source: "ninjaone",
+            supportsEndpoints: true,
+            supportsNetwork: true,
+            supportsScriptDispatch: true,
+            test: async () => ({ ok: true, message: "ok", capabilities: ["endpoints", "script-dispatch"] }),
+            listOrganisations: async () => [],
+            listDevices: async () => [],
+            getDeviceFacts: async () => [],
+            listScripts: async () => [
+              { externalScriptId: "700", name: "Enable BitLocker", description: "Enables BitLocker" },
+            ],
+            runScript: async () => ({ runRef: "run-900" }),
+            getScriptResult: async () => ({ state: "succeeded", output: "BitLocker enabled successfully" }),
+          }),
+        },
+        evidenceBlobs: {
+          putBlob: async (_tenantId, bytes) => {
+            archivedBlobs.push(bytes.toString("utf8"));
+            return { sha256: "deadbeef", sizeBytes: bytes.length, storageRef: "blob://deadbeef" };
+          },
+          getBlob: async () => Buffer.from(""),
+          verifyBlob: async () => ({ ok: true, actualSha256: "deadbeef" }),
+          deleteBlob: async () => {},
+        },
+        evidenceStore: {
+          createArtifact: async (input) => {
+            const art = { id: "ev-rmm-1", title: input.title, source: input.source };
+            createdArtifacts.push(art);
+            return art as never;
+          },
+          listArtifacts: async () => [],
+          getArtifact: async () => null,
+          getArtifactsByControl: async () => [],
+          listFreshnessPolicies: async () => [],
+          upsertFreshnessPolicy: async () => ({}) as never,
+          deleteFreshnessPolicy: async () => false,
+        },
+        resolveCaller: () => currentCaller,
+        now: () => "2026-12-09T19:00:00.000Z",
+      });
+
+      // Create connection (dispatchEnabled defaults to false!)
+      const connRes = await findRoute(routes, "POST", "/v1/integrations/rmm/connections").handler(
+        makeCtx({
+          body: {
+            vendor: "ninjaone",
+            displayName: "NinjaOne Prod",
+            baseUrl: "https://app.ninjarmm.example",
+            secretRef: "ref://rmm/ninja",
+          },
+        }),
+      );
+      expect(connRes.status).toBe(201);
+      const conn = connRes.body as { id: string; dispatchEnabled: boolean };
+      expect(conn.dispatchEnabled).toBe(false);
+
+      // Sync scripts (all start unapproved)
+      const syncScripts = await findRoute(routes, "POST", "/v1/integrations/rmm/connections/:connectionId/scripts/sync").handler(
+        makeCtx({ params: { connectionId: conn.id } }),
+      );
+      expect(syncScripts.status).toBe(200);
+      const scripts = (syncScripts.body as { items: Array<{ id: string; approved: boolean }> }).items;
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0]!.approved).toBe(false);
+
+      // Link a device to the connection
+      const dev = repo.upsertDeviceFromSource({
+        tenantId: "tenant-1",
+        source: "ninjaone",
+        externalId: "ext-101",
+        connectionId: conn.id,
+        kind: "workstation",
+        platform: "windows",
+        hostname: "WKSTN-01",
+        actor: "system",
+      });
+
+      // 1. Caller WITHOUT Endpoint.RmmScriptDispatch.ReadWrite gets 403
+      await expect(
+        findRoute(routes, "POST", "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatch").handler(
+          makeCtx({
+            params: { tenantId: "tenant-1", deviceId: dev.id },
+            body: { connectionId: conn.id, scriptId: scripts[0]!.id },
+          }),
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+
+      // Grant dedicated dispatch permission
+      currentCaller = {
+        ...currentCaller,
+        permissions: [...(currentCaller.permissions ?? []), "Endpoint.RmmScriptDispatch.ReadWrite"],
+      };
+
+      // 2. Connection with dispatchEnabled=false gets 403
+      await expect(
+        findRoute(routes, "POST", "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatch").handler(
+          makeCtx({
+            params: { tenantId: "tenant-1", deviceId: dev.id },
+            body: { connectionId: conn.id, scriptId: scripts[0]!.id },
+          }),
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+
+      // Enable dispatch on connection
+      await findRoute(routes, "PUT", "/v1/integrations/rmm/connections/:connectionId").handler(
+        makeCtx({ params: { connectionId: conn.id }, body: { dispatchEnabled: true } }),
+      );
+
+      // 3. Unapproved script gets 403
+      await expect(
+        findRoute(routes, "POST", "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatch").handler(
+          makeCtx({
+            params: { tenantId: "tenant-1", deviceId: dev.id },
+            body: { connectionId: conn.id, scriptId: scripts[0]!.id },
+          }),
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+
+      // Approve script on allow-list
+      const approveRes = await findRoute(routes, "PUT", "/v1/integrations/rmm/connections/:connectionId/scripts/:scriptId").handler(
+        makeCtx({
+          params: { connectionId: conn.id, scriptId: scripts[0]!.id },
+          body: { approved: true },
+        }),
+      );
+      expect(approveRes.status).toBe(200);
+      expect((approveRes.body as { approved: boolean }).approved).toBe(true);
+
+      // 4. Arbitrary scriptText gets 403
+      await expect(
+        findRoute(routes, "POST", "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatch").handler(
+          makeCtx({
+            params: { tenantId: "tenant-1", deviceId: dev.id },
+            body: { connectionId: conn.id, scriptId: scripts[0]!.id, scriptText: "whoami" },
+          }),
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+
+      // 5. All gates satisfied -> 201 + output archived into Evidence Locker!
+      const dispatchRes = await findRoute(routes, "POST", "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatch").handler(
+        makeCtx({
+          params: { tenantId: "tenant-1", deviceId: dev.id },
+          body: { connectionId: conn.id, scriptId: scripts[0]!.id, checkId: "WIN-DISK-001" },
+        }),
+      );
+      expect(dispatchRes.status).toBe(201);
+      const disp = dispatchRes.body as { state: string; output: string; evidenceArtifactId: string | null };
+      expect(disp.state).toBe("succeeded");
+      expect(disp.output).toContain("BitLocker enabled");
+      expect(disp.evidenceArtifactId).toBe("ev-rmm-1");
+      expect(archivedBlobs).toHaveLength(1);
+      expect(createdArtifacts[0]?.title).toContain("Enable BitLocker");
+    } finally {
+      repo.close();
+    }
+  });
 });

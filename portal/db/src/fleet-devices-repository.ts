@@ -17,6 +17,75 @@ import {
 
 type Row = Record<string, unknown>;
 
+export interface AgentReleaseDbRow {
+  channel: "pilot" | "all";
+  version: string;
+  artifacts: {
+    windows?: { url: string; sha256: string; signature: string };
+    linux?: { url: string; sha256: string; signature: string };
+  };
+  minSupportedVersion: string | null;
+  releaseNotes: string;
+  promotedFrom: "pilot" | "all" | null;
+  publishedBy: string;
+  publishedAt: string;
+  updatedAt: string;
+}
+
+export interface AgentReleaseHistoryDbRow {
+  id: string;
+  channel: "pilot" | "all";
+  version: string;
+  action: "published" | "promoted" | "rolled-back";
+  actor: string;
+  at: string;
+  notes: string;
+}
+
+export interface AgentEvidenceUploadDbRow {
+  id: string;
+  agentId: string;
+  tenantId: string;
+  deviceId: string;
+  evidenceArtifactId: string;
+  filename: string;
+  sha256: string;
+  checkIds: string[];
+  uploadedAt: string;
+}
+
+export interface RmmScriptDbRow {
+  id: string;
+  connectionId: string;
+  externalScriptId: string;
+  name: string;
+  description: string | null;
+  approved: boolean;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RmmDispatchDbRow {
+  id: string;
+  tenantId: string;
+  deviceId: string;
+  connectionId: string;
+  scriptId: string;
+  scriptName: string | null;
+  externalDeviceId: string;
+  externalScriptId: string;
+  runRef: string | null;
+  params: Record<string, unknown>;
+  state: "queued" | "running" | "succeeded" | "failed";
+  output: string;
+  evidenceArtifactId: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  completedAt: string | null;
+}
+
 export interface FleetDeviceDbRow {
   id: string;
   tenantId: string;
@@ -1205,5 +1274,429 @@ export class SqliteFleetDevicesRepository {
       now,
     );
     return updated;
+  }
+
+  // ---- Approved RMM Script Allow-List & Gated Dispatches (migration 0147) ----
+
+  upsertRmmScripts(
+    connectionId: string,
+    scripts: readonly { externalScriptId: string; name: string; description?: string | null }[],
+    timestamp?: string,
+  ): RmmScriptDbRow[] {
+    const now = timestamp ?? new Date().toISOString();
+    const tx = this.db.transaction(() => {
+      for (const script of scripts) {
+        const extId = script.externalScriptId.trim();
+        const name = script.name.trim();
+        if (!extId || !name) continue;
+        const existing = this.db
+          .prepare("SELECT id FROM rmm_scripts WHERE connection_id = ? AND external_script_id = ?")
+          .get(connectionId, extId) as { id: string } | undefined;
+        if (existing) {
+          this.db
+            .prepare("UPDATE rmm_scripts SET name = ?, description = ?, updated_at = ? WHERE id = ?")
+            .run(name, script.description?.trim() || null, now, existing.id);
+        } else {
+          this.db
+            .prepare(
+              `INSERT INTO rmm_scripts
+                (id, connection_id, external_script_id, name, description, approved, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+            )
+            .run(`rmmscr_${randomUUID()}`, connectionId, extId, name, script.description?.trim() || null, now, now);
+        }
+      }
+    });
+    tx();
+    return this.listRmmScripts(connectionId);
+  }
+
+  listRmmScripts(connectionId: string, options: { approvedOnly?: boolean } = {}): RmmScriptDbRow[] {
+    const sql = options.approvedOnly
+      ? "SELECT * FROM rmm_scripts WHERE connection_id = ? AND approved = 1 ORDER BY name ASC"
+      : "SELECT * FROM rmm_scripts WHERE connection_id = ? ORDER BY approved DESC, name ASC";
+    const rows = this.db.prepare(sql).all(connectionId) as Row[];
+    return rows.map((row) => ({
+      id: String(row["id"]),
+      connectionId: String(row["connection_id"]),
+      externalScriptId: String(row["external_script_id"]),
+      name: String(row["name"]),
+      description: row["description"] == null ? null : String(row["description"]),
+      approved: Number(row["approved"] ?? 0) === 1,
+      approvedBy: row["approved_by"] == null ? null : String(row["approved_by"]),
+      approvedAt: row["approved_at"] == null ? null : String(row["approved_at"]),
+      createdAt: String(row["created_at"]),
+      updatedAt: String(row["updated_at"]),
+    }));
+  }
+
+  getRmmScript(connectionId: string, scriptId: string): RmmScriptDbRow | null {
+    const row = this.db
+      .prepare("SELECT * FROM rmm_scripts WHERE connection_id = ? AND id = ?")
+      .get(connectionId, scriptId) as Row | undefined;
+    if (!row) return null;
+    return {
+      id: String(row["id"]),
+      connectionId: String(row["connection_id"]),
+      externalScriptId: String(row["external_script_id"]),
+      name: String(row["name"]),
+      description: row["description"] == null ? null : String(row["description"]),
+      approved: Number(row["approved"] ?? 0) === 1,
+      approvedBy: row["approved_by"] == null ? null : String(row["approved_by"]),
+      approvedAt: row["approved_at"] == null ? null : String(row["approved_at"]),
+      createdAt: String(row["created_at"]),
+      updatedAt: String(row["updated_at"]),
+    };
+  }
+
+  setRmmScriptApproval(
+    connectionId: string,
+    scriptId: string,
+    approved: boolean,
+    actor: string,
+    timestamp?: string,
+  ): RmmScriptDbRow | null {
+    const existing = this.getRmmScript(connectionId, scriptId);
+    if (!existing) return null;
+    const now = timestamp ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE rmm_scripts
+         SET approved = ?, approved_by = ?, approved_at = ?, updated_at = ?
+         WHERE connection_id = ? AND id = ?`,
+      )
+      .run(approved ? 1 : 0, approved ? actor : null, approved ? now : null, now, connectionId, scriptId);
+    const updated = this.getRmmScript(connectionId, scriptId)!;
+    this.writeAudit(
+      approved ? "rmm_script.approved" : "rmm_script.revoked",
+      "rmm_script",
+      scriptId,
+      actor,
+      "_global",
+      { approved: existing.approved },
+      { approved: updated.approved },
+      now,
+    );
+    return updated;
+  }
+
+  createRmmDispatch(input: {
+    tenantId: string;
+    deviceId: string;
+    connectionId: string;
+    scriptId: string;
+    externalDeviceId: string;
+    externalScriptId: string;
+    runRef: string | null;
+    params: Record<string, unknown>;
+    state: "queued" | "running" | "succeeded" | "failed";
+    output: string;
+    evidenceArtifactId?: string | null;
+    requestedBy: string;
+    requestedAt?: string;
+    completedAt?: string | null;
+  }): RmmDispatchDbRow {
+    const id = `rmmdsp_${randomUUID()}`;
+    const now = input.requestedAt ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO rmm_dispatches
+          (id, tenant_id, device_id, connection_id, script_id, external_device_id, external_script_id,
+           run_ref, params_json, state, output, evidence_artifact_id, requested_by, requested_at, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.tenantId,
+        input.deviceId,
+        input.connectionId,
+        input.scriptId,
+        input.externalDeviceId,
+        input.externalScriptId,
+        input.runRef,
+        JSON.stringify(input.params ?? {}),
+        input.state,
+        input.output ?? "",
+        input.evidenceArtifactId ?? null,
+        input.requestedBy,
+        now,
+        input.completedAt ?? null,
+      );
+    this.writeAudit(
+      "rmm_dispatch.executed",
+      "rmm_dispatch",
+      id,
+      input.requestedBy,
+      input.tenantId,
+      null,
+      {
+        deviceId: input.deviceId,
+        scriptId: input.scriptId,
+        state: input.state,
+        evidenceArtifactId: input.evidenceArtifactId ?? null,
+      },
+      now,
+    );
+    return this.getRmmDispatch(input.tenantId, id)!;
+  }
+
+  getRmmDispatch(tenantId: string, dispatchId: string): RmmDispatchDbRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT d.*, s.name AS script_name
+         FROM rmm_dispatches d
+         LEFT JOIN rmm_scripts s ON s.id = d.script_id
+         WHERE d.tenant_id = ? AND d.id = ?`,
+      )
+      .get(tenantId, dispatchId) as Row | undefined;
+    if (!row) return null;
+    let params: Record<string, unknown> = {};
+    try {
+      params = JSON.parse(String(row["params_json"] ?? "{}")) as Record<string, unknown>;
+    } catch {
+      params = {};
+    }
+    return {
+      id: String(row["id"]),
+      tenantId: String(row["tenant_id"]),
+      deviceId: String(row["device_id"]),
+      connectionId: String(row["connection_id"]),
+      scriptId: String(row["script_id"]),
+      scriptName: row["script_name"] == null ? null : String(row["script_name"]),
+      externalDeviceId: String(row["external_device_id"]),
+      externalScriptId: String(row["external_script_id"]),
+      runRef: row["run_ref"] == null ? null : String(row["run_ref"]),
+      params,
+      state: String(row["state"]) as RmmDispatchDbRow["state"],
+      output: String(row["output"] ?? ""),
+      evidenceArtifactId: row["evidence_artifact_id"] == null ? null : String(row["evidence_artifact_id"]),
+      requestedBy: String(row["requested_by"]),
+      requestedAt: String(row["requested_at"]),
+      completedAt: row["completed_at"] == null ? null : String(row["completed_at"]),
+    };
+  }
+
+  listRmmDispatches(tenantId: string, deviceId?: string): RmmDispatchDbRow[] {
+    const rows = (
+      deviceId
+        ? this.db
+            .prepare(
+              `SELECT d.*, s.name AS script_name
+               FROM rmm_dispatches d
+               LEFT JOIN rmm_scripts s ON s.id = d.script_id
+               WHERE d.tenant_id = ? AND d.device_id = ?
+               ORDER BY d.requested_at DESC`,
+            )
+            .all(tenantId, deviceId)
+        : this.db
+            .prepare(
+              `SELECT d.*, s.name AS script_name
+               FROM rmm_dispatches d
+               LEFT JOIN rmm_scripts s ON s.id = d.script_id
+               WHERE d.tenant_id = ?
+               ORDER BY d.requested_at DESC`,
+            )
+            .all(tenantId)
+    ) as Row[];
+    return rows.map((row) => {
+      let params: Record<string, unknown> = {};
+      try {
+        params = JSON.parse(String(row["params_json"] ?? "{}")) as Record<string, unknown>;
+      } catch {
+        params = {};
+      }
+      return {
+        id: String(row["id"]),
+        tenantId: String(row["tenant_id"]),
+        deviceId: String(row["device_id"]),
+        connectionId: String(row["connection_id"]),
+        scriptId: String(row["script_id"]),
+        scriptName: row["script_name"] == null ? null : String(row["script_name"]),
+        externalDeviceId: String(row["external_device_id"]),
+        externalScriptId: String(row["external_script_id"]),
+        runRef: row["run_ref"] == null ? null : String(row["run_ref"]),
+        params,
+        state: String(row["state"]) as RmmDispatchDbRow["state"],
+        output: String(row["output"] ?? ""),
+        evidenceArtifactId: row["evidence_artifact_id"] == null ? null : String(row["evidence_artifact_id"]),
+        requestedBy: String(row["requested_by"]),
+        requestedAt: String(row["requested_at"]),
+        completedAt: row["completed_at"] == null ? null : String(row["completed_at"]),
+      };
+    });
+  }
+
+  // ---- Signed Agent Release Channels & Evidence Uploads (migration 0148) ----
+
+  listAgentReleases(): AgentReleaseDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agent_releases ORDER BY CASE channel WHEN 'pilot' THEN 0 ELSE 1 END")
+      .all() as Row[];
+    return rows.map((row) => ({
+      channel: (String(row["channel"]) === "all" ? "all" : "pilot") as "pilot" | "all",
+      version: String(row["version"]),
+      artifacts: (() => {
+        try {
+          return JSON.parse(String(row["artifacts_json"] ?? "{}")) as AgentReleaseDbRow["artifacts"];
+        } catch {
+          return {};
+        }
+      })(),
+      minSupportedVersion: row["min_supported_version"] == null ? null : String(row["min_supported_version"]),
+      releaseNotes: String(row["release_notes"] ?? ""),
+      promotedFrom: row["promoted_from"] == null ? null : (String(row["promoted_from"]) as "pilot" | "all"),
+      publishedBy: String(row["published_by"]),
+      publishedAt: String(row["published_at"]),
+      updatedAt: String(row["updated_at"]),
+    }));
+  }
+
+  getAgentRelease(channel: "pilot" | "all"): AgentReleaseDbRow | null {
+    return this.listAgentReleases().find((r) => r.channel === channel) ?? null;
+  }
+
+  upsertAgentRelease(input: {
+    channel: "pilot" | "all";
+    version: string;
+    artifacts: AgentReleaseDbRow["artifacts"];
+    minSupportedVersion?: string | null;
+    releaseNotes?: string;
+    promotedFrom?: "pilot" | "all" | null;
+    action?: "published" | "promoted" | "rolled-back";
+    actor: string;
+    now?: string;
+  }): AgentReleaseDbRow {
+    const now = input.now ?? new Date().toISOString();
+    const existing = this.getAgentRelease(input.channel);
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO agent_releases
+            (channel, version, artifacts_json, min_supported_version, release_notes, promoted_from,
+             published_by, published_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(channel) DO UPDATE SET
+             version = excluded.version,
+             artifacts_json = excluded.artifacts_json,
+             min_supported_version = excluded.min_supported_version,
+             release_notes = excluded.release_notes,
+             promoted_from = excluded.promoted_from,
+             published_by = excluded.published_by,
+             published_at = excluded.published_at,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          input.channel,
+          input.version.trim(),
+          JSON.stringify(input.artifacts ?? {}),
+          input.minSupportedVersion?.trim() || null,
+          input.releaseNotes?.trim() ?? "",
+          input.promotedFrom ?? null,
+          input.actor,
+          now,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO agent_release_history (id, channel, version, action, actor, at, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          `agrel_${randomUUID()}`,
+          input.channel,
+          input.version.trim(),
+          input.action ?? "published",
+          input.actor,
+          now,
+          input.releaseNotes?.trim() ?? "",
+        );
+    });
+    tx();
+    const saved = this.getAgentRelease(input.channel)!;
+    this.writeAudit(
+      `agent_release.${input.action ?? "published"}`,
+      "agent_release",
+      input.channel,
+      input.actor,
+      "_global",
+      existing ? { version: existing.version } : null,
+      { channel: saved.channel, version: saved.version },
+      now,
+    );
+    return saved;
+  }
+
+  promotePilotReleaseToAll(actor: string, notes?: string, timestamp?: string): AgentReleaseDbRow | null {
+    const pilot = this.getAgentRelease("pilot");
+    if (!pilot) return null;
+    return this.upsertAgentRelease({
+      channel: "all",
+      version: pilot.version,
+      artifacts: pilot.artifacts,
+      minSupportedVersion: pilot.minSupportedVersion,
+      releaseNotes: notes?.trim() || pilot.releaseNotes || `Promoted v${pilot.version} from pilot`,
+      promotedFrom: "pilot",
+      action: "promoted",
+      actor,
+      now: timestamp,
+    });
+  }
+
+  listAgentReleaseHistory(limit = 30): AgentReleaseHistoryDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agent_release_history ORDER BY at DESC LIMIT ?")
+      .all(limit) as Row[];
+    return rows.map((row) => ({
+      id: String(row["id"]),
+      channel: (String(row["channel"]) === "all" ? "all" : "pilot") as "pilot" | "all",
+      version: String(row["version"]),
+      action: String(row["action"]) as AgentReleaseHistoryDbRow["action"],
+      actor: String(row["actor"]),
+      at: String(row["at"]),
+      notes: String(row["notes"] ?? ""),
+    }));
+  }
+
+  recordAgentEvidenceUpload(input: {
+    agentId: string;
+    tenantId: string;
+    deviceId: string;
+    evidenceArtifactId: string;
+    filename: string;
+    sha256: string;
+    checkIds: readonly string[];
+    uploadedAt?: string;
+  }): AgentEvidenceUploadDbRow {
+    const id = `agev_${randomUUID()}`;
+    const uploadedAt = input.uploadedAt ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO agent_evidence_uploads
+          (id, agent_id, tenant_id, device_id, evidence_artifact_id, filename, sha256, check_ids_json, uploaded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.agentId,
+        input.tenantId,
+        input.deviceId,
+        input.evidenceArtifactId,
+        input.filename,
+        input.sha256,
+        JSON.stringify(input.checkIds ?? []),
+        uploadedAt,
+      );
+    return {
+      id,
+      agentId: input.agentId,
+      tenantId: input.tenantId,
+      deviceId: input.deviceId,
+      evidenceArtifactId: input.evidenceArtifactId,
+      filename: input.filename,
+      sha256: input.sha256,
+      checkIds: [...input.checkIds],
+      uploadedAt,
+    };
   }
 }

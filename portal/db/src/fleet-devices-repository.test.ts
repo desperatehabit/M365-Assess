@@ -136,6 +136,33 @@ describe("SqliteFleetDevicesRepository (migration 0144)", () => {
       const revoked = repo.revokeAgent("tenant-1", agent.id, "admin@contoso.example");
       expect(revoked?.state).toBe("revoked");
       expect(revoked?.revokedAt).not.toBeNull();
+
+      // Phase 7A: Approved script allow-list & dispatches (migration 0147)
+      const scripts = repo.upsertRmmScripts(conn.id, [
+        { externalScriptId: "700", name: "Enable BitLocker", description: "Hardening script" },
+      ]);
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0]!.approved).toBe(false);
+
+      const approved = repo.setRmmScriptApproval(conn.id, scripts[0]!.id, true, "admin@contoso.example");
+      expect(approved?.approved).toBe(true);
+
+      const dispatch = repo.createRmmDispatch({
+        tenantId: "tenant-1",
+        deviceId: dev.id,
+        connectionId: conn.id,
+        scriptId: scripts[0]!.id,
+        externalDeviceId: "ext-1",
+        externalScriptId: "700",
+        runRef: "run-1",
+        params: {},
+        state: "succeeded",
+        output: "OK",
+        evidenceArtifactId: "ev-1",
+        requestedBy: "admin@contoso.example",
+      });
+      expect(dispatch.evidenceArtifactId).toBe("ev-1");
+      expect(repo.listRmmDispatches("tenant-1", dev.id)).toHaveLength(1);
     } finally {
       repo.close();
     }

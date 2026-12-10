@@ -24,8 +24,11 @@ import {
 import { JobCancelledError, JobTimeoutError } from "./supervisor.js";
 
 export const DEFAULT_POOL_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
-export const DEFAULT_POOL_MAX_HOSTS = 6;
+export const DEFAULT_POOL_MAX_HOSTS = 8;
+export const DEFAULT_MAX_HOSTS_PER_TENANT = 2;
 export const DEFAULT_HOST_STARTUP_TIMEOUT_MS = 30_000;
+
+const REPORT_ENTRYPOINT_PATTERN = /(^|-)reports?\.ps1$/i;
 
 const ENTRYPOINT_PATTERN = /^[a-z0-9][a-z0-9-]*\.ps1$/;
 const HOST_SCRIPT_NAME = "worker-host.ps1";
@@ -60,8 +63,10 @@ export interface FeatureWorkerPoolOptions {
   readonly tempRoot?: string;
   /** How long an idle warm host stays alive before shutting down. Defaults to 10 minutes. */
   readonly idleTimeoutMs?: number;
-  /** Maximum number of concurrent warm hosts across tenants/purposes. Defaults to 6. */
+  /** Maximum number of concurrent warm hosts across tenants/purposes. Defaults to 8. */
   readonly maxHosts?: number;
+  /** Maximum parallel warm hosts per (tenant, purpose, lane). Defaults to 2 (least-busy routing). */
+  readonly maxHostsPerTenant?: number;
   /** Startup timeout waiting for worker-host.ps1 readiness. Defaults to 30 seconds. */
   readonly startupTimeoutMs?: number;
 }
@@ -114,11 +119,37 @@ function killHostTree(child: ChildProcess): void {
   }
 }
 
-function poolKeyForJob(job: FeatureJob): string {
+function laneForEntrypoint(entrypoint: string): "report" | "interactive" {
+  return REPORT_ENTRYPOINT_PATTERN.test(entrypoint) ? "report" : "interactive";
+}
+
+function poolGroupKeyForJob(entrypoint: string, job: FeatureJob): string {
   const tenantId = typeof job.tenantId === "string" ? job.tenantId : "";
   const cred = job["credential"] as { purpose?: unknown } | undefined;
   const purpose = typeof cred?.purpose === "string" && cred.purpose.length > 0 ? cred.purpose : "reader";
-  return `${tenantId}::${purpose}`;
+  const lane = laneForEntrypoint(entrypoint);
+  return `${tenantId}::${purpose}::${lane}`;
+}
+
+function waitForTurn(previous: Promise<void>, signal: AbortSignal | undefined, jobId: string): Promise<void> {
+  if (!signal) return previous;
+  if (signal.aborted) return Promise.reject(new JobCancelledError(jobId));
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new JobCancelledError(jobId));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    previous.then(
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 export class FeatureWorkerPool {
@@ -129,6 +160,7 @@ export class FeatureWorkerPool {
   private readonly tempRoot: string | undefined;
   private readonly idleTimeoutMs: number;
   private readonly maxHosts: number;
+  private readonly maxHostsPerTenant: number;
   private readonly startupTimeoutMs: number;
   private readonly slots = new Map<string, HostSlot>();
   private closed = false;
@@ -141,6 +173,10 @@ export class FeatureWorkerPool {
     this.tempRoot = options.tempRoot;
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_POOL_IDLE_TIMEOUT_MS;
     this.maxHosts = Math.max(1, options.maxHosts ?? DEFAULT_POOL_MAX_HOSTS);
+    this.maxHostsPerTenant = Math.max(
+      1,
+      Math.min(this.maxHosts, options.maxHostsPerTenant ?? DEFAULT_MAX_HOSTS_PER_TENANT),
+    );
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_HOST_STARTUP_TIMEOUT_MS;
   }
 
@@ -191,15 +227,16 @@ export class FeatureWorkerPool {
       throw new JobCancelledError(jobId);
     }
 
-    const key = poolKeyForJob(job);
-    const slot = this.getOrCreateSlot(key);
+    const groupKey = poolGroupKeyForJob(entrypoint, job);
+    const slot = this.pickLeastBusySlot(groupKey);
     slot.busyCount += 1;
     if (slot.idleTimer !== null) {
       clearTimeout(slot.idleTimer);
       slot.idleTimer = null;
     }
 
-    // Serialize execution per host slot so one pwsh runspace serves requests in FIFO order.
+    // Serialize execution per host slot; aborting while queued drops out immediately without
+    // waiting for the slow job ahead or blocking jobs behind it.
     const previous = slot.tail;
     let releaseQueue!: () => void;
     slot.tail = new Promise<void>((resolve) => {
@@ -207,7 +244,7 @@ export class FeatureWorkerPool {
     });
 
     try {
-      await previous;
+      await waitForTurn(previous, signal, jobId);
       if (this.closed) {
         throw new FeatureWorkerError("worker.failed", "worker pool is closed");
       }
@@ -233,25 +270,44 @@ export class FeatureWorkerPool {
     this.slots.clear();
   }
 
-  private getOrCreateSlot(key: string): HostSlot {
-    const existing = this.slots.get(key);
-    if (existing !== undefined) {
-      return existing;
+  private pickLeastBusySlot(groupKey: string): HostSlot {
+    const prefix = `${groupKey}#`;
+    const groupSlots: HostSlot[] = [];
+    for (const [k, s] of this.slots.entries()) {
+      if (k.startsWith(prefix)) groupSlots.push(s);
     }
-    this.evictIdleIfFull();
-    const slot: HostSlot = {
-      key,
-      child: null,
-      ready: null,
-      pending: null,
-      tail: Promise.resolve(),
-      busyCount: 0,
-      lastUsedAt: Date.now(),
-      idleTimer: null,
-      stderrTail: "",
-    };
-    this.slots.set(key, slot);
-    return slot;
+
+    // Prefer an idle warm host first so sequential requests stay on one warm runspace.
+    const idle = groupSlots.find((s) => s.busyCount === 0);
+    if (idle) return idle;
+
+    // If all slots in this group are busy and we have room under maxHostsPerTenant, spawn another warm host.
+    if (groupSlots.length < this.maxHostsPerTenant) {
+      this.evictIdleIfFull();
+      let idx = 0;
+      while (this.slots.has(`${prefix}${idx}`)) idx += 1;
+      const key = `${prefix}${idx}`;
+      const slot: HostSlot = {
+        key,
+        child: null,
+        ready: null,
+        pending: null,
+        tail: Promise.resolve(),
+        busyCount: 0,
+        lastUsedAt: Date.now(),
+        idleTimer: null,
+        stderrTail: "",
+      };
+      this.slots.set(key, slot);
+      return slot;
+    }
+
+    // Otherwise pick the least-busy slot in the group.
+    let best = groupSlots[0]!;
+    for (const candidate of groupSlots) {
+      if (candidate.busyCount < best.busyCount) best = candidate;
+    }
+    return best;
   }
 
   private evictIdleIfFull(): void {

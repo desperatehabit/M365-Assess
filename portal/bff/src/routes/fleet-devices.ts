@@ -1,6 +1,6 @@
 // Unified Multi-Surface Fleet Devices, RMM/Network Integrations & First-Party Agent Routes
 // (Phases 6/7/8 — EPIC-044, EPIC-045, EPIC-047, EPIC-048).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   isAgentRole,
   isDeviceFactKind,
@@ -25,7 +25,11 @@ import {
   type RmmConnectionRecord,
   type TenantSourceAssignmentRecord,
 } from "@m365-assess/contracts/fleet-devices";
+import type { EvidenceLinkInput } from "@m365-assess/contracts/evidence";
 import type { SqliteFleetDevicesRepository } from "@m365-assess/db";
+import type { CredentialStore } from "../credentials/store.js";
+import type { EvidenceBlobStore } from "../domain/evidence/storage.js";
+import type { EvidenceStore } from "./evidence.js";
 import {
   createDefaultAdapterRegistry,
   type FleetAdapterRegistry,
@@ -46,11 +50,16 @@ export const RMM_CONNECTION_ITEM_PATH = "/v1/integrations/rmm/connections/:conne
 export const RMM_CONNECTION_TEST_PATH = "/v1/integrations/rmm/connections/:connectionId/test";
 export const RMM_CONNECTION_SYNC_PATH = "/v1/integrations/rmm/connections/:connectionId/sync";
 export const RMM_CONNECTION_CLIENT_MAP_PATH = "/v1/integrations/rmm/connections/:connectionId/client-map";
+export const RMM_CONNECTION_SCRIPTS_PATH = "/v1/integrations/rmm/connections/:connectionId/scripts";
+export const RMM_CONNECTION_SCRIPTS_SYNC_PATH = "/v1/integrations/rmm/connections/:connectionId/scripts/sync";
+export const RMM_CONNECTION_SCRIPT_ITEM_PATH = "/v1/integrations/rmm/connections/:connectionId/scripts/:scriptId";
 
 export const FLEET_DEVICES_RECONCILIATION_PATH = "/v1/tenants/:tenantId/fleet-devices/reconciliation";
 export const FLEET_DEVICES_PATH = "/v1/tenants/:tenantId/fleet-devices";
 export const FLEET_DEVICE_ITEM_PATH = "/v1/tenants/:tenantId/fleet-devices/:deviceId";
 export const FLEET_DEVICE_FACTS_PATH = "/v1/tenants/:tenantId/fleet-devices/:deviceId/facts";
+export const FLEET_DEVICE_RMM_DISPATCH_PATH = "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatch";
+export const FLEET_DEVICE_RMM_DISPATCHES_PATH = "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatches";
 export const TENANT_SOURCE_ASSIGNMENTS_PATH = "/v1/tenants/:tenantId/source-assignments";
 
 export const TENANT_AGENTS_PATH = "/v1/tenants/:tenantId/agents";
@@ -60,12 +69,15 @@ export const TENANT_AGENT_ROLE_PATH = "/v1/tenants/:tenantId/agents/:agentId/rol
 
 export const AGENT_ENROL_PATH = "/v1/agent/enrol";
 export const AGENT_CHECKIN_PATH = "/v1/agent/checkin";
+export const AGENT_EVIDENCE_PATH = "/v1/agent/evidence";
+export const AGENT_RELEASES_PATH = "/v1/agent-releases";
 
 export const FLEET_PERMISSIONS = {
   rmmRead: "Integrations.Rmm.Read",
   rmmWrite: "Integrations.Rmm.ReadWrite",
   fleetRead: "Endpoint.Fleet.Read",
   fleetWrite: "Endpoint.Fleet.ReadWrite",
+  rmmDispatch: "Endpoint.RmmScriptDispatch.ReadWrite",
   agentsRead: "Endpoint.Agents.Read",
   agentsWrite: "Endpoint.Agents.ReadWrite",
 } as const;
@@ -76,6 +88,9 @@ export const DEFAULT_CHECK_SET_VERSION = "1.0.0";
 export interface FleetDevicesRouteOptions {
   readonly repo: SqliteFleetDevicesRepository;
   readonly adapters?: FleetAdapterRegistry;
+  readonly credentialStore?: CredentialStore;
+  readonly evidenceStore?: EvidenceStore;
+  readonly evidenceBlobs?: EvidenceBlobStore;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
   readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
   readonly now?: () => string;
@@ -219,7 +234,12 @@ function headerValue(ctx: RequestContext, name: string): string | null {
 }
 
 export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Route[] {
-  const adapters = options.adapters ?? createDefaultAdapterRegistry();
+  const adapters =
+    options.adapters ??
+    createDefaultAdapterRegistry(
+      undefined,
+      options.credentialStore ? { credentialStore: options.credentialStore, now: options.now } : undefined,
+    );
   const now = options.now ?? (() => new Date().toISOString());
 
   // ---- RMM & Network Connections ----
@@ -914,6 +934,417 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     return { status: 200, body: response };
   }
 
+  // ---- Approved RMM Script Allow-List & Gated Dispatch (Phase 7A / EPIC-045 §8, §9) ----
+
+  async function handleListConnectionScripts(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.rmmRead);
+    const connectionId = requireParam(ctx, "connectionId");
+    const conn = options.repo.getConnection(connectionId);
+    if (!conn) throw new AppError("rmm.connection_not_found", `connection '${connectionId}' not found`, 404);
+    const approvedOnly = ctx.query?.get("approvedOnly") === "true";
+    return { status: 200, body: { items: options.repo.listRmmScripts(connectionId, { approvedOnly }) } };
+  }
+
+  async function handleSyncConnectionScripts(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    const connectionId = requireParam(ctx, "connectionId");
+    const conn = options.repo.getConnection(connectionId) as RmmConnectionRecord | null;
+    if (!conn) throw new AppError("rmm.connection_not_found", `connection '${connectionId}' not found`, 404);
+    const adapter = adapters.get(conn.vendor);
+    if (!adapter || !adapter.supportsScriptDispatch) {
+      throw new AppError("rmm.scripts_unsupported", `vendor '${conn.vendor}' does not support script dispatch`, 400);
+    }
+
+    const body = ctx.body ? bodyRecord(ctx) : {};
+    const externalScripts = Array.isArray(body["scripts"])
+      ? (body["scripts"] as Array<{ externalScriptId: string; name: string; description?: string }>)
+      : adapter.listScripts
+        ? await adapter.listScripts(conn)
+        : [];
+
+    const items = options.repo.upsertRmmScripts(connectionId, externalScripts, now());
+    return { status: 200, body: { items, syncedCount: externalScripts.length } };
+  }
+
+  async function handleSetScriptApproval(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    const connectionId = requireParam(ctx, "connectionId");
+    const scriptId = requireParam(ctx, "scriptId");
+    const body = bodyRecord(ctx);
+    if (typeof body["approved"] !== "boolean") {
+      throw invalid("approved", "approved must be a boolean");
+    }
+    const updated = options.repo.setRmmScriptApproval(
+      connectionId,
+      scriptId,
+      body["approved"],
+      caller.userId ?? "system",
+      now(),
+    );
+    if (!updated) throw new AppError("rmm.script_not_found", `script '${scriptId}' not found`, 404);
+    return { status: 200, body: updated };
+  }
+
+  async function handleListDeviceDispatches(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.fleetRead);
+    const tenantId = requireParam(ctx, "tenantId");
+    const deviceId = requireParam(ctx, "deviceId");
+    requireTenantInScope(caller, tenantId);
+    return { status: 200, body: { items: options.repo.listRmmDispatches(tenantId, deviceId) } };
+  }
+
+  async function handleDispatchRmmScript(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    // Dedicated separate permission — cannot be invoked with general RMM or fleet write alone!
+    await authorize(options, caller, FLEET_PERMISSIONS.rmmDispatch);
+    const tenantId = requireParam(ctx, "tenantId");
+    const deviceId = requireParam(ctx, "deviceId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const connectionId = requireString(body, "connectionId", 200);
+    const scriptId = requireString(body, "scriptId", 200);
+    const rawParams = body["params"];
+    const params: Record<string, unknown> =
+      rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
+        ? (rawParams as Record<string, unknown>)
+        : {};
+    const checkId = optionalString(body, "checkId", 64);
+
+    // Reject any attempt to supply arbitrary script text (EPIC-045 §8).
+    if (body["scriptText"] !== undefined || body["command"] !== undefined || body["code"] !== undefined) {
+      throw new AppError(
+        ErrorCodes.forbidden,
+        "arbitrary script text is forbidden; only approved RMM script IDs may be dispatched",
+        403,
+      );
+    }
+
+    const conn = options.repo.getConnection(connectionId) as RmmConnectionRecord | null;
+    if (!conn) throw new AppError("rmm.connection_not_found", `connection '${connectionId}' not found`, 404);
+    if (!conn.enabled) {
+      throw new AppError(ErrorCodes.forbidden, "RMM connection is disabled", 403);
+    }
+    if (!conn.dispatchEnabled) {
+      throw new AppError(
+        ErrorCodes.forbidden,
+        "script dispatch is disabled for this RMM connection (off by default per EPIC-045)",
+        403,
+      );
+    }
+
+    const script = options.repo.getRmmScript(connectionId, scriptId);
+    if (!script) throw new AppError("rmm.script_not_found", `script '${scriptId}' not found`, 404);
+    if (!script.approved) {
+      throw new AppError(
+        ErrorCodes.forbidden,
+        `script '${script.name}' is not on the approved allow-list for this connection`,
+        403,
+      );
+    }
+
+    const device = options.repo.getDevice(tenantId, deviceId);
+    if (!device) throw new AppError("fleet.device_not_found", `device '${deviceId}' not found`, 404);
+    const sourceLink = device.sources.find(
+      (s) => s.source === conn.vendor && (s.connectionId === null || s.connectionId === conn.id),
+    );
+    if (!sourceLink) {
+      throw new AppError(
+        "rmm.device_not_linked",
+        `device '${device.hostname}' is not linked to RMM connection '${conn.displayName}'`,
+        400,
+      );
+    }
+
+    const adapter = adapters.get(conn.vendor);
+    if (!adapter || !adapter.supportsScriptDispatch || !adapter.runScript) {
+      throw new AppError("rmm.dispatch_unsupported", `vendor '${conn.vendor}' does not support script dispatch`, 400);
+    }
+
+    const requestedAt = now();
+    let runRef: string | null = null;
+    let state: "queued" | "running" | "succeeded" | "failed" = "queued";
+    let output = "";
+    let completedAt: string | null = null;
+
+    try {
+      const run = await adapter.runScript(conn, sourceLink.externalId, script.externalScriptId, params);
+      runRef = run.runRef;
+      if (adapter.getScriptResult) {
+        const res = await adapter.getScriptResult(conn, runRef);
+        state = res.state;
+        output = res.output;
+        if (state === "succeeded" || state === "failed") completedAt = now();
+      }
+    } catch (err) {
+      state = "failed";
+      output = err instanceof Error ? err.message : String(err);
+      completedAt = now();
+    }
+
+    // Archive audited script output into the Evidence Locker (EPIC-043 + EPIC-045 §3.4)
+    let evidenceArtifactId: string | null = null;
+    if (options.evidenceStore && options.evidenceBlobs) {
+      const artifactPayload = Buffer.from(
+        JSON.stringify(
+          {
+            tenantId,
+            deviceId: device.id,
+            hostname: device.hostname,
+            connectionId: conn.id,
+            vendor: conn.vendor,
+            scriptId: script.id,
+            externalScriptId: script.externalScriptId,
+            scriptName: script.name,
+            runRef,
+            state,
+            requestedBy: caller.userId ?? "system",
+            requestedAt,
+            completedAt,
+            output,
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+      const stored = await options.evidenceBlobs.putBlob(tenantId, artifactPayload);
+      const links: EvidenceLinkInput[] = checkId
+        ? [{ frameworkId: "cis-controls-v8", controlId: checkId, checkId: checkId.toUpperCase(), findingId: null }]
+        : [];
+      const artifact = await options.evidenceStore.createArtifact({
+        tenantId,
+        filename: `rmm-dispatch-${device.hostname.replace(/[^a-zA-Z0-9._-]/g, "_")}-${script.externalScriptId}.json`,
+        title: `RMM Script Dispatch: ${script.name} on ${device.hostname}`,
+        description: `Audited ${conn.vendor} allow-listed script dispatch (${state}).`,
+        sha256: stored.sha256,
+        mediaType: "application/json",
+        sizeBytes: stored.sizeBytes,
+        source: "remediation-after",
+        sourceRef: `rmm-dispatch:${runRef ?? script.id}`,
+        collectedAt: completedAt ?? requestedAt,
+        collectedBy: caller.userId ?? "system",
+        storageRef: stored.storageRef,
+        links,
+      });
+      evidenceArtifactId = artifact.id;
+    }
+
+    const saved = options.repo.createRmmDispatch({
+      tenantId,
+      deviceId: device.id,
+      connectionId: conn.id,
+      scriptId: script.id,
+      externalDeviceId: sourceLink.externalId,
+      externalScriptId: script.externalScriptId,
+      runRef,
+      params,
+      state,
+      output,
+      evidenceArtifactId,
+      requestedBy: caller.userId ?? "system",
+      requestedAt,
+      completedAt,
+    });
+    return { status: 201, body: saved };
+  }
+
+  // ---- Agent On-Device Evidence Upload & Signed Release Channels (Phase 7B / EPIC-048) ----
+
+  async function handleAgentEvidenceUpload(ctx: RequestContext): Promise<RouteResponse> {
+    const token = headerValue(ctx, "x-agent-token");
+    if (!token) {
+      throw new AppError("agent.unauthenticated", "X-Agent-Token header is required", 401);
+    }
+    const body = bodyRecord(ctx);
+    const agentId = requireString(body, "agentId", 200);
+    const agent = options.repo.getAgentById(agentId);
+    if (!agent || agent.revokedAt !== null || agent.state === "revoked") {
+      throw new AppError("agent.unauthenticated", "invalid or revoked agent credential", 401);
+    }
+    if (!verifyHashConstantTime(agent.credentialHash, token)) {
+      throw new AppError("agent.unauthenticated", "invalid agent credential", 401);
+    }
+
+    if (!options.evidenceStore || !options.evidenceBlobs) {
+      throw new AppError("evidence.unavailable", "Evidence Locker is not configured on this server", 503);
+    }
+
+    const filename = requireString(body, "filename", 255).replace(/[\\/]/g, "_");
+    const title = optionalString(body, "title", 250) ?? `Agent Evidence: ${filename} (${agent.hostname})`;
+    const description =
+      optionalString(body, "description", 1000) ??
+      `Read-only on-device artifact uploaded by portal agent ${agent.id} (${agent.hostname}).`;
+    const mediaType = optionalString(body, "mediaType", 120) ?? "application/json";
+    const expectedSha256 = optionalString(body, "expectedSha256", 128)?.toLowerCase() ?? null;
+
+    let bytes: Buffer;
+    if (typeof body["contentBase64"] === "string" && body["contentBase64"].length > 0) {
+      bytes = Buffer.from(body["contentBase64"], "base64");
+    } else if (typeof body["contentText"] === "string" && body["contentText"].length > 0) {
+      bytes = Buffer.from(body["contentText"], "utf8");
+    } else {
+      throw invalid("contentBase64", "either contentBase64 or contentText is required");
+    }
+    if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024) {
+      throw invalid("contentBase64", "artifact size must be between 1 byte and 10 MB");
+    }
+
+    const actualSha256 = createHash("sha256").update(bytes).digest("hex");
+    if (expectedSha256 && expectedSha256 !== actualSha256) {
+      throw invalid("expectedSha256", "uploaded artifact SHA-256 does not match expectedSha256");
+    }
+
+    const checkIds = Array.isArray(body["checkIds"])
+      ? Array.from(
+          new Set(
+            (body["checkIds"] as unknown[])
+              .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              .map((x) => x.trim().toUpperCase()),
+          ),
+        )
+      : [];
+
+    const uploadedAt = now();
+    const stored = await options.evidenceBlobs.putBlob(agent.tenantId, bytes);
+    const links: EvidenceLinkInput[] = checkIds.map((cid) => ({
+      frameworkId: "cis-controls-v8",
+      controlId: cid,
+      checkId: cid,
+      findingId: null,
+    }));
+
+    const artifact = await options.evidenceStore.createArtifact({
+      tenantId: agent.tenantId,
+      filename,
+      title,
+      description,
+      sha256: stored.sha256,
+      mediaType,
+      sizeBytes: stored.sizeBytes,
+      source: "scheduled-collect",
+      sourceRef: `portal-agent:${agent.id}`,
+      collectedAt: uploadedAt,
+      collectedBy: `agent:${agent.hostname}`,
+      storageRef: stored.storageRef,
+      links,
+    });
+
+    const upload = options.repo.recordAgentEvidenceUpload({
+      agentId: agent.id,
+      tenantId: agent.tenantId,
+      deviceId: agent.deviceId,
+      evidenceArtifactId: artifact.id,
+      filename,
+      sha256: stored.sha256,
+      checkIds,
+      uploadedAt,
+    });
+
+    return {
+      status: 201,
+      body: {
+        uploadId: upload.id,
+        artifactId: artifact.id,
+        tenantId: agent.tenantId,
+        deviceId: agent.deviceId,
+        filename,
+        sha256: stored.sha256,
+        sizeBytes: stored.sizeBytes,
+        checkIds,
+        uploadedAt,
+      },
+    };
+  }
+
+  async function handleListAgentReleases(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.agentsRead);
+    return {
+      status: 200,
+      body: {
+        channels: options.repo.listAgentReleases(),
+        history: options.repo.listAgentReleaseHistory(30),
+      },
+    };
+  }
+
+  async function handlePutAgentRelease(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.agentsWrite);
+    const body = bodyRecord(ctx);
+    const actor = caller.userId ?? "system";
+    const timestamp = now();
+
+    // Support one-click promotion: { promoteFrom: "pilot", channel: "all", releaseNotes? }
+    if (body["promoteFrom"] === "pilot" && (body["channel"] === "all" || body["channel"] === undefined)) {
+      const promoted = options.repo.promotePilotReleaseToAll(
+        actor,
+        optionalString(body, "releaseNotes", 2000) ?? undefined,
+        timestamp,
+      );
+      if (!promoted) {
+        throw new AppError("agent_releases.pilot_missing", "no pilot release exists to promote to all", 404);
+      }
+      return { status: 200, body: promoted };
+    }
+
+    const channel = body["channel"];
+    if (channel !== "pilot" && channel !== "all") {
+      throw invalid("channel", "channel must be 'pilot' or 'all'");
+    }
+    const version = requireString(body, "version", 64);
+    const rawArtifacts = body["artifacts"];
+    if (!rawArtifacts || typeof rawArtifacts !== "object" || Array.isArray(rawArtifacts)) {
+      throw invalid("artifacts", "artifacts object with signed windows and/or linux entries is required");
+    }
+    const artifactsObj = rawArtifacts as Record<string, unknown>;
+    const parsedArtifacts: {
+      windows?: { url: string; sha256: string; signature: string };
+      linux?: { url: string; sha256: string; signature: string };
+    } = {};
+
+    for (const plat of ["windows", "linux"] as const) {
+      const entry = artifactsObj[plat];
+      if (!entry) continue;
+      if (typeof entry !== "object" || Array.isArray(entry)) {
+        throw invalid(`artifacts.${plat}`, `artifacts.${plat} must be an object`);
+      }
+      const rec = entry as Record<string, unknown>;
+      const url = requireString(rec, "url", 1000);
+      const sha256 = requireString(rec, "sha256", 128).toLowerCase();
+      const signature = requireString(rec, "signature", 4000);
+      if (!/^[a-f0-9]{64}$/.test(sha256)) {
+        throw invalid(`artifacts.${plat}.sha256`, "sha256 must be a 64-character hex digest");
+      }
+      if (!url.startsWith("https://")) {
+        throw invalid(`artifacts.${plat}.url`, "release artifact URL must use https://");
+      }
+      parsedArtifacts[plat] = { url, sha256, signature };
+    }
+
+    if (!parsedArtifacts.windows && !parsedArtifacts.linux) {
+      throw invalid("artifacts", "at least one signed platform artifact (windows or linux) is required");
+    }
+
+    const saved = options.repo.upsertAgentRelease({
+      channel,
+      version,
+      artifacts: parsedArtifacts,
+      minSupportedVersion: optionalString(body, "minSupportedVersion", 64),
+      releaseNotes: optionalString(body, "releaseNotes", 2000) ?? "",
+      promotedFrom: null,
+      action: "published",
+      actor,
+      now: timestamp,
+    });
+    return { status: 200, body: saved };
+  }
+
   return [
     // RMM / Network Connections
     { method: "GET", path: RMM_CONNECTIONS_PATH, handler: handleListConnections },
@@ -925,6 +1356,9 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     { method: "POST", path: RMM_CONNECTION_SYNC_PATH, handler: handleSyncConnection },
     { method: "GET", path: RMM_CONNECTION_CLIENT_MAP_PATH, handler: handleGetClientMap },
     { method: "PUT", path: RMM_CONNECTION_CLIENT_MAP_PATH, handler: handlePutClientMap },
+    { method: "GET", path: RMM_CONNECTION_SCRIPTS_PATH, handler: handleListConnectionScripts },
+    { method: "POST", path: RMM_CONNECTION_SCRIPTS_SYNC_PATH, handler: handleSyncConnectionScripts },
+    { method: "PUT", path: RMM_CONNECTION_SCRIPT_ITEM_PATH, handler: handleSetScriptApproval },
     // Fleet Devices (mount static /reconciliation BEFORE /:deviceId)
     { method: "GET", path: FLEET_DEVICES_RECONCILIATION_PATH, handler: handleReconciliation },
     { method: "GET", path: FLEET_DEVICES_PATH, handler: handleListFleetDevices },
@@ -933,6 +1367,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     { method: "PUT", path: FLEET_DEVICE_ITEM_PATH, handler: handleUpdateFleetDevice },
     { method: "DELETE", path: FLEET_DEVICE_ITEM_PATH, handler: handleDeleteFleetDevice },
     { method: "POST", path: FLEET_DEVICE_FACTS_PATH, handler: handleRecordDeviceFact },
+    { method: "GET", path: FLEET_DEVICE_RMM_DISPATCHES_PATH, handler: handleListDeviceDispatches },
+    { method: "POST", path: FLEET_DEVICE_RMM_DISPATCH_PATH, handler: handleDispatchRmmScript },
     { method: "GET", path: TENANT_SOURCE_ASSIGNMENTS_PATH, handler: handleGetSourceAssignments },
     { method: "PUT", path: TENANT_SOURCE_ASSIGNMENTS_PATH, handler: handlePutSourceAssignments },
     // Operator Agent Management
@@ -944,6 +1380,10 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     // Agent Machine-to-Machine Protocol
     { method: "POST", path: AGENT_ENROL_PATH, handler: handleAgentEnrol },
     { method: "POST", path: AGENT_CHECKIN_PATH, handler: handleAgentCheckin },
+    { method: "POST", path: AGENT_EVIDENCE_PATH, handler: handleAgentEvidenceUpload },
+    // Signed Agent Release Channels (pilot -> all)
+    { method: "GET", path: AGENT_RELEASES_PATH, handler: handleListAgentReleases },
+    { method: "PUT", path: AGENT_RELEASES_PATH, handler: handlePutAgentRelease },
   ];
 }
 
@@ -952,6 +1392,7 @@ const tenantParam = { name: "tenantId", in: "path", required: true, schema: { ty
 const connectionParam = { name: "connectionId", in: "path", required: true, schema: { type: "string" } };
 const deviceParam = { name: "deviceId", in: "path", required: true, schema: { type: "string" } };
 const agentParam = { name: "agentId", in: "path", required: true, schema: { type: "string" } };
+const scriptParam = { name: "scriptId", in: "path", required: true, schema: { type: "string" } };
 
 /** OpenAPI fragment (paths omit `/v1` prefix); permission registry derives route permissions from it. */
 export const FLEET_DEVICES_OPENAPI = {
@@ -1252,6 +1693,67 @@ export const FLEET_DEVICES_OPENAPI = {
       },
     },
   },
+  "/integrations/rmm/connections/{connectionId}/scripts": {
+    get: {
+      tags: ["Fleet & RMM"],
+      operationId: "listRmmConnectionScripts",
+      summary: "List discovered and allow-listed RMM scripts for a connection.",
+      permission: FLEET_PERMISSIONS.rmmRead,
+      security: [{ bearerAuth: [] }],
+      parameters: [connectionParam],
+      responses: { "200": { description: "RMM scripts list." } },
+    },
+  },
+  "/integrations/rmm/connections/{connectionId}/scripts/sync": {
+    post: {
+      tags: ["Fleet & RMM"],
+      operationId: "syncRmmConnectionScripts",
+      summary: "Sync script catalog from the RMM vendor (all new scripts default to unapproved).",
+      permission: FLEET_PERMISSIONS.rmmWrite,
+      security: [{ bearerAuth: [] }],
+      parameters: [connectionParam],
+      responses: { "200": { description: "Synced RMM scripts." } },
+    },
+  },
+  "/integrations/rmm/connections/{connectionId}/scripts/{scriptId}": {
+    put: {
+      tags: ["Fleet & RMM"],
+      operationId: "setRmmScriptApproval",
+      summary: "Approve or revoke an RMM script on the connection's allow-list.",
+      permission: FLEET_PERMISSIONS.rmmWrite,
+      security: [{ bearerAuth: [] }],
+      parameters: [connectionParam, scriptParam],
+      responses: {
+        "200": { description: "Updated script allow-list state." },
+        "404": { description: "Script not found.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/fleet-devices/{deviceId}/rmm-dispatches": {
+    get: {
+      tags: ["Fleet & RMM"],
+      operationId: "listDeviceRmmDispatches",
+      summary: "List audited RMM script dispatches and Evidence Locker artifact links for a device.",
+      permission: FLEET_PERMISSIONS.fleetRead,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, deviceParam],
+      responses: { "200": { description: "Device RMM dispatch history." } },
+    },
+  },
+  "/tenants/{tenantId}/fleet-devices/{deviceId}/rmm-dispatch": {
+    post: {
+      tags: ["Fleet & RMM"],
+      operationId: "dispatchDeviceRmmScript",
+      summary: "Dispatch an approved allow-listed RMM script to a device (gated by connection toggle, allow-list, and separate RBAC permission; archives output in Evidence Locker).",
+      permission: FLEET_PERMISSIONS.rmmDispatch,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, deviceParam],
+      responses: {
+        "201": { description: "Script dispatched and audited." },
+        "403": { description: "Dispatch disabled, script unapproved, or missing permission.", ...errorResponse },
+      },
+    },
+  },
   "/agent/enrol": {
     post: {
       tags: ["Portal Agents"],
@@ -1273,6 +1775,42 @@ export const FLEET_DEVICES_OPENAPI = {
       responses: {
         "200": { description: "Check-in accepted." },
         "401": { description: "Invalid or revoked agent credential.", ...errorResponse },
+      },
+    },
+  },
+  "/agent/evidence": {
+    post: {
+      tags: ["Portal Agents"],
+      operationId: "uploadPortalAgentEvidence",
+      summary: "Upload a read-only on-device evidence artifact straight into the tenant's Evidence Locker using X-Agent-Token (EPIC-048).",
+      permission: "Public",
+      responses: {
+        "201": { description: "Evidence artifact archived with SHA-256 integrity." },
+        "400": { description: "Validation or SHA-256 mismatch.", ...errorResponse },
+        "401": { description: "Invalid or revoked agent credential.", ...errorResponse },
+      },
+    },
+  },
+  "/agent-releases": {
+    get: {
+      tags: ["Portal Agents"],
+      operationId: "listPortalAgentReleases",
+      summary: "List signed portal agent release channels (pilot and all) and promotion history.",
+      permission: FLEET_PERMISSIONS.agentsRead,
+      security: [{ bearerAuth: [] }],
+      responses: {
+        "200": { description: "Release channels and history." },
+      },
+    },
+    put: {
+      tags: ["Portal Agents"],
+      operationId: "putPortalAgentRelease",
+      summary: "Publish a signed agent release to a channel or promote pilot -> all.",
+      permission: FLEET_PERMISSIONS.agentsWrite,
+      security: [{ bearerAuth: [] }],
+      responses: {
+        "200": { description: "Updated release channel." },
+        "400": { description: "Invalid or unsigned artifact.", ...errorResponse },
       },
     },
   },
