@@ -1,7 +1,7 @@
-// Package portal speaks the Portal Agent API: POST /v1/agent/enrol and
-// POST /v1/agent/checkin. The JSON field names here are the wire protocol
-// agreed with the portal (portal/contracts/src/fleet-devices.ts); wire_test.go
-// pins them.
+// Package portal speaks the Portal Agent API: POST /v1/agent/enrol,
+// POST /v1/agent/checkin, POST /v1/agent/evidence and GET /v1/agent-releases.
+// The JSON field names here are the wire protocol agreed with the portal
+// (portal/contracts/src/fleet-devices.ts); portal_test.go pins them.
 package portal
 
 import (
@@ -10,11 +10,13 @@ import (
 	"github.com/desperatehabit/M365-Assess/agent/internal/checks"
 )
 
-// Paths of the two agent endpoints.
+// Paths of the agent endpoints.
 const (
-	EnrolPath   = "/v1/agent/enrol"
-	CheckinPath = "/v1/agent/checkin"
-	// TokenHeader carries the per-device secret on check-in.
+	EnrolPath    = "/v1/agent/enrol"
+	CheckinPath  = "/v1/agent/checkin"
+	EvidencePath = "/v1/agent/evidence"
+	ReleasesPath = "/v1/agent-releases"
+	// TokenHeader carries the per-device secret on every call after enrolment.
 	TokenHeader = "X-Agent-Token"
 )
 

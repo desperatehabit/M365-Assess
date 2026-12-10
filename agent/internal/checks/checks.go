@@ -142,6 +142,16 @@ func For(hostOS, kind string) []Check {
 	return out
 }
 
+// Find returns the check with an ID.
+func Find(id string) (Check, bool) {
+	for _, c := range All() {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return Check{}, false
+}
+
 // checkTimeout bounds one check, whatever its probes do.
 const checkTimeout = 4 * time.Minute
 

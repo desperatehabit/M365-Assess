@@ -20,6 +20,7 @@ var allowedExecutables = map[string]string{
 	"apt-get":        OSLinux,
 	"auditctl":       OSLinux,
 	"systemctl":      OSLinux,
+	"ss":             OSLinux,
 }
 
 // readOnlyCmdlets is every PowerShell cmdlet the scripts may call.
@@ -27,6 +28,8 @@ var readOnlyCmdlets = map[string]bool{
 	"Get-CimInstance":        true,
 	"Get-NetFirewallProfile": true,
 	"Get-Service":            true,
+	"Get-Command":            true,
+	"Get-WBSummary":          true,
 	"Select-Object":          true,
 	"ForEach-Object":         true,
 	"ConvertTo-Json":         true,
@@ -160,6 +163,14 @@ func TestLinuxCommandsCannotChangeTheSystem(t *testing.T) {
 			if strings.Join(c.Args, " ") != "-T" {
 				t.Errorf("%s: sshd may only run \"-T\"", c.ID)
 			}
+		case "ss":
+			// Listing only. -K (kill sockets), -D (dump to a file), -F (read
+			// a filter file) and -p (walk every process) stay out.
+			if strings.Join(c.Args, " ") != "-H -l -n -t -u" {
+				t.Errorf("%s: ss may only run \"-H -l -n -t -u\"", c.ID)
+			}
+		default:
+			t.Errorf("%s: %q has no rule in this test; add one before allowlisting it", c.ID, c.Exe)
 		}
 	}
 }
@@ -243,12 +254,17 @@ func TestRegistryAllowlist(t *testing.T) {
 	allowed := []string{
 		RegKeyPoliciesSystem, strings.ToUpper(RegKeyPoliciesSystem), RegKeyMDMDeviceLock, RegKeyScriptBlockLogging,
 		RegKeySchannelProtocols + `\TLS 1.0\Server`, RegKeyLanmanServer, RegKeyWURebootRequired, RegKeySecurityLog,
+		RegKeyRemovableStorage, RegKeyRemovableDisks, RegKeyMDMStorage, RegKeyBitLockerPolicy, RegKeyDeviceInstallRestrict,
+		RegKeyUSBStorService, RegKeyExplorerPolicies,
 	}
 	refused := []string{
 		"", `SAM`, `SECURITY\Policy\Secrets`, `SOFTWARE`, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies`,
 		`SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\SystemX`, `SYSTEM\CurrentControlSet\Control\Lsa`,
 		RegKeyPoliciesSystem + `\..\..\Run`, `SOFTWARE/Microsoft/Windows/CurrentVersion/Policies/System`,
 		`SOFTWARE\Microsoft\Windows\CurrentVersion\Run`,
+		`SYSTEM\CurrentControlSet\Services`, `SYSTEM\CurrentControlSet\Services\USBSTORX`, `SOFTWARE\Policies\Microsoft\Windows`,
+		`SOFTWARE\Microsoft\PolicyManager\current\device`, `SOFTWARE\Policies\Microsoft\FVEX`,
+		`SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\..\..\Run`,
 	}
 	for _, k := range allowed {
 		if !RegistryAllowed(k) {

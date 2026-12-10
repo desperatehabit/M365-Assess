@@ -29,6 +29,12 @@ type Report struct {
 	Checkin portal.CheckinRequest `json:"checkin"`
 	// Response is the portal's answer; absent in a dry run.
 	Response *portal.CheckinResponse `json:"response,omitempty"`
+	// Evidence is what happened to each check's posture extract. It is
+	// present only when evidence upload is on.
+	Evidence []EvidenceOutcome `json:"evidence,omitempty"`
+	// EvidenceRequests are the exact bodies of POST /v1/agent/evidence a dry
+	// run would send.
+	EvidenceRequests []portal.EvidenceRequest `json:"evidenceRequests,omitempty"`
 }
 
 func (a *App) printReport(format string, r Report) error {
@@ -63,6 +69,24 @@ func (a *App) printReport(format string, r Report) error {
 	}
 	if r.Response != nil {
 		fmt.Fprintf(w, "\nPortal accepted %d of %d facts.\n", r.Response.AcceptedFacts, len(r.Checkin.Facts))
+	}
+	if len(r.Evidence) > 0 {
+		counts := map[string]int{}
+		for _, e := range r.Evidence {
+			counts[e.Action]++
+		}
+		var parts []string
+		for _, action := range []string{evidenceWouldUpload, evidenceUploaded, evidenceCurrent, evidenceSkipped, evidenceFailed} {
+			if n := counts[action]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, strings.ReplaceAll(action, "-", " ")))
+			}
+		}
+		fmt.Fprintf(w, "\nEvidence extracts: %s.\n", strings.Join(parts, ", "))
+		for _, e := range r.Evidence {
+			if e.Action == evidenceFailed {
+				fmt.Fprintf(w, "  %s: %s\n", e.CheckID, e.Reason)
+			}
+		}
 	}
 	return nil
 }

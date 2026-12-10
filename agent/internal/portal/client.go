@@ -172,13 +172,25 @@ func (c *Client) post(ctx context.Context, path, token string, body, out any, wa
 	if err != nil {
 		return fmt.Errorf("portal: encoding request: %w", err)
 	}
+	return c.do(ctx, http.MethodPost, path, token, payload, out, wantStatus)
+}
+
+// do sends one request to the portal and decodes a JSON reply into out. A nil
+// payload sends no body.
+func (c *Client) do(ctx context.Context, method, path, token string, payload []byte, out any, wantStatus int) error {
 	endpoint := *c.base
 	endpoint.Path += path
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), body)
 	if err != nil {
 		return fmt.Errorf("portal: building request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
 	if token != "" {
@@ -244,4 +256,39 @@ func (c *Client) Checkin(ctx context.Context, agentSecret string, req CheckinReq
 		return CheckinResponse{}, err
 	}
 	return resp, nil
+}
+
+// UploadEvidence posts one posture extract to the tenant's Evidence Locker.
+// The request carries the SHA-256 the agent computed; the portal rejects a
+// body that does not hash to it, and the digest the portal says it stored is
+// checked against it again here.
+func (c *Client) UploadEvidence(ctx context.Context, agentSecret string, req EvidenceRequest) (EvidenceResponse, error) {
+	if agentSecret == "" {
+		return EvidenceResponse{}, errors.New("portal: no agent secret; enrol first")
+	}
+	var resp EvidenceResponse
+	if err := c.post(ctx, EvidencePath, agentSecret, req, &resp, http.StatusCreated); err != nil {
+		return EvidenceResponse{}, err
+	}
+	if resp.ArtifactID == "" {
+		return EvidenceResponse{}, errors.New("portal: the evidence response has no artifactId")
+	}
+	if !strings.EqualFold(resp.Sha256, req.ExpectedSha256) {
+		return EvidenceResponse{}, errors.New("portal: the portal stored an artifact with a different SHA-256 than the agent sent")
+	}
+	return resp, nil
+}
+
+// Releases fetches the agent release manifest as the portal sent it. The
+// manifest is untrusted until internal/release has verified a signature in
+// it; nothing in it is acted on here.
+func (c *Client) Releases(ctx context.Context, agentSecret string) ([]byte, error) {
+	if agentSecret == "" {
+		return nil, errors.New("portal: no agent secret; enrol first")
+	}
+	var manifest json.RawMessage
+	if err := c.do(ctx, http.MethodGet, ReleasesPath, agentSecret, nil, &manifest, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return manifest, nil
 }

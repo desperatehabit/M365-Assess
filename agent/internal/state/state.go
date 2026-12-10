@@ -33,6 +33,19 @@ type State struct {
 	CheckInIntervalSeconds int       `json:"checkInIntervalSeconds"`
 	CheckSetVersion        string    `json:"checkSetVersion"`
 	EnrolledAt             time.Time `json:"enrolledAt"`
+	// Evidence records, by check ID, the last posture extract uploaded to the
+	// portal, so the agent uploads again only when something changed or the
+	// extract has aged. It holds no evidence content.
+	Evidence map[string]EvidenceRecord `json:"evidence,omitempty"`
+}
+
+// EvidenceRecord is the last evidence upload for one check.
+type EvidenceRecord struct {
+	// Status is the check status the uploaded extract recorded.
+	Status     string    `json:"status"`
+	SHA256     string    `json:"sha256"`
+	ArtifactID string    `json:"artifactId"`
+	UploadedAt time.Time `json:"uploadedAt"`
 }
 
 // Path returns the state file path for a data directory.

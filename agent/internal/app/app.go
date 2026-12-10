@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/desperatehabit/M365-Assess/agent/internal/checks"
 	"github.com/desperatehabit/M365-Assess/agent/internal/portal"
 	"github.com/desperatehabit/M365-Assess/agent/internal/probe"
+	"github.com/desperatehabit/M365-Assess/agent/internal/release"
 	"github.com/desperatehabit/M365-Assess/agent/internal/state"
 	"github.com/desperatehabit/M365-Assess/agent/internal/version"
 )
@@ -26,6 +28,9 @@ const (
 	ExitUsage        = 2
 	ExitNotEnrolled  = 3
 	ExitUnauthorized = 4
+	// ExitUnverified: a release manifest, or a file checked against it,
+	// failed verification.
+	ExitUnverified = 5
 )
 
 // ServiceName is the Windows service and systemd unit name.
@@ -43,8 +48,12 @@ Usage:
 Commands:
   run       Collect posture and check in to the portal. Loops until stopped;
             --once runs a single cycle. --dry-run collects and prints what
-            would be sent, and contacts nothing.
+            would be sent, and contacts nothing. --upload-evidence also
+            uploads a posture extract per check to the Evidence Locker.
   enrol     Exchange an enrolment token for this device's credential.
+  update    With --check, verify the signed release manifest and report
+            whether an update is available. Nothing is downloaded, installed
+            or run.
   checks    List the compiled-in check set and what each check measures.
   version   Print the agent and check-set versions.
 
@@ -70,6 +79,8 @@ type App struct {
 	// AsService runs fn under the operating system's service manager when the
 	// process was started by it. handled is false otherwise.
 	AsService func(name string, fn func(ctx context.Context) error) (handled bool, err error)
+	// ReleaseKeys returns the Ed25519 public keys trusted to sign a release.
+	ReleaseKeys func() ([]ed25519.PublicKey, error)
 
 	log *slog.Logger
 	// logToFile is set once --log-file has been opened.
@@ -88,6 +99,9 @@ func New(stdout, stderr io.Writer) *App {
 		NewClient: portal.New,
 		Sleep:     sleepContext,
 		AsService: runAsService,
+		ReleaseKeys: func() ([]ed25519.PublicKey, error) {
+			return release.TrustedKeys(version.ReleaseSigningKeys)
+		},
 	}
 }
 
@@ -116,6 +130,8 @@ func (a *App) Main(ctx context.Context, args []string) int {
 		return a.cmdRun(ctx, args[1:])
 	case "enrol", "enroll":
 		return a.cmdEnrol(ctx, args[1:])
+	case "update":
+		return a.cmdUpdate(ctx, args[1:])
 	case "checks":
 		return a.cmdChecks(args[1:])
 	case "version", "--version", "-version":
