@@ -46,6 +46,7 @@ When a later ADR overrides an earlier one, set the old one's status to `Supersed
 | [0015](0015-sqlite-storage-behind-repository-interface.md) | Portal storage starts on SQLite behind a repository interface | Accepted | 2026-09-24 |
 | [0016](0016-pdf-via-headless-chromium.md) | Report PDFs render via headless Chromium over the existing HTML report | Accepted | 2026-09-24 |
 | [0017](0017-gdap-optional-tenant-source.md) | GDAP is an optional tenant source; direct onboarding ships first | Accepted | 2026-09-24 |
+| [0020](ADR-0020-portal-agent.md) | The portal agent is a read-only Go binary with a compiled-in check set | Proposed | 2026-12-09 |
 
 ---
 

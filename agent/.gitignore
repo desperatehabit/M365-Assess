@@ -1,0 +1,9 @@
+# Build output
+/dist/
+*.exe
+*.test
+/m365-assess-agent
+
+# Local enrolment state and configuration; never commit a device secret
+state.json
+config.json
