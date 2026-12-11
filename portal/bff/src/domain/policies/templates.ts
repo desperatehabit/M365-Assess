@@ -6,12 +6,10 @@
 // so the portal works identically before and after Track B merges.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { PolicyTemplateDetail, PolicyTemplateMeta } from "@m365-assess/contracts/policies";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 
-export const DEFAULT_POLICY_TEMPLATES_DIR = fileURLToPath(
-  new URL("../../../../../src/M365-Assess/controls/policy-templates", import.meta.url),
-);
+export const DEFAULT_POLICY_TEMPLATES_DIR = resolveM365AssessModulePath("controls", "policy-templates");
 
 interface RawIndexEntry {
   id: string;

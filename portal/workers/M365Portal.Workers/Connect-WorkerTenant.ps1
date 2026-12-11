@@ -10,11 +10,10 @@
 
 $script:ConnectWorkerDirectory = $PSScriptRoot
 . (Join-Path -Path $script:ConnectWorkerDirectory -ChildPath 'Resolve-TenantCredential.ps1')
+. (Join-Path -Path $script:ConnectWorkerDirectory -ChildPath 'Resolve-ModuleRoot.ps1')
 
 function Get-DefaultConnectServiceScript {
-    # portal/workers/M365Portal.Workers -> repo root -> src/M365-Assess/Common/Connect-Service.ps1
-    $repoRoot = Split-Path -Path (Split-Path -Path (Split-Path -Path $script:ConnectWorkerDirectory -Parent) -Parent) -Parent
-    return Join-Path -Path $repoRoot -ChildPath 'src/M365-Assess/Common/Connect-Service.ps1'
+    return Resolve-M365AssessModulePath -RelativePath 'Common/Connect-Service.ps1'
 }
 
 function Read-WorkerCredentialBlock {

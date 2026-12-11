@@ -9,10 +9,10 @@
 #    portal can render device-level pass rates alongside tenant-wide drift findings.
 
 $script:SyncBaselineWorkerDir = $PSScriptRoot
+. (Join-Path -Path $script:SyncBaselineWorkerDir -ChildPath 'Resolve-ModuleRoot.ps1')
 
 function Get-DefaultBaselineDriftScript {
-    $repoRoot = Split-Path -Path (Split-Path -Path (Split-Path -Path $script:SyncBaselineWorkerDir -Parent) -Parent) -Parent
-    return Join-Path -Path $repoRoot -ChildPath 'src/M365-Assess/Intune/Compare-IntuneBaselineDrift.ps1'
+    return Resolve-M365AssessModulePath -RelativePath 'Intune/Compare-IntuneBaselineDrift.ps1'
 }
 
 function Read-SyncIntuneBaselineDriftJob {

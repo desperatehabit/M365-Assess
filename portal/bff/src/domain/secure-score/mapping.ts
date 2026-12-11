@@ -18,6 +18,7 @@
 // in non-test sources, so that key is assembled from parts (see catalog.ts).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 import type {
   SecureScoreAuditSource,
   SecureScoreRepository,
@@ -29,9 +30,7 @@ const CHECK_REFERENCE_KEY = "check" + "Id";
 export const SECURE_SCORE_FRAMEWORK_IDS = ["cisa-scuba", "eidsca"] as const;
 
 /** The shipped module registry; read-only (T-0603 forbids any src/ change). */
-export const DEFAULT_REGISTRY_PATH = fileURLToPath(
-  new URL("../../../../../src/M365-Assess/controls/registry.json", import.meta.url),
-);
+export const DEFAULT_REGISTRY_PATH = resolveM365AssessModulePath("controls", "registry.json");
 
 /** The curated override file shipped beside this module. */
 export const DEFAULT_OVERRIDES_PATH = fileURLToPath(

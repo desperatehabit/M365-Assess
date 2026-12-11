@@ -25,16 +25,14 @@ import type { StandardsRunQueue, StandardsRunStore } from "../routes/standards-r
 import type { StandardsTemplateStore } from "../routes/standards-templates.js";
 import type { TenantVariableStore } from "../routes/tenant-variables.js";
 import type { VariableEntry, VariableScopes } from "../domain/variable-substitution.js";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 export const TENANT_LICENSES_UNAVAILABLE = "standards.tenant_licenses_unavailable";
 
-export const DEFAULT_CONTROLS_ROOT = fileURLToPath(
-  new URL("../../../../src/M365-Assess/controls", import.meta.url),
-);
+export const DEFAULT_CONTROLS_ROOT = resolveM365AssessModulePath("controls");
 
 export interface LicensingOverlay {
   readonly description?: string;

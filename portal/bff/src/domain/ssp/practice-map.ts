@@ -8,12 +8,10 @@
 // FAR ids resolve through the catalog's level1Id, so "PE.L1-B.1.IX" covers
 // 3.10.3, 3.10.4, and 3.10.5.
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { SSP_PRACTICES } from "@m365-assess/contracts/ssp";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 
-export const DEFAULT_SSP_REGISTRY_PATH = fileURLToPath(
-  new URL("../../../../../src/M365-Assess/controls/registry.json", import.meta.url),
-);
+export const DEFAULT_SSP_REGISTRY_PATH = resolveM365AssessModulePath("controls", "registry.json");
 
 export interface RegistryCheckLike {
   readonly checkId?: unknown;

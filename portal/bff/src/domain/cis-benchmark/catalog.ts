@@ -6,12 +6,10 @@
 // the assessment reports. A recommendation several checks map to appears once,
 // with every check listed.
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { CIS_BENCHMARK, compareCisIds, type CisRecommendation } from "@m365-assess/contracts/cis";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 
-export const DEFAULT_CIS_REGISTRY_PATH = fileURLToPath(
-  new URL("../../../../../src/M365-Assess/controls/registry.json", import.meta.url),
-);
+export const DEFAULT_CIS_REGISTRY_PATH = resolveM365AssessModulePath("controls", "registry.json");
 
 export interface RegistryCheckLike {
   readonly checkId?: unknown;
