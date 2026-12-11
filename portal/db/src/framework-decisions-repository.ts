@@ -24,6 +24,8 @@ export interface FrameworkControlDecisionRow {
   evidence: string[];
   owner: string | null;
   reviewDate: string | null;
+  inheritedProvider?: string | null;
+  crmReference?: string | null;
   metadata: Record<string, unknown>;
   updatedBy: string;
   updatedAt: string;
@@ -96,6 +98,8 @@ export class SqliteFrameworkDecisionsRepository implements FrameworkDecisionsRep
       evidence: parseEvidence(row["evidence"]),
       owner: nullable(row["owner"]),
       reviewDate: nullable(row["reviewDate"]),
+      inheritedProvider: nullable(row["inheritedProvider"]),
+      crmReference: nullable(row["crmReference"]),
       metadata: parseMetadata(row["metadata"]),
       updatedBy: String(row["updatedBy"]),
       updatedAt: String(row["updatedAt"]),
@@ -169,14 +173,16 @@ export class SqliteFrameworkDecisionsRepository implements FrameworkDecisionsRep
       this.db
         .prepare(
           `INSERT INTO framework_control_decisions
-             (tenantId, frameworkId, controlId, decision, justification, evidence, owner, reviewDate, metadata, updatedBy, updatedAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             (tenantId, frameworkId, controlId, decision, justification, evidence, owner, reviewDate, inheritedProvider, crmReference, metadata, updatedBy, updatedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(tenantId, frameworkId, controlId) DO UPDATE SET
              decision = excluded.decision,
              justification = excluded.justification,
              evidence = excluded.evidence,
              owner = excluded.owner,
              reviewDate = excluded.reviewDate,
+             inheritedProvider = excluded.inheritedProvider,
+             crmReference = excluded.crmReference,
              metadata = excluded.metadata,
              updatedBy = excluded.updatedBy,
              updatedAt = excluded.updatedAt`,
@@ -190,6 +196,8 @@ export class SqliteFrameworkDecisionsRepository implements FrameworkDecisionsRep
           JSON.stringify(input.evidence),
           input.owner,
           input.reviewDate,
+          input.inheritedProvider ?? null,
+          input.crmReference ?? null,
           JSON.stringify(input.metadata ?? {}),
           input.updatedBy,
           updatedAt,

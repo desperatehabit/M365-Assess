@@ -1,8 +1,8 @@
 // Client API helpers for the unified multi-surface compliance frameworks hub and worksheets.
-import type { CisDecision } from "@m365-assess/contracts/cis";
 import type {
   FleetComplianceView,
   FleetCoverageGapView,
+  FrameworkControlDecision,
   FrameworkControlDecisionRecord,
   FrameworkEnrolmentRecord,
   FrameworkHubView,
@@ -99,11 +99,13 @@ export async function fetchFrameworkWorksheet(
 }
 
 export interface SaveFrameworkDecisionInput {
-  readonly decision: CisDecision;
+  readonly decision: FrameworkControlDecision;
   readonly justification: string;
   readonly evidence: readonly string[];
   readonly owner: string | null;
   readonly reviewDate: string | null;
+  readonly inheritedProvider?: string | null;
+  readonly crmReference?: string | null;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 

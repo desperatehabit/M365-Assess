@@ -118,6 +118,9 @@ export interface PoliciesPoamStore {
     nextReviewDate: string;
     sha256: string;
     evidenceArtifactId: string | null;
+    approvalEvidenceArtifactId?: string | null;
+    approvalNotes?: string | null;
+    approvedRecordedBy?: string | null;
     actor: string;
     timestamp?: string;
   }): Promise<{ document: PolicyDocumentRecord; version: PolicyVersionRecord } | undefined>;
@@ -274,7 +277,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
         now: now(),
       });
       for (const item of ws.items) {
-        if (item.effectiveStatus === "in-place") {
+        if (item.effectiveStatus === "in-place" || item.effectiveStatus === "inherited") {
           passing.add(`${fwId}::${item.id}`);
         }
       }
@@ -533,6 +536,65 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
         ? body["nextReviewDate"].trim()
         : addDaysIsoDate(approvedAt, 365);
 
+    const approvalNotes =
+      typeof body["approvalNotes"] === "string" && body["approvalNotes"].trim()
+        ? body["approvalNotes"].trim().slice(0, 2000)
+        : null;
+
+    let approvalEvidenceArtifactId =
+      typeof body["approvalEvidenceArtifactId"] === "string" && body["approvalEvidenceArtifactId"].trim()
+        ? body["approvalEvidenceArtifactId"].trim().slice(0, 200)
+        : null;
+
+    // Optional inline signed-approval PDF/email attachment uploaded by the operator during publish.
+    const rawApprovalFile = body["approvalEvidenceFile"];
+    if (
+      rawApprovalFile &&
+      typeof rawApprovalFile === "object" &&
+      !Array.isArray(rawApprovalFile) &&
+      options.evidenceStore &&
+      options.evidenceBlobs
+    ) {
+      const fileObj = rawApprovalFile as Record<string, unknown>;
+      const filename = typeof fileObj["filename"] === "string" ? fileObj["filename"].trim() : "";
+      const mediaType =
+        typeof fileObj["mediaType"] === "string" && fileObj["mediaType"].trim()
+          ? fileObj["mediaType"].trim()
+          : "application/pdf";
+      const contentBase64 = typeof fileObj["contentBase64"] === "string" ? fileObj["contentBase64"].trim() : "";
+      if (filename && contentBase64) {
+        const approvalBytes = Buffer.from(contentBase64, "base64");
+        if (approvalBytes.byteLength === 0 || approvalBytes.byteLength > 10 * 1024 * 1024) {
+          throw invalid("approvalEvidenceFile", "signed approval attachment must be between 1 byte and 10 MB");
+        }
+        const storedApproval = await options.evidenceBlobs.putBlob(tenantId, approvalBytes);
+        const approvalLinks: EvidenceLinkInput[] = existing.controls.map((c) => ({
+          frameworkId: c.frameworkId,
+          controlId: c.controlId,
+          checkId: existing.checkIds[0] ?? null,
+          findingId: docId,
+        }));
+        const approvalArtifact = await options.evidenceStore.createArtifact({
+          tenantId,
+          filename: filename.replace(/[/\\]/g, "_").slice(0, 180),
+          title: `${existing.title} — Client Approval (${approvedBy}, ${approvedAt})`,
+          description:
+            approvalNotes ??
+            `Operator-recorded client approval for ${existing.title} v${existing.currentVersion + 1} by ${approvedBy} on ${approvedAt}.`,
+          sha256: storedApproval.sha256,
+          mediaType,
+          sizeBytes: storedApproval.sizeBytes,
+          source: "policy",
+          sourceRef: docId,
+          collectedAt: now(),
+          collectedBy: caller.userId ?? "system",
+          storageRef: storedApproval.storageRef,
+          links: approvalLinks,
+        });
+        approvalEvidenceArtifactId = approvalArtifact.id;
+      }
+    }
+
     const bytes = Buffer.from(existing.body, "utf8");
     const sha256 = sha256Hex(bytes);
 
@@ -550,7 +612,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
         tenantId,
         filename: `${safeSlug(existing.title)}-v${existing.currentVersion + 1}.md`,
         title: `${existing.title} (v${existing.currentVersion + 1} Published)`,
-        description: `Approved by ${approvedBy} on ${approvedAt}; next review ${nextReviewDate}.`,
+        description: `Approved by ${approvedBy} on ${approvedAt}${approvalNotes ? ` (${approvalNotes})` : ""}; next review ${nextReviewDate}.`,
         sha256: stored.sha256,
         mediaType: "text/markdown",
         sizeBytes: stored.sizeBytes,
@@ -572,6 +634,9 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
       nextReviewDate,
       sha256,
       evidenceArtifactId,
+      approvalEvidenceArtifactId,
+      approvalNotes,
+      approvedRecordedBy: caller.userId ?? "system",
       actor: caller.userId ?? "system",
       timestamp: now(),
     });

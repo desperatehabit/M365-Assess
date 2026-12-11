@@ -2,6 +2,9 @@
 // A `fetcher` seam keeps it testable without a live BFF.
 import type {
   SspDocumentView,
+  SspObjectiveBulkInput,
+  SspObjectiveResponse,
+  SspObjectiveStatus,
   SspPracticeBulkInput,
   SspPracticeResponse,
   SspPracticeResponseInput,
@@ -76,6 +79,38 @@ export async function saveSspPracticesBulk(
 export async function clearSspPractice(tenantId: string, practiceId: string, fetcher: Fetcher = fetch): Promise<void> {
   const response = await fetcher(`${base(tenantId)}/practices/${encodeURIComponent(practiceId)}`, { method: "DELETE" });
   await expectOk(response, `Clear practice ${practiceId}`);
+}
+
+export async function saveSspObjective(
+  tenantId: string,
+  objectiveId: string,
+  input: { readonly status: SspObjectiveStatus; readonly notes?: string; readonly evidence?: readonly string[] },
+  fetcher: Fetcher = fetch,
+): Promise<SspObjectiveResponse> {
+  const response = await fetcher(`${base(tenantId)}/objectives/${encodeURIComponent(objectiveId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return ((await expectOk(response, `Save objective ${objectiveId}`)) as { response: SspObjectiveResponse }).response;
+}
+
+export async function saveSspObjectivesBulk(
+  tenantId: string,
+  input: SspObjectiveBulkInput,
+  fetcher: Fetcher = fetch,
+): Promise<{ updated: number; cleared: number }> {
+  const response = await fetcher(`${base(tenantId)}/objectives`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return (await expectOk(response, "Bulk update objectives")) as { updated: number; cleared: number };
+}
+
+export async function clearSspObjective(tenantId: string, objectiveId: string, fetcher: Fetcher = fetch): Promise<void> {
+  const response = await fetcher(`${base(tenantId)}/objectives/${encodeURIComponent(objectiveId)}`, { method: "DELETE" });
+  await expectOk(response, `Clear objective ${objectiveId}`);
 }
 
 export function sspDocumentHref(tenantId: string, format: "docx" | "html"): string {

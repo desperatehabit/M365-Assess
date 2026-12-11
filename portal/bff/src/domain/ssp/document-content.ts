@@ -3,6 +3,7 @@
 // always carry the same content.
 import {
   SSP_FAMILIES,
+  SSP_OBJECTIVE_STATUS_LABELS,
   type SspDocumentView,
   type SspFamily,
   type SspImplementationStatus,
@@ -93,6 +94,25 @@ function practiceBlocks(view: SspPracticeView): SspBlock[] {
   if (response && response.evidence.length > 0) {
     blocks.push({ kind: "paragraph", text: "Evidence:", tone: "normal" }, { kind: "list", items: response.evidence });
   }
+  if (view.objectives && view.objectives.items.length > 0) {
+    blocks.push({
+      kind: "table",
+      header: ["800-171A Objective", "Determination statement", "Status", "Notes / Evidence"],
+      rows: view.objectives.items.map((item) => {
+        const noteParts: string[] = [];
+        if (item.response?.notes?.trim()) noteParts.push(item.response.notes.trim());
+        if (item.response && item.response.evidence.length > 0) {
+          noteParts.push(`Evidence: ${item.response.evidence.join(", ")}`);
+        }
+        return [
+          item.objective.id,
+          item.objective.statement,
+          SSP_OBJECTIVE_STATUS_LABELS[item.effectiveStatus],
+          noteParts.length > 0 ? noteParts.join("\n") : "—",
+        ];
+      }),
+    });
+  }
   return blocks;
 }
 
@@ -179,6 +199,14 @@ export function buildSspBlocks(view: SspDocumentView): SspBlock[] {
       kind: "paragraph",
       text: `Level 1 practices implemented: ${view.summary.level1Implemented} of ${view.summary.level1Total}. Practices with no automated result or recorded answer: ${view.summary.unanswered} of ${view.summary.total}.`,
     },
+    ...(view.summary.objectives
+      ? [
+          {
+            kind: "paragraph" as const,
+            text: `NIST SP 800-171A assessment objectives: ${view.summary.objectives.met} met, ${view.summary.objectives.notMet} not met, ${view.summary.objectives.notApplicable} N/A, ${view.summary.objectives.notAssessed} not assessed of ${view.summary.objectives.total} (${view.summary.objectives.completionPercent}% of applicable objectives met).`,
+          },
+        ]
+      : []),
     ...sprsBlocks(view),
     { kind: "pageBreak" },
     { kind: "heading", level: 1, text: "4. Security requirements" },

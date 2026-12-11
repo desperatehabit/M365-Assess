@@ -11160,6 +11160,35 @@ paths:
       x-permission: Compliance.Ssp.Read
       security:
         - bearerAuth: []
+  /tenants/{tenantId}/ssp/objectives:
+    put:
+      operationId: putTenantsTenantIdSspObjectives
+      summary: PUT /tenants/{tenantId}/ssp/objectives
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Ssp.ReadWrite
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/ssp/objectives/{objectiveId}:
+    put:
+      operationId: putTenantsTenantIdSspObjectivesObjectiveId
+      summary: PUT /tenants/{tenantId}/ssp/objectives/{objectiveId}
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Ssp.ReadWrite
+      security:
+        - bearerAuth: []
+    delete:
+      operationId: deleteTenantsTenantIdSspObjectivesObjectiveId
+      summary: DELETE /tenants/{tenantId}/ssp/objectives/{objectiveId}
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Compliance.Ssp.ReadWrite
+      security:
+        - bearerAuth: []
   /tenants/{tenantId}/ssp/practices:
     put:
       operationId: putTenantsTenantIdSspPractices

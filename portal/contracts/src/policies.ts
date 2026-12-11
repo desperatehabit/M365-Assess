@@ -73,6 +73,12 @@ export interface PolicyVersionRecord {
   readonly approvedBy: string | null;
   readonly approvedAt: string | null;
   readonly evidenceArtifactId: string | null;
+  /** Operator-recorded signed approval PDF/email artifact in Evidence Locker. */
+  readonly approvalEvidenceArtifactId?: string | null;
+  /** Operator-recorded approval note (e.g. email confirmation reference). */
+  readonly approvalNotes?: string | null;
+  /** Portal operator who recorded the client's approval. */
+  readonly approvedRecordedBy?: string | null;
   readonly createdBy: string;
   readonly createdAt: string;
 }
@@ -89,6 +95,12 @@ export interface PolicyDocumentRecord {
   readonly currentVersion: number;
   readonly approvedBy: string | null;
   readonly approvedAt: string | null;
+  /** Operator-recorded signed approval PDF/email artifact in Evidence Locker. */
+  readonly approvalEvidenceArtifactId?: string | null;
+  /** Operator-recorded approval note (e.g. email confirmation reference). */
+  readonly approvalNotes?: string | null;
+  /** Portal operator who recorded the client's approval. */
+  readonly approvedRecordedBy?: string | null;
   readonly nextReviewDate: string | null;
   readonly checkIds: readonly string[];
   readonly controls: readonly PolicyControlLink[];

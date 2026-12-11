@@ -5,8 +5,39 @@
 // network firewalls/switches, wireless, documentation), the tenant's Environment
 // Profile (auto-scoping & vendor playbook resolution), and recorded operator
 // decisions into one consistent model shared by the BFF and Web UI.
-import type { CisAutomatedOutcome, CisCheckContext, CisDecision, CisFinding, CisRunRef } from "./cis.js";
+import type { CisAutomatedOutcome, CisCheckContext, CisFinding, CisRunRef } from "./cis.js";
 import type { EnvironmentSurface, TenantEnvironmentProfile } from "./environment-profile.js";
+
+/** Recorded operator decisions across unified multi-surface compliance frameworks (EPIC-042 + 2026-12-11 decisions). */
+export const FRAMEWORK_CONTROL_DECISIONS = [
+  "implemented",
+  "inherited",
+  "not-implemented",
+  "accepted-risk",
+  "not-applicable",
+] as const;
+export type FrameworkControlDecision = (typeof FRAMEWORK_CONTROL_DECISIONS)[number];
+
+export const FRAMEWORK_DECISION_LABELS: Readonly<Record<FrameworkControlDecision, string>> = Object.freeze({
+  implemented: "Implemented (checked by hand)",
+  inherited: "Inherited (provider / CRM)",
+  "not-implemented": "Not implemented",
+  "accepted-risk": "Accepted risk",
+  "not-applicable": "Not applicable",
+});
+
+export const FRAMEWORK_DECISIONS_NEEDING_JUSTIFICATION: readonly FrameworkControlDecision[] = [
+  "accepted-risk",
+  "not-applicable",
+];
+
+export function isFrameworkControlDecision(value: unknown): value is FrameworkControlDecision {
+  return typeof value === "string" && (FRAMEWORK_CONTROL_DECISIONS as readonly string[]).includes(value);
+}
+
+export function frameworkDecisionNeedsJustification(decision: FrameworkControlDecision): boolean {
+  return FRAMEWORK_DECISIONS_NEEDING_JUSTIFICATION.includes(decision);
+}
 
 export const CONTROL_FINDING_SOURCES = [
   "m365",
@@ -24,6 +55,7 @@ export type ControlCollectionMode = (typeof CONTROL_COLLECTION_MODES)[number];
 
 export type FrameworkEffectiveStatus =
   | "in-place"
+  | "inherited"
   | "failed"
   | "partial"
   | "needs-decision"
@@ -54,14 +86,29 @@ export interface FrameworkControlDecisionRecord {
   readonly tenantId: string;
   readonly frameworkId: string;
   readonly controlId: string;
-  readonly decision: CisDecision;
+  readonly decision: FrameworkControlDecision;
   readonly justification: string;
   readonly evidence: readonly string[];
   readonly owner: string | null;
   readonly reviewDate: string | null;
+  /** Provider name when decision is 'inherited' (e.g. "Microsoft 365 FedRAMP High"). */
+  readonly inheritedProvider?: string | null;
+  /** Customer Responsibility Matrix (CRM) reference when decision is 'inherited'. */
+  readonly crmReference?: string | null;
   readonly metadata: Readonly<Record<string, unknown>>;
   readonly updatedBy: string;
   readonly updatedAt: string;
+}
+
+/** Dual-source endpoint evidence corroboration state (Intune policy readback vs. on-device agent/RMM). */
+export interface EndpointCorroborationInfo {
+  readonly required: boolean;
+  readonly mode: "intune-sufficient" | "dual-source-strictest-fails";
+  readonly status: "corroborated" | "conflict" | "missing-on-device" | "intune-only-ok";
+  readonly intuneStatus: string | null;
+  readonly onDeviceStatus: string | null;
+  readonly onDeviceSource: ControlFindingSource | null;
+  readonly note: string;
 }
 
 export interface FrameworkControlCheck {
@@ -82,6 +129,8 @@ export interface FrameworkControlCheck {
   /** Matched vendor key from the tenant's Environment Profile (e.g. sonicwall-fips, unifi, vmware). */
   readonly playbookVendor: string | null;
   readonly playbookSteps: readonly string[];
+  /** Dual-source corroboration metadata on endpoint checks (Intune + agent/RMM). */
+  readonly corroboration?: EndpointCorroborationInfo | null;
 }
 
 export interface FrameworkControlItem {
@@ -109,6 +158,8 @@ export interface FrameworkControlItem {
 export interface FrameworkCountsSummary {
   readonly total: number;
   readonly inPlace: number;
+  /** Controls satisfied via formal inheritance from a provider / Customer Responsibility Matrix. */
+  readonly inherited: number;
   readonly failed: number;
   readonly partial: number;
   readonly needsDecision: number;
@@ -122,7 +173,7 @@ export interface FrameworkCountsSummary {
   readonly manualControls: number;
   /** Applicable controls (excluding not-applicable and not-licensed). */
   readonly applicableTotal: number;
-  /** Rounded percentage of applicable controls currently in-place. */
+  /** Rounded percentage of applicable controls currently satisfied (in-place + inherited). */
   readonly readinessPercent: number;
 }
 
@@ -133,6 +184,7 @@ export interface SurfaceCoverageSummary {
   readonly hybrid: number;
   readonly manual: number;
   readonly inPlace: number;
+  readonly inherited?: number;
   readonly failed: number;
   readonly notApplicable: number;
   readonly unanswered: number;
@@ -171,6 +223,7 @@ export interface FleetComplianceCell {
   readonly targetProfile: string | null;
   readonly readinessPercent: number;
   readonly inPlace: number;
+  readonly inherited?: number;
   readonly applicableTotal: number;
   readonly openGaps: number;
   readonly unanswered: number;
@@ -288,4 +341,6 @@ export interface FrameworkWorksheetView {
   readonly items: readonly FrameworkControlItem[];
   readonly checkContexts: Readonly<Record<string, CisCheckContext>>;
   readonly assessmentSections: readonly string[];
+  /** Endpoint corroboration policy active for this tenant + framework pair. */
+  readonly corroborationMode?: "standard" | "regulated-strictest-fails";
 }

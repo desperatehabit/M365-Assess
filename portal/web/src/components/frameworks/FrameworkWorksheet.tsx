@@ -3,23 +3,23 @@
 import React, { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import Link from "next/link";
 import {
-  CIS_DECISIONS,
-  CIS_DECISION_LABELS,
   cisCollectorToRunSection,
-  cisDecisionNeedsJustification,
   type CisCheckContext,
-  type CisDecision,
 } from "@m365-assess/contracts/cis";
 import {
   ENVIRONMENT_SURFACE_LABELS,
   type EnvironmentSurface,
 } from "@m365-assess/contracts/environment-profile";
-import type {
-  ControlCollectionMode,
-  FrameworkControlCheck,
-  FrameworkControlItem,
-  FrameworkEffectiveStatus,
-  FrameworkWorksheetView,
+import {
+  FRAMEWORK_CONTROL_DECISIONS,
+  FRAMEWORK_DECISION_LABELS,
+  frameworkDecisionNeedsJustification,
+  type ControlCollectionMode,
+  type FrameworkControlCheck,
+  type FrameworkControlDecision,
+  type FrameworkControlItem,
+  type FrameworkEffectiveStatus,
+  type FrameworkWorksheetView,
 } from "@m365-assess/contracts/frameworks";
 import {
   bulkSaveFrameworkDecisions,
@@ -68,6 +68,7 @@ const VENDOR_DISPLAY: Readonly<Record<string, string>> = Object.freeze({
 
 const STATUS_LABELS: Readonly<Record<FrameworkEffectiveStatus, string>> = Object.freeze({
   "in-place": "In place",
+  inherited: "Inherited",
   failed: "Open / Failed",
   partial: "Partial",
   "needs-decision": "Needs decision",
@@ -94,6 +95,13 @@ function statusBadgeStyle(status: FrameworkEffectiveStatus): CSSProperties {
         background: "var(--success-soft)",
         color: "var(--success-text)",
         border: "1px solid var(--success)",
+      };
+    case "inherited":
+      return {
+        ...base,
+        background: "var(--accent-soft, rgba(37, 99, 235, 0.14))",
+        color: "var(--accent-text, var(--accent))",
+        border: "1px solid var(--accent)",
       };
     case "failed":
       return {
@@ -212,11 +220,13 @@ function sectionsForControl(
 }
 
 interface DecisionDraft {
-  decision: CisDecision;
+  decision: FrameworkControlDecision;
   justification: string;
   evidenceText: string;
   owner: string;
   reviewDate: string;
+  inheritedProvider: string;
+  crmReference: string;
   metaNote: string;
 }
 
@@ -228,6 +238,8 @@ function draftFromItem(item: FrameworkControlItem, metaKey: string | null): Deci
     evidenceText: (d?.evidence ?? []).join("\n"),
     owner: d?.owner ?? "",
     reviewDate: d?.reviewDate ?? "",
+    inheritedProvider: d?.inheritedProvider ?? "",
+    crmReference: d?.crmReference ?? "",
     metaNote: metaKey && d?.metadata && typeof d.metadata[metaKey] === "string" ? String(d.metadata[metaKey]) : "",
   };
 }
@@ -251,7 +263,7 @@ export function FrameworkWorksheet({
   const [surfaceFilter, setSurfaceFilter] = useState<string>("all");
   const [modeFilter, setModeFilter] = useState<"all" | ControlCollectionMode>("all");
   const [statusFilter, setStatusFilter] = useState<
-    "all" | "open" | "in-place" | "needs-decision" | "auto-na" | "auto-fixable" | "needs-inputs"
+    "all" | "open" | "in-place" | "inherited" | "needs-decision" | "auto-na" | "auto-fixable" | "needs-inputs"
   >("all");
   const [groupFilter, setGroupFilter] = useState<string>("all");
   const [search, setSearch] = useState<string>("");
@@ -261,8 +273,10 @@ export function FrameworkWorksheet({
   const [walkthroughMode, setWalkthroughMode] = useState(false);
   const [walkthroughIdx, setWalkthroughIdx] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [bulkDecision, setBulkDecision] = useState<CisDecision>("implemented");
+  const [bulkDecision, setBulkDecision] = useState<FrameworkControlDecision>("implemented");
   const [bulkJustification, setBulkJustification] = useState("");
+  const [bulkInheritedProvider, setBulkInheritedProvider] = useState("");
+  const [bulkCrmReference, setBulkCrmReference] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [savingControlId, setSavingControlId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, DecisionDraft>>({});
@@ -345,6 +359,8 @@ export function FrameworkWorksheet({
         }
       } else if (statusFilter === "in-place") {
         if (item.effectiveStatus !== "in-place") return false;
+      } else if (statusFilter === "inherited") {
+        if (item.effectiveStatus !== "inherited") return false;
       } else if (statusFilter === "needs-decision") {
         if (item.effectiveStatus !== "needs-decision" && item.effectiveStatus !== "not-assessed") return false;
       } else if (statusFilter === "auto-na") {
@@ -419,8 +435,12 @@ export function FrameworkWorksheet({
 
   const handleSaveDecision = async (item: FrameworkControlItem): Promise<void> => {
     const draft = getDraft(item);
-    if (cisDecisionNeedsJustification(draft.decision) && !draft.justification.trim()) {
-      setActionMessage(`Justification is required when recording '${CIS_DECISION_LABELS[draft.decision]}' for ${item.id}.`);
+    if (frameworkDecisionNeedsJustification(draft.decision) && !draft.justification.trim()) {
+      setActionMessage(`Justification is required when recording '${FRAMEWORK_DECISION_LABELS[draft.decision]}' for ${item.id}.`);
+      return;
+    }
+    if (draft.decision === "inherited" && !draft.inheritedProvider.trim()) {
+      setActionMessage(`Provider name is required when recording 'Inherited' for ${item.id}.`);
       return;
     }
     setSavingControlId(item.id);
@@ -443,6 +463,8 @@ export function FrameworkWorksheet({
           evidence,
           owner: draft.owner.trim() || null,
           reviewDate: draft.reviewDate.trim() || null,
+          inheritedProvider: draft.decision === "inherited" ? draft.inheritedProvider.trim() : null,
+          crmReference: draft.decision === "inherited" ? draft.crmReference.trim() || null : null,
           metadata,
         },
         fetcher,
@@ -473,8 +495,12 @@ export function FrameworkWorksheet({
   const handleBulkSave = async (clear: boolean): Promise<void> => {
     const ids = [...selectedIds];
     if (ids.length === 0) return;
-    if (!clear && cisDecisionNeedsJustification(bulkDecision) && !bulkJustification.trim()) {
+    if (!clear && frameworkDecisionNeedsJustification(bulkDecision) && !bulkJustification.trim()) {
       setActionMessage("Enter a justification before applying Accepted Risk or Not Applicable in bulk.");
+      return;
+    }
+    if (!clear && bulkDecision === "inherited" && !bulkInheritedProvider.trim()) {
+      setActionMessage("Enter an Inherited Provider name before applying Inherited in bulk.");
       return;
     }
     setBulkBusy(true);
@@ -494,10 +520,12 @@ export function FrameworkWorksheet({
             evidence: [],
             owner: null,
             reviewDate: null,
+            inheritedProvider: bulkDecision === "inherited" ? bulkInheritedProvider.trim() : null,
+            crmReference: bulkDecision === "inherited" ? bulkCrmReference.trim() || null : null,
           },
           fetcher,
         );
-        setActionMessage(`Updated ${ids.length} control(s) to ${CIS_DECISION_LABELS[bulkDecision]}.`);
+        setActionMessage(`Updated ${ids.length} control(s) to ${FRAMEWORK_DECISION_LABELS[bulkDecision]}.`);
       }
       setSelectedIds(new Set());
       await loadWorksheet();
@@ -598,7 +626,25 @@ export function FrameworkWorksheet({
         </div>
       </div>
 
-      <EnvironmentProfileChip profile={view.environmentProfile} />
+      <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+        <EnvironmentProfileChip profile={view.environmentProfile} />
+        {view.corroborationMode === "regulated-strictest-fails" && (
+          <span
+            data-testid="dual-source-corroboration-banner"
+            style={{
+              padding: "4px 10px",
+              borderRadius: "999px",
+              border: "1px solid var(--accent)",
+              background: "var(--accent-soft, rgba(37, 99, 235, 0.12))",
+              color: "var(--accent-text, var(--accent))",
+              fontSize: "12px",
+              fontWeight: 600,
+            }}
+          >
+            Dual-source endpoint corroboration active (Intune + on-device agent/RMM · strictest-fails)
+          </span>
+        )}
+      </div>
 
       {/* Sticky Pending Re-assess Banner */}
       {remediation.pendingReassess && (
@@ -616,8 +662,17 @@ export function FrameworkWorksheet({
       {/* KPI Tiles */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "10px" }}>
         {[
-          { label: "Readiness", value: `${summary.readinessPercent}%`, sub: `${summary.inPlace}/${summary.applicableTotal} applicable` },
-          { label: "In place", value: String(summary.inPlace), sub: "Passing or attested" },
+          {
+            label: "Readiness",
+            value: `${summary.readinessPercent}%`,
+            sub: `${summary.inPlace + (summary.inherited ?? 0)}/${summary.applicableTotal} satisfied`,
+          },
+          {
+            label: "In place",
+            value: String(summary.inPlace),
+            sub: (summary.inherited ?? 0) > 0 ? `+ ${summary.inherited} inherited` : "Passing or attested",
+          },
+          { label: "Inherited", value: String(summary.inherited ?? 0), sub: "Provider / CRM satisfied" },
           { label: "Open / Gaps", value: String(summary.failed + summary.partial), sub: `${summary.failed} fail · ${summary.partial} partial` },
           { label: "Needs decision", value: String(summary.needsDecision + summary.notAssessed), sub: "Manual or unassessed" },
           { label: "Auto N/A", value: String(summary.autoNotApplicable), sub: "Scoped by Environment" },
@@ -689,6 +744,7 @@ export function FrameworkWorksheet({
               ["all", "All"],
               ["open", "Open / Gaps"],
               ["in-place", "In place"],
+              ["inherited", `Inherited (${summary.inherited ?? 0})`],
               ["needs-decision", "Needs decision"],
               ["auto-na", `Auto N/A (${summary.autoNotApplicable})`],
               ["auto-fixable", "Auto-fixable"],
@@ -811,7 +867,7 @@ export function FrameworkWorksheet({
           <select
             aria-label="Bulk decision"
             value={bulkDecision}
-            onChange={(e) => setBulkDecision(e.target.value as CisDecision)}
+            onChange={(e) => setBulkDecision(e.target.value as FrameworkControlDecision)}
             style={{
               padding: "6px 10px",
               borderRadius: "6px",
@@ -821,12 +877,46 @@ export function FrameworkWorksheet({
               fontSize: "13px",
             }}
           >
-            {CIS_DECISIONS.map((d) => (
+            {FRAMEWORK_CONTROL_DECISIONS.map((d) => (
               <option key={d} value={d}>
-                {CIS_DECISION_LABELS[d]}
+                {FRAMEWORK_DECISION_LABELS[d]}
               </option>
             ))}
           </select>
+          {bulkDecision === "inherited" && (
+            <>
+              <input
+                type="text"
+                placeholder="Inherited provider (required, e.g. Microsoft 365)"
+                value={bulkInheritedProvider}
+                onChange={(e) => setBulkInheritedProvider(e.target.value)}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--border)",
+                  background: "var(--bg)",
+                  color: "var(--text)",
+                  fontSize: "13px",
+                  minWidth: "200px",
+                }}
+              />
+              <input
+                type="text"
+                placeholder="CRM reference (optional)"
+                value={bulkCrmReference}
+                onChange={(e) => setBulkCrmReference(e.target.value)}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--border)",
+                  background: "var(--bg)",
+                  color: "var(--text)",
+                  fontSize: "13px",
+                  minWidth: "160px",
+                }}
+              />
+            </>
+          )}
           <input
             type="text"
             placeholder="Shared justification (required for Accepted Risk / N/A)"
@@ -1079,6 +1169,22 @@ export function FrameworkWorksheet({
                           {ENVIRONMENT_SURFACE_LABELS[s]}
                         </span>
                       ))}
+                      {item.effectiveStatus === "inherited" && item.decision?.inheritedProvider && (
+                        <span
+                          data-testid={`inherited-badge-${item.id}`}
+                          style={{
+                            padding: "1px 7px",
+                            borderRadius: "999px",
+                            border: "1px solid var(--accent)",
+                            background: "var(--accent-soft, rgba(37, 99, 235, 0.12))",
+                            color: "var(--accent-text, var(--accent))",
+                            fontWeight: 600,
+                          }}
+                        >
+                          Provider: {item.decision.inheritedProvider}
+                          {item.decision.crmReference ? ` · ${item.decision.crmReference}` : ""}
+                        </span>
+                      )}
                       {item.autoNotApplicable && item.autoScopeReason && (
                         <span
                           data-testid={`auto-na-badge-${item.id}`}
@@ -1209,6 +1315,31 @@ export function FrameworkWorksheet({
                           </div>
                         )}
 
+                        {ck.corroboration && (
+                          <div
+                            data-testid={`corroboration-${ck.checkId}`}
+                            style={{
+                              fontSize: "12px",
+                              padding: "6px 10px",
+                              borderRadius: "6px",
+                              border: `1px solid ${
+                                ck.corroboration.status === "conflict"
+                                  ? "var(--danger)"
+                                  : ck.corroboration.status === "missing-on-device"
+                                    ? "var(--warn, #d97706)"
+                                    : "var(--border)"
+                              }`,
+                              background: "var(--bg-elev)",
+                              color:
+                                ck.corroboration.status === "conflict"
+                                  ? "var(--danger-text)"
+                                  : "var(--text-soft)",
+                            }}
+                          >
+                            <strong>Endpoint corroboration:</strong> {ck.corroboration.note}
+                          </div>
+                        )}
+
                         {!ck.autoScopeReason && ck.verificationSteps.length > 0 && (
                           <div style={{ fontSize: "12.5px" }}>
                             <div style={{ fontWeight: 600, marginBottom: "4px" }}>Verification steps</div>
@@ -1328,7 +1459,7 @@ export function FrameworkWorksheet({
                         <select
                           aria-label={`Decision for ${item.id}`}
                           value={draft.decision}
-                          onChange={(e) => updateDraft(item, { decision: e.target.value as CisDecision })}
+                          onChange={(e) => updateDraft(item, { decision: e.target.value as FrameworkControlDecision })}
                           style={{
                             width: "100%",
                             padding: "6px 8px",
@@ -1339,9 +1470,9 @@ export function FrameworkWorksheet({
                             fontSize: "13px",
                           }}
                         >
-                          {CIS_DECISIONS.map((d) => (
+                          {FRAMEWORK_CONTROL_DECISIONS.map((d) => (
                             <option key={d} value={d}>
-                              {CIS_DECISION_LABELS[d]}
+                              {FRAMEWORK_DECISION_LABELS[d]}
                             </option>
                           ))}
                         </select>
@@ -1386,6 +1517,53 @@ export function FrameworkWorksheet({
                         />
                       </div>
                     </div>
+
+                    {draft.decision === "inherited" && (
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
+                        <div>
+                          <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "var(--text-soft)" }}>
+                            Inherited Provider (required)
+                          </label>
+                          <input
+                            type="text"
+                            aria-label={`Inherited provider for ${item.id}`}
+                            value={draft.inheritedProvider}
+                            placeholder="e.g. Microsoft 365 (FedRAMP High), Azure, Colocation DC"
+                            onChange={(e) => updateDraft(item, { inheritedProvider: e.target.value })}
+                            style={{
+                              width: "100%",
+                              padding: "6px 8px",
+                              borderRadius: "6px",
+                              border: "1px solid var(--border)",
+                              background: "var(--bg-elev)",
+                              color: "var(--text)",
+                              fontSize: "13px",
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "var(--text-soft)" }}>
+                            Customer Responsibility Matrix (CRM) Reference
+                          </label>
+                          <input
+                            type="text"
+                            aria-label={`CRM reference for ${item.id}`}
+                            value={draft.crmReference}
+                            placeholder="e.g. Microsoft 365 CRM §PE.L2-3.10.1"
+                            onChange={(e) => updateDraft(item, { crmReference: e.target.value })}
+                            style={{
+                              width: "100%",
+                              padding: "6px 8px",
+                              borderRadius: "6px",
+                              border: "1px solid var(--border)",
+                              background: "var(--bg-elev)",
+                              color: "var(--text)",
+                              fontSize: "13px",
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     <div>
                       <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "var(--text-soft)" }}>
@@ -1512,7 +1690,7 @@ export function FrameworkWorksheet({
             drawerState.item.decision
               ? {
                   title: "Recorded Decision",
-                  statusLabel: CIS_DECISION_LABELS[drawerState.item.decision.decision],
+                  statusLabel: FRAMEWORK_DECISION_LABELS[drawerState.item.decision.decision],
                   updatedBy: drawerState.item.decision.updatedBy,
                   updatedAt: drawerState.item.decision.updatedAt,
                   note: drawerState.item.decision.justification,

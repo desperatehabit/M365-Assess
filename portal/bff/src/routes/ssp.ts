@@ -14,10 +14,13 @@
 // automated evidence is read live and never stored with the answers.
 import type { CisCheckContext, CisRunRef } from "@m365-assess/contracts/cis";
 import {
+  getSspObjective,
   getSspPractice,
   isSspImplementationStatus,
+  isSspObjectiveStatus,
   isSspResponsibility,
   type SspDocumentView,
+  type SspObjectiveResponse,
   type SspPracticeResponse,
   type SspSystemProfile,
 } from "@m365-assess/contracts/ssp";
@@ -32,10 +35,13 @@ export const SSP_PATH = "/v1/tenants/:tenantId/ssp";
 export const SSP_PROFILE_PATH = "/v1/tenants/:tenantId/ssp/profile";
 export const SSP_PRACTICES_BULK_PATH = "/v1/tenants/:tenantId/ssp/practices";
 export const SSP_PRACTICE_PATH = "/v1/tenants/:tenantId/ssp/practices/:practiceId";
+export const SSP_OBJECTIVES_BULK_PATH = "/v1/tenants/:tenantId/ssp/objectives";
+export const SSP_OBJECTIVE_PATH = "/v1/tenants/:tenantId/ssp/objectives/:objectiveId";
 export const SSP_DOCUMENT_PATH = "/v1/tenants/:tenantId/ssp/document";
 
 export const SSP_MAX_RUNS_READ = 20;
 const MAX_BULK_PRACTICES = 200;
+const MAX_BULK_OBJECTIVES = 320;
 
 export const SSP_PERMISSIONS = {
   read: "Compliance.Ssp.Read",
@@ -44,6 +50,7 @@ export const SSP_PERMISSIONS = {
 
 export const SSP_UNAUTHENTICATED = "request.unauthenticated";
 export const SSP_PRACTICE_NOT_FOUND = "ssp.practice_not_found";
+export const SSP_OBJECTIVE_NOT_FOUND = "ssp.objective_not_found";
 
 const MAX_TEXT = 20_000;
 const MAX_EVIDENCE_ITEMS = 50;
@@ -66,6 +73,9 @@ export interface SspStore {
   listPracticeResponses(tenantId: string): Promise<readonly SspPracticeResponse[]>;
   upsertPracticeResponse(response: SspPracticeResponse): Promise<SspPracticeResponse>;
   deletePracticeResponse(tenantId: string, practiceId: string, actor: string): Promise<boolean>;
+  listObjectiveResponses?(tenantId: string, practiceId?: string): Promise<readonly SspObjectiveResponse[]>;
+  upsertObjectiveResponse?(response: SspObjectiveResponse): Promise<SspObjectiveResponse>;
+  deleteObjectiveResponse?(tenantId: string, objectiveId: string, actor: string): Promise<boolean>;
 }
 
 export interface SspFindingsSource {
@@ -186,8 +196,9 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
 
   async function loadView(tenantId: string): Promise<SspDocumentView> {
     const practiceChecks = options.practiceChecks();
-    const [responses, profile, tenantName] = await Promise.all([
+    const [responses, objectiveResponses, profile, tenantName] = await Promise.all([
       options.store.listPracticeResponses(tenantId),
+      options.store.listObjectiveResponses ? options.store.listObjectiveResponses(tenantId) : Promise.resolve([]),
       options.store.getProfile(tenantId),
       options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
@@ -214,6 +225,7 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
         current,
         runs,
         responses,
+        objectiveResponses,
         profile: profile ?? null,
         ...(options.checkContext ? { checkContext: options.checkContext } : {}),
         now,
@@ -229,6 +241,7 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       findings,
       runId,
       responses,
+      objectiveResponses,
       profile: profile ?? null,
       ...(options.checkContext ? { checkContext: options.checkContext } : {}),
       now,
@@ -241,6 +254,19 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       throw new AppError(SSP_PRACTICE_NOT_FOUND, `practice ${practiceId} is not a CMMC Level 2 practice`, 404);
     }
     return practiceId;
+  }
+
+  function requireObjective(ctx: RequestContext): { objectiveId: string; practiceId: string } {
+    const objectiveId = decodeURIComponent(requireParam(ctx, "objectiveId"));
+    const meta = getSspObjective(objectiveId);
+    if (!meta) {
+      throw new AppError(
+        SSP_OBJECTIVE_NOT_FOUND,
+        `objective ${objectiveId} is not a NIST SP 800-171A assessment objective`,
+        404,
+      );
+    }
+    return { objectiveId: meta.id, practiceId: meta.practiceId };
   }
 
   return [
@@ -388,6 +414,131 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       },
     },
     {
+      method: "PUT",
+      path: SSP_OBJECTIVES_BULK_PATH,
+      handler: async (ctx): Promise<RouteResponse> => {
+        const { caller, tenantId } = await scopedTenant(ctx, SSP_PERMISSIONS.write);
+        if (!options.store.upsertObjectiveResponse || !options.store.deleteObjectiveResponse) {
+          throw new AppError("server.not_implemented", "objective response store not configured", 501);
+        }
+        const body = bodyRecord(ctx);
+        const rawIds = body["objectiveIds"];
+        if (!Array.isArray(rawIds) || rawIds.length === 0) {
+          throw invalid("objectiveIds", "objectiveIds must be a non-empty array of NIST SP 800-171A objective IDs");
+        }
+        if (rawIds.length > MAX_BULK_OBJECTIVES) {
+          throw invalid("objectiveIds", `objectiveIds holds at most ${MAX_BULK_OBJECTIVES} items`);
+        }
+        const targets: { objectiveId: string; practiceId: string }[] = [];
+        const seen = new Set<string>();
+        for (const [index, rawId] of rawIds.entries()) {
+          if (typeof rawId !== "string" || rawId.trim() === "") {
+            throw invalid(`objectiveIds[${index}]`, "each objectiveId must be a non-empty string");
+          }
+          const id = rawId.trim();
+          const meta = getSspObjective(id);
+          if (!meta) {
+            throw new AppError(
+              SSP_OBJECTIVE_NOT_FOUND,
+              `objective ${id} is not a NIST SP 800-171A assessment objective`,
+              404,
+            );
+          }
+          if (!seen.has(meta.id)) {
+            seen.add(meta.id);
+            targets.push({ objectiveId: meta.id, practiceId: meta.practiceId });
+          }
+        }
+
+        const actor = actorOf(caller);
+        const rawStatus = body["status"];
+        if (rawStatus === null) {
+          let cleared = 0;
+          for (const target of targets) {
+            if (await options.store.deleteObjectiveResponse(tenantId, target.objectiveId, actor)) cleared += 1;
+          }
+          return { status: 200, body: { updated: 0, cleared } };
+        }
+        if (!isSspObjectiveStatus(rawStatus)) {
+          throw invalid("status", "status must be met, not-met, not-applicable, not-assessed, or null to clear");
+        }
+        const hasNotes = body["notes"] !== undefined;
+        const notesInput = hasNotes ? optionalText(body, "notes") : undefined;
+        const hasEvidence = body["evidence"] !== undefined;
+        const evidenceInput = hasEvidence ? parseEvidence(body["evidence"]) : undefined;
+        const existingMap = new Map(
+          (options.store.listObjectiveResponses ? await options.store.listObjectiveResponses(tenantId) : []).map(
+            (entry) => [entry.objectiveId, entry],
+          ),
+        );
+        const updatedAt = now();
+        for (const target of targets) {
+          const existing = existingMap.get(target.objectiveId);
+          await options.store.upsertObjectiveResponse({
+            tenantId,
+            objectiveId: target.objectiveId,
+            practiceId: target.practiceId,
+            status: rawStatus,
+            notes: notesInput !== undefined ? notesInput : existing?.notes ?? "",
+            evidence: evidenceInput !== undefined ? evidenceInput : existing ? [...existing.evidence] : [],
+            assessedBy: actor,
+            assessedAt: updatedAt,
+            updatedBy: actor,
+            updatedAt,
+          });
+        }
+        return { status: 200, body: { updated: targets.length, cleared: 0 } };
+      },
+    },
+    {
+      method: "PUT",
+      path: SSP_OBJECTIVE_PATH,
+      handler: async (ctx): Promise<RouteResponse> => {
+        const { caller, tenantId } = await scopedTenant(ctx, SSP_PERMISSIONS.write);
+        if (!options.store.upsertObjectiveResponse) {
+          throw new AppError("server.not_implemented", "objective response store not configured", 501);
+        }
+        const { objectiveId, practiceId } = requireObjective(ctx);
+        const body = bodyRecord(ctx);
+        if (!isSspObjectiveStatus(body["status"])) {
+          throw invalid("status", "status is required: met, not-met, not-applicable, or not-assessed");
+        }
+        const actor = actorOf(caller);
+        const timestamp = now();
+        const response = await options.store.upsertObjectiveResponse({
+          tenantId,
+          objectiveId,
+          practiceId,
+          status: body["status"],
+          notes: optionalText(body, "notes"),
+          evidence: parseEvidence(body["evidence"]),
+          assessedBy: nullableText(body, "assessedBy") ?? actor,
+          assessedAt: nullableText(body, "assessedAt") ?? timestamp,
+          updatedBy: actor,
+          updatedAt: timestamp,
+        });
+        return { status: 200, body: { response } };
+      },
+    },
+    {
+      method: "DELETE",
+      path: SSP_OBJECTIVE_PATH,
+      handler: async (ctx): Promise<RouteResponse> => {
+        const { caller, tenantId } = await scopedTenant(ctx, SSP_PERMISSIONS.write);
+        if (!options.store.deleteObjectiveResponse) {
+          throw new AppError("server.not_implemented", "objective response store not configured", 501);
+        }
+        const { objectiveId } = requireObjective(ctx);
+        const removed = await options.store.deleteObjectiveResponse(tenantId, objectiveId, actorOf(caller));
+        return {
+          status: removed ? 204 : 404,
+          ...(removed
+            ? {}
+            : { body: { error: { code: ErrorCodes.notFound, message: "no answer recorded for this objective" } } }),
+        };
+      },
+    },
+    {
       method: "GET",
       path: SSP_DOCUMENT_PATH,
       handler: async (ctx): Promise<RouteResponse> => {
@@ -418,6 +569,7 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
 const errorResponse = { content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } };
 const tenantParam = { name: "tenantId", in: "path", required: true, schema: { type: "string" } };
 const practiceParam = { name: "practiceId", in: "path", required: true, schema: { type: "string" } };
+const objectiveParam = { name: "objectiveId", in: "path", required: true, schema: { type: "string" } };
 
 /** OpenAPI fragment; the permission registry derives the route permissions from it. */
 export const SSP_OPENAPI = {
@@ -471,6 +623,37 @@ export const SSP_OPENAPI = {
       permission: SSP_PERMISSIONS.write,
       security: [{ bearerAuth: [] }],
       parameters: [tenantParam, practiceParam],
+      responses: { "204": { description: "Cleared." }, "404": { description: "No answer recorded.", ...errorResponse } },
+    },
+  },
+  "/v1/tenants/{tenantId}/ssp/objectives": {
+    put: {
+      tags: ["SSP"],
+      operationId: "putSspObjectivesBulk",
+      summary: "Bulk save or clear NIST SP 800-171A assessment objective responses.",
+      permission: SSP_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: { "200": { description: "Bulk objective result." }, "400": { description: "Invalid field.", ...errorResponse }, "404": { description: "Unknown objective.", ...errorResponse } },
+    },
+  },
+  "/v1/tenants/{tenantId}/ssp/objectives/{objectiveId}": {
+    put: {
+      tags: ["SSP"],
+      operationId: "putSspObjective",
+      summary: "Save the assessment status, notes, and evidence for one NIST SP 800-171A objective.",
+      permission: SSP_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, objectiveParam],
+      responses: { "200": { description: "Saved objective answer." }, "400": { description: "Invalid field.", ...errorResponse }, "404": { description: "Unknown objective.", ...errorResponse } },
+    },
+    delete: {
+      tags: ["SSP"],
+      operationId: "deleteSspObjective",
+      summary: "Clear the recorded response for one NIST SP 800-171A objective.",
+      permission: SSP_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam, objectiveParam],
       responses: { "204": { description: "Cleared." }, "404": { description: "No answer recorded.", ...errorResponse } },
     },
   },

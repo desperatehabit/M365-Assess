@@ -97,9 +97,16 @@ export function PoliciesConsole({ tenantId, fetcher }: PoliciesConsoleProps): Re
   const [editState, setEditState] = useState<PolicyState>("draft");
   const [editBody, setEditBody] = useState("");
 
-  // Publish form
+  // Publish form (operator-recorded client approval)
   const [approver, setApprover] = useState("");
   const [approvedDate, setApprovedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [approvalNotes, setApprovalNotes] = useState("");
+  const [approvalEvidenceArtifactId, setApprovalEvidenceArtifactId] = useState("");
+  const [approvalFile, setApprovalFile] = useState<{
+    filename: string;
+    mediaType: string;
+    contentBase64: string;
+  } | null>(null);
 
   const loadAll = useCallback(async (): Promise<void> => {
     setError(null);
@@ -135,6 +142,9 @@ export function PoliciesConsole({ tenantId, fetcher }: PoliciesConsoleProps): Re
       setEditState(detail.state === "published" ? "in-review" : detail.state);
       setEditBody(detail.body);
       setApprover(detail.approvedBy ?? "");
+      setApprovalNotes(detail.approvalNotes ?? "");
+      setApprovalEvidenceArtifactId(detail.approvalEvidenceArtifactId ?? "");
+      setApprovalFile(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -237,9 +247,13 @@ export function PoliciesConsole({ tenantId, fetcher }: PoliciesConsoleProps): Re
           approvedBy: approver.trim(),
           approvedAt: approvedDate,
           nextReviewDate: editReviewDate.trim() || undefined,
+          approvalNotes: approvalNotes.trim() || undefined,
+          approvalEvidenceArtifactId: approvalEvidenceArtifactId.trim() || undefined,
+          approvalEvidenceFile: approvalFile ?? undefined,
         },
         fetcher,
       );
+      setApprovalFile(null);
       setNotice(
         `Published '${res.document.title}' v${res.version.versionNumber} (SHA-256: ${res.version.sha256.slice(0, 12)}…). Mapped documentation controls are now credited.`,
       );
@@ -546,9 +560,9 @@ export function PoliciesConsole({ tenantId, fetcher }: PoliciesConsoleProps): Re
 
           <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
             <form onSubmit={handlePublish} style={{ padding: "12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", display: "flex", flexDirection: "column", gap: "10px" }}>
-              <h4 style={{ margin: 0, fontSize: "14px" }}>Approve &amp; Publish</h4>
+              <h4 style={{ margin: 0, fontSize: "14px" }}>Record Client Approval &amp; Publish</h4>
               <p style={{ margin: 0, fontSize: "12px", color: "var(--text-soft)" }}>
-                Freezes an immutable SHA-256 version in the Evidence Locker and credits all mapped documentation controls.
+                Operator-recorded approval: log client sign-off, attach signed PDF/email to Evidence Locker, and freeze an immutable SHA-256 version.
               </p>
               <div>
                 <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "var(--text-soft)" }}>Client Approver (required)</label>
@@ -565,6 +579,53 @@ export function PoliciesConsole({ tenantId, fetcher }: PoliciesConsoleProps): Re
               <div>
                 <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "var(--text-soft)" }}>Approval Date</label>
                 <input type="date" style={inputStyle} value={approvedDate} onChange={(e) => setApprovedDate(e.target.value)} />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "var(--text-soft)" }}>Approval Reference / Note</label>
+                <input
+                  type="text"
+                  aria-label="Approval notes"
+                  placeholder="e.g. Signed PDF emailed by VP Operations"
+                  style={inputStyle}
+                  value={approvalNotes}
+                  onChange={(e) => setApprovalNotes(e.target.value)}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "12px", marginBottom: "4px", color: "var(--text-soft)" }}>
+                  Attach Signed Approval (PDF / Email)
+                </label>
+                <input
+                  type="file"
+                  aria-label="Signed approval evidence file"
+                  accept=".pdf,.eml,.msg,.png,.jpg,.jpeg,.txt"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) {
+                      setApprovalFile(null);
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+                      const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] ?? "" : "";
+                      if (base64) {
+                        setApprovalFile({
+                          filename: file.name,
+                          mediaType: file.type || "application/octet-stream",
+                          contentBase64: base64,
+                        });
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                  style={{ fontSize: "12px", color: "var(--text-soft)" }}
+                />
+                {approvalFile && (
+                  <div style={{ fontSize: "11px", color: "var(--accent-text, var(--accent))", marginTop: "3px" }}>
+                    Ready to archive: {approvalFile.filename}
+                  </div>
+                )}
               </div>
               <button
                 type="submit"
@@ -598,9 +659,20 @@ export function PoliciesConsole({ tenantId, fetcher }: PoliciesConsoleProps): Re
                 <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "6px" }}>Published Versions</div>
                 <ul style={{ margin: 0, paddingLeft: "16px", fontSize: "12px", color: "var(--text-soft)" }}>
                   {selectedDoc.versions.map((v) => (
-                    <li key={v.id} style={{ marginBottom: "4px" }}>
+                    <li key={v.id} style={{ marginBottom: "6px" }}>
                       <strong>v{v.versionNumber}</strong> · {v.approvedBy} ({v.approvedAt}) ·{" "}
                       <code>{v.sha256.slice(0, 10)}…</code>
+                      {v.approvedRecordedBy && (
+                        <div style={{ fontSize: "11px" }}>Recorded by: {v.approvedRecordedBy}</div>
+                      )}
+                      {v.approvalNotes && (
+                        <div style={{ fontSize: "11px" }}>Note: {v.approvalNotes}</div>
+                      )}
+                      {v.approvalEvidenceArtifactId && (
+                        <div style={{ fontSize: "11px", color: "var(--accent-text, var(--accent))" }}>
+                          Signed approval archived ({v.approvalEvidenceArtifactId.slice(0, 12)}…)
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>

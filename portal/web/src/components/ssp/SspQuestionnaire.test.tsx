@@ -342,4 +342,85 @@ describe("SspQuestionnaire", () => {
       expect((screen.getByTestId("ssp-allowlist-COMPLIANCE-DLP-001") as HTMLInputElement).checked).toBe(true),
     );
   });
+
+  it("renders NIST SP 800-171A assessment objectives and saves per-objective status", async () => {
+    const calls: { url: string; method?: string; body?: string }[] = [];
+    const base = documentView();
+    const withObjectives: SspDocumentView = {
+      ...base,
+      summary: {
+        ...base.summary,
+        objectives: {
+          total: 320,
+          met: 1,
+          notMet: 0,
+          notApplicable: 0,
+          notAssessed: 319,
+          completionPercent: 0,
+        },
+      },
+      practices: [
+        practiceView("3.1.2", {
+          objectives: {
+            total: 2,
+            met: 1,
+            notMet: 0,
+            notApplicable: 0,
+            notAssessed: 1,
+            items: [
+              {
+                objective: {
+                  id: "3.1.2[a]",
+                  practiceId: "3.1.2",
+                  label: "[a]",
+                  statement: "the types of transactions and functions that authorized users are permitted to execute are defined.",
+                },
+                response: null,
+                effectiveStatus: "met",
+              },
+              {
+                objective: {
+                  id: "3.1.2[b]",
+                  practiceId: "3.1.2",
+                  label: "[b]",
+                  statement: "system access is limited to the defined types of transactions and functions for authorized users.",
+                },
+                response: null,
+                effectiveStatus: "not-assessed",
+              },
+            ],
+          },
+        }),
+      ],
+    };
+
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      calls.push({ url: target, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
+      if (target.endsWith("/ssp")) return jsonResponse(withObjectives);
+      if (target.includes("/ssp/objectives/")) return jsonResponse({ response: { objectiveId: "3.1.2[b]", status: "met" } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<SspQuestionnaire tenantId={TENANT} fetcher={fetcher} />);
+
+    const tile = await screen.findByTestId("ssp-tile-800-171A Objectives");
+    expect(tile.textContent).toContain("1 / 320");
+    expect(screen.getByTestId("ssp-objectives-pill-3.1.2").textContent).toContain("800-171A: 1/2");
+
+    fireEvent.click(screen.getByText(/Limit system access to the types of transactions/));
+    await screen.findByTestId("ssp-objectives-3.1.2");
+    fireEvent.click(screen.getByTestId("ssp-obj-3.1.2[b]-met"));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "PUT" &&
+            c.url.includes("/ssp/objectives/3.1.2%5Bb%5D") &&
+            c.body?.includes('"status":"met"'),
+        ),
+      ).toBe(true),
+    );
+  });
 });
