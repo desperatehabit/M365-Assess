@@ -74,3 +74,39 @@ Sub-parts:
 - [`../../agent/internal/app/source_boundary_test.go`](../../agent/internal/app/source_boundary_test.go) — the test that pins the agent's boundary
 - [`../../MASTER_PLAN.md`](../../MASTER_PLAN.md) — Phase 10, where this question was raised
 - [`README.md`](README.md) — back to the ADR index
+
+---
+
+## Addendum — Operational defaults (2026-12-11)
+
+- **Status:** Accepted
+- **Date:** 2026-12-11
+
+The decision above is unchanged. This addendum records the operational defaults that `MASTER_PLAN.md` decided on 2026-12-11 for four of the five items listed under "Not decided here", and where each is implemented. The fifth item, a first-party management agent with allow-listed script execution, is still undecided.
+
+| Open question | Default |
+|---|---|
+| Where MeshCentral is hosted and how it is exposed | Self-hosted alongside the portal. It listens on a private port behind a TLS reverse proxy; port 443 on the proxy is the only public entry. Only the portal's origin may embed it. |
+| Unattended or attended sessions | Attended by default: the user is prompted and must accept. Unattended access is a per-client opt-in that requires the client's approval (approver and date) to be recorded first. Every session is audited, and the user is notified in both modes. |
+| Session recording | On for every session, recorded on the server. Recordings are archived to the Evidence Locker and kept under its retention policy; the copy on the MeshCentral host is a short-lived staging copy. |
+| How the MeshCentral agent is deployed | By Intune (Win32 app) or by an RMM tool, per client. It is never bundled with, or installed by, the posture agent. |
+
+How the defaults are carried out:
+
+- **One MeshCentral device group per client.** The device group is the tenant boundary. Attended versus unattended is the group's user-consent setting: prompt on by default, turned off only for a client that has opted in.
+- **Portal sign-in in front, no standing credentials.** The portal signs a single broker account in with a short-lived login token. Operators hold no MeshCentral accounts.
+- **No hardcoded secrets.** The login-token key, session key and backup password are generated on the host and exist only in git-ignored files.
+- **Verified agent installs.** Install scripts take the server and device group as parameters and check the installer's hash or signer before running it.
+
+Where it is implemented:
+
+- [`../../deploy/meshcentral/`](../../deploy/meshcentral/README.md) — the Docker Compose stack, configuration template, recording export script, and the Intune and RMM packaging. Its README is the operator runbook and lists what has not been verified.
+- `portal/` — the token broker, the per-client policy with the unattended approval gate, the session audit, and the Evidence Locker upload (migration `0152`).
+
+**Consequences found while implementing the defaults**
+
+- The portal must be given the first 32 bytes of MeshCentral's login-token key (64 hex characters), not the whole key. With the whole key every token is rejected.
+- MeshCentral accepts a login token for 60 minutes. The portal's shorter token lifetime is not enforced by MeshCentral.
+- The consent prompt is produced by MeshCentral's device-group and device settings only. Nothing in the session URL can add or remove it, so the portal's attended and unattended modes and the group's consent setting have to be kept in step by the operator.
+- All clients share the one broker account, so a signed-in browser session can reach every client group that account has rights on. The portal's permission check and audit trail, not MeshCentral, are what limit an operator to one device. The remote-control permission should be granted as if it were access to every enabled client.
+- Recordings above the portal's request size limit cannot be archived to the Evidence Locker yet and stay on the MeshCentral host.

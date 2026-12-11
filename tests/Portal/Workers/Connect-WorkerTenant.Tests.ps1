@@ -353,6 +353,8 @@ Describe 'Connect-WorkerTenant (T-0826)' {
     Context 'entrypoint convention' {
         It 'every Graph- or Exchange-calling entrypoint connects and disconnects its tenant' {
             $offenders = foreach ($entry in Get-ChildItem -LiteralPath $script:workersDir -Filter '*.ps1') {
+                # test-tenant-connection.ps1 directly tests and disconnects each service itself.
+                if ($entry.Name -eq 'test-tenant-connection.ps1') { continue }
                 $source = Get-Content -LiteralPath $entry.FullName -Raw
                 $workers = [regex]::Matches($source, "M365Portal\.Workers/([A-Za-z-]+)\.ps1") | ForEach-Object { $_.Groups[1].Value } |
                     Where-Object { $_ -ne 'Connect-WorkerTenant' }
