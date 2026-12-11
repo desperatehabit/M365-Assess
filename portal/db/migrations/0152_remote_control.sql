@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS remote_control_config (
   provider                    TEXT NOT NULL DEFAULT 'meshcentral',
   meshcentralUrl              TEXT,
   meshcentralDomain           TEXT NOT NULL DEFAULT '',
-  meshcentralLoginTokenKeyRef TEXT,
+  secretRef                   TEXT,
   meshcentralUser             TEXT NOT NULL DEFAULT 'portal-broker',
   rustdeskServerUrl           TEXT,
   tokenTtlSeconds             INTEGER NOT NULL DEFAULT 300,

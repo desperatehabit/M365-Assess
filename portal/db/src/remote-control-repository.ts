@@ -150,7 +150,7 @@ export class SqliteRemoteControlRepository {
       provider: String(row["provider"] ?? "meshcentral"),
       meshcentralUrl: nullable(row["meshcentralUrl"]),
       meshcentralDomain: String(row["meshcentralDomain"] ?? ""),
-      meshcentralLoginTokenKeyRef: nullable(row["meshcentralLoginTokenKeyRef"]),
+      meshcentralLoginTokenKeyRef: nullable(row["secretRef"]),
       meshcentralUser: String(row["meshcentralUser"] ?? "portal-broker"),
       rustdeskServerUrl: nullable(row["rustdeskServerUrl"]),
       tokenTtlSeconds: Number(row["tokenTtlSeconds"] ?? 300),
@@ -231,14 +231,14 @@ export class SqliteRemoteControlRepository {
       this.db
         .prepare(
           `INSERT INTO remote_control_config
-             (id, enabled, provider, meshcentralUrl, meshcentralDomain, meshcentralLoginTokenKeyRef, meshcentralUser, rustdeskServerUrl, tokenTtlSeconds, defaultRecordSessions, updatedBy, updatedAt)
+             (id, enabled, provider, meshcentralUrl, meshcentralDomain, secretRef, meshcentralUser, rustdeskServerUrl, tokenTtlSeconds, defaultRecordSessions, updatedBy, updatedAt)
            VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              enabled = excluded.enabled,
              provider = excluded.provider,
              meshcentralUrl = excluded.meshcentralUrl,
              meshcentralDomain = excluded.meshcentralDomain,
-             meshcentralLoginTokenKeyRef = excluded.meshcentralLoginTokenKeyRef,
+             secretRef = excluded.secretRef,
              meshcentralUser = excluded.meshcentralUser,
              rustdeskServerUrl = excluded.rustdeskServerUrl,
              tokenTtlSeconds = excluded.tokenTtlSeconds,
