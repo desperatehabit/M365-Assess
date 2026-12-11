@@ -566,7 +566,7 @@ func TestConfigFile(t *testing.T) {
 			t.Fatalf("run exit %d: %s", code, h.stderr.String())
 		}
 		last := p.checkins[len(p.checkins)-1]
-		if len(last.Findings) != 7 || last.Findings[0].Status != "Pass" {
+		if len(last.Findings) != 8 || last.Findings[0].Status != "Pass" {
 			t.Errorf("findings = %+v", last.Findings)
 		}
 	})
