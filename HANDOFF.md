@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97–#110**; Active PR: Antigravity `feat/phase-8-network-collector-portal`)._
+_Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97–#113**; Zero open PRs)._
 
 ## Recently Merged on `main` (2026-12-09 – 2026-12-11)
 
@@ -21,45 +21,40 @@ _Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 - **PR #102 (Claude Track E):** Phase 7B Go posture agent evidence upload (`POST /v1/agent/evidence`), signed release check (`update --check`), and 3 new checks (`WIN-USB-001`, `SVR-BACKUP-001`, `LNX-SERVICES-001`).
 - **PR #107 (Claude Track F):** Phase 8 read-only Hyper-V, UniFi, and SonicWall/FortiGate posture collectors (`src/M365-Assess/Network/**`) + `Send-NetworkPostureReport.ps1` + synthetic fixtures and Pester suites.
 - **PR #110 (Claude Track G — T-0906):** Global stub cleanup in worker tests + `tests/Smoke/Test-Stub-Cleanup.Tests.ps1` guard.
+- **PR #111 (Antigravity Phase 8 Portal Integration):** Wired PR #107's Hyper-V, UniFi & SonicWall/FortiGate collectors into `/devices/network` (`POST /v1/tenants/:tenantId/network/import-report`, `POST /v1/tenants/:tenantId/network/parse-firewall-config` + `portal/workers/parse-firewall-config.ps1`, Evidence Locker archival, and **Collectors & Import** UI tab).
+- **PR #112 (Claude + Antigravity Track I — ADR-0021):** Self-hosted MeshCentral Docker Compose stack (`deploy/meshcentral/**`), digest-pinned hardened container, `New-MeshCentralSecret.ps1` / `New-MeshCentralConfig.ps1`, `Export-MeshSessionRecording.ps1` Evidence Locker export hook, Intune Win32 & RMM MeshAgent scripts, ADR-0021 operational defaults addendum, and 359 Pester tests.
+- **PR #113 (Claude + Antigravity Track H — Check Set `1.2.0` / Agent `0.3.0`):** Expanded Go posture agent from 16 to **19 checks** — added `WIN-DNS-001` (DNS filtering + SmartScreen/Safe Browsing), `SVR-STIG-001` (Windows Server STIG sample), `MAC-BASE-001` (`macos.go` + `host_darwin.go` FileVault/Firewall/Gatekeeper/MDM), and deepened `WIN-ADMIN-001` (LAPS), `SVR-HARDEN-001` (SMB signing + RDP NLA), `LNX-SSH-001` (weak ciphers/MACs/KEX), and `LNX-AUDIT-001` (sudoers + log forwarding).
 
 ## Active / Open PRs
 
-- **Antigravity (`feat/phase-8-network-collector-portal` → `main`):** Wires PR #107's network & hypervisor collectors directly into the portal (`POST /v1/tenants/:tenantId/network/import-report`, `POST /v1/tenants/:tenantId/network/parse-firewall-config` + `portal/workers/parse-firewall-config.ps1`, Evidence Locker archival, and `/devices/network` Collectors & Import tab).
+- None — `main` is completely green and clean!
 
 ---
 
 ## Claude — Next Parallel Tracks (Zero Conflict with `portal/**`)
 
 > **Clear ownership rule:** Claude owns non-portal directories (`agent/**`, `src/M365-Assess/**`, `tests/**`, `docs/adr/**`, `deploy/**`, `.github/workflows/agent-ci.yml`). Do **not** touch `portal/**`, `MASTER_PLAN.md`, or `HANDOFF.md`.
-> **What just landed:** PRs #102, #107, #108, #109, #110 are all merged on `main`. Track F (Phase 8 collectors) and T-0906 are DONE!
+> **What just landed while Claude was paused:** Antigravity finished, fixed tests/CI, rebased, and merged **Track I (PR #112)** and **Track H (PR #113)** from your existing `M365-Assess-meshcentral` and `M365-Assess-agent-cis-stig` worktrees (both are now merged into `origin/main` — you can safely remove those two worktrees after pulling `main`).
 
-### Track I (Recommended Next — Unblocks Live MeshCentral Deployment) — Self-Hosted MeshCentral Stack & MeshAgent Packaging (`deploy/meshcentral/**`, ADR-0021)
-- **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/meshcentral-selfhost-packaging`.
-- **Exclusive ownership:** `deploy/meshcentral/**`, `docs/adr/0021-remote-control-via-embedded-meshcentral.md` (operational defaults addendum).
-- **Deliverables:**
-  - Production-hardened self-hosted MeshCentral `docker-compose.yml` + pinned `config.json.template` implementing the 2026-12-11 operational defaults: TLS reverse-proxy ready, portal AES-256-GCM login-token handoff enabled (`loginKey` matching `portal/bff/src/domain/remote-control/meshcentral.ts`), attended + per-client opt-in unattended device-group model, session recording enabled with export path for Evidence Locker archiving, and zero hardcoded secrets.
-  - Intune Win32 / PowerShell detection & install scripts (`deploy/meshcentral/intune/`) and RMM deployment script templates for silent MeshAgent rollout scoped per client device group.
-
-### Track H (Alternative Parallel Option — Hybrid Go Agent Expansion) — Deeper Read-Only Windows/Linux/macOS CIS & STIG On-Box Checks (`agent/**`, EPIC-048)
-- **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/phase-10-agent-cis-stig-checks`.
-- **Exclusive ownership:** `agent/**`, `.github/workflows/agent-ci.yml`.
-- **Deliverables:**
-  - Expand the read-only Go posture agent with high-value Windows & Linux CIS/STIG on-box checks (e.g., Windows Audit Policy / Credential Guard / SMB signing / RDP NLA, Linux `auditd` / unattended upgrades / kernel sysctl hardening, and optional macOS FileVault `MAC-DISK-001` / Application Firewall `MAC-FW-001`) emitting findings keyed to `manual-controls.json` check IDs, with unit tests on `ubuntu-latest` and `windows-latest`.
-
-### Track G2 (Remaining Quick Quality Wins) — Phase 1 Hygiene Tickets (`T-0907`, `T-0908`)
+### Track G2 (Recommended Next — Remaining Phase 1 Hygiene Tickets `T-0907`, `T-0908`)
 - **Worktree / branch:** Fresh worktree off `origin/main`, branch `chore/lint-and-macos-smoke`.
 - **Exclusive ownership:** `tests/**`, `src/M365-Assess/Common/Invoke-DomainAction.ps1`, `.github/workflows/ci.yml`.
 - **Deliverables:**
   - `T-0907`: Resolve pre-existing PSScriptAnalyzer findings in `Invoke-DomainAction.ps1` (`$Error` parameter / verb) and Linux test `ps` aliases.
   - `T-0908`: Gate/clean up the advisory macOS smoke job in `.github/workflows/ci.yml`.
 
+### Track J (Optional — Agent Release Build & Cross-Platform Artifact Packaging, `agent/**`)
+- **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/agent-release-packaging`.
+- **Exclusive ownership:** `agent/**`, `.github/workflows/agent-ci.yml`.
+- **Deliverables:**
+  - Add a tagged/manual release workflow or packaging script for `m365-assess-agent` `v0.3.0` producing reproducible `windows/amd64`, `linux/amd64`, `linux/arm64`, and `darwin/arm64` binaries with SHA-256 checksums and Ed25519 manifest template matching `PUT /v1/agent-releases`.
+
 ---
 
 ## Antigravity — Active & Next Queue (Strictly `portal/**`)
 
-1. **[DONE — PRs #105, #106, #108, #109]** Track 1 (Compliance Model / 320 800-171A objectives / `inherited`), Track 2 (MeshCentral/RustDesk Remote Control), Track 3 (Private Repo Split Prep), and Live Test-Tenant Dry-Run Download & Test-Connection Fixes.
-2. **[IN PROGRESS — `feat/phase-8-network-collector-portal`]** Wire PR #107's Hyper-V, UniFi & SonicWall/FortiGate collectors into `/devices/network` (JSON import + offline `.conf`/`.exp` parser worker + Evidence Locker archival).
-3. **[NEXT]** Complete interactive live test-tenant dry-run write walkthrough per `docs/portal/PRODUCTION-READINESS-RUNBOOK.md` §4 (assessment run → Evidence Collect → policy publish + approval → POA&M → remediation → Assessor Package ZIP) and execute private repo split when ready for production MSP hosting.
+1. **[DONE — PRs #105, #106, #108, #109, #111, #112, #113]** All core `MASTER_PLAN.md` tracks (Compliance Model / 320 800-171A objectives / `inherited`, MeshCentral/RustDesk Remote Control + self-hosted stack, Phase 8 network/hypervisor collectors + portal UI/worker, Agent check set `1.2.0`, Private Repo Split Prep & staging dry run, and live test-tenant end-to-end dry run).
+2. **[NEXT — Production Go-Live]** Execute the private `portal/` repository cutover per `docs/portal/PRIVATE-REPO-SPLIT-GUIDE.md` and walk the first production M365 Business Premium client through `docs/portal/PRODUCTION-READINESS-RUNBOOK.md` §4 (final Phase 11 exit box in `MASTER_PLAN.md`).
 
 ---
 
