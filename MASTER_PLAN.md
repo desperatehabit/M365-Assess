@@ -1,6 +1,6 @@
 # Master Plan — M365-Assess portal to compliance console
 
-_Written 2026-11-16; updated 2026-12-08 (multi-surface manual-first controls, per-client Environment Profile, CIS Controls v8 IG1/IG2 anchor, Linux & hypervisor coverage, 15 Intune scripts, and co-equal first-party agent track). Update the checkboxes as work lands; do not reorder phases without recording why._
+_Written 2026-11-16; updated 2026-12-11 (all Phase 3, 10 & 11 design/governance decisions recorded: EPIC-042–048 approved, full 800-171A objective tracking, distinct `inherited` state, dual-source Intune + on-device evidence, operator-recorded policy approval, hybrid agent expansion, MeshCentral defaults, and private `portal/` split). Update the checkboxes as work lands; do not reorder phases without recording why._
 
 ## The finish line
 
@@ -103,7 +103,7 @@ The test tenant has both an E5 and a Business Premium licence, but no Entra ID P
 - Phases run in order. Within a phase, items run top to bottom unless marked _parallel_.
 - Ticket scope and acceptance live in `ISSUES/T-NNNN.md`. Epic scope lives in
   `docs/portal-specs/01-feature-epics/EPIC-NNN-*/SPEC.md`.
-- EPIC-042 to EPIC-048 are **Drafted, not Approved**, and have no child tickets yet. New
+- EPIC-042 to EPIC-048 were formally **Approved on 2026-12-11** (implemented across PRs #83–#101). New
   tickets start at T-0905.
 - `fixed-unverified` means code is merged but nobody has confirmed it against a live tenant.
 
@@ -250,11 +250,11 @@ Runbook: [`docs/plans/2026-11-17-phase-2-live-verification.md`](docs/plans/2026-
 
 No code. This phase can overlap Phases 1 and 2.
 
-- [ ] Review and approve **EPIC-042** first. Its data model (control, finding, source, surface,
-      client environment profile) is what every later phase writes into.
-- [ ] Review and approve EPIC-043 to EPIC-048 (note: EPIC-048 first-party Windows/Linux agent is
+- [x] Review and approve **EPIC-042** first. Its data model (control, finding, source, surface,
+      client environment profile) is what every later phase writes into. _Approved 2026-12-11 (implemented in PRs #83–#84)._
+- [x] Review and approve EPIC-043 to EPIC-048 (note: EPIC-048 first-party Windows/Linux agent is
       promoted from parked to a co-equal option alongside EPIC-045 RMM integrations; see 2026-12-08
-      decisions).
+      decisions). _Approved 2026-12-11 (implemented across PRs #85–#101)._
 - [x] Settle multi-surface & standard MSP customer model (2026-12-08):
   - [x] **Per-client Environment Profile** capturing active surfaces (`m365`, `endpoint-windows`,
         `endpoint-macos`, `server-windows`, `server-linux`, `hypervisor`, `network`, `wireless`,
@@ -274,17 +274,17 @@ No code. This phase can overlap Phases 1 and 2.
         against the same unified controls.
   - [x] **Immediate endpoint automation:** validate and enable the 15 existing Intune remediation
         scripts already on disk alongside manual-first endpoint/network/wireless controls.
-- [ ] Answer the remaining open questions that shape the model:
-  - [ ] CMMC assessment objectives: control level, or objective level (800-171A)?
-  - [ ] Inherited controls: a distinct `inherited` state?
+- [x] Answer the remaining open questions that shape the model:
+  - [x] CMMC assessment objectives: control level, or objective level (800-171A)? _Decided 2026-12-11: build full **NIST SP 800-171A objective-level (320 objectives)** tracking now on top of the 110 CMMC practices (queued as immediate portal follow-up)._
+  - [x] Inherited controls: a distinct `inherited` state? _Decided 2026-12-11: add a distinct **`inherited`** control state with provider / Customer Responsibility Matrix (CRM) reference, counted as satisfied in readiness rollups (queued as immediate portal follow-up)._
   - [x] Evidence retention period (proposed: 6 years). _Implemented 2026-12-10: migration `0150_evidence_retention_policy.sql`, `DEFAULT_EVIDENCE_RETENTION_DAYS = 2190` (6 years, configurable 365–3,650 days per tenant/framework/control), and `underRetentionHold` / `retentionExpiresAt` on Evidence Locker views._
-  - [ ] Intune policy state versus on-device assessment: which will the assessor accept?
+  - [x] Intune policy state versus on-device assessment: which will the assessor accept? _Decided 2026-12-11: **Dual-source** — Intune policy + device compliance readback suffices for standard MSP workstations; require on-device agent/RMM corroboration (strictest-fails) for regulated / CMMC clients._
   - [x] Policy template source: existing set, or write one? (Start this early; see Phase 9.) _Decided 2026-12-09: written for this project. The 20 templates are in `src/M365-Assess/controls/policy-templates/` (branch `feat/phase-9-policy-templates`)._
-  - [ ] Policy approval: recorded by the operator, or signed by the client in the portal?
+  - [x] Policy approval: recorded by the operator, or signed by the client in the portal? _Decided 2026-12-11: **Operator-recorded approval** (operator logs approver name, date, and attaches signed PDF/email confirmation into the Evidence Locker)._
 - [x] Agree the shared `Device` and `DeviceSourceLink` model (covering Windows workstations,
       Windows & Linux servers, hypervisors, and network/wireless devices) used by Phases 6, 7, 8,
       and 10. _Implemented 2026-12-09: migration `0144_unified_devices_and_agents.sql` + `@m365-assess/contracts/fleet-devices`._
-- [ ] Author child tickets for EPIC-042 (from T-0909) once it is approved.
+- [x] Author child tickets for EPIC-042 (from T-0909) once it is approved. _Closed 2026-12-11: EPIC-042 delivered directly in PRs #83–#84; follow-up enhancements (`inherited` state + 800-171A objectives) tracked directly on the portal queue._
 
 **Exit:** EPIC-042 approved with tickets; the others approved or explicitly deferred.
 
@@ -469,11 +469,15 @@ live, review the reconciliation and coverage views to close remaining gaps:
 
 - [x] Read the coverage view across clients: which surfaces, OSes (especially Linux servers), and
       checks still rely on manual attestation? _Implemented 2026-12-10: `GET /v1/frameworks/coverage-gaps` & `/frameworks/coverage-gaps` Cross-Client Coverage Gap Dashboard breaking down Manual vs. Automated coverage by surface, OS (with Linux Server spotlight), telemetry source mix, client heatmap, and ranked top manual checks._
-- [ ] Decide whether to expand first-party agent capabilities (e.g., remote access / deeper
+- [x] Decide whether to expand first-party agent capabilities (e.g., remote access / deeper
       benchmark automation / hypervisor probes) to replace remaining RMM dependencies, and record
-      the decision as an ADR. _Remote access decided 2026-12-10 (ADR 0021): embed MeshCentral,
-      with RustDesk as a loosely integrated fallback; the posture agent stays read-only. Deeper
-      benchmark automation and hypervisor probes are still open._
+      the decision as an ADR. _Remote access decided 2026-12-10 (ADR 0021): embed MeshCentral
+      (self-hosted alongside the portal, attended + per-client opt-in unattended access, audited
+      session recording archived to Evidence Locker, MeshAgent deployed via Intune/RMM), with
+      RustDesk as a loosely integrated fallback; the posture agent stays read-only. Benchmark &
+      hypervisor split decided 2026-12-11 (Hybrid): expand read-only Go posture agent for deeper
+      Windows/Linux CIS & STIG on-box checks; keep network & hypervisor API collectors (UniFi,
+      SonicWall/FortiGate, Hyper-V/vSphere) in the collector role / PowerShell modules._
 - [ ] Complete security review and code-signing audit before widening automated remediation scope.
 
 ## Phase 11 — Production readiness
@@ -481,7 +485,7 @@ live, review the reconciliation and coverage views to close remaining gaps:
 - [x] Security review of the whole portal, with attention to RMM script dispatch, credential
       storage, tenant isolation, and evidence containing client data. _Completed 2026-12-10: hardened RMM dispatch param safety (prototype-pollution & 16 KB cap) and tenant-to-connection assignment enforcement, added 6-year Evidence Locker retention policy, and locked invariants in `portal/bff/src/security-audit.test.ts` (independent external review still recommended before broad client rollout)._
 - [x] Hosting and deployment model, backup and restore of the portal's own data. _Implemented 2026-12-10: WAL-safe SQLite (`VACUUM INTO`) + Evidence Locker blob self-backup & verified atomic restore (`portal/bff/src/backup/portal-snapshot.ts`, global-admin `/v1/admin/portal-snapshots` routes, and offline DR CLI `portal/scripts/portal-backup.mjs`)._
-- [ ] Decide whether the portal remains in this public repository.
+- [x] Decide whether the portal remains in this public repository. _Decided 2026-12-11: split `portal/` into a private repository before production MSP use, keeping the core PowerShell `M365-Assess` assessment module public (MIT open source)._
 - [x] Operator documentation and client onboarding runbook. _Published 2026-12-10 at `docs/portal/PRODUCTION-READINESS-RUNBOOK.md` (hosting, TLS/reverse-proxy hardening, DR procedures, security audit matrix, and M365 Business Premium client onboarding walkthrough)._
 - [ ] Full dry run with one real client: enrol, assess, collect evidence, remediate, produce
       the assessor package.
@@ -522,3 +526,11 @@ Phase 3 (design, overlaps 1-2) ─► Phase 4 ─┬─► Phase 5 ────�
 | 2026-12-08 | **Anchor framework + Intune quick wins:** lead multi-surface manual + automated rollout with **CIS Controls v8 (IG1/IG2)** for standard MSP customers (with CMMC 2.0, HIPAA, DoD STIG layering on the same controls), and validate/enable the 15 existing Intune scripts alongside Intune-first workstation migration. |
 | 2026-12-08 | **First-party agent promoted:** elevate EPIC-048 (cross-platform Windows & Linux collector/remote-access agent) to a co-equal track alongside Phase 7 RMM integrations due to RMM vendor support issues and critical Linux server coverage. |
 | 2026-12-10 | **Remote control is integrated, not built:** embed MeshCentral behind portal sign-in; stand up RustDesk as a separate, loosely integrated product if more is needed. Remote control stays out of the read-only posture agent (ADR 0021). |
+| 2026-12-11 | **EPIC-042–048 formally Approved (Phase 3 closed):** compliance model locked in across all 7 specs. |
+| 2026-12-11 | **CMMC 800-171A objective-level tracking:** build full 320-objective NIST SP 800-171A tracking on top of the 110 CMMC practices for C3PAO L2 readiness. |
+| 2026-12-11 | **Distinct `inherited` control state:** add first-class `inherited` control decision/status with provider / Customer Responsibility Matrix (CRM) reference, counted as satisfied in readiness rollups. |
+| 2026-12-11 | **Dual-source endpoint evidence:** Intune policy + device compliance readback suffices for standard MSP workstations; regulated/CMMC clients require on-device agent/RMM corroboration (strictest-fails). |
+| 2026-12-11 | **Operator-recorded policy approval:** operator logs client approver name/date and attaches signed approval PDF/email into Evidence Locker (no external client sign-in portal for v1). |
+| 2026-12-11 | **Hybrid agent & collector split:** expand the read-only Go posture agent for deeper Windows/Linux CIS & STIG on-box checks; keep network & hypervisor API collectors (UniFi, SonicWall/FortiGate, Hyper-V/vSphere) in the collector role / PowerShell modules. |
+| 2026-12-11 | **MeshCentral operational defaults (ADR-0021 follow-up):** self-host MeshCentral alongside the portal; support attended + per-client opt-in unattended sessions (audited); archive session recordings to Evidence Locker; deploy MeshAgent via Intune/RMM. |
+| 2026-12-11 | **Private `portal/` repository split:** split `portal/` into a private repository before production MSP use while keeping the core PowerShell `M365-Assess` assessment module public. |

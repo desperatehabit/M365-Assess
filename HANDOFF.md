@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97**, **#98**, **#99**, **#100**; Open PR: Antigravity Phase 11 `feat/phase-11-production-readiness`)._
+_Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97**, **#98**, **#99**, **#100**, **#101**; Open on GitHub: Claude Track E **PR #102**, Antigravity decisions PR `docs/record-phase-3-10-11-decisions`)._
 
 ## Recently Merged on `main` (2026-12-09 – 2026-12-10)
 
@@ -11,14 +11,12 @@ _Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 - **PR #98 (Claude ADR-0021):** `docs/adr/0021-remote-control-via-embedded-meshcentral.md` (embed MeshCentral for remote control with RustDesk fallback; keep posture agent read-only).
 - **PR #99 (Antigravity Phase 6B / EPIC-044, migration `0149`):** Live Intune baseline Graph workers (`deploy-intune-baseline.ps1`, `sync-intune-baseline-drift.ps1`), Track D drift sync + per-device status readback (`POST /v1/tenants/:tenantId/intune-baselines/drift/sync`), pre-deploy conflict preview (`POST .../preview`), and native `baseline:<packageId>:<policyKey>` refs in `/v1/tenants/:tenantId/intune/compare`.
 - **PR #100 (Antigravity Phase 10 / EPIC-048):** Cross-Client Coverage Gap Dashboard (`GET /v1/frameworks/coverage-gaps`, `/frameworks/coverage-gaps` wired into `AppNav.tsx` and `/frameworks/fleet`) breaking down Manual vs. Automated coverage by surface, OS (with Linux server spotlight), telemetry source mix, client heatmap, and top manual checks.
+- **PR #101 (Antigravity Phase 11, migration `0150`):** 6-year Evidence Locker retention policy (`2190` days default), WAL-safe SQLite + Evidence Locker self-backup & verified restore (`/v1/admin/portal-snapshots*` + `portal/scripts/portal-backup.mjs`), hardened RMM script dispatch & security audit suite (`security-audit.test.ts`), and `docs/portal/PRODUCTION-READINESS-RUNBOOK.md`.
 
-## Open / Ready PR
+## Open PRs
 
-- **Phase 11 (`feat/phase-11-production-readiness` → `main`, migration `0150`):**
-  - 6-year Evidence Locker retention policy (`0150_evidence_retention_policy.sql`, default `2190` days, configurable 365–3,650 days, `underRetentionHold` & `retentionExpiresAt` on Evidence Locker views).
-  - Portal Self-Backup & Verified Restore (`portal/bff/src/backup/portal-snapshot.ts`, global-admin `/v1/admin/portal-snapshots` routes, and offline DR CLI `portal/scripts/portal-backup.mjs`) packing WAL-safe SQLite (`VACUUM INTO`) + Evidence Locker blobs with SHA-256 verification while strictly excluding OS keystore secrets.
-  - Security audit pass & automated regression suite (`portal/bff/src/security-audit.test.ts`): hardened RMM script dispatch parameter safety & tenant-to-connection binding, verified credential isolation, cross-tenant scoping, and Evidence Locker immutability/tamper detection.
-  - Production deployment, DR & M365 Business Premium client onboarding runbook (`docs/portal/PRODUCTION-READINESS-RUNBOOK.md`).
+- **PR #102 (Claude Track E, `feat/phase-7b-agent-evidence-and-checks` → `main`):** On-device agent evidence upload (`POST /v1/agent/evidence`), signed release check (`update --check`), and 3 new checks (`WIN-USB-001`, `SVR-BACKUP-001`, `LNX-SERVICES-001`).
+- **Decisions Update (`docs/record-phase-3-10-11-decisions` → `main`):** Records all 2026-12-11 Phase 3, 10 & 11 decisions in `MASTER_PLAN.md` and `HANDOFF.md`.
 
 ---
 
@@ -55,8 +53,12 @@ _Last updated: 2026-12-10 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 
 ## Antigravity — Next Session Queue (Strictly `portal/**`)
 
-1. **Live Test-Tenant Dry Run & Phase 2 Closeout:** Walk the portal live against the test tenant (and Business Premium pilot client per `docs/portal/PRODUCTION-READINESS-RUNBOOK.md`), validate remaining environment-unblocked CIS & 15 Intune remediation scripts (`T-0976`), and close `fixed-unverified` tickets.
-2. **Embedded MeshCentral Integration (ADR-0021):** Once MeshCentral hosting/auth details are finalized, wire the portal remote-control launch panel behind portal sign-in on `/devices/all` while keeping the posture agent read-only.
+1. **Compliance Model Decisions Implementation (`portal/**`, decided 2026-12-11):**
+   - **Distinct `inherited` control state:** add `inherited` decision & effective status with provider / CRM reference metadata across `@m365-assess/contracts`, BFF framework rollup (counted as satisfied), and `/frameworks/*` + `/ssp` UI.
+   - **Full NIST SP 800-171A objective-level CMMC tracking (320 objectives):** add per-objective status/evidence tracking under the 110 CMMC L2 practices on `/frameworks/cmmc` and `/ssp` (including SSP export parity).
+   - **Dual-source endpoint corroboration rule:** enforce strictest-fails corroboration between Intune policy readback and on-device agent/RMM telemetry for regulated/CMMC clients.
+2. **Embedded MeshCentral Integration (ADR-0021 + 2026-12-11 defaults):** Wire self-hosted MeshCentral remote-control session launch behind portal sign-in on `/devices/all` (separate RBAC permission, per-client opt-in for unattended access, audited session recording archived to Evidence Locker, MeshAgent deployed via Intune/RMM).
+3. **Private `portal/` Repo Split & Live Test-Tenant Dry Run:** Prepare clean extraction of `portal/` to a private repository before production MSP use (keeping core PowerShell `M365-Assess` public) and walk the live test/Business Premium pilot tenant per `docs/portal/PRODUCTION-READINESS-RUNBOOK.md`.
 
 ---
 
