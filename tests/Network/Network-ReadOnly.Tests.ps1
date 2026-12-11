@@ -8,9 +8,11 @@
     suite proves it from the source, so a new code path cannot quietly add a write:
 
       - the repo's read-only scan (scripts/Test-CollectorReadOnly.ps1) is clean,
-      - HTTP is sent from exactly two helper functions, one GET-only and one limited to
-        fixed sign-in and sign-out paths,
-      - the script sent to a Hyper-V host calls only read commands.
+      - device HTTP is sent from exactly two helper functions, one GET-only and one
+        limited to fixed sign-in and sign-out paths,
+      - the script sent to a Hyper-V host calls only read commands,
+      - the portal sender can only POST to the portal's two fleet routes, and no
+        collector calls it.
 
     It also pins the repo conventions the collectors must keep (help on every function,
     no line continuations, no status literals that the emission audit counts).
@@ -61,9 +63,10 @@ Describe 'Network collectors read-only guardrails' {
         }
     }
 
-    It 'has the four expected scripts and they all parse' {
+    It 'has the five expected scripts and they all parse' {
         $script:parsed.Keys | Sort-Object | Should -Be @(
-            'Get-FirewallPosture.ps1', 'Get-HyperVPosture.ps1', 'Get-UniFiPosture.ps1', 'NetworkPostureHelper.ps1')
+            'Get-FirewallPosture.ps1', 'Get-HyperVPosture.ps1', 'Get-UniFiPosture.ps1', 'NetworkPostureHelper.ps1',
+            'Send-NetworkPostureReport.ps1')
         foreach ($file in $script:parsed.Values) {
             $file.Errors.Count | Should -Be 0 -Because "$($file.Name) must parse"
         }
@@ -76,12 +79,16 @@ Describe 'Network collectors read-only guardrails' {
     }
 
     Context 'HTTP requests' {
-        It 'sends HTTP only from the two helper functions' {
+        It 'sends HTTP only from the two helper functions and the portal sender' {
             foreach ($file in $script:parsed.Values) {
                 $senders = @(Get-TestCommand -Ast $file.Ast | Where-Object { $_.Name -in @('Invoke-RestMethod', 'Invoke-WebRequest') })
                 if ($file.Name -eq 'NetworkPostureHelper.ps1') {
                     $senders.Name | Sort-Object -Unique | Should -Be 'Invoke-RestMethod'
                     $senders.Function | Sort-Object | Should -Be @('Invoke-NetworkPostureRestGet', 'Invoke-NetworkPostureSessionRequest')
+                }
+                elseif ($file.Name -eq 'Send-NetworkPostureReport.ps1') {
+                    $senders.Name | Should -Be @('Invoke-RestMethod')
+                    $senders.Function | Should -Be @('Invoke-NetworkPosturePortalPost')
                 }
                 else {
                     $senders.Count | Should -Be 0 -Because "$($file.Name) must read devices through the helper"
@@ -129,6 +136,7 @@ Describe 'Network collectors read-only guardrails' {
             @{ File = 'Get-UniFiPosture.ps1'; Methods = @('Post', 'Post') }
             @{ File = 'Get-FirewallPosture.ps1'; Methods = @('Post', 'Delete') }
             @{ File = 'Get-HyperVPosture.ps1'; Methods = @() }
+            @{ File = 'Send-NetworkPostureReport.ps1'; Methods = @() }
         ) {
             $calls = @(Get-TestCommand -Ast $script:parsed[$File].Ast | Where-Object { $_.Name -eq 'Invoke-NetworkPostureSessionRequest' })
             $calls.Count | Should -Be $Methods.Count
@@ -144,9 +152,59 @@ Describe 'Network collectors read-only guardrails' {
             foreach ($file in $script:parsed.Values) {
                 $writers = @(Get-TestCommand -Ast $file.Ast | Where-Object { $_.Name -in @('Write-Host', 'Write-Verbose', 'Write-Debug', 'Write-Information', 'Write-Output', 'Write-Warning', 'Write-Error') })
                 foreach ($writer in $writers) {
-                    $writer.Ast.Extent.Text | Should -Not -Match '(?i)ApiKey|ApiToken|Credential|Password|passphrase|\$Token|\$Headers' -Because "$($file.Name) must not print credentials"
+                    $writer.Ast.Extent.Text | Should -Not -Match '(?i)ApiKey|ApiToken|AccessToken|ClientSecret|Credential|Password|passphrase|\$Token|\$Headers' -Because "$($file.Name) must not print credentials"
                 }
             }
+        }
+    }
+
+    Context 'the portal sender' {
+        BeforeAll {
+            $script:senderFile = $script:parsed['Send-NetworkPostureReport.ps1']
+            $script:portalPost = $script:senderFile.Ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-NetworkPosturePortalPost'
+                }, $true)
+        }
+
+        It 'can only POST, and only to the fleet device and device fact routes' {
+            $script:portalPost | Should -Not -BeNullOrEmpty
+            $parameters = $script:portalPost.Body.ParamBlock.Parameters.Name.VariablePath.UserPath
+            $parameters | Should -Not -Contain 'Method'
+            $script:portalPost.Extent.Text | Should -Match "Method\s+=\s+'Post'"
+            $script:portalPost.Extent.Text | Should -Not -Match "(?i)'(Put|Patch|Delete)'"
+            $script:portalPost.Extent.Text | Should -Match ([regex]::Escape("'^/v1/tenants/[A-Za-z0-9._%-]+/fleet-devices(/[A-Za-z0-9._%-]+/facts)?`$'"))
+        }
+
+        It 'never reads a device: it does not call the GET or session helpers, or remoting' {
+            $names = @(Get-TestCommand -Ast $script:senderFile.Ast | ForEach-Object { $_.Name })
+            foreach ($name in @('Invoke-NetworkPostureRestGet', 'Invoke-NetworkPostureSessionRequest', 'Invoke-Command', 'Get-CimInstance')) {
+                $names | Should -Not -Contain $name
+            }
+        }
+
+        It 'is never called by a collector or the helper' {
+            # Help text may name the portal route a report row is shaped for, so this looks at
+            # code only: the commands a file calls and the strings it builds.
+            foreach ($name in @('Get-FirewallPosture.ps1', 'Get-HyperVPosture.ps1', 'Get-UniFiPosture.ps1', 'NetworkPostureHelper.ps1')) {
+                $ast = $script:parsed[$name].Ast
+                $called = @(Get-TestCommand -Ast $ast | ForEach-Object { $_.Name })
+                $called | Should -Not -Contain 'Invoke-NetworkPosturePortalPost' -Because "$name reads devices and must not send to the portal"
+                @($called | Where-Object { $_ -match 'Send-NetworkPostureReport' }).Count | Should -Be 0 -Because "$name must not run the sender"
+                $strings = @($ast.FindAll({
+                            param($node)
+                            $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                            $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst]
+                        }, $true) | ForEach-Object { $_.Extent.Text })
+                @($strings | Where-Object { $_ -match 'Send-NetworkPostureReport|/v1/tenants' }).Count |
+                    Should -Be 0 -Because "$name must not build a portal address or a path to the sender"
+            }
+        }
+
+        It 'supports -WhatIf' {
+            $binding = $script:senderFile.Ast.ParamBlock.Attributes | Where-Object { $_.TypeName.Name -eq 'CmdletBinding' }
+            $binding.NamedArguments.ArgumentName | Should -Contain 'SupportsShouldProcess'
+            $script:senderFile.Text | Should -Match '\$PSCmdlet\.ShouldProcess\('
         }
     }
 
@@ -187,7 +245,7 @@ Describe 'Network collectors read-only guardrails' {
             $remote = @(Get-TestCommand -Ast $script:parsed['Get-HyperVPosture.ps1'].Ast | Where-Object { $_.Name -eq 'Invoke-Command' })
             $remote.Count | Should -Be 1
             $script:parsed['Get-HyperVPosture.ps1'].Text | Should -Match 'ScriptBlock\s+=\s+\$script:HyperVSnapshotScript'
-            foreach ($name in @('Get-UniFiPosture.ps1', 'Get-FirewallPosture.ps1', 'NetworkPostureHelper.ps1')) {
+            foreach ($name in @('Get-UniFiPosture.ps1', 'Get-FirewallPosture.ps1', 'NetworkPostureHelper.ps1', 'Send-NetworkPostureReport.ps1')) {
                 @(Get-TestCommand -Ast $script:parsed[$name].Ast | Where-Object { $_.Name -eq 'Invoke-Command' }).Count | Should -Be 0
             }
         }
@@ -210,7 +268,8 @@ Describe 'Network collectors read-only guardrails' {
 
     Context 'repo conventions' {
         It 'gives every function help with a synopsis and an example, and CmdletBinding: <_>' -ForEach @(
-            'Get-FirewallPosture.ps1', 'Get-HyperVPosture.ps1', 'Get-UniFiPosture.ps1', 'NetworkPostureHelper.ps1'
+            'Get-FirewallPosture.ps1', 'Get-HyperVPosture.ps1', 'Get-UniFiPosture.ps1', 'NetworkPostureHelper.ps1',
+            'Send-NetworkPostureReport.ps1'
         ) {
             $scriptHelp = $script:parsed[$_].Ast.GetHelpContent()
             $scriptHelp.Synopsis | Should -Not -BeNullOrEmpty -Because "$_ needs a script synopsis"

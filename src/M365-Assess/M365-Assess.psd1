@@ -195,6 +195,7 @@
         'Network\Get-HyperVPosture.ps1'
         'Network\Get-UniFiPosture.ps1'
         'Network\Get-FirewallPosture.ps1'
+        'Network\Send-NetworkPostureReport.ps1'
         'PowerBI\Get-PowerBISecurityConfig.ps1'
         'Purview\Get-AuditRetentionReport.ps1'
         'Purview\Get-PurviewRetentionConfig.ps1'
