@@ -77,6 +77,7 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 	var common commonFlags
 	common.register(fs)
 	once := fs.Bool("once", false, "run a single cycle and exit")
+	uploadEvidence := fs.Bool("upload-evidence", false, "also upload a posture extract per check to the portal's Evidence Locker; with --once, upload every extract now")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -88,8 +89,9 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 		return a.fail(ExitError, "%v", err)
 	}
 
+	evidence := *uploadEvidence || cfg.UploadEvidence
 	if common.dryRun {
-		return a.dryRun(ctx, common, cfg)
+		return a.dryRun(ctx, common, cfg, evidence)
 	}
 
 	closeLog, err := a.openLog(common.logFile)
@@ -109,7 +111,13 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail(ExitError, "%v", err)
 	}
-	r := &runner{app: a, common: common, cfg: cfg, state: st, client: client}
+	r := &runner{
+		app: a, common: common, cfg: cfg, state: st, client: client,
+		evidence: evidence,
+		// Asked for by name on a single run, every extract is uploaded now.
+		// As a service, only what has changed or aged is.
+		forceEvidence: *once && *uploadEvidence,
+	}
 
 	if *once {
 		report, err := r.cycle(ctx)
@@ -122,6 +130,9 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 		}
 		if err := a.printReport(common.output, report); err != nil {
 			return a.fail(ExitError, "%v", err)
+		}
+		if reason := evidenceFailure(report.Evidence); reason != "" {
+			return a.fail(ExitError, "checked in, but evidence upload failed: %s", reason)
 		}
 		return ExitOK
 	}
@@ -138,7 +149,7 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 
 // dryRun collects and prints. It builds no client, reads no credential and
 // writes nothing.
-func (a *App) dryRun(ctx context.Context, common commonFlags, cfg Config) int {
+func (a *App) dryRun(ctx context.Context, common commonFlags, cfg Config, evidence bool) int {
 	agentID := "(not enrolled)"
 	enrolled := false
 	if st, err := state.Load(common.dataDir); err == nil {
@@ -155,6 +166,9 @@ func (a *App) dryRun(ctx context.Context, common commonFlags, cfg Config) int {
 		Results:         c.results,
 		Checkin:         portal.NewCheckinRequest(agentID, version.Agent, c.device, c.results, cfg.ReportFindings),
 	}
+	if evidence {
+		report.Evidence, report.EvidenceRequests = a.evidencePreview(agentID, c)
+	}
 	if err := a.printReport(common.output, report); err != nil {
 		return a.fail(ExitError, "%v", err)
 	}
@@ -168,6 +182,10 @@ type runner struct {
 	cfg    Config
 	state  *state.State
 	client *portal.Client
+	// evidence turns on posture extract uploads after each check-in;
+	// forceEvidence uploads every extract regardless of what is on record.
+	evidence      bool
+	forceEvidence bool
 }
 
 // cycle collects once and checks in once.
@@ -197,6 +215,9 @@ func (r *runner) cycle(ctx context.Context) (Report, error) {
 			"sent", len(request.Facts), "accepted", response.AcceptedFacts)
 	}
 	r.remember(response)
+	if r.evidence {
+		report.Evidence = r.uploadEvidence(ctx, c)
+	}
 	return report, nil
 }
 
@@ -250,7 +271,11 @@ func (r *runner) loop(ctx context.Context) error {
 }
 
 // describeMismatch says what to make of a check-set version the portal
-// expects and the agent does not have.
+// expects and the agent does not have. Which side is behind decides which
+// side to update.
 func describeMismatch(portalVersion string) string {
+	if order, err := version.Compare(version.CheckSet, portalVersion); err == nil && order > 0 {
+		return fmt.Sprintf("this agent carries check set %s, newer than the %s the portal expects; checks the portal does not know yet stay manual there until the portal is updated", version.CheckSet, portalVersion)
+	}
 	return fmt.Sprintf("the portal expects check set %s and this agent carries %s; update the agent", portalVersion, version.CheckSet)
 }

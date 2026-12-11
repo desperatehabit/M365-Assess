@@ -11,12 +11,11 @@ import (
 	"github.com/desperatehabit/M365-Assess/agent/internal/probe/probetest"
 )
 
-// handoffCheckIDs is the check set agreed for the first cut, by platform and
-// device kind. A check added or dropped must be a deliberate change here.
+// handoffCheckIDs is the agreed check set, by platform and device kind. A check added or dropped must be a deliberate change here.
 var handoffCheckIDs = map[string][]string{
-	"windows/workstation": {"WIN-DISK-001", "WIN-ADMIN-001", "WIN-EDR-001", "WIN-PATCH-001", "WIN-FIREWALL-001", "WIN-LOCK-001"},
-	"windows/server":      {"SVR-PATCH-001", "SVR-HARDEN-001", "SVR-LOGGING-001"},
-	"linux/server":        {"LNX-SSH-001", "LNX-PATCH-001", "LNX-FW-001", "LNX-AUDIT-001"},
+	"windows/workstation": {"WIN-DISK-001", "WIN-ADMIN-001", "WIN-EDR-001", "WIN-PATCH-001", "WIN-FIREWALL-001", "WIN-LOCK-001", "WIN-USB-001"},
+	"windows/server":      {"SVR-PATCH-001", "SVR-HARDEN-001", "SVR-LOGGING-001", "SVR-BACKUP-001"},
+	"linux/server":        {"LNX-SSH-001", "LNX-PATCH-001", "LNX-FW-001", "LNX-AUDIT-001", "LNX-SERVICES-001"},
 	"linux/workstation":   nil,
 }
 

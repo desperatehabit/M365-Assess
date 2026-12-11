@@ -47,6 +47,15 @@ var linuxChecks = []Check{
 		RecommendedValue: "auditd running, enabled at boot, with audit rules loaded",
 		Run:              checkAuditd,
 	},
+	{
+		ID: "LNX-SERVICES-001", FactKind: "custom", Severity: "Medium",
+		Setting: "Linux Server Listening Network Services",
+		OS:      probe.OSLinux, Kind: KindServer, Privilege: PrivilegeNone,
+		Measures:         "Listening TCP and UDP sockets from `ss`, by address and port. Ports that conventionally carry a legacy cleartext service (Telnet, FTP, TFTP, rexec, rlogin) or a rarely needed one (rpcbind, X11, rsync daemon and similar) are flagged when they listen beyond loopback.",
+		NotAssessed:      "Which process owns each socket, whether each remaining listener is needed, and whether a firewall blocks the port.",
+		RecommendedValue: "No legacy cleartext or rarely needed service listening beyond loopback",
+		Run:              checkListeningServices,
+	},
 }
 
 // ---- systemd ----

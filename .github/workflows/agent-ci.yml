@@ -86,6 +86,52 @@ jobs:
           go build -trimpath -o "$RUNNER_TEMP/m365-assess-agent${{ runner.os == 'Windows' && '.exe' || '' }}" ./cmd/m365-assess-agent
           go build -o "$RUNNER_TEMP/stubportal${{ runner.os == 'Windows' && '.exe' || '' }}" ./internal/ci/stubportal
 
+      # The release check, with the signing recipe from the README: a key
+      # made by openssl, compiled into a build with -ldflags, and a manifest
+      # signed with openssl. The verifier must accept that release, reject it
+      # once a byte of what was signed changes, and a build with no key must
+      # accept nothing.
+      - name: Release check verifies a signed manifest
+        run: |
+          work="$RUNNER_TEMP/release-check"
+          mkdir -p "$work"
+          ext="${{ runner.os == 'Windows' && '.exe' || '' }}"
+          goos="$(go env GOOS)"
+          openssl genpkey -algorithm ed25519 -out "$work/release-key.pem"
+          public="$(openssl pkey -in "$work/release-key.pem" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
+          go build -trimpath \
+            -ldflags "-X github.com/desperatehabit/M365-Assess/agent/internal/version.ReleaseSigningKeys=$public" \
+            -o "$work/agent-release$ext" ./cmd/m365-assess-agent
+
+          printf 'a stand-in for the next agent binary\n' > "$work/next.bin"
+          # From stdin: given a file name containing a backslash (the Windows
+          # runner's temp path), sha256sum prefixes the digest with one.
+          digest="$(sha256sum < "$work/next.bin" | cut -d' ' -f1)"
+          printf 'm365-assess-agent release v1\nversion=%s\nplatform=%s\nsha256=%s\n' 9.0.0 "$goos" "$digest" > "$work/statement.txt"
+          openssl pkeyutl -sign -inkey "$work/release-key.pem" -rawin -in "$work/statement.txt" -out "$work/signature.bin"
+          signature="$(openssl base64 -A -in "$work/signature.bin")"
+          printf '{"channels":[{"channel":"all","version":"9.0.0","minSupportedVersion":null,"artifacts":{"%s":{"url":"https://downloads.example.com/agent/9.0.0/%s","sha256":"%s","signature":"%s"}}}],"history":[]}\n' \
+            "$goos" "$goos" "$digest" "$signature" > "$work/releases.json"
+
+          "$work/agent-release$ext" update --check --manifest "$work/releases.json" --file "$work/next.bin" | tee "$work/report.txt"
+          for want in 'Release 9.0.0: signature verified' 'Status: update available' "SHA-256:  $digest" 'matches the release'; do
+            grep -qF "$want" "$work/report.txt" || { echo "::error::The release check did not report: $want"; exit 1; }
+          done
+
+          expect_rejected() {
+            code=0
+            "$@" > "$work/rejected.txt" 2>&1 || code=$?
+            if [ "$code" -ne 5 ] || grep -qi 'update available' "$work/rejected.txt"; then
+              echo "::error::Expected exit 5 and no offered update, got exit $code:"; cat "$work/rejected.txt"; exit 1
+            fi
+          }
+          sed 's/"9\.0\.0"/"9.0.1"/' "$work/releases.json" > "$work/relabelled.json"
+          expect_rejected "$work/agent-release$ext" update --check --manifest "$work/relabelled.json"
+          printf 'not the release\n' > "$work/other.bin"
+          expect_rejected "$work/agent-release$ext" update --check --manifest "$work/releases.json" --file "$work/other.bin"
+          # The ordinary build carries no key, so it verifies nothing.
+          expect_rejected "$RUNNER_TEMP/m365-assess-agent$ext" update --check --manifest "$work/releases.json"
+
       # Real probes, dry run: nothing is sent and nothing is written. This is
       # the only place the Linux probes meet a real Linux system.
       - name: Smoke test against the runner (dry run)
@@ -125,7 +171,7 @@ jobs:
 
           summarise='[.results[] | {checkId, status, summary}]'
           jq -r '.results[] | "\(.checkId)\t\(.status)\t\(.summary)"' "$RUNNER_TEMP/sandbox.json"
-          jq -e '.elevated == true and (.results | length) == 4 and ([.results[] | select(.needsElevation)] | length) == 0' "$RUNNER_TEMP/sandbox.json" > /dev/null
+          jq -e '.elevated == true and (.results | length) == 5 and ([.results[] | select(.needsElevation)] | length) == 0' "$RUNNER_TEMP/sandbox.json" > /dev/null
           if ! diff <(jq -S "$summarise" "$RUNNER_TEMP/root.json") <(jq -S "$summarise" "$RUNNER_TEMP/sandbox.json"); then
             echo "::error::The systemd sandbox changed what the agent can read (see diff above)."
             exit 1
@@ -138,20 +184,26 @@ jobs:
           sudo systemctl daemon-reload
 
       # The unit as shipped, end to end: enrol against a loopback stand-in for
-      # the portal, start the service, see a check-in arrive, confirm the
-      # agent listens on nothing and can save its state from inside the
-      # sandbox, and stop it cleanly.
+      # the portal, start the service, see a check-in and the evidence
+      # uploads arrive, confirm the agent listens on nothing and can save its
+      # state from inside the sandbox, and stop it cleanly.
       - name: systemd service enrols, checks in and stops
         if: runner.os == 'Linux'
         run: |
           "$RUNNER_TEMP/stubportal" --addr 127.0.0.1:18080 --enrol-token ci-enrol-token \
-            --record "$RUNNER_TEMP/checkins.jsonl" > "$RUNNER_TEMP/stubportal.log" 2>&1 &
+            --record "$RUNNER_TEMP/checkins.jsonl" --evidence-record "$RUNNER_TEMP/evidence.jsonl" \
+            > "$RUNNER_TEMP/stubportal.log" 2>&1 &
           printf '%s' ci-enrol-token > "$RUNNER_TEMP/enrol-token"
           for _ in $(seq 1 40); do
             curl -s -o /dev/null http://127.0.0.1:18080/ && break
             sleep 0.25
           done
           dump() { cat "$RUNNER_TEMP/stubportal.log"; sudo journalctl -u m365-assess-agent --no-pager | tail -40; }
+
+          # Evidence upload is turned on the way an operator would: in the
+          # configuration file, with the unit left exactly as shipped.
+          sudo install -d -m 0755 /etc/m365-assess-agent
+          printf '%s\n' '{"uploadEvidence": true}' | sudo tee /etc/m365-assess-agent/config.json > /dev/null
 
           sudo /usr/local/bin/m365-assess-agent enrol --portal-url http://127.0.0.1:18080 --token-file "$RUNNER_TEMP/enrol-token"
           [ "$(sudo stat -c '%a %U' /var/lib/m365-assess-agent/state.json)" = "600 root" ]
@@ -162,10 +214,28 @@ jobs:
             [ -s "$RUNNER_TEMP/checkins.jsonl" ] && break
             sleep 1
           done
-          if ! jq -e -s 'length >= 1 and .[0].agentId == "agent-ci" and .[0].facts == 4 and (.[0].checkIds | all(startswith("LNX-")))' "$RUNNER_TEMP/checkins.jsonl"; then
+          if ! jq -e -s 'length >= 1 and .[0].agentId == "agent-ci" and .[0].facts == 5 and (.[0].checkIds | all(startswith("LNX-")))' "$RUNNER_TEMP/checkins.jsonl"; then
             echo "::error::No check-in from the service."; dump; exit 1
           fi
           [ "$(systemctl is-active m365-assess-agent)" = "active" ] || { dump; exit 1; }
+
+          # One posture extract per check that produced an answer, each one
+          # accepted only because its content hashed to the digest the agent
+          # sent, and each recorded in the state file from inside the sandbox.
+          expected="$(jq '[.results[] | select(.status != "unknown")] | length' "$RUNNER_TEMP/sandbox.json")"
+          for _ in $(seq 1 40); do
+            [ "$(wc -l < "$RUNNER_TEMP/evidence.jsonl" 2>/dev/null || echo 0)" -ge "$expected" ] && break
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/evidence.jsonl" || true
+          if ! jq -e -s --argjson expected "$expected" 'length == $expected and $expected >= 1 and all(.[]; .agentId == "agent-ci" and (.checkIds | length) == 1 and (.checkIds[0] | startswith("LNX-")) and (.sha256 | length) == 64 and .sizeBytes > 0)' "$RUNNER_TEMP/evidence.jsonl" > /dev/null; then
+            echo "::error::Expected $expected evidence uploads from the service."; dump; exit 1
+          fi
+          for _ in $(seq 1 20); do
+            sudo jq -e --argjson expected "$expected" '(.evidence | length) == $expected' /var/lib/m365-assess-agent/state.json > /dev/null && break
+            sleep 0.5
+          done
+          sudo jq -e --argjson expected "$expected" '(.evidence | length) == $expected and (.agentSecret | length) > 0' /var/lib/m365-assess-agent/state.json > /dev/null || { echo "::error::Evidence uploads not recorded in the state file."; dump; exit 1; }
 
           pid="$(systemctl show --property MainPID --value m365-assess-agent)"
           if sudo ss -Hlntup | grep "pid=$pid,"; then
@@ -195,6 +265,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $agent = Join-Path $env:RUNNER_TEMP 'm365-assess-agent.exe'
           $record = Join-Path $env:RUNNER_TEMP 'checkins.jsonl'
+          $evidenceRecord = Join-Path $env:RUNNER_TEMP 'evidence.jsonl'
           $stubLog = Join-Path $env:RUNNER_TEMP 'stubportal.log'
           $tokenFile = Join-Path $env:RUNNER_TEMP 'enrol-token'
           $dataDir = Join-Path $env:ProgramData 'M365-Assess\Agent'
@@ -202,7 +273,7 @@ jobs:
           $logPath = Join-Path $dataDir 'agent.log'
 
           $stub = Start-Process -FilePath (Join-Path $env:RUNNER_TEMP 'stubportal.exe') -PassThru -NoNewWindow `
-            -ArgumentList '--addr', '127.0.0.1:18080', '--enrol-token', 'ci-enrol-token', '--record', $record `
+            -ArgumentList '--addr', '127.0.0.1:18080', '--enrol-token', 'ci-enrol-token', '--record', $record, '--evidence-record', $evidenceRecord `
             -RedirectStandardError $stubLog
           try {
             [IO.File]::WriteAllText($tokenFile, 'ci-enrol-token')
@@ -223,7 +294,7 @@ jobs:
             if ($owner -ne 'S-1-5-32-544') { throw "state.json is owned by $owner, not Administrators" }
 
             New-Service -Name 'm365-assess-agent' -DisplayName 'M365-Assess Portal Agent' -StartupType Automatic `
-              -BinaryPathName "`"$agent`" run --log-file `"$logPath`"" | Out-Null
+              -BinaryPathName "`"$agent`" run --upload-evidence --log-file `"$logPath`"" | Out-Null
             Start-Service -Name 'm365-assess-agent'
 
             $deadline = (Get-Date).AddSeconds(180)
@@ -234,10 +305,33 @@ jobs:
             $checkin = Get-Content -LiteralPath $record -TotalCount 1 | ConvertFrom-Json
             $checkin | ConvertTo-Json -Compress | Write-Host
             # The runner is Windows Server, so the server check set applies.
-            if ($checkin.agentId -ne 'agent-ci' -or $checkin.facts -ne 3 -or ($checkin.checkIds | Where-Object { $_ -notlike 'SVR-*' })) {
+            if ($checkin.agentId -ne 'agent-ci' -or $checkin.facts -ne 4 -or ($checkin.checkIds | Where-Object { $_ -notlike 'SVR-*' })) {
               throw 'unexpected check-in'
             }
             if ((Get-Service -Name 'm365-assess-agent').Status -ne 'Running') { throw 'the service is not running' }
+
+            # A posture extract for each check that produced an answer. The
+            # stub accepts one only if its content hashes to the digest the
+            # agent sent, and the service records each in its state file.
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              Start-Sleep -Milliseconds 500
+              $evidence = (Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json).evidence
+              $recorded = 0
+              if ($evidence) { $recorded = @($evidence.PSObject.Properties).Count }
+            } while ($recorded -lt 1 -and (Get-Date) -lt $deadline)
+            if (-not (Test-Path $evidenceRecord)) { throw 'no evidence upload from the service' }
+            # One JSON document per line.
+            $uploads = @(Get-Content -LiteralPath $evidenceRecord | ForEach-Object { $_ | ConvertFrom-Json })
+            $uploads | ForEach-Object { $_ | ConvertTo-Json -Compress | Write-Host }
+            if ($uploads.Count -lt 1 -or $uploads.Count -gt 4) { throw "unexpected number of evidence uploads: $($uploads.Count)" }
+            foreach ($upload in $uploads) {
+              if ($upload.agentId -ne 'agent-ci' -or $upload.checkIds.Count -ne 1 -or $upload.checkIds[0] -notlike 'SVR-*' -or
+                  $upload.sha256.Length -ne 64 -or $upload.sizeBytes -le 0) {
+                throw 'unexpected evidence upload'
+              }
+            }
+            if ($recorded -ne $uploads.Count) { throw "the state file records $recorded evidence uploads, the portal received $($uploads.Count)" }
 
             $servicePid = (Get-CimInstance -ClassName Win32_Service -Filter "Name='m365-assess-agent'").ProcessId
             $listening = @(Get-NetTCPConnection -State Listen -OwningProcess $servicePid -ErrorAction SilentlyContinue) +

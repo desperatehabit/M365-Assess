@@ -25,6 +25,13 @@ type Config struct {
 	// array. Off by default: the portal records a finding as a second fact
 	// for the same check.
 	ReportFindings bool `json:"reportFindings"`
+	// UploadEvidence also uploads a posture extract for each check to the
+	// tenant's Evidence Locker, when a check's status changes and every
+	// EvidenceRefreshDays after that.
+	UploadEvidence bool `json:"uploadEvidence"`
+	// EvidenceRefreshDays is how old an uploaded extract may get before it is
+	// uploaded again. Zero means the default.
+	EvidenceRefreshDays int `json:"evidenceRefreshDays"`
 }
 
 // loadConfig reads the configuration file. With no --config flag the default
@@ -53,6 +60,9 @@ func loadConfig(path string) (Config, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("configuration %s is not valid: %w", path, err)
+	}
+	if cfg.EvidenceRefreshDays != 0 && (cfg.EvidenceRefreshDays < minEvidenceRefreshDays || cfg.EvidenceRefreshDays > maxEvidenceRefreshDays) {
+		return Config{}, fmt.Errorf("configuration %s is not valid: evidenceRefreshDays must be between %d and %d", path, minEvidenceRefreshDays, maxEvidenceRefreshDays)
 	}
 	return cfg, nil
 }

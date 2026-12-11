@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,12 @@ func sample() *State {
 		CheckInIntervalSeconds: 3600,
 		CheckSetVersion:        "1.0.0",
 		EnrolledAt:             time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC),
+		Evidence: map[string]EvidenceRecord{
+			"WIN-DISK-001": {
+				Status: "pass", SHA256: "3b1f5c2a9d8e7f60112233445566778899aabbccddeeff00112233445566aabb",
+				ArtifactID: "ev_example", UploadedAt: time.Date(2026, 12, 9, 18, 0, 5, 0, time.UTC),
+			},
+		},
 	}
 }
 
@@ -32,8 +39,33 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *got != *sample() {
+	if !reflect.DeepEqual(got, sample()) {
 		t.Errorf("loaded %+v, want %+v", got, sample())
+	}
+}
+
+// A state file written before evidence upload existed has no evidence key.
+// It must load, and saving it must not invent one.
+func TestStateWithoutEvidenceRecords(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "agent")
+	old := sample()
+	old.Evidence = nil
+	if err := Save(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "evidence") {
+		t.Errorf("a state with no evidence records wrote an evidence key:\n%s", data)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Evidence != nil || got.AgentID != "agent-1" {
+		t.Errorf("loaded %+v", got)
 	}
 }
 

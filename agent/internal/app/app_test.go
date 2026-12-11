@@ -3,8 +3,12 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +23,7 @@ import (
 	"github.com/desperatehabit/M365-Assess/agent/internal/probe"
 	"github.com/desperatehabit/M365-Assess/agent/internal/probe/probetest"
 	"github.com/desperatehabit/M365-Assess/agent/internal/state"
+	"github.com/desperatehabit/M365-Assess/agent/internal/version"
 )
 
 // All values here are invented; none identifies a real device or tenant.
@@ -44,8 +49,11 @@ func workstation() *probetest.Host {
 		SetCommand(probe.CmdWinDefender, `{"items":[{"AMServiceEnabled":true,"AntivirusEnabled":true,"RealTimeProtectionEnabled":true,"IsTamperProtected":true,"AntivirusSignatureAge":0,"AMRunningMode":"Normal"}]}`).
 		SetCommand(probe.CmdWinAVProducts, `{"items":[{"displayName":"Windows Defender","productState":397568}]}`).
 		SetCommand(probe.CmdWinHotfixes, `{"items":[{"id":"KB5000002","description":"Security Update","installedOn":"2026-12-01"}]}`).
-		SetCommand(probe.CmdWinFirewall, `{"items":[{"name":"Domain","enabled":1,"inbound":4},{"name":"Private","enabled":1,"inbound":4},{"name":"Public","enabled":0,"inbound":4}]}`)
+		SetCommand(probe.CmdWinFirewall, `{"items":[{"name":"Domain","enabled":1,"inbound":4},{"name":"Private","enabled":1,"inbound":4},{"name":"Public","enabled":0,"inbound":4}]}`).
+		SetCommand(probe.CmdWinDeviceControl, `{"items":[{"DeviceControlState":"Disabled","DeviceControlDefaultEnforcement":""}]}`)
 	h.SetDWORD(probe.RegKeyPoliciesSystem, "InactivityTimeoutSecs", 900)
+	h.SetDWORD(probe.RegKeyRemovableDisks, "Deny_Write", 1)
+	h.SetDWORD(probe.RegKeyExplorerPolicies, "NoDriveTypeAutoRun", 255)
 	h.Admins = []probe.GroupMember{{Name: `WKSTN-01\Administrator`, SID: "S-1-5-21-1111111111-2222222222-3333333333-500", Type: probe.MemberUser}}
 	h.IsElevated = true
 	return h
@@ -72,6 +80,8 @@ func newHarness(t *testing.T, host probe.Host) *harness {
 		},
 		Sleep:     func(context.Context, time.Duration) bool { return false },
 		AsService: func(string, func(context.Context) error) (bool, error) { return false, nil },
+		// A plain build carries no release signing key.
+		ReleaseKeys: func() ([]ed25519.PublicKey, error) { return nil, nil },
 	}
 	return h
 }
@@ -83,7 +93,7 @@ func (h *harness) run(args ...string) int {
 	h.stdout.Reset()
 	h.stderr.Reset()
 	full := append([]string{}, args...)
-	if len(args) > 0 && (args[0] == "run" || args[0] == "enrol") {
+	if len(args) > 0 && (args[0] == "run" || args[0] == "enrol" || args[0] == "update") {
 		full = append(full, "--data-dir", h.dataDir)
 		named := false
 		for _, a := range args {
@@ -107,6 +117,16 @@ type portalStub struct {
 	revoked     bool
 	unavailable bool
 	interval    int
+
+	// evidence holds the accepted evidence uploads; evidenceAttempts counts
+	// every upload request. A non-zero evidenceStatus refuses uploads the way
+	// a portal with no Evidence Locker does.
+	evidence         []portal.EvidenceRequest
+	evidenceAttempts int
+	evidenceStatus   int
+	// releases is the body of GET /v1/agent-releases. While it is empty the
+	// stub answers 401, as a portal that serves operators only does.
+	releases string
 }
 
 func newPortalStub(t *testing.T) *portalStub {
@@ -151,6 +171,40 @@ func newPortalStub(t *testing.T) *portalStub {
 				CheckInIntervalSeconds: p.interval, AcceptedFacts: len(req.Facts), AcceptedFindings: len(req.Findings),
 				ServerTime: "2026-12-09T18:00:01.000Z",
 			})
+		case portal.EvidencePath:
+			p.evidenceAttempts++
+			if p.revoked || r.Header.Get(portal.TokenHeader) != testSecret {
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, `{"code":"agent.unauthenticated","message":"invalid or revoked agent credential"}`)
+				return
+			}
+			if p.evidenceStatus != 0 {
+				w.WriteHeader(p.evidenceStatus)
+				io.WriteString(w, `{"code":"evidence.unavailable","message":"Evidence Locker is not configured on this server"}`)
+				return
+			}
+			var req portal.EvidenceRequest
+			json.Unmarshal(body, &req)
+			sum := sha256.Sum256([]byte(req.ContentText))
+			if digest := hex.EncodeToString(sum[:]); digest != req.ExpectedSha256 || req.ContentText == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, `{"code":"request.invalid","message":"uploaded artifact SHA-256 does not match expectedSha256"}`)
+				return
+			}
+			p.evidence = append(p.evidence, req)
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(portal.EvidenceResponse{
+				UploadID: fmt.Sprintf("agev_%d", len(p.evidence)), ArtifactID: fmt.Sprintf("ev_%d", len(p.evidence)),
+				TenantID: "tenant-1", DeviceID: "device-1", Filename: req.Filename, Sha256: req.ExpectedSha256,
+				SizeBytes: len(req.ContentText), CheckIDs: req.CheckIDs, UploadedAt: "2026-12-09T18:00:02.000Z",
+			})
+		case portal.ReleasesPath:
+			if r.Method != http.MethodGet || p.releases == "" || r.Header.Get(portal.TokenHeader) != testSecret {
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, `{"code":"auth.unauthenticated","message":"sign-in required"}`)
+				return
+			}
+			io.WriteString(w, p.releases)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -194,7 +248,7 @@ func TestDryRunCollectsAndContactsNothing(t *testing.T) {
 	}
 	wantStatuses := map[string]string{
 		"WIN-DISK-001": "pass", "WIN-ADMIN-001": "pass", "WIN-EDR-001": "pass",
-		"WIN-PATCH-001": "pass", "WIN-FIREWALL-001": "fail", "WIN-LOCK-001": "pass",
+		"WIN-PATCH-001": "pass", "WIN-FIREWALL-001": "fail", "WIN-LOCK-001": "pass", "WIN-USB-001": "pass",
 	}
 	if len(report.Results) != len(wantStatuses) || len(report.Checkin.Facts) != len(wantStatuses) {
 		t.Fatalf("results %d, facts %d, want %d", len(report.Results), len(report.Checkin.Facts), len(wantStatuses))
@@ -229,7 +283,7 @@ func TestKindOverrideSelectsTheServerCheckSet(t *testing.T) {
 	}
 	var report Report
 	json.Unmarshal(h.stdout.Bytes(), &report)
-	if report.Device.Kind != "server" || len(report.Results) != 3 || !strings.HasPrefix(report.Results[0].CheckID, "SVR-") {
+	if report.Device.Kind != "server" || len(report.Results) != 4 || !strings.HasPrefix(report.Results[0].CheckID, "SVR-") {
 		t.Errorf("kind %q, results %d", report.Device.Kind, len(report.Results))
 	}
 }
@@ -252,7 +306,7 @@ func TestLinuxDryRun(t *testing.T) {
 	for _, r := range report.Results {
 		ids = append(ids, r.CheckID)
 	}
-	if strings.Join(ids, ",") != "LNX-SSH-001,LNX-PATCH-001,LNX-FW-001,LNX-AUDIT-001" {
+	if strings.Join(ids, ",") != "LNX-SSH-001,LNX-PATCH-001,LNX-FW-001,LNX-AUDIT-001,LNX-SERVICES-001" {
 		t.Errorf("checks run = %v", ids)
 	}
 	if report.Results[0].Status != "pass" {
@@ -266,7 +320,7 @@ func TestEnrolThenCheckIn(t *testing.T) {
 	h.enrol(t, p)
 
 	if got := p.enrols[0]; got.Hostname != "WKSTN-01" || got.Platform != "windows" || got.Kind != "workstation" ||
-		got.Serial != "SN-12345678" || got.MACAddress != "00:11:22:33:44:55" || got.AgentVersion != "0.1.0" {
+		got.Serial != "SN-12345678" || got.MACAddress != "00:11:22:33:44:55" || got.AgentVersion != version.Agent {
 		t.Errorf("enrol request = %+v", got)
 	}
 	if out := h.stdout.String() + h.stderr.String(); strings.Contains(out, testSecret) || strings.Contains(out, testToken) {
@@ -287,14 +341,14 @@ func TestEnrolThenCheckIn(t *testing.T) {
 		t.Fatalf("check-ins %d, tokens %v", len(p.checkins), p.tokens)
 	}
 	got := p.checkins[0]
-	if got.AgentID != "agent-1" || got.AgentVersion != "0.1.0" || got.Hostname != "WKSTN-01" || got.IPAddress != "192.0.2.10" || len(got.Facts) != 6 {
+	if got.AgentID != "agent-1" || got.AgentVersion != version.Agent || got.Hostname != "WKSTN-01" || got.IPAddress != "192.0.2.10" || len(got.Facts) != 7 {
 		t.Errorf("check-in = %+v", got)
 	}
 	var report Report
 	if err := json.Unmarshal(h.stdout.Bytes(), &report); err != nil {
 		t.Fatalf("output is not JSON: %v", err)
 	}
-	if report.DryRun || report.Response == nil || report.Response.AcceptedFacts != 6 {
+	if report.DryRun || report.Response == nil || report.Response.AcceptedFacts != 7 {
 		t.Errorf("report = %+v", report)
 	}
 	if out := h.stdout.String() + h.stderr.String(); strings.Contains(out, testSecret) {
@@ -511,7 +565,7 @@ func TestConfigFile(t *testing.T) {
 			t.Fatalf("run exit %d: %s", code, h.stderr.String())
 		}
 		last := p.checkins[len(p.checkins)-1]
-		if len(last.Findings) != 6 || last.Findings[0].Status != "Pass" {
+		if len(last.Findings) != 7 || last.Findings[0].Status != "Pass" {
 			t.Errorf("findings = %+v", last.Findings)
 		}
 	})
@@ -558,7 +612,7 @@ func TestUsageErrors(t *testing.T) {
 			t.Errorf("%v: exit %d, want %d", args, code, ExitUsage)
 		}
 	}
-	if code := h.run("version"); code != ExitOK || !strings.Contains(h.stdout.String(), "0.1.0") {
+	if code := h.run("version"); code != ExitOK || !strings.Contains(h.stdout.String(), version.Agent) {
 		t.Errorf("version: exit %d output %q", code, h.stdout.String())
 	}
 	if code := h.run("run", "-h"); code != ExitOK {
@@ -582,8 +636,8 @@ func TestChecksCommandDocumentsTheBoundary(t *testing.T) {
 	if err := json.Unmarshal(h.stdout.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Checks) != 13 {
-		t.Errorf("listed %d checks, want 13", len(doc.Checks))
+	if len(doc.Checks) != 16 {
+		t.Errorf("listed %d checks, want 16", len(doc.Checks))
 	}
 	if len(doc.Commands) != len(probe.Commands()) {
 		t.Errorf("listed %d commands, the allowlist has %d", len(doc.Commands), len(probe.Commands()))

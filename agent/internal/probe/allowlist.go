@@ -15,7 +15,20 @@ const (
 	RegKeySchannelProtocols  = `SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols`
 	RegKeyLanmanServer       = `SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters`
 	RegKeyWURebootRequired   = `SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired`
+
+	// Removable storage and AutoPlay policy, read by WIN-USB-001.
+	RegKeyRemovableStorage      = `SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices`
+	RegKeyMDMStorage            = `SOFTWARE\Microsoft\PolicyManager\current\device\Storage`
+	RegKeyBitLockerPolicy       = `SOFTWARE\Policies\Microsoft\FVE`
+	RegKeyDeviceInstallRestrict = `SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`
+	RegKeyUSBStorService        = `SYSTEM\CurrentControlSet\Services\USBSTOR`
+	RegKeyExplorerPolicies      = `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer`
 )
+
+// RegKeyRemovableDisks is the removable-disk device class beneath
+// RegKeyRemovableStorage, where Group Policy and Intune write the per-class
+// deny settings.
+const RegKeyRemovableDisks = RegKeyRemovableStorage + `\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}`
 
 // registryAllowlist holds the keys, and the parents of keys, that may be read.
 var registryAllowlist = []string{
@@ -27,6 +40,12 @@ var registryAllowlist = []string{
 	RegKeySchannelProtocols,
 	RegKeyLanmanServer,
 	RegKeyWURebootRequired,
+	RegKeyRemovableStorage,
+	RegKeyMDMStorage,
+	RegKeyBitLockerPolicy,
+	RegKeyDeviceInstallRestrict,
+	RegKeyUSBStorService,
+	RegKeyExplorerPolicies,
 }
 
 // RegistryAllowed reports whether a HKEY_LOCAL_MACHINE key is one of the

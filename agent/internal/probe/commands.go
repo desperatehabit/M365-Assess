@@ -34,6 +34,10 @@ const (
 	CmdWinFirewall   CommandID = "win-firewall"
 	CmdWinEventLog   CommandID = "win-eventlog-service"
 	CmdWinSMBServer  CommandID = "win-smb-server"
+
+	CmdWinDeviceControl CommandID = "win-device-control"
+	CmdWinServerBackup  CommandID = "win-server-backup"
+	CmdWinShadowCopies  CommandID = "win-shadow-copies"
 )
 
 // Linux command IDs.
@@ -43,6 +47,7 @@ const (
 	CmdAptConfigDump       CommandID = "linux-apt-config-dump"
 	CmdAptSimulateUpgrade  CommandID = "linux-apt-simulate-upgrade"
 	CmdAuditctlList        CommandID = "linux-auditctl-list"
+	CmdSsListening         CommandID = "linux-ss-listening"
 )
 
 // Systemd units the agent may ask systemctl about. SystemctlShow returns the
@@ -78,7 +83,7 @@ const (
 	psSuffix = " } catch { ConvertTo-Json -Compress -InputObject @{ error = [string]$_.Exception.Message; code = [string]$_.Exception.NativeErrorCode } }"
 )
 
-// The PowerShell scripts. Rules, enforced by commands_test.go: single-quoted
+// The PowerShell scripts. Rules, enforced by boundary_test.go: single-quoted
 // strings only, no cmdlet outside the read-only set, no script blocks from
 // input, no network cmdlets.
 const (
@@ -105,6 +110,24 @@ const (
 
 	psSMBServer = "$c = Get-CimInstance -Namespace 'root/Microsoft/Windows/SMB' -ClassName MSFT_SmbServerConfiguration; " +
 		"ConvertTo-Json -Compress -InputObject @{ enableSMB1 = [bool]$c.EnableSMB1Protocol }"
+
+	psDeviceControl = "ConvertTo-Json -Compress -Depth 4 -InputObject @{ items = @(Get-CimInstance -Namespace 'root/Microsoft/Windows/Defender' -ClassName MSFT_MpComputerStatus | " +
+		"Select-Object DeviceControlState,DeviceControlDefaultEnforcement) }"
+
+	// psUTC formats the date in $d as UTC, or as '' when Windows reports no
+	// date (null, or the year-1 and year-1601 placeholders).
+	psUTC = "$(if ($d -and $d.Year -gt 1601) { $d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) } else { '' })"
+
+	// Get-WBSummary exists only where the Windows Server Backup feature is
+	// installed, so its absence is an answer, not an error.
+	psServerBackup = "if (Get-Command -Name Get-WBSummary -ErrorAction SilentlyContinue) { $s = Get-WBSummary; " +
+		"$d = $s.LastSuccessfulBackupTime; $ok = " + psUTC + "; $d = $s.LastBackupTime; $last = " + psUTC + "; $d = $s.NextBackupTime; $next = " + psUTC + "; " +
+		"ConvertTo-Json -Compress -InputObject @{ installed = $true; versions = [int]$s.NumberOfVersions; lastSuccess = $ok; lastBackup = $last; " +
+		"lastResult = [long]$s.LastBackupResultHR; nextBackup = $next } } " +
+		"else { ConvertTo-Json -Compress -InputObject @{ installed = $false } }"
+
+	psShadowCopies = "ConvertTo-Json -Compress -Depth 4 -InputObject @{ items = @(Get-CimInstance -ClassName Win32_ShadowCopy | ForEach-Object { " +
+		"$d = $_.InstallDate; @{ created = " + psUTC + " } }) }"
 )
 
 // commands is the allowlist. It is built once and never modified.
@@ -135,6 +158,9 @@ func buildCommands() map[CommandID]Command {
 		powershell(CmdWinFirewall, psFirewall, "Effective Defender Firewall state per profile"),
 		powershell(CmdWinEventLog, psEventLog, "Windows Event Log service status"),
 		powershell(CmdWinSMBServer, psSMBServer, "Whether the SMB server accepts SMBv1"),
+		powershell(CmdWinDeviceControl, psDeviceControl, "Whether Microsoft Defender Device Control is enabled, and its default enforcement"),
+		powershell(CmdWinServerBackup, psServerBackup, "Whether Windows Server Backup is installed, and when it last ran and last succeeded"),
+		powershell(CmdWinShadowCopies, psShadowCopies, "Creation times of the volume shadow copies on this machine"),
 
 		linux(CmdSshdEffectiveConfig, "sshd", "Effective OpenSSH server configuration (root only)", "-T"),
 		linux(CmdNftListRuleset, "nft", "Loaded nftables ruleset (root only)", "list", "ruleset"),
@@ -144,6 +170,9 @@ func buildCommands() map[CommandID]Command {
 		linux(CmdAptSimulateUpgrade, "apt-get", "Count of pending upgrades from the existing package lists (simulation)",
 			"-s", "-o", "Debug::NoLocking=true", "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=", "upgrade"),
 		linux(CmdAuditctlList, "auditctl", "Loaded audit rules (root only)", "-l"),
+		// Listening sockets only, numeric, no header. No -p: owning processes
+		// are not read, so the answer is the same at every privilege level.
+		linux(CmdSsListening, "ss", "Listening TCP and UDP sockets, by address and port", "-H", "-l", "-n", "-t", "-u"),
 	}
 	for _, unit := range systemdUnits {
 		list = append(list, linux(SystemctlShow(unit), "systemctl", "Load, active and enablement state of "+unit,

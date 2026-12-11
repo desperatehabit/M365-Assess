@@ -87,6 +87,15 @@ var windowsChecks = []Check{
 		Run:              checkInactivityLock,
 	},
 	{
+		ID: "WIN-USB-001", FactKind: "custom", Severity: "Medium",
+		Setting: "Windows Endpoint Removable Storage Restrictions",
+		OS:      probe.OSWindows, Kind: KindWorkstation, Privilege: PrivilegeNone,
+		Measures:         "Machine policy that restricts removable storage (Group Policy or Intune deny rules, BitLocker To Go required for write access, removable-device installation blocked, the USB storage driver disabled, or Microsoft Defender Device Control with a default of deny), and whether AutoPlay is turned off for removable drives.",
+		NotAssessed:      "The content of Defender Device Control rules, per-user policy, restrictions enforced by a third-party device-control product, and approved exceptions.",
+		RecommendedValue: "Write access to removable storage blocked or limited to BitLocker-protected drives; AutoPlay off for removable drives",
+		Run:              checkRemovableStorage,
+	},
+	{
 		ID: "SVR-PATCH-001", FactKind: "os-patch", Severity: "High",
 		Setting: "Windows Server Update Recency",
 		OS:      probe.OSWindows, Kind: KindServer, Privilege: PrivilegeNone,
@@ -114,6 +123,15 @@ var windowsChecks = []Check{
 		NotAssessed:      "Forwarding to a central log collector, retention, audit policy and time synchronisation.",
 		RecommendedValue: "Event Log service running; PowerShell script block logging enabled",
 		Run:              checkServerLogging,
+	},
+	{
+		ID: "SVR-BACKUP-001", FactKind: "custom", Severity: "High",
+		Setting: "Windows Server Backup Recency",
+		OS:      probe.OSWindows, Kind: KindServer, Privilege: PrivilegePartial,
+		Measures:         "Whether Windows Server Backup is installed, when it last ran and last succeeded, and the age of the newest volume shadow copy.",
+		NotAssessed:      "Backups taken by any other product, whether a copy is offsite, immutable or air-gapped, backup console credentials, and restore tests. This check never passes on its own, because the control rests on that operator evidence.",
+		RecommendedValue: "Daily backups succeeding, with an offsite immutable copy and a restore test within 90 days",
+		Run:              checkServerBackup,
 	},
 }
 
