@@ -28,5 +28,6 @@ $testParams = @{
     CredentialRecord = $block.Record
 }
 if ($job.services) { $testParams['Services'] = @($job.services | ForEach-Object { [string]$_ }) }
+if ($job.initialDomain) { $testParams['InitialDomain'] = [string]$job.initialDomain }
 
 Test-TenantConnection @testParams | ConvertTo-Json -Depth 6 -Compress

@@ -252,7 +252,7 @@ export function raiseWorkerError(result: unknown): void {
 }
 
 export function createTestConnectionRunner(run: WorkerRunner): TestConnectionRunner {
-  return async (tenantId, credential) => {
+  return async (tenantId, credential, context) => {
     if (!credential) {
       return {
         tenantId,
@@ -264,6 +264,7 @@ export function createTestConnectionRunner(run: WorkerRunner): TestConnectionRun
     return run<TestConnectionResult>("test-tenant-connection.ps1", {
       tenantId,
       credential: toCredentialBlock(credential),
+      ...(context?.initialDomain ? { initialDomain: context.initialDomain } : {}),
     });
   };
 }

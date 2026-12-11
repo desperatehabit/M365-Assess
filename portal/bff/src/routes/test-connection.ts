@@ -35,9 +35,14 @@ export interface TestConnectionResult {
   readonly services: readonly ServiceConnectionResult[];
 }
 
+export interface TestConnectionRunnerContext {
+  readonly initialDomain?: string | null;
+}
+
 export type TestConnectionRunner = (
   tenantId: string,
   credential?: CredentialRecord,
+  context?: TestConnectionRunnerContext,
 ) => Promise<TestConnectionResult>;
 
 export interface TestConnectionCaller extends Caller {
@@ -120,8 +125,17 @@ export function createTestConnectionRoutes(options: TestConnectionRouteOptions):
           }
         }
 
-        const result = await options.runner(tenantId, credential);
+        const rawResult = await options.runner(tenantId, credential, {
+          initialDomain: tenant.initialDomain ?? tenant.defaultDomain ?? null,
+        });
         const instant = now();
+        const services = Array.isArray(rawResult?.services) ? rawResult.services : [];
+        const result: TestConnectionResult = {
+          tenantId: typeof rawResult?.tenantId === "string" && rawResult.tenantId.length > 0 ? rawResult.tenantId : tenantId,
+          success: Boolean(rawResult?.success),
+          testedAt: typeof rawResult?.testedAt === "string" && rawResult.testedAt.length > 0 ? rawResult.testedAt : instant,
+          services,
+        };
 
         if (result.success) {
           // Record lastValidated on success
@@ -164,7 +178,7 @@ export function createTestConnectionRoutes(options: TestConnectionRouteOptions):
           }
         } else {
           // Increment tenant error count on failure without modifying tenant configuration
-          const firstFail = result.services.find((s) => s.status === "fail" || !s.connected);
+          const firstFail = services.find((s) => s.status === "fail" || !s.connected);
           const failureReason = firstFail?.error ?? "connection test failed";
           const newErrorCount = tenant.errorCount + 1;
           const newStatus =

@@ -660,11 +660,11 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     if (format === "md") {
       return {
         status: 200,
+        raw: doc.body,
+        contentType: "text/markdown; charset=utf-8",
         headers: {
-          "content-type": "text/markdown; charset=utf-8",
-          "content-disposition": `attachment; filename="${slug}.md"`,
+          "Content-Disposition": `attachment; filename="${slug}.md"`,
         },
-        body: doc.body,
       };
     }
 
@@ -672,21 +672,21 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     if (format === "html") {
       return {
         status: 200,
+        raw: renderBlocksHtml(blocks, doc.title),
+        contentType: "text/html; charset=utf-8",
         headers: {
-          "content-type": "text/html; charset=utf-8",
-          "content-disposition": `attachment; filename="${slug}.html"`,
+          "Content-Disposition": `attachment; filename="${slug}.html"`,
         },
-        body: renderBlocksHtml(blocks, doc.title),
       };
     }
     if (format === "docx") {
       return {
         status: 200,
+        raw: renderBlocksDocx(blocks, { title: doc.title, created: now() }),
+        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers: {
-          "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          "content-disposition": `attachment; filename="${slug}.docx"`,
+          "Content-Disposition": `attachment; filename="${slug}.docx"`,
         },
-        body: renderBlocksDocx(blocks, { title: doc.title, created: now() }),
       };
     }
     throw invalid("format", "format must be docx, html, or md");
@@ -900,11 +900,11 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     if (format === "csv") {
       return {
         status: 200,
+        raw: renderPoamCsv(view),
+        contentType: "text/csv; charset=utf-8",
         headers: {
-          "content-type": "text/csv; charset=utf-8",
-          "content-disposition": `attachment; filename="${slug}.csv"`,
+          "Content-Disposition": `attachment; filename="${slug}.csv"`,
         },
-        body: renderPoamCsv(view),
       };
     }
 
@@ -912,21 +912,21 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     if (format === "html") {
       return {
         status: 200,
+        raw: renderBlocksHtml(blocks, "Plan of Action and Milestones (POA&M)"),
+        contentType: "text/html; charset=utf-8",
         headers: {
-          "content-type": "text/html; charset=utf-8",
-          "content-disposition": `attachment; filename="${slug}.html"`,
+          "Content-Disposition": `attachment; filename="${slug}.html"`,
         },
-        body: renderBlocksHtml(blocks, "Plan of Action and Milestones (POA&M)"),
       };
     }
     if (format === "docx") {
       return {
         status: 200,
+        raw: renderBlocksDocx(blocks, { title: "Plan of Action and Milestones (POA&M)", created: now() }),
+        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers: {
-          "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          "content-disposition": `attachment; filename="${slug}.docx"`,
+          "Content-Disposition": `attachment; filename="${slug}.docx"`,
         },
-        body: renderBlocksDocx(blocks, { title: "Plan of Action and Milestones (POA&M)", created: now() }),
       };
     }
     throw invalid("format", "format must be docx, html, or csv");

@@ -1,3 +1,4 @@
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { defaultTenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
 import type {
@@ -11,7 +12,7 @@ import { loadAllFrameworkCatalogs } from "../domain/frameworks/catalog.js";
 import { loadPolicyTemplates } from "../domain/policies/templates.js";
 import { ALL_TENANTS } from "../rbac/scope.js";
 import type { Caller } from "../rbac/authorize.js";
-import type { RequestContext, Route } from "../server.js";
+import { buildServer, type RequestContext, type Route } from "../server.js";
 import {
   POAM_EXPORT_PATH,
   POAM_ITEM_PATH,
@@ -264,7 +265,8 @@ describe("policies & poam routes", () => {
       ctx({ tenantId: "t-1", docId: createdDocs[0]!.id }, undefined, "format=docx"),
     );
     expect(docxRes.status).toBe(200);
-    expect((docxRes.body as Buffer).subarray(0, 2).toString("ascii")).toBe("PK");
+    expect(docxRes.contentType).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    expect((docxRes.raw as Buffer).subarray(0, 2).toString("ascii")).toBe("PK");
 
     // Propose POA&M from failing CIS v8 controls
     const proposeRes = await findHandler(routes, "POST", POAM_PROPOSE_PATH)(
@@ -285,6 +287,48 @@ describe("policies & poam routes", () => {
 
     const csvRes = await findHandler(routes, "GET", POAM_EXPORT_PATH)(ctx({ tenantId: "t-1" }, undefined, "format=csv"));
     expect(csvRes.status).toBe(200);
-    expect(String(csvRes.body)).toContain("cis-controls-v8");
+    expect(csvRes.contentType).toBe("text/csv; charset=utf-8");
+    expect(String(csvRes.raw)).toContain("cis-controls-v8");
+
+    // End-to-end HTTP server verification (ensures server.ts streams raw DOCX/HTML/MD/CSV, not JSON)
+    const server = buildServer({ routes });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const docId = createdDocs[0]!.id;
+
+      const polDocx = await fetch(`http://127.0.0.1:${port}/v1/tenants/t-1/policies/${docId}/export?format=docx`);
+      expect(polDocx.status).toBe(200);
+      expect(polDocx.headers.get("content-type")).toBe(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      );
+      const polDocxBuf = Buffer.from(await polDocx.arrayBuffer());
+      expect(polDocxBuf.subarray(0, 2).toString("ascii")).toBe("PK");
+
+      const polHtml = await fetch(`http://127.0.0.1:${port}/v1/tenants/t-1/policies/${docId}/export?format=html`);
+      expect(polHtml.status).toBe(200);
+      expect(polHtml.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(await polHtml.text()).toContain("Contoso Health");
+
+      const polMd = await fetch(`http://127.0.0.1:${port}/v1/tenants/t-1/policies/${docId}/export?format=md`);
+      expect(polMd.status).toBe(200);
+      expect(polMd.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+      expect(await polMd.text()).toContain("Contoso Health");
+
+      const poamCsv = await fetch(`http://127.0.0.1:${port}/v1/tenants/t-1/poam/export?format=csv`);
+      expect(poamCsv.status).toBe(200);
+      expect(poamCsv.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+      expect(await poamCsv.text()).toContain("cis-controls-v8");
+
+      const poamDocx = await fetch(`http://127.0.0.1:${port}/v1/tenants/t-1/poam/export?format=docx`);
+      expect(poamDocx.status).toBe(200);
+      expect(poamDocx.headers.get("content-type")).toBe(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      );
+      const poamDocxBuf = Buffer.from(await poamDocx.arrayBuffer());
+      expect(poamDocxBuf.subarray(0, 2).toString("ascii")).toBe("PK");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

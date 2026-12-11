@@ -152,10 +152,10 @@ export function createPortalSnapshotsRoutes(options: PortalSnapshotsRouteOptions
 
     return {
       status: 200,
+      contentType: "application/zip",
+      contentLength: stat.size,
       headers: {
-        "content-type": "application/zip",
-        "content-disposition": `attachment; filename="${snapshotId}.zip"`,
-        "content-length": String(stat.size),
+        "Content-Disposition": `attachment; filename="${snapshotId}.zip"`,
       },
       stream: createReadStream(zipPath),
     };

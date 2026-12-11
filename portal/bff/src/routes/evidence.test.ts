@@ -1,3 +1,4 @@
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import type {
   EvidenceArtifactRecord,
@@ -10,7 +11,7 @@ import { createMemoryEvidenceBlobStore } from "../domain/evidence/storage.js";
 import { loadAllFrameworkCatalogs } from "../domain/frameworks/catalog.js";
 import { ALL_TENANTS } from "../rbac/scope.js";
 import type { Caller } from "../rbac/authorize.js";
-import type { RequestContext, Route } from "../server.js";
+import { buildServer, type RequestContext, type Route } from "../server.js";
 import {
   EVIDENCE_ARTIFACT_PATH,
   EVIDENCE_COLLECT_PATH,
@@ -199,8 +200,9 @@ describe("evidence routes", () => {
       ctx({ tenantId: "t-1", artifactId: art.id }, undefined, "download=1"),
     );
     expect(downloaded.status).toBe(200);
-    expect((downloaded.body as Buffer).toString("utf8")).toBe("FIPS Mode: Enabled");
-    expect(downloaded.headers?.["x-evidence-sha256"]).toBe(art.sha256);
+    expect(downloaded.contentType).toBe("text/plain");
+    expect((downloaded.raw as Buffer).toString("utf8")).toBe("FIPS Mode: Enabled");
+    expect(downloaded.headers?.["X-Evidence-Sha256"]).toBe(art.sha256);
 
     // 3. Collect from recent runs
     const collected = await findHandler(routes, "POST", EVIDENCE_COLLECT_PATH)(ctx({ tenantId: "t-1" }));
@@ -232,6 +234,28 @@ describe("evidence routes", () => {
       ctx({ tenantId: "t-1", exportId: expRec.id }),
     );
     expect(expDl.status).toBe(200);
-    expect((expDl.body as Buffer).subarray(0, 2).toString("ascii")).toBe("PK");
+    expect(expDl.contentType).toBe("application/zip");
+    expect((expDl.raw as Buffer).subarray(0, 2).toString("ascii")).toBe("PK");
+
+    // 7. End-to-end HTTP server verification (ensures server.ts streams raw bytes, not JSON)
+    const server = buildServer({ routes });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const artHttp = await fetch(`http://127.0.0.1:${port}/v1/tenants/t-1/evidence/${art.id}?download=1`);
+      expect(artHttp.status).toBe(200);
+      expect(artHttp.headers.get("content-type")).toBe("text/plain");
+      expect(artHttp.headers.get("x-evidence-sha256")).toBe(art.sha256);
+      expect(await artHttp.text()).toBe("FIPS Mode: Enabled");
+
+      const zipHttp = await fetch(`http://127.0.0.1:${port}/v1/tenants/t-1/evidence/exports/${expRec.id}`);
+      expect(zipHttp.status).toBe(200);
+      expect(zipHttp.headers.get("content-type")).toBe("application/zip");
+      const zipBuf = Buffer.from(await zipHttp.arrayBuffer());
+      expect(zipBuf.length).toBeGreaterThan(100);
+      expect(zipBuf.subarray(0, 2).toString("ascii")).toBe("PK");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
