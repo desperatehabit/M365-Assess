@@ -30,6 +30,40 @@ const (
 // deny settings.
 const RegKeyRemovableDisks = RegKeyRemovableStorage + `\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}`
 
+// Keys added with check set 1.2.0. Each holds settings only. Keys that also
+// hold a credential or key material are deliberately absent: the LSA key
+// (its subkeys carry the boot key), Winlogon (an auto-logon password), the
+// RDP listener key (a legacy stored password) and the Windows LAPS state key.
+const (
+	// SmartScreen and browser policy, read by WIN-DNS-001.
+	RegKeyWindowsSystemPolicy = `SOFTWARE\Policies\Microsoft\Windows\System`
+	RegKeyMDMSmartScreen      = `SOFTWARE\Microsoft\PolicyManager\current\device\SmartScreen`
+	RegKeyEdgePolicy          = `SOFTWARE\Policies\Microsoft\Edge`
+	RegKeyChromePolicy        = `SOFTWARE\Policies\Google\Chrome`
+
+	// Local administrator password rotation policy, read by WIN-ADMIN-001.
+	RegKeyLAPSPolicyMDM    = `SOFTWARE\Microsoft\Policies\LAPS`
+	RegKeyLAPSPolicyGPO    = `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\LAPS`
+	RegKeyLegacyLAPSPolicy = `SOFTWARE\Policies\Microsoft Services\AdmPwd`
+
+	// Remote Desktop policy, read by SVR-HARDEN-001 and SVR-STIG-001.
+	RegKeyTerminalServicesPolicy = `SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services`
+
+	// Settings the Windows Server STIG names, read by SVR-STIG-001.
+	RegKeyExplorerMachinePolicy = `SOFTWARE\Policies\Microsoft\Windows\Explorer`
+	RegKeyInstallerPolicy       = `SOFTWARE\Policies\Microsoft\Windows\Installer`
+	RegKeyWinRMPolicy           = `SOFTWARE\Policies\Microsoft\Windows\WinRM`
+	RegKeyLanmanWorkstation     = `SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters`
+	RegKeyWDigest               = `SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest`
+	RegKeySecureBootState       = `SYSTEM\CurrentControlSet\Control\SecureBoot\State`
+)
+
+// The client and service halves of the WinRM policy key.
+const (
+	RegKeyWinRMClientPolicy  = RegKeyWinRMPolicy + `\Client`
+	RegKeyWinRMServicePolicy = RegKeyWinRMPolicy + `\Service`
+)
+
 // registryAllowlist holds the keys, and the parents of keys, that may be read.
 var registryAllowlist = []string{
 	RegKeyPoliciesSystem,
@@ -46,6 +80,20 @@ var registryAllowlist = []string{
 	RegKeyDeviceInstallRestrict,
 	RegKeyUSBStorService,
 	RegKeyExplorerPolicies,
+	RegKeyWindowsSystemPolicy,
+	RegKeyMDMSmartScreen,
+	RegKeyEdgePolicy,
+	RegKeyChromePolicy,
+	RegKeyLAPSPolicyMDM,
+	RegKeyLAPSPolicyGPO,
+	RegKeyLegacyLAPSPolicy,
+	RegKeyTerminalServicesPolicy,
+	RegKeyExplorerMachinePolicy,
+	RegKeyInstallerPolicy,
+	RegKeyWinRMPolicy,
+	RegKeyLanmanWorkstation,
+	RegKeyWDigest,
+	RegKeySecureBootState,
 }
 
 // RegistryAllowed reports whether a HKEY_LOCAL_MACHINE key is one of the
@@ -78,6 +126,13 @@ const (
 	PathRebootRequired    = "/var/run/reboot-required"
 	PathUnattendedUpgrade = "/usr/bin/unattended-upgrade"
 	PathSystemdRuntime    = "/run/systemd/system"
+
+	// Read by LNX-AUDIT-001: who may use sudo without a password, and whether
+	// rsyslog forwards to another host. Only counts leave the machine.
+	PathSudoers     = "/etc/sudoers"
+	PathSudoersDir  = "/etc/sudoers.d"
+	PathRsyslogConf = "/etc/rsyslog.conf"
+	PathRsyslogDir  = "/etc/rsyslog.d"
 )
 
 // fileAllowlist: an entry ending in "/" allows everything beneath that
@@ -95,6 +150,10 @@ var fileAllowlist = []string{
 	PathRebootRequired,
 	PathUnattendedUpgrade,
 	PathSystemdRuntime,
+	PathSudoers,
+	PathSudoersDir + "/",
+	PathRsyslogConf,
+	PathRsyslogDir + "/",
 }
 
 // FileAllowed reports whether an absolute Linux path is inside the allowlist.

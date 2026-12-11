@@ -13,10 +13,12 @@ import (
 
 // handoffCheckIDs is the agreed check set, by platform and device kind. A check added or dropped must be a deliberate change here.
 var handoffCheckIDs = map[string][]string{
-	"windows/workstation": {"WIN-DISK-001", "WIN-ADMIN-001", "WIN-EDR-001", "WIN-PATCH-001", "WIN-FIREWALL-001", "WIN-LOCK-001", "WIN-USB-001"},
-	"windows/server":      {"SVR-PATCH-001", "SVR-HARDEN-001", "SVR-LOGGING-001", "SVR-BACKUP-001"},
+	"windows/workstation": {"WIN-DISK-001", "WIN-ADMIN-001", "WIN-EDR-001", "WIN-PATCH-001", "WIN-FIREWALL-001", "WIN-LOCK-001", "WIN-USB-001", "WIN-DNS-001"},
+	"windows/server":      {"SVR-PATCH-001", "SVR-HARDEN-001", "SVR-LOGGING-001", "SVR-BACKUP-001", "SVR-STIG-001"},
 	"linux/server":        {"LNX-SSH-001", "LNX-PATCH-001", "LNX-FW-001", "LNX-AUDIT-001", "LNX-SERVICES-001"},
 	"linux/workstation":   nil,
+	"macos/workstation":   {"MAC-BASE-001"},
+	"macos/server":        nil,
 }
 
 // portalFactKinds are the factKind values the portal accepts; a fact with any
@@ -46,7 +48,7 @@ func TestCheckSetMatchesTheAgreedIDs(t *testing.T) {
 }
 
 func TestCheckMetadataIsComplete(t *testing.T) {
-	reID := regexp.MustCompile(`^(WIN|SVR|LNX)-[A-Z]+-\d{3}$`)
+	reID := regexp.MustCompile(`^(WIN|SVR|LNX|MAC)-[A-Z]+-\d{3}$`)
 	seen := map[string]bool{}
 	for _, c := range All() {
 		if !reID.MatchString(c.ID) {
@@ -117,9 +119,12 @@ func TestEveryCheckReportsUnknownOnABlankHost(t *testing.T) {
 	passWhenAbsent := map[string]bool{"LNX-SSH-001": true}
 	for _, c := range All() {
 		var h *probetest.Host
-		if c.OS == probe.OSWindows {
+		switch c.OS {
+		case probe.OSWindows:
 			h = probetest.Windows()
-		} else {
+		case probe.OSMacOS:
+			h = probetest.MacOS()
+		default:
 			h = probetest.Linux()
 		}
 		r := RunAll(context.Background(), h, []Check{c}, Options{})[0]

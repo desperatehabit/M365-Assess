@@ -1,6 +1,6 @@
 # M365-Assess portal agent
 
-A small read-only posture collector for Windows and Linux machines. It answers sixteen endpoint and server controls in the portal's compliance worksheets that no Microsoft 365 API can answer (disk encryption, local administrators, host firewall, patch recency, removable storage, backup recency, SSH hardening, listening services, audit logging) and reports them to the M365-Assess portal. It can also file each answer in the portal's Evidence Locker.
+A small read-only posture collector for Windows, Linux and macOS machines. It answers nineteen endpoint and server controls in the portal's compliance worksheets that no Microsoft 365 API can answer (disk encryption, local administrators and LAPS, host firewall, patch recency, removable storage, DNS/web protection, Windows Server STIG sample, backup recency, SSH hardening and algorithms, listening services, audit logging and sudoers, macOS baseline) and reports them to the M365-Assess portal. It can also file each answer in the portal's Evidence Locker.
 
 It collects and reports. It cannot run a command the portal sends, open a shell, change a setting, accept a connection or update itself. The design and its trade-offs are in [ADR-0020](../docs/adr/ADR-0020-portal-agent.md).
 
@@ -38,31 +38,39 @@ A pass means what the "Measures" column says and nothing more. The "Not assessed
 | Check | Measures | Passes when | Not assessed |
 |---|---|---|---|
 | `WIN-DISK-001` | BitLocker protection status of the OS volume and every fixed data volume | Protection is on for all of them | Recovery-key escrow |
-| `WIN-ADMIN-001` | Members of the local Administrators group | Only the built-in Administrator, Domain Admins, Entra ID role principals and accounts listed in `allowedLocalAdmins` | Members of nested groups; whether Windows LAPS rotates the built-in account |
+| `WIN-ADMIN-001` | Members of the local Administrators group and whether Windows LAPS or legacy Microsoft LAPS policy is in force | Only expected principals are in Administrators and LAPS policy is enabled | Members of nested groups; whether LAPS successfully escrowed a password |
 | `WIN-EDR-001` | Microsoft Defender Antivirus real-time protection, tamper protection and definition age, or an enabled third-party antivirus registered with Windows Security Center | Real-time and tamper protection on, definitions at most 7 days old | EDR sensors that do not register as antivirus; whether the sensor reports to its console |
 | `WIN-PATCH-001` | Install date of the newest Windows update; pending restart | Newest update within 49 days and no restart pending | Third-party application patching; update-ring policy |
 | `WIN-FIREWALL-001` | Effective Defender Firewall state and default inbound action for the Domain, Private and Public profiles | All three on with inbound Block | Individual allow rules; whether users can change the firewall |
 | `WIN-LOCK-001` | Machine inactivity limit from Group Policy or Intune device lock policy | 900 seconds or less | Per-user screen saver policy |
 | `WIN-USB-001` | Machine policy that restricts removable storage, and whether AutoPlay is off for removable drives | A restriction is in force and AutoPlay is off for removable drives | The content of Defender Device Control rules; per-user policy; third-party device-control products; approved exceptions |
+| `WIN-DNS-001` | Microsoft Defender Network Protection (block) or running DNSFilter / Cisco Umbrella / Cloudflare WARP client; Windows SmartScreen and Edge SmartScreen / Chrome Safe Browsing policy | DNS filtering and browser web protection are enforced | DNS filter category policy; non-Edge/Chrome browsers |
 
 ### Windows Server
 
 | Check | Measures | Passes when | Not assessed |
 |---|---|---|---|
 | `SVR-PATCH-001` | Install date of the newest Windows update; pending restart | Newest update within 65 days and no restart pending | Whether the Windows Server release is still supported |
-| `SVR-HARDEN-001` | SMBv1 server protocol, TLS 1.0 and 1.1 for the Schannel server role, Defender Firewall | SMBv1 disabled, TLS 1.0 and 1.1 explicitly disabled, firewall on for every profile | RDP exposure and Network Level Authentication; SMB signing; installed roles |
+| `SVR-HARDEN-001` | SMBv1 server protocol, SMB server signing, TLS 1.0 and 1.1 for Schannel server role, Defender Firewall, and RDP Network Level Authentication | SMBv1 disabled, SMB signing required, TLS 1.0/1.1 disabled, firewall on, and RDP NLA required when RDP is enabled | Installed server roles; firewall rules |
 | `SVR-LOGGING-001` | Windows Event Log service; PowerShell script block logging policy. The Security log size is recorded as evidence, not graded | Service running and script block logging enabled | Forwarding to a central collector; retention; audit policy; time synchronisation |
 | `SVR-BACKUP-001` | Whether Windows Server Backup is installed, when it last ran and last succeeded; the newest volume shadow copy is recorded as evidence, not graded | Never: the best result is `review` | Backups taken by any other product; whether a copy is offsite, immutable or air-gapped; restore tests |
+| `SVR-STIG-001` | Fixed Windows Server STIG sample (AutoPlay/AutoRun, Windows Installer elevation, WinRM auth/encryption, anonymous share access, SMB client signing, WDigest, RDP session security, Secure Boot, password/lockout policy, Credential Guard on domain members) | All sampled STIG settings pass | Full DISA STIG benchmark beyond the sampled controls |
 
 ### Linux server (Ubuntu, Debian, RHEL family)
 
 | Check | Measures | Passes when | Not assessed |
 |---|---|---|---|
-| `LNX-SSH-001` | `PermitRootLogin` and `PasswordAuthentication` | Both are `no` | `Match` blocks; ciphers and key exchange; `AllowUsers`; whether port 22 is reachable from the Internet |
+| `LNX-SSH-001` | `PermitRootLogin`, `PasswordAuthentication`, and (as root via `sshd -T`) weak ciphers (CBC/RC4), MACs (MD5/truncated/RIPEMD-160), and SHA-1 DH key exchange | Root login and password auth disabled and no weak SSH algorithms configured | `Match` blocks; `AllowUsers`; whether port 22 is reachable from the Internet |
 | `LNX-PATCH-001` | Whether unattended-upgrades (apt) or dnf-automatic (dnf) is set to install updates and its timer is active; on apt, the count of pending upgrades | Automatic installation enabled and its timer active | Patching by another tool (Ansible, an RMM); whether the release is still supported; reboot scheduling |
 | `LNX-FW-001` | Whether ufw, firewalld or nftables is active; the ufw default inbound policy; as root, whether the loaded nftables ruleset has an input chain | A firewall is active and denies inbound by default | Individual rules and open ports; firewalld zone targets |
-| `LNX-AUDIT-001` | Whether auditd is installed, running and enabled at boot; as root, whether audit rules are loaded | Running, enabled, rules loaded | What the rules cover; log forwarding; sudoers content |
+| `LNX-AUDIT-001` | Whether auditd is installed, running and enabled at boot; as root, loaded audit rules; `/etc/sudoers` and `/etc/sudoers.d/*` for passwordless `ALL`; rsyslog / `systemd-journal-upload` forwarding recorded as evidence | Running, enabled, rules loaded, and no blanket `NOPASSWD: ALL` / `Defaults !authenticate` | What the audit rules cover; remote syslog server health |
 | `LNX-SERVICES-001` | Listening TCP and UDP sockets, by address and port | No port that conventionally carries a legacy service listens beyond loopback | Which process owns each socket; whether each remaining listener is needed; whether a firewall blocks the port |
+
+### macOS workstation
+
+| Check | Measures | Passes when | Not assessed |
+|---|---|---|---|
+| `MAC-BASE-001` | FileVault (`fdesetup status`), Application Firewall (`socketfilterfw --getglobalstate`), Gatekeeper (`spctl --status`), and MDM enrolment (`profiles status -type enrollment`) | FileVault on, Application Firewall on, Gatekeeper enabled, and enrolled in MDM | Recovery-key escrow; automatic security updates; EDR sensor; firewall stealth mode |
 
 Thresholds worth knowing:
 

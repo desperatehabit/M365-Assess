@@ -41,9 +41,9 @@ var windowsChecks = []Check{
 		ID: "WIN-ADMIN-001", FactKind: "local-admins", Severity: "High",
 		Setting: "Windows Endpoint Local Administrators Membership",
 		OS:      probe.OSWindows, Kind: KindWorkstation, Privilege: PrivilegeNone,
-		Measures:         "Members of the built-in Administrators group, classified as expected, unexpected user, broad group, or group needing review.",
-		NotAssessed:      "Membership of nested groups, and whether Windows LAPS rotates the built-in account.",
-		RecommendedValue: "Only the built-in Administrator, Domain Admins, Entra ID role principals and operator-approved accounts",
+		Measures:         "Members of the built-in Administrators group, classified as expected, unexpected user, broad group, or group needing review; and whether a Windows LAPS policy, or a legacy Microsoft LAPS policy, is in force to rotate the local administrator password.",
+		NotAssessed:      "Membership of nested groups, whether the built-in Administrator account is enabled, and whether LAPS has rotated the password or escrowed it.",
+		RecommendedValue: "Only the built-in Administrator, Domain Admins, Entra ID role principals and operator-approved accounts; the local administrator password rotated by Windows LAPS",
 		Run:              checkLocalAdmins,
 	},
 	{
@@ -96,6 +96,15 @@ var windowsChecks = []Check{
 		Run:              checkRemovableStorage,
 	},
 	{
+		ID: "WIN-DNS-001", FactKind: "custom", Severity: "Medium",
+		Setting: "Windows Endpoint DNS Filtering and Browser Web Protection",
+		OS:      probe.OSWindows, Kind: KindWorkstation, Privilege: PrivilegeNone,
+		Measures:         "Whether Microsoft Defender Network Protection blocks, or a DNSFilter, Cisco Umbrella or Cloudflare WARP client is running; and whether machine policy enforces SmartScreen for Windows, and SmartScreen for Microsoft Edge or Safe Browsing for Google Chrome.",
+		NotAssessed:      "DNS filtering applied at the network edge or by a client not on that list, the filtering policy itself, per-user browser policy, other browsers, and browser extension restrictions.",
+		RecommendedValue: "Network Protection in block mode or a DNS filtering client running; SmartScreen enforced by policy for Windows and for the managed browser",
+		Run:              checkWebProtection,
+	},
+	{
 		ID: "SVR-PATCH-001", FactKind: "os-patch", Severity: "High",
 		Setting: "Windows Server Update Recency",
 		OS:      probe.OSWindows, Kind: KindServer, Privilege: PrivilegeNone,
@@ -108,11 +117,11 @@ var windowsChecks = []Check{
 	},
 	{
 		ID: "SVR-HARDEN-001", FactKind: "custom", Severity: "High",
-		Setting: "Windows Server Baseline Hardening (SMBv1, TLS 1.0/1.1, Firewall)",
+		Setting: "Windows Server Baseline Hardening (SMB, TLS 1.0/1.1, Firewall, Remote Desktop)",
 		OS:      probe.OSWindows, Kind: KindServer, Privilege: PrivilegePartial,
-		Measures:         "SMBv1 server protocol disabled, TLS 1.0 and TLS 1.1 disabled for the Schannel server role, and Defender Firewall on for every profile.",
-		NotAssessed:      "RDP exposure and Network Level Authentication, SMB signing, and installed roles and services.",
-		RecommendedValue: "SMBv1 disabled; TLS 1.0 and 1.1 disabled; firewall on for all profiles",
+		Measures:         "SMBv1 server protocol disabled, SMB signing required by the SMB server, TLS 1.0 and TLS 1.1 disabled for the Schannel server role, Defender Firewall on for every profile, and Network Level Authentication required wherever Remote Desktop accepts connections.",
+		NotAssessed:      "Whether Remote Desktop is reachable from outside the management network, SMB signing on the client side, and installed roles and services.",
+		RecommendedValue: "SMBv1 disabled; SMB signing required; TLS 1.0 and 1.1 disabled; firewall on for all profiles; Remote Desktop off or requiring Network Level Authentication",
 		Run:              checkServerHardening,
 	},
 	{
@@ -132,6 +141,15 @@ var windowsChecks = []Check{
 		NotAssessed:      "Backups taken by any other product, whether a copy is offsite, immutable or air-gapped, backup console credentials, and restore tests. This check never passes on its own, because the control rests on that operator evidence.",
 		RecommendedValue: "Daily backups succeeding, with an offsite immutable copy and a restore test within 90 days",
 		Run:              checkServerBackup,
+	},
+	{
+		ID: "SVR-STIG-001", FactKind: "custom", Severity: "High",
+		Setting: "Windows Server STIG Setting Sample",
+		OS:      probe.OSWindows, Kind: KindServer, Privilege: PrivilegePartial,
+		Measures:         "A fixed sample of settings the Windows Server STIG requires, read from the registry and the local account policy: AutoPlay and AutoRun, Windows Installer elevation, WinRM authentication and encryption, anonymous access to shares, SMB client signing, WDigest, Remote Desktop session security, Secure Boot, password and account lockout policy, and Credential Guard on domain members. Seven of the sampled settings are Category I in the STIG.",
+		NotAssessed:      "Every STIG rule outside the sample, including user rights assignments, audit policy, LSA settings (anonymous enumeration, LAN Manager authentication level), password complexity and any compensating control. This check never passes on its own, because the control asks for a SCAP or Evaluate-STIG scan with no open Category I finding.",
+		RecommendedValue: "Every sampled setting at its STIG value, and a SCAP or Evaluate-STIG scan showing no open Category I finding",
+		Run:              checkServerSTIG,
 	},
 }
 
@@ -361,11 +379,14 @@ func checkLocalAdmins(_ context.Context, h probe.Host, opt Options) Outcome {
 	} else {
 		current += ": " + strings.Join(findings, "; ")
 	}
+	raw := map[string]any{"members": report}
+	lapsStatus, lapsLabel := lapsState(h, raw)
+	current += "; " + lapsLabel
 	return Outcome{
-		Status:       status,
+		Status:       worst(status, lapsStatus),
 		Summary:      "Local Administrators: " + current,
 		CurrentValue: current,
-		Raw:          map[string]any{"members": report},
+		Raw:          raw,
 	}
 }
 
@@ -650,28 +671,59 @@ func checkInactivityLock(_ context.Context, h probe.Host, _ Options) Outcome {
 // ---- SVR-HARDEN-001 ----
 
 type smbServerConfig struct {
-	EnableSMB1 *bool `json:"enableSMB1"`
+	EnableSMB1     *bool `json:"enableSMB1"`
+	RequireSigning *bool `json:"requireSigning"`
 }
 
-// smb1State reports whether the SMB server accepts SMBv1.
-func smb1State(ctx context.Context, h probe.Host) (status Status, label string, needsElev bool) {
+// smbState is what the SMB server accepts: SMBv1, and unsigned sessions.
+type smbState struct {
+	smb1, signing           Status
+	smb1Label, signingLabel string
+	// needsElevation is set when the SMB server configuration was refused
+	// for lack of privilege.
+	needsElevation bool
+}
+
+// smbServerState reads the SMB server configuration. Where the configuration
+// is not readable it falls back to the explicit registry values; their
+// absence means the operating-system default applies, which the registry
+// cannot tell us.
+func smbServerState(ctx context.Context, h probe.Host) smbState {
 	doc, perr, err := runPS[smbServerConfig](ctx, h, probe.CmdWinSMBServer)
-	if perr == nil && err == nil && doc.EnableSMB1 != nil {
-		if *doc.EnableSMB1 {
-			return StatusFail, "SMBv1 enabled", false
+	if perr != nil || err != nil {
+		doc = smbServerConfig{}
+	}
+	// setting returns the configured value, or the explicit registry value
+	// when the configuration did not supply one.
+	setting := func(configured *bool, registryName string) (on, known bool) {
+		if configured != nil {
+			return *configured, true
 		}
-		return StatusPass, "SMBv1 disabled", false
+		value, found, regErr := regDWORD(h, probe.RegKeyLanmanServer, registryName)
+		return value != 0, regErr == nil && found
 	}
-	// Fall back to the explicit registry setting. Its absence means the
-	// operating-system default applies, which the registry cannot tell us.
-	value, found, regErr := regDWORD(h, probe.RegKeyLanmanServer, "SMB1")
-	switch {
-	case regErr == nil && found && value == 0:
-		return StatusPass, "SMBv1 disabled", false
-	case regErr == nil && found:
-		return StatusFail, "SMBv1 enabled", false
+
+	state := smbState{
+		smb1: StatusUnknown, smb1Label: "SMBv1 state not determined",
+		signing: StatusUnknown, signingLabel: "SMB signing state not determined",
+		needsElevation: perr.accessDenied(),
 	}
-	return StatusUnknown, "SMBv1 state not determined", perr.accessDenied()
+	if on, known := setting(doc.EnableSMB1, "SMB1"); known {
+		state.smb1, state.smb1Label = StatusPass, "SMBv1 disabled"
+		if on {
+			state.smb1, state.smb1Label = StatusFail, "SMBv1 enabled"
+		}
+	}
+	// The control asks for signing on domain controllers and file servers.
+	// The agent does not know a server's role, so signing that is not
+	// required is a warning rather than a failure.
+	if on, known := setting(doc.RequireSigning, "RequireSecuritySignature"); known {
+		state.signing, state.signingLabel = StatusWarning, "SMB signing not required"
+		if on {
+			state.signing, state.signingLabel = StatusPass, "SMB signing required"
+		}
+	}
+	return state
 }
 
 // tlsServerState reports whether a legacy TLS version is disabled for the
@@ -693,20 +745,22 @@ func tlsServerState(h probe.Host, protocol string) (status Status, label string)
 }
 
 func checkServerHardening(ctx context.Context, h probe.Host, _ Options) Outcome {
-	smbStatus, smbLabel, smbNeedsElev := smb1State(ctx, h)
+	smb := smbServerState(ctx, h)
 	tls10Status, tls10Label := tlsServerState(h, "TLS 1.0")
 	tls11Status, tls11Label := tlsServerState(h, "TLS 1.1")
 	fw := checkWindowsFirewall(ctx, h)
 	fwLabel := "Firewall: " + fw.CurrentValue
+	raw := map[string]any{}
+	rdp := remoteDesktopState(ctx, h, raw)
 
-	status := worst(smbStatus, tls10Status, tls11Status, fw.Status)
-	current := strings.Join([]string{smbLabel, tls10Label, tls11Label, fwLabel}, "; ")
-	raw := map[string]any{
-		"smb1":     string(smbStatus),
-		"tls10":    string(tls10Status),
-		"tls11":    string(tls11Status),
-		"firewall": string(fw.Status),
-	}
+	status := worst(smb.smb1, smb.signing, tls10Status, tls11Status, fw.Status, rdp.status)
+	current := strings.Join([]string{smb.smb1Label, smb.signingLabel, tls10Label, tls11Label, fwLabel, rdp.label}, "; ")
+	raw["smb1"] = string(smb.smb1)
+	raw["smbSigning"] = string(smb.signing)
+	raw["tls10"] = string(tls10Status)
+	raw["tls11"] = string(tls11Status)
+	raw["firewall"] = string(fw.Status)
+	raw["remoteDesktop"] = string(rdp.status)
 	if profiles, ok := fw.Raw["profiles"]; ok {
 		raw["firewallProfiles"] = profiles
 	}
@@ -715,7 +769,7 @@ func checkServerHardening(ctx context.Context, h probe.Host, _ Options) Outcome 
 		Summary:        current,
 		CurrentValue:   current,
 		Raw:            raw,
-		NeedsElevation: status == StatusUnknown && (smbNeedsElev || fw.NeedsElevation),
+		NeedsElevation: status == StatusUnknown && (smb.needsElevation || fw.NeedsElevation || rdp.needsElevation),
 	}
 }
 

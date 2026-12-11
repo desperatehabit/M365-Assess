@@ -117,7 +117,90 @@ func (windowsHost) RegKeyExists(key string) (bool, error) {
 var (
 	modNetapi32                 = windows.NewLazySystemDLL("netapi32.dll")
 	procNetLocalGroupGetMembers = modNetapi32.NewProc("NetLocalGroupGetMembers")
+	procNetUserModalsGet        = modNetapi32.NewProc("NetUserModalsGet")
 )
+
+// userModalsInfo0 mirrors USER_MODALS_INFO_0: the password rules. Ages are
+// in seconds.
+type userModalsInfo0 struct {
+	minPasswordLength uint32
+	maxPasswordAge    uint32
+	minPasswordAge    uint32
+	forceLogoff       uint32
+	passwordHistory   uint32
+}
+
+// userModalsInfo3 mirrors USER_MODALS_INFO_3: the lockout rules. Durations
+// are in seconds.
+type userModalsInfo3 struct {
+	lockoutDuration  uint32
+	lockoutWindow    uint32
+	lockoutThreshold uint32
+}
+
+// timeqForever is TIMEQ_FOREVER, the value Windows uses for "never".
+const timeqForever = 0xFFFFFFFF
+
+// userModals calls NetUserModalsGet for the local machine at one information
+// level and hands the returned buffer to read. The call only reads.
+func userModals(level uint32, read func(buf *byte)) error {
+	var buf *byte
+	status, _, _ := procNetUserModalsGet.Call(0, uintptr(level), uintptr(unsafe.Pointer(&buf)))
+	if buf != nil {
+		defer windows.NetApiBufferFree(buf)
+	}
+	if status != 0 {
+		return mapRegistryError(fmt.Errorf("probe: NetUserModalsGet level %d: %w", level, syscall.Errno(status)))
+	}
+	if buf == nil {
+		return fmt.Errorf("probe: NetUserModalsGet level %d returned no data", level)
+	}
+	read(buf)
+	return nil
+}
+
+// secondsToDays and secondsToMinutes convert a policy duration, keeping
+// "never" as -1.
+func secondsToDays(seconds uint32) int {
+	if seconds == timeqForever {
+		return -1
+	}
+	return int(seconds / 86400)
+}
+
+func secondsToMinutes(seconds uint32) int {
+	if seconds == timeqForever {
+		return -1
+	}
+	return int(seconds / 60)
+}
+
+// LocalAccountPolicy reads the password and lockout policy of the local
+// account database. It is the policy `net accounts` prints, read through the
+// API so the answer does not depend on the display language.
+func (windowsHost) LocalAccountPolicy() (AccountPolicy, error) {
+	var policy AccountPolicy
+	err := userModals(0, func(buf *byte) {
+		info := (*userModalsInfo0)(unsafe.Pointer(buf))
+		policy.MinPasswordLength = int(info.minPasswordLength)
+		policy.PasswordHistory = int(info.passwordHistory)
+		policy.MaxPasswordAgeDays = secondsToDays(info.maxPasswordAge)
+		policy.MinPasswordAgeDays = secondsToDays(info.minPasswordAge)
+	})
+	if err != nil {
+		return AccountPolicy{}, err
+	}
+	err = userModals(3, func(buf *byte) {
+		info := (*userModalsInfo3)(unsafe.Pointer(buf))
+		policy.LockoutThreshold = int(info.lockoutThreshold)
+		policy.LockoutDurationMinutes = secondsToMinutes(info.lockoutDuration)
+		policy.LockoutWindowMinutes = secondsToMinutes(info.lockoutWindow)
+	})
+	if err != nil {
+		return AccountPolicy{}, err
+	}
+	return policy, nil
+}
 
 // localGroupMembersInfo2 mirrors LOCALGROUP_MEMBERS_INFO_2.
 type localGroupMembersInfo2 struct {

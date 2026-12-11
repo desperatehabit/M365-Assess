@@ -21,6 +21,25 @@ var allowedExecutables = map[string]string{
 	"auditctl":       OSLinux,
 	"systemctl":      OSLinux,
 	"ss":             OSLinux,
+	"sw_vers":        OSMacOS,
+	"ioreg":          OSMacOS,
+	"fdesetup":       OSMacOS,
+	"socketfilterfw": OSMacOS,
+	"spctl":          OSMacOS,
+	"profiles":       OSMacOS,
+}
+
+// macOSArguments is the one argument list each macOS tool may be given. Every
+// one of these tools can also change the system (fdesetup enable, spctl
+// --master-disable, socketfilterfw --setglobalstate, profiles remove), so the
+// whole argument list is pinned, not just its first word.
+var macOSArguments = map[string]string{
+	"sw_vers":        "",
+	"ioreg":          "-rd1 -c IOPlatformExpertDevice",
+	"fdesetup":       "status",
+	"socketfilterfw": "--getglobalstate",
+	"spctl":          "--status",
+	"profiles":       "status -type enrollment",
 }
 
 // readOnlyCmdlets is every PowerShell cmdlet the scripts may call.
@@ -175,8 +194,47 @@ func TestLinuxCommandsCannotChangeTheSystem(t *testing.T) {
 	}
 }
 
+func TestMacOSCommandsCannotChangeTheSystem(t *testing.T) {
+	count := 0
+	for _, c := range Commands() {
+		if c.OS != OSMacOS {
+			continue
+		}
+		count++
+		for _, arg := range c.Args {
+			if strings.ContainsAny(arg, ";|&`$><\n") {
+				t.Errorf("%s: argument %q contains shell syntax", c.ID, arg)
+			}
+		}
+		want, ok := macOSArguments[c.Exe]
+		if !ok {
+			t.Errorf("%s: %q has no rule in this test; add one before allowlisting it", c.ID, c.Exe)
+			continue
+		}
+		if got := strings.Join(c.Args, " "); got != want {
+			t.Errorf("%s: %s may only run %q, not %q", c.ID, c.Exe, want, got)
+		}
+	}
+	if count != len(macOSArguments) {
+		t.Errorf("found %d macOS commands, want one for each of the %d approved tools", count, len(macOSArguments))
+	}
+}
+
+func TestWindowsCommandsAreAllPowerShellScripts(t *testing.T) {
+	// The PowerShell test above only looks at powershell.exe. A second Windows
+	// executable would slip past it, so there must not be one.
+	for _, c := range Commands() {
+		if c.OS == OSWindows && c.Exe != "powershell.exe" {
+			t.Errorf("%s runs %q; Windows probes must be constant PowerShell scripts", c.ID, c.Exe)
+		}
+	}
+}
+
 func TestUnknownCommandsAreRefused(t *testing.T) {
-	for _, id := range []CommandID{"", "rm", "linux-systemctl-show:sshd.service", SystemctlShow("anything.service"), SystemctlShow("auditd.service; reboot")} {
+	for _, id := range []CommandID{
+		"", "rm", "linux-systemctl-show:sshd.service", SystemctlShow("anything.service"), SystemctlShow("auditd.service; reboot"),
+		"macos-filevault-enable", "win-audit-policy",
+	} {
 		if _, ok := Lookup(id); ok {
 			t.Errorf("Lookup(%q) found a command; it must not be in the allowlist", id)
 		}
@@ -217,11 +275,15 @@ func TestFileAllowlist(t *testing.T) {
 		"/etc/ufw/ufw.conf", "/etc/default/ufw", "/etc/dnf/automatic.conf", "/etc/dnf/dnf.conf",
 		"/sys/class/dmi/id/product_serial", "/proc/sys/kernel/osrelease", "/var/run/reboot-required",
 		"/usr/bin/unattended-upgrade", "/run/systemd/system", "/usr/sbin/sshd",
+		"/etc/sudoers", "/etc/sudoers.d/90-admins", "/etc/rsyslog.conf", "/etc/rsyslog.d/50-default.conf",
 	}
 	refused := []string{
 		"", "etc/os-release", "/etc/shadow", "/etc/passwd", "/etc/ssh/../shadow", "/etc/ssh/../../root/.ssh/id_rsa",
 		"/etc/sshd_config", "/etc/ssh", "/etc/default/grub", "/root/.ssh/authorized_keys", "/etc/os-release/../shadow",
 		"/proc/sys/kernel", "/var/lib/m365-assess-agent/state.json", "/etc/ssh/\x00", "/home/user/.ssh/config",
+		"/etc/sudoers.d", "/etc/sudoers.d/../shadow", "/etc/sudoers.bak", "/etc/sudoers.d/../gshadow", "/etc/rsyslog.d",
+		"/etc/rsyslog.d/../shadow", "/etc/rsyslog.conf.d/x", "/etc/security/opasswd", "/etc/pam.d/common-auth",
+		"/etc/audit/audit.rules", "/var/log/auth.log", "/etc/krb5.keytab",
 	}
 	for _, p := range allowed {
 		if !FileAllowed(p) {
@@ -236,8 +298,11 @@ func TestFileAllowlist(t *testing.T) {
 }
 
 func TestGlobAllowlist(t *testing.T) {
-	allowed := []string{"/etc/ssh/sshd_config.d/*.conf", "/etc/ssh/*.conf"}
-	refused := []string{"/etc/*", "/etc/*/sshd_config", "/etc/ssh*/x", "/etc/shadow*", "/etc/ssh/", "*.conf", "/etc/ssh/../*"}
+	allowed := []string{"/etc/ssh/sshd_config.d/*.conf", "/etc/ssh/*.conf", "/etc/sudoers.d/*", "/etc/rsyslog.d/*.conf"}
+	refused := []string{
+		"/etc/*", "/etc/*/sshd_config", "/etc/ssh*/x", "/etc/shadow*", "/etc/ssh/", "*.conf", "/etc/ssh/../*",
+		"/etc/sudoers*", "/etc/sudoers.d/../*", "/etc/sudoers.d*/x", "/etc/rsyslog*", "/etc/rsyslog.d/", "/etc/pam.d/*",
+	}
 	for _, p := range allowed {
 		if !GlobAllowed(p) {
 			t.Errorf("GlobAllowed(%q) = false, want true", p)
@@ -256,6 +321,10 @@ func TestRegistryAllowlist(t *testing.T) {
 		RegKeySchannelProtocols + `\TLS 1.0\Server`, RegKeyLanmanServer, RegKeyWURebootRequired, RegKeySecurityLog,
 		RegKeyRemovableStorage, RegKeyRemovableDisks, RegKeyMDMStorage, RegKeyBitLockerPolicy, RegKeyDeviceInstallRestrict,
 		RegKeyUSBStorService, RegKeyExplorerPolicies,
+		RegKeyWindowsSystemPolicy, RegKeyMDMSmartScreen, RegKeyEdgePolicy, RegKeyChromePolicy, RegKeyLAPSPolicyMDM,
+		RegKeyLAPSPolicyGPO, RegKeyLegacyLAPSPolicy, RegKeyTerminalServicesPolicy, RegKeyExplorerMachinePolicy,
+		RegKeyInstallerPolicy, RegKeyWinRMPolicy, RegKeyWinRMClientPolicy, RegKeyWinRMServicePolicy, RegKeyLanmanWorkstation,
+		RegKeyWDigest, RegKeySecureBootState,
 	}
 	refused := []string{
 		"", `SAM`, `SECURITY\Policy\Secrets`, `SOFTWARE`, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies`,
@@ -265,6 +334,19 @@ func TestRegistryAllowlist(t *testing.T) {
 		`SYSTEM\CurrentControlSet\Services`, `SYSTEM\CurrentControlSet\Services\USBSTORX`, `SOFTWARE\Policies\Microsoft\Windows`,
 		`SOFTWARE\Microsoft\PolicyManager\current\device`, `SOFTWARE\Policies\Microsoft\FVEX`,
 		`SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\..\..\Run`,
+		// Keys that hold a credential or key material next to the settings a
+		// check might want. They stay out; see the note in allowlist.go.
+		`SYSTEM\CurrentControlSet\Control\Lsa\JD`, `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`,
+		`SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp`,
+		`SYSTEM\CurrentControlSet\Control\Terminal Server`,
+		`SOFTWARE\Microsoft\Windows\CurrentVersion\LAPS\State`, `SOFTWARE\Microsoft\Windows\CurrentVersion\LAPS`,
+		// Parents and siblings of the keys added with check set 1.2.0.
+		`SOFTWARE\Policies`, `SOFTWARE\Policies\Microsoft`, `SOFTWARE\Policies\Google`, `SOFTWARE\Policies\Microsoft Services`,
+		`SOFTWARE\Policies\Microsoft\Windows NT`, `SOFTWARE\Policies\Microsoft\EdgeUpdate`, `SOFTWARE\Microsoft\Policies`,
+		`SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer`, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\LAPSX`,
+		`SYSTEM\CurrentControlSet\Control\SecurityProviders`, `SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigestX`,
+		`SYSTEM\CurrentControlSet\Control\SecureBoot`, `SYSTEM\CurrentControlSet\Control`,
+		`SYSTEM\CurrentControlSet\Services\LanmanWorkstation`, `SYSTEM\CurrentControlSet\Services\LanmanServer`,
 	}
 	for _, k := range allowed {
 		if !RegistryAllowed(k) {
@@ -294,5 +376,14 @@ func TestRealHostRefusesReadsOutsideTheAllowlist(t *testing.T) {
 	}
 	if ok, _ := host.RegKeyExists(`SAM`); ok {
 		t.Error("RegKeyExists(SAM) = true")
+	}
+	if _, err := host.ReadFile("/etc/sudoers.d/../shadow"); err == nil {
+		t.Error("ReadFile(/etc/sudoers.d/../shadow) succeeded")
+	}
+	if _, err := host.Glob("/etc/sudoers*"); err == nil {
+		t.Error("Glob(/etc/sudoers*) succeeded")
+	}
+	if _, err := host.RegString(`SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`, "DefaultPassword"); err == nil {
+		t.Error("RegString outside the allowlist succeeded")
 	}
 }

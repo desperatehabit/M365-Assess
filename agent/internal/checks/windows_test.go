@@ -81,9 +81,12 @@ func TestBitLocker(t *testing.T) {
 	})
 }
 
+// admins is a workstation with the given local administrators and a Windows
+// LAPS policy, so that the membership alone decides the result.
 func admins(members ...probe.GroupMember) *probetest.Host {
 	h := probetest.Windows()
 	h.Admins = members
+	h.SetDWORD(probe.RegKeyLAPSPolicyGPO, "BackupDirectory", 2)
 	return h
 }
 
@@ -295,8 +298,9 @@ func TestInactivityLock(t *testing.T) {
 
 func hardenedServer() *probetest.Host {
 	h := probetest.Windows().
-		SetCommand(probe.CmdWinSMBServer, `{"enableSMB1":false}`).
-		SetCommand(probe.CmdWinFirewall, firewallAllOn)
+		SetCommand(probe.CmdWinSMBServer, `{"enableSMB1":false,"requireSigning":true}`).
+		SetCommand(probe.CmdWinFirewall, firewallAllOn).
+		SetCommand(probe.CmdWinRemoteDesktop, remoteDesktopWithNLA)
 	h.SetDWORD(probe.RegKeySchannelProtocols+`\TLS 1.0\Server`, "Enabled", 0)
 	h.SetDWORD(probe.RegKeySchannelProtocols+`\TLS 1.1\Server`, "Enabled", 0)
 	return h
@@ -321,7 +325,8 @@ func TestServerHardening(t *testing.T) {
 		{"smb cmdlet denied, registry says disabled", func(h *probetest.Host) {
 			h.SetCommand(probe.CmdWinSMBServer, psAccessDenied)
 			h.SetDWORD(probe.RegKeyLanmanServer, "SMB1", 0)
-		}, StatusPass, []string{"SMBv1 disabled"}},
+			h.SetDWORD(probe.RegKeyLanmanServer, "RequireSecuritySignature", 1)
+		}, StatusPass, []string{"SMBv1 disabled", "SMB signing required"}},
 		{"smb cmdlet denied, registry says enabled", func(h *probetest.Host) {
 			h.SetCommand(probe.CmdWinSMBServer, psAccessDenied)
 			h.SetDWORD(probe.RegKeyLanmanServer, "SMB1", 1)

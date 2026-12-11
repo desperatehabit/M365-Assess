@@ -1,4 +1,4 @@
-//go:build !windows && !linux
+//go:build !windows && !linux && !darwin
 
 package probe
 
@@ -28,3 +28,6 @@ func (unsupportedHost) RegDWORD(string, string) (uint32, error)     { return 0, 
 func (unsupportedHost) RegString(string, string) (string, error)    { return "", ErrUnsupported }
 func (unsupportedHost) RegKeyExists(string) (bool, error)           { return false, ErrUnsupported }
 func (unsupportedHost) LocalAdministrators() ([]GroupMember, error) { return nil, ErrUnsupported }
+func (unsupportedHost) LocalAccountPolicy() (AccountPolicy, error) {
+	return AccountPolicy{}, ErrUnsupported
+}

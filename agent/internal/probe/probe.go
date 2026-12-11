@@ -14,10 +14,12 @@ import (
 	"time"
 )
 
-// Operating systems the agent supports.
+// Operating systems the agent supports, named as the portal names a device
+// platform.
 const (
 	OSWindows = "windows"
 	OSLinux   = "linux"
+	OSMacOS   = "macos"
 )
 
 var (
@@ -56,11 +58,32 @@ const (
 	MemberUnknown   = "unknown"
 )
 
+// AccountPolicy is the password and lockout policy of the local account
+// database, which on a domain member is what domain policy set it to. It
+// describes the rules accounts are held to; it names no account and holds no
+// password.
+type AccountPolicy struct {
+	MinPasswordLength int
+	// PasswordHistory is how many previous passwords are remembered.
+	PasswordHistory int
+	// MaxPasswordAgeDays is -1 when passwords never expire.
+	MaxPasswordAgeDays int
+	MinPasswordAgeDays int
+	// LockoutThreshold is the number of failed sign-ins that locks an
+	// account; 0 means accounts are never locked.
+	LockoutThreshold int
+	// LockoutDurationMinutes is -1 when a locked account stays locked until
+	// an administrator unlocks it.
+	LockoutDurationMinutes int
+	// LockoutWindowMinutes is how long failed sign-ins are counted for.
+	LockoutWindowMinutes int
+}
+
 // Host is everything a check may ask of the machine. Every method reads; none
 // writes. Checks receive a Host and nothing else, so a check cannot reach the
 // operating system any other way, and tests substitute a fake.
 type Host interface {
-	// OS is OSWindows or OSLinux.
+	// OS is OSWindows, OSLinux or OSMacOS.
 	OS() string
 	// Elevated reports whether the agent runs as root, SYSTEM or an elevated
 	// administrator.
@@ -85,4 +108,7 @@ type Host interface {
 	RegKeyExists(key string) (bool, error)
 	// LocalAdministrators lists the built-in Administrators group (Windows).
 	LocalAdministrators() ([]GroupMember, error)
+	// LocalAccountPolicy reads the password and lockout policy of the local
+	// account database (Windows).
+	LocalAccountPolicy() (AccountPolicy, error)
 }

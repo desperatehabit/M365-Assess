@@ -38,6 +38,11 @@ const (
 	CmdWinDeviceControl CommandID = "win-device-control"
 	CmdWinServerBackup  CommandID = "win-server-backup"
 	CmdWinShadowCopies  CommandID = "win-shadow-copies"
+
+	CmdWinNetworkProtection CommandID = "win-network-protection"
+	CmdWinDNSFilterClients  CommandID = "win-dns-filter-clients"
+	CmdWinRemoteDesktop     CommandID = "win-remote-desktop"
+	CmdWinDeviceGuard       CommandID = "win-device-guard"
 )
 
 // Linux command IDs.
@@ -48,6 +53,16 @@ const (
 	CmdAptSimulateUpgrade  CommandID = "linux-apt-simulate-upgrade"
 	CmdAuditctlList        CommandID = "linux-auditctl-list"
 	CmdSsListening         CommandID = "linux-ss-listening"
+)
+
+// macOS command IDs. Each runs one Apple-supplied tool in its status mode.
+const (
+	CmdMacOSVersion    CommandID = "macos-os-version"
+	CmdMacSerial       CommandID = "macos-platform-serial"
+	CmdMacFileVault    CommandID = "macos-filevault-status"
+	CmdMacFirewall     CommandID = "macos-firewall-state"
+	CmdMacGatekeeper   CommandID = "macos-gatekeeper-status"
+	CmdMacMDMEnrolment CommandID = "macos-mdm-enrolment"
 )
 
 // Systemd units the agent may ask systemctl about. SystemctlShow returns the
@@ -62,6 +77,8 @@ var systemdUnits = []string{
 	"dnf-automatic-install.timer",
 	"dnf-automatic-download.timer",
 	"dnf-automatic-notifyonly.timer",
+	"rsyslog.service",
+	"systemd-journal-upload.service",
 }
 
 // SystemctlShow returns the command ID that reads one unit's load, active and
@@ -74,6 +91,7 @@ func SystemctlShow(unit string) CommandID {
 const (
 	psTimeout    = 90 * time.Second
 	linuxTimeout = 30 * time.Second
+	macTimeout   = 30 * time.Second
 )
 
 // psPrefix and psSuffix wrap every PowerShell script: fail on the first error,
@@ -109,7 +127,7 @@ const (
 	psEventLog = "ConvertTo-Json -Compress -InputObject @{ status = [string](Get-Service -Name EventLog).Status }"
 
 	psSMBServer = "$c = Get-CimInstance -Namespace 'root/Microsoft/Windows/SMB' -ClassName MSFT_SmbServerConfiguration; " +
-		"ConvertTo-Json -Compress -InputObject @{ enableSMB1 = [bool]$c.EnableSMB1Protocol }"
+		"ConvertTo-Json -Compress -InputObject @{ enableSMB1 = [bool]$c.EnableSMB1Protocol; requireSigning = [bool]$c.RequireSecuritySignature }"
 
 	psDeviceControl = "ConvertTo-Json -Compress -Depth 4 -InputObject @{ items = @(Get-CimInstance -Namespace 'root/Microsoft/Windows/Defender' -ClassName MSFT_MpComputerStatus | " +
 		"Select-Object DeviceControlState,DeviceControlDefaultEnforcement) }"
@@ -128,6 +146,25 @@ const (
 
 	psShadowCopies = "ConvertTo-Json -Compress -Depth 4 -InputObject @{ items = @(Get-CimInstance -ClassName Win32_ShadowCopy | ForEach-Object { " +
 		"$d = $_.InstallDate; @{ created = " + psUTC + " } }) }"
+
+	// The values are left uncast on purpose: a property Windows does not
+	// report stays null, and the check then reads it as not determined
+	// instead of as 0.
+	psNetworkProtection = "$p = Get-CimInstance -Namespace 'root/Microsoft/Windows/Defender' -ClassName MSFT_MpPreference; " +
+		"$s = Get-CimInstance -Namespace 'root/Microsoft/Windows/Defender' -ClassName MSFT_MpComputerStatus; " +
+		"ConvertTo-Json -Compress -InputObject @{ networkProtection = $p.EnableNetworkProtection; runningMode = $s.AMRunningMode; realTimeProtection = $s.RealTimeProtectionEnabled }"
+
+	// The services of the DNS filtering clients the control names. A service
+	// that is not installed is skipped, not an error.
+	psDNSFilterClients = "ConvertTo-Json -Compress -Depth 4 -InputObject @{ items = @(Get-Service -Name 'DNSFilter Agent','Umbrella_RC','csc_umbrellaagent','acumbrellaagent','CloudflareWARP' -ErrorAction SilentlyContinue | ForEach-Object { " +
+		"@{ name = [string]$_.Name; status = [string]$_.Status } }) }"
+
+	psRemoteDesktop = "$t = Get-CimInstance -Namespace 'root/CIMV2/TerminalServices' -ClassName Win32_TerminalServiceSetting; " +
+		"ConvertTo-Json -Compress -Depth 4 -InputObject @{ allowConnections = $t.AllowTSConnections; listeners = @(Get-CimInstance -Namespace 'root/CIMV2/TerminalServices' -ClassName Win32_TSGeneralSetting | ForEach-Object { " +
+		"@{ name = [string]$_.TerminalName; networkLevelAuthentication = $_.UserAuthenticationRequired } }) }"
+
+	psDeviceGuard = "$g = Get-CimInstance -Namespace 'root/Microsoft/Windows/DeviceGuard' -ClassName Win32_DeviceGuard; $c = Get-CimInstance -ClassName Win32_ComputerSystem; " +
+		"ConvertTo-Json -Compress -Depth 4 -InputObject @{ vbsStatus = $g.VirtualizationBasedSecurityStatus; servicesRunning = @($g.SecurityServicesRunning | ForEach-Object { [int]$_ }); domainRole = $c.DomainRole }"
 )
 
 // commands is the allowlist. It is built once and never modified.
@@ -148,6 +185,10 @@ func linux(id CommandID, exe, purpose string, args ...string) Command {
 	return Command{ID: id, OS: OSLinux, Exe: exe, Args: args, Timeout: linuxTimeout, Purpose: purpose}
 }
 
+func macos(id CommandID, exe, purpose string, args ...string) Command {
+	return Command{ID: id, OS: OSMacOS, Exe: exe, Args: args, Timeout: macTimeout, Purpose: purpose}
+}
+
 func buildCommands() map[CommandID]Command {
 	list := []Command{
 		powershell(CmdWinIdentity, psIdentity, "OS caption, version, build, product type and BIOS serial number"),
@@ -157,10 +198,14 @@ func buildCommands() map[CommandID]Command {
 		powershell(CmdWinHotfixes, psHotfixes, "Installed hotfix IDs and install dates"),
 		powershell(CmdWinFirewall, psFirewall, "Effective Defender Firewall state per profile"),
 		powershell(CmdWinEventLog, psEventLog, "Windows Event Log service status"),
-		powershell(CmdWinSMBServer, psSMBServer, "Whether the SMB server accepts SMBv1"),
+		powershell(CmdWinSMBServer, psSMBServer, "Whether the SMB server accepts SMBv1, and whether it requires SMB signing"),
 		powershell(CmdWinDeviceControl, psDeviceControl, "Whether Microsoft Defender Device Control is enabled, and its default enforcement"),
 		powershell(CmdWinServerBackup, psServerBackup, "Whether Windows Server Backup is installed, and when it last ran and last succeeded"),
 		powershell(CmdWinShadowCopies, psShadowCopies, "Creation times of the volume shadow copies on this machine"),
+		powershell(CmdWinNetworkProtection, psNetworkProtection, "Microsoft Defender Network Protection mode, and whether Defender Antivirus is the active antivirus"),
+		powershell(CmdWinDNSFilterClients, psDNSFilterClients, "Service status of the DNSFilter, Cisco Umbrella and Cloudflare WARP clients, where installed"),
+		powershell(CmdWinRemoteDesktop, psRemoteDesktop, "Whether Remote Desktop accepts connections, and whether each listener requires Network Level Authentication"),
+		powershell(CmdWinDeviceGuard, psDeviceGuard, "Virtualization-based security status, the security services running under it, and the domain role"),
 
 		linux(CmdSshdEffectiveConfig, "sshd", "Effective OpenSSH server configuration (root only)", "-T"),
 		linux(CmdNftListRuleset, "nft", "Loaded nftables ruleset (root only)", "list", "ruleset"),
@@ -173,6 +218,15 @@ func buildCommands() map[CommandID]Command {
 		// Listening sockets only, numeric, no header. No -p: owning processes
 		// are not read, so the answer is the same at every privilege level.
 		linux(CmdSsListening, "ss", "Listening TCP and UDP sockets, by address and port", "-H", "-l", "-n", "-t", "-u"),
+
+		// macOS: each tool is run in the mode that prints a status. None of
+		// these invocations can change a setting.
+		macos(CmdMacOSVersion, "sw_vers", "macOS product name, version and build"),
+		macos(CmdMacSerial, "ioreg", "Hardware serial number from the I/O Registry", "-rd1", "-c", "IOPlatformExpertDevice"),
+		macos(CmdMacFileVault, "fdesetup", "Whether FileVault is on", "status"),
+		macos(CmdMacFirewall, "socketfilterfw", "Whether the Application Firewall is on", "--getglobalstate"),
+		macos(CmdMacGatekeeper, "spctl", "Whether Gatekeeper assessments are enabled", "--status"),
+		macos(CmdMacMDMEnrolment, "profiles", "Whether the Mac is enrolled in an MDM service", "status", "-type", "enrollment"),
 	}
 	for _, unit := range systemdUnits {
 		list = append(list, linux(SystemctlShow(unit), "systemctl", "Load, active and enablement state of "+unit,

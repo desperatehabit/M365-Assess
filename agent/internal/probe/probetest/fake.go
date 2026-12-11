@@ -35,6 +35,10 @@ type Host struct {
 	RegErrors   map[string]error
 	Admins      []probe.GroupMember
 	AdminsError error
+	// AccountPolicy is returned by LocalAccountPolicy when set; otherwise the
+	// call reports AccountPolicyError, or probe.ErrNotFound when that is nil.
+	AccountPolicy      *probe.AccountPolicy
+	AccountPolicyError error
 
 	// Ran records the command IDs requested, in order.
 	Ran []probe.CommandID
@@ -47,6 +51,9 @@ func Windows() *Host { return newHost(probe.OSWindows) }
 
 // Linux returns an empty fake Linux host with a fixed clock.
 func Linux() *Host { return newHost(probe.OSLinux) }
+
+// MacOS returns an empty fake macOS host with a fixed clock.
+func MacOS() *Host { return newHost(probe.OSMacOS) }
 
 func newHost(hostOS string) *Host {
 	return &Host{
@@ -192,4 +199,14 @@ func (h *Host) LocalAdministrators() ([]probe.GroupMember, error) {
 		return nil, h.AdminsError
 	}
 	return h.Admins, nil
+}
+
+func (h *Host) LocalAccountPolicy() (probe.AccountPolicy, error) {
+	if h.AccountPolicyError != nil {
+		return probe.AccountPolicy{}, h.AccountPolicyError
+	}
+	if h.AccountPolicy == nil {
+		return probe.AccountPolicy{}, fmt.Errorf("%w: account policy", probe.ErrNotFound)
+	}
+	return *h.AccountPolicy, nil
 }

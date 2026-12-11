@@ -13,11 +13,11 @@ import (
 var linuxChecks = []Check{
 	{
 		ID: "LNX-SSH-001", FactKind: "ssh-hardening", Severity: "High",
-		Setting: "Linux Server SSH Hardening (Root Login, Password Authentication)",
+		Setting: "Linux Server SSH Hardening (Root Login, Password Authentication, Algorithms)",
 		OS:      probe.OSLinux, Kind: KindServer, Privilege: PrivilegePartial,
-		Measures:         "PermitRootLogin and PasswordAuthentication: from `sshd -T` when root, otherwise from the global section of sshd_config and its Include files.",
-		NotAssessed:      "Match blocks, ciphers and key exchange, AllowUsers/AllowGroups, and whether port 22 is reachable from the Internet.",
-		RecommendedValue: "PermitRootLogin no; PasswordAuthentication no",
+		Measures:         "PermitRootLogin and PasswordAuthentication: from `sshd -T` when root, otherwise from the global section of sshd_config and its Include files. When root, also whether the ciphers, MACs and key exchange algorithms `sshd -T` reports include CBC or RC4 ciphers, MD5, truncated or RIPEMD-160 MACs, or SHA-1 Diffie-Hellman key exchange.",
+		NotAssessed:      "Match blocks, AllowUsers/AllowGroups, host key and public key algorithms, SHA-1 and 64-bit UMAC MACs, the algorithms when the agent is not root, and whether port 22 is reachable from the Internet.",
+		RecommendedValue: "PermitRootLogin no; PasswordAuthentication no; no CBC or RC4 cipher, MD5 or truncated MAC, or SHA-1 key exchange offered",
 		Run:              checkSSH,
 	},
 	{
@@ -40,11 +40,11 @@ var linuxChecks = []Check{
 	},
 	{
 		ID: "LNX-AUDIT-001", FactKind: "custom", Severity: "Medium",
-		Setting: "Linux Server Audit Daemon (auditd)",
+		Setting: "Linux Server Audit Daemon and sudo Policy",
 		OS:      probe.OSLinux, Kind: KindServer, Privilege: PrivilegePartial,
-		Measures:         "Whether auditd is installed, running and enabled at boot; when root, whether any audit rules are loaded.",
-		NotAssessed:      "What the audit rules cover, log forwarding, and sudoers content.",
-		RecommendedValue: "auditd running, enabled at boot, with audit rules loaded",
+		Measures:         "Whether auditd is installed, running and enabled at boot; when root, whether any audit rules are loaded; and whether /etc/sudoers or a file it includes grants every command without a password (NOPASSWD: ALL, or Defaults !authenticate). Whether rsyslog or systemd-journal-upload forwards logs to another host is recorded as evidence and not graded.",
+		NotAssessed:      "What the audit rules cover, sudo rules that reach every command through an alias, sudo I/O logging, and log forwarding by any other product.",
+		RecommendedValue: "auditd running, enabled at boot, with audit rules loaded; no NOPASSWD: ALL rule in sudoers",
 		Run:              checkAuditd,
 	},
 	{
@@ -177,6 +177,18 @@ func checkSSH(ctx context.Context, h probe.Host, _ Options) Outcome {
 	status := worst(rootStatus, passwordStatus)
 	current := fmt.Sprintf("PermitRootLogin %s; PasswordAuthentication %s", rootLabel, passwordLabel)
 	summary := current + " (from " + source + ")"
+
+	// The algorithms sshd offers are known only from its effective
+	// configuration, which only root can ask for.
+	weak, algorithmsAssessed := []string{}, false
+	if source == "sshd -T" {
+		weak, algorithmsAssessed = weakSshdAlgorithms(values)
+	}
+	if len(weak) > 0 {
+		status = worst(status, StatusWarning)
+		current += "; " + plural(len(weak), "weak algorithm", "weak algorithms") + " offered"
+		summary += "; weak algorithms offered: " + strings.Join(weak, ", ")
+	}
 	orUnknown := func(value string) string {
 		if value == "" {
 			return "unknown"
@@ -187,8 +199,12 @@ func checkSSH(ctx context.Context, h probe.Host, _ Options) Outcome {
 		"source":                 source,
 		"permitRootLogin":        orUnknown(root),
 		"passwordAuthentication": orUnknown(password),
+		"algorithmsAssessed":     algorithmsAssessed,
 	}
-	for _, extra := range []string{"pubkeyauthentication", "kbdinteractiveauthentication"} {
+	if algorithmsAssessed {
+		raw["weakAlgorithms"] = weak
+	}
+	for _, extra := range []string{"pubkeyauthentication", "kbdinteractiveauthentication", "permitemptypasswords"} {
 		if v := values[extra]; v != "" && !unsettled(extra) {
 			raw[extra] = v
 		}
@@ -500,6 +516,40 @@ func checkAuditd(ctx context.Context, h probe.Host, _ Options) Outcome {
 			}
 		}
 	}
+
+	needsElev := false
+	sudo := readSudoers(h)
+	raw["sudoInstalled"] = sudo.installed
+	if sudo.installed {
+		raw["sudoersFilesRead"] = sudo.filesRead
+		raw["sudoersFilesNotRead"] = sudo.filesNotRead
+		passwordless := sudo.broadNoPasswd + sudo.noAuthenticate
+		if sudo.filesRead > 0 {
+			raw["sudoersRules"] = sudo.rules
+			raw["sudoersNoPasswdAllRules"] = sudo.broadNoPasswd
+			raw["sudoersNoAuthenticateDefaults"] = sudo.noAuthenticate
+		}
+		switch {
+		case passwordless > 0:
+			// Found is found, whatever else could not be read.
+			status = worst(status, StatusWarning)
+			notes = append(notes, plural(passwordless, "sudoers entry grants", "sudoers entries grant")+" every command without a password")
+		case sudo.filesNotRead > 0:
+			status = worst(status, StatusUnknown)
+			needsElev = sudo.needsElevation && !h.Elevated()
+			notes = append(notes, "sudoers not fully read ("+plural(sudo.filesNotRead, "file", "files")+" not read)")
+		default:
+			notes = append(notes, "no NOPASSWD: ALL rule in sudoers")
+		}
+	}
+
 	current := strings.Join(notes, ", ")
-	return Outcome{Status: status, Summary: current, CurrentValue: current, Raw: raw}
+	summary := current + "; " + logForwardingNote(ctx, h, raw)
+	return Outcome{
+		Status:         status,
+		Summary:        summary,
+		CurrentValue:   current,
+		Raw:            raw,
+		NeedsElevation: needsElev && status == StatusUnknown,
+	}
 }
