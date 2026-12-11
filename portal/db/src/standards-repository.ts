@@ -10,7 +10,7 @@
 // across the workspace boundary (same pattern as schedule-repository.ts).
 import Database from "better-sqlite3";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolveM365AssessModulePath } from "./module-root.js";
 import { SchemaVersionError } from "./repository.js";
 import {
   SCHEMA_VERSIONS_TABLE,
@@ -150,10 +150,8 @@ export function toStandardCompareView({ checkId, ...rest }: StandardCompare): St
   return { ...rest, check: checkId };
 }
 
-/** The default registry source: src/M365-Assess/controls/registry.json. */
-export const DEFAULT_STANDARDS_REGISTRY_PATH = fileURLToPath(
-  new URL("../../../src/M365-Assess/controls/registry.json", import.meta.url),
-);
+/** The default registry source: resolved via M365_ASSESS_MODULE_ROOT, vendor/M365-Assess, or monorepo src/M365-Assess. */
+export const DEFAULT_STANDARDS_REGISTRY_PATH = resolveM365AssessModulePath("controls", "registry.json");
 
 export interface StandardsRepositoryOptions extends OpenSqliteRepositoryOptions {
   /** Registry to derive definitions from; defaults to the shipped registry. */

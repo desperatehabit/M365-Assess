@@ -7,7 +7,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 
 /** A pack view over one module framework: metadata plus check references only. */
 export interface TestPack {
@@ -25,15 +25,11 @@ export interface TestPackCatalogueOptions {
   readonly registryPath?: string;
 }
 
-/** The default framework source: src/M365-Assess/controls/frameworks. */
-export const DEFAULT_FRAMEWORKS_DIR = fileURLToPath(
-  new URL("../../../../src/M365-Assess/controls/frameworks", import.meta.url),
-);
+/** The default framework source: resolved via M365_ASSESS_MODULE_ROOT, vendor/M365-Assess, or monorepo src/M365-Assess. */
+export const DEFAULT_FRAMEWORKS_DIR = resolveM365AssessModulePath("controls", "frameworks");
 
-/** The default registry source: src/M365-Assess/controls/registry.json. */
-export const DEFAULT_REGISTRY_PATH = fileURLToPath(
-  new URL("../../../../src/M365-Assess/controls/registry.json", import.meta.url),
-);
+/** The default registry source: resolved via M365_ASSESS_MODULE_ROOT, vendor/M365-Assess, or monorepo src/M365-Assess. */
+export const DEFAULT_REGISTRY_PATH = resolveM365AssessModulePath("controls", "registry.json");
 
 // v1 pack set (SPEC §11.1): the pack id and the module framework it derives from.
 const PACK_FRAMEWORKS = [

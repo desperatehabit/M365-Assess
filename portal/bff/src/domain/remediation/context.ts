@@ -7,15 +7,11 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 
-export const DEFAULT_REMEDIATION_REGISTRY_PATH = fileURLToPath(
-  new URL("../../../../../src/M365-Assess/controls/registry.json", import.meta.url),
-);
+export const DEFAULT_REMEDIATION_REGISTRY_PATH = resolveM365AssessModulePath("controls", "registry.json");
 
-export const DEFAULT_REMEDIATION_SCRIPTS_DIR = fileURLToPath(
-  new URL("../../../../../src/M365-Assess/Remediate/Scripts", import.meta.url),
-);
+export const DEFAULT_REMEDIATION_SCRIPTS_DIR = resolveM365AssessModulePath("Remediate", "Scripts");
 
 export type RemediationInputPicker =
   | "group"

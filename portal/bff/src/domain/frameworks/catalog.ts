@@ -6,15 +6,13 @@
 // deterministic control catalog per framework.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { compareCisIds } from "@m365-assess/contracts/cis";
 import type { EnvironmentSurface, FirewallVendor, RegulatedFlag } from "@m365-assess/contracts/environment-profile";
 import type { ControlFindingSource, FrameworkMeta, FrameworkProfileMeta } from "@m365-assess/contracts/frameworks";
+import { resolveM365AssessModulePath } from "@m365-assess/db";
 import { CIS_V8_SAFEGUARDS, cisV8ProfilesForMinIg } from "./cis-v8-safeguards.js";
 
-export const DEFAULT_CONTROLS_DIR = fileURLToPath(
-  new URL("../../../../../src/M365-Assess/controls", import.meta.url),
-);
+export const DEFAULT_CONTROLS_DIR = resolveM365AssessModulePath("controls");
 
 export interface ManualApplicabilityRule {
   readonly requiresSurface?: EnvironmentSurface;

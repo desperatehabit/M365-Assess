@@ -2,9 +2,12 @@
 # The child entrypoint (run-tenant.ps1) stays thin; every reusable behavior lives here
 # so the supervisor and Pester can exercise it without spawning a process.
 
+. (Join-Path -Path $PSScriptRoot -ChildPath 'Resolve-ModuleRoot.ps1')
+
+$script:WorkerModuleRoot = Resolve-M365AssessModuleRoot
 $script:WorkerRepoRoot = Split-Path -Path (Split-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -Parent) -Parent
-$script:RunContextScript = Join-Path -Path $script:WorkerRepoRoot -ChildPath 'src/M365-Assess/Common/RunContext.ps1'
-$script:DefaultAssessmentScript = Join-Path -Path $script:WorkerRepoRoot -ChildPath 'src/M365-Assess/Invoke-M365Assessment.ps1'
+$script:RunContextScript = Join-Path -Path $script:WorkerModuleRoot -ChildPath 'Common/RunContext.ps1'
+$script:DefaultAssessmentScript = Join-Path -Path $script:WorkerModuleRoot -ChildPath 'Invoke-M365Assessment.ps1'
 $script:TenantCredentialScript = Join-Path -Path $PSScriptRoot -ChildPath 'Resolve-TenantCredential.ps1'
 
 if (-not (Test-Path -LiteralPath $script:RunContextScript -PathType Leaf)) {

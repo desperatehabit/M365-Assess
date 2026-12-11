@@ -46,3 +46,4 @@ export * from "./fleet-devices-repository.js";
 export * from "./network-posture-repository.js";
 export * from "./intune-baselines-repository.js";
 export * from "./remote-control-repository.js";
+export * from "./module-root.js";
