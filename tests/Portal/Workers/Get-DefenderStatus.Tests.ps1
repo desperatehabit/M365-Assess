@@ -206,4 +206,6 @@ AfterAll {
     Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
     Remove-Item -Path 'Function:\Get-MalwareFilterPolicy' -ErrorAction SilentlyContinue
     Remove-Item -Path 'Function:\Get-AntiPhishPolicy' -ErrorAction SilentlyContinue
+    Remove-Item -Path 'Function:\Get-AtpPolicyForO365' -ErrorAction SilentlyContinue
+    Remove-Item -Path 'Function:\Get-TeamsProtectionPolicy' -ErrorAction SilentlyContinue
 }

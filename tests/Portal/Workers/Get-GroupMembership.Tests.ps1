@@ -141,3 +141,7 @@ Describe 'Read-GroupMembershipJob' {
         { Read-GroupMembershipJob -Path $jobPath } | Should -Throw "*missing mandatory 'groupId'*"
     }
 }
+
+AfterAll {
+    Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+}
