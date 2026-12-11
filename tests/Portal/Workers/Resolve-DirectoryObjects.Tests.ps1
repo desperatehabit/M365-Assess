@@ -95,3 +95,7 @@ Describe 'Resolve-DirectoryObjects' {
         $result.items[1].displayName | Should -Be 'HQ Office IPs'
     }
 }
+
+AfterAll {
+    Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+}

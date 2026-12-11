@@ -171,3 +171,7 @@ Describe 'Get-AuditDirectory' {
         }
     }
 }
+
+AfterAll {
+    Remove-Item -Path 'Function:\Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+}
