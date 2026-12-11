@@ -37,6 +37,7 @@ import {
   upsertTenantFleetDevice,
 } from "../../lib/fleetDevicesApi";
 import type { Fetcher } from "../../lib/remediationApi";
+import { RemoteControlPanel } from "./RemoteControlPanel";
 
 export interface AllDevicesConsoleProps {
   readonly tenantId: string;
@@ -101,7 +102,8 @@ function factTone(status: DeviceFactStatus): "pass" | "fail" | "warn" | "neutral
 }
 
 export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps): ReactElement {
-  const [tab, setTab] = useState<"inventory" | "reconciliation" | "connections">("inventory");
+  const [tab, setTab] = useState<"inventory" | "reconciliation" | "connections" | "remote-control">("inventory");
+  const [rcDeviceId, setRcDeviceId] = useState<string | null>(null);
   const [devices, setDevices] = useState<FleetDeviceView[]>([]);
   const [reconciliation, setReconciliation] = useState<DeviceReconciliationView | null>(null);
   const [connections, setConnections] = useState<RmmConnectionRecord[]>([]);
@@ -583,6 +585,7 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
             ["inventory", `All Devices (${devices.length})`],
             ["reconciliation", `Reconciliation Gaps (${reconciliation?.summary.gapCount ?? 0})`],
             ["connections", `RMM & Network Connections (${connections.length})`],
+            ["remote-control", "Remote Control (MeshCentral)"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -695,6 +698,24 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
                             }}
                           >
                             + Fact
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRcDeviceId(d.id);
+                              setTab("remote-control");
+                            }}
+                            style={{
+                              padding: "4px 8px",
+                              borderRadius: "6px",
+                              border: "1px solid var(--border)",
+                              background: "var(--bg)",
+                              color: "var(--text)",
+                              fontSize: "12px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Remote Control
                           </button>
                           {d.sources.some((s) => s.source === "ninjaone" || s.source === "automate") && (
                             <button
@@ -975,6 +996,14 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
             </div>
           )}
         </div>
+      )}
+      {tab === "remote-control" && (
+        <RemoteControlPanel
+          tenantId={tenantId}
+          devices={devices}
+          initialDeviceId={rcDeviceId}
+          fetcher={fetcher}
+        />
       )}
     </div>
   );

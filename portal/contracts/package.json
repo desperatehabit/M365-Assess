@@ -59,6 +59,10 @@
       "types": "./dist/intune-baselines.d.ts",
       "import": "./dist/intune-baselines.js"
     },
+    "./remote-control": {
+      "types": "./dist/remote-control.d.ts",
+      "import": "./dist/remote-control.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [

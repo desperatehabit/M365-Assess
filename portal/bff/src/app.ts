@@ -46,6 +46,7 @@ import {
   SqliteFleetDevicesRepository,
   SqliteNetworkPostureRepository,
   SqliteIntuneBaselinesRepository,
+  SqliteRemoteControlRepository,
   SqliteStandardsRepository,
   SqliteTapRecordRepository,
   SqliteTemplateRepository,
@@ -466,6 +467,7 @@ import { createPoliciesPoamRoutes } from "./routes/policies-poam.js";
 import { createFleetDevicesRoutes } from "./routes/fleet-devices.js";
 import { createNetworkPostureRoutes } from "./routes/network-posture.js";
 import { createIntuneBaselinesRoutes } from "./routes/intune-baselines.js";
+import { createRemoteControlRoutes } from "./routes/remote-control.js";
 import { createPortalSnapshotsRoutes } from "./routes/portal-snapshots.js";
 import { buildIntuneBaselineRollupFindings } from "./domain/intune-baselines/evaluate.js";
 import { buildDeviceFactFindings } from "./domain/fleet-devices/rollup-bridge.js";
@@ -928,6 +930,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const fleetDevicesRepo = new SqliteFleetDevicesRepository(db);
   const networkPostureRepo = new SqliteNetworkPostureRepository(db);
   const intuneBaselinesRepo = new SqliteIntuneBaselinesRepository(db);
+  const remoteControlRepo = new SqliteRemoteControlRepository(db, schemaVersion);
   const policiesPoamStoreAdapter = {
     listPolicies: async (tenantId: string) =>
       (await policiesPoamRepo.listPolicies(tenantId)).map((d) => ({ ...d, state: d.state as PolicyState })),
@@ -1874,6 +1877,18 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     // Unified Multi-Surface Fleet Devices, RMM/Network Connections & First-Party Agents (Phases 6/7/8).
     ...createFleetDevicesRoutes({
       repo: fleetDevicesRepo,
+      credentialStore: credentialSecrets,
+      evidenceStore: evidenceStoreAdapter,
+      evidenceBlobs,
+      ...caller,
+    }),
+    // Embedded MeshCentral & RustDesk Remote Control (ADR-0021 + 2026-12-11 operational defaults).
+    ...createRemoteControlRoutes({
+      repo: remoteControlRepo,
+      devices: {
+        getDeviceHostname: async (tenantId, deviceId) =>
+          fleetDevicesRepo.listDevices(tenantId).find((d) => d.id === deviceId)?.hostname ?? null,
+      },
       credentialStore: credentialSecrets,
       evidenceStore: evidenceStoreAdapter,
       evidenceBlobs,

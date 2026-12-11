@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllDevicesConsole } from "./AllDevicesConsole";
 import { AgentsConsole } from "./AgentsConsole";
+import { RemoteControlPanel } from "./RemoteControlPanel";
 
 afterEach(cleanup);
 
@@ -212,5 +213,157 @@ describe("AllDevicesConsole & AgentsConsole (Phases 6/7/8)", () => {
     await waitFor(() => {
       expect(screen.getByText("agtok_test_plaintext_token_123")).toBeTruthy();
     });
+  });
+
+  it("renders RemoteControlPanel, previews MeshAgent deploy scripts, and launches an embedded MeshCentral session", async () => {
+    const postCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST" && url.includes("/remote-control/devices/d1/sessions")) {
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        postCalls.push({ url, body });
+        return jsonResponse(
+          {
+            session: {
+              id: "rc_sess_1",
+              tenantId: "tenant-1",
+              deviceId: "d1",
+              hostname: "WKSTN-01",
+              provider: "meshcentral",
+              meshNodeId: "node//abc123",
+              rustdeskId: null,
+              mode: "attended",
+              capability: "desktop",
+              reason: "TICKET-999",
+              operatorUserId: "tech-1",
+              status: "active",
+              recordingExpected: true,
+              recordingArtifactId: null,
+              recordingFilename: null,
+              recordingSha256: null,
+              recordingDurationSeconds: null,
+              startedAt: "2026-12-11T15:00:00.000Z",
+              endedAt: null,
+              endedBy: null,
+            },
+            launchUrl: "https://mesh.msp.example/?login=tok123&gotonode=node%2F%2Fabc123&viewmode=11&hide=31&consent=1",
+            embeddable: true,
+            expiresAt: "2026-12-11T15:05:00.000Z",
+            consentRequired: true,
+          },
+          201,
+        );
+      }
+      if (url.includes("/admin/remote-control/config")) {
+        return jsonResponse({
+          id: "default",
+          enabled: true,
+          provider: "meshcentral",
+          meshcentralUrl: "https://mesh.msp.example",
+          meshcentralDomain: "",
+          meshcentralLoginTokenKeyRef: "remote-control:meshcentral:login-token-key",
+          meshcentralUser: "portal-broker",
+          rustdeskServerUrl: null,
+          tokenTtlSeconds: 300,
+          defaultRecordSessions: true,
+          updatedBy: "admin",
+          updatedAt: "2026-12-11T14:00:00.000Z",
+        });
+      }
+      if (url.includes("/remote-control/policy")) {
+        return jsonResponse({
+          tenantId: "tenant-1",
+          enabled: true,
+          providerOverride: null,
+          meshGroupId: "mesh//tenant-1",
+          meshGroupName: "Tenant 1",
+          allowAttended: true,
+          allowUnattended: false,
+          unattendedApprovedBy: null,
+          unattendedApprovedAt: null,
+          recordSessions: true,
+          requireReason: true,
+          deploymentMethod: "intune",
+          updatedBy: "admin",
+          updatedAt: "2026-12-11T14:00:00.000Z",
+        });
+      }
+      if (url.includes("/remote-control/links")) {
+        return jsonResponse({
+          items: [
+            {
+              tenantId: "tenant-1",
+              deviceId: "d1",
+              meshNodeId: "node//abc123",
+              meshGroupId: "mesh//tenant-1",
+              rustdeskId: null,
+              meshAgentVersion: "1.1.32",
+              online: true,
+              lastSeenAt: "2026-12-11T14:30:00.000Z",
+              updatedBy: "admin",
+              updatedAt: "2026-12-11T14:30:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url.includes("/remote-control/sessions")) {
+        return jsonResponse({ items: [] });
+      }
+      if (url.includes("/remote-control/deploy-script")) {
+        return jsonResponse({
+          tenantId: "tenant-1",
+          deploymentMethod: "intune",
+          meshcentralUrl: "https://mesh.msp.example",
+          meshGroupId: "mesh//tenant-1",
+          windowsPowerShellScript: "# MeshAgent64.exe installer",
+          linuxShellScript: "#!/usr/bin/env bash",
+          intuneDetectionScript: "Get-Service -Name 'Mesh Agent'",
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(
+      <RemoteControlPanel
+        tenantId="tenant-1"
+        devices={[
+          {
+            id: "d1",
+            tenantId: "tenant-1",
+            hostname: "WKSTN-01",
+            kind: "workstation",
+            platform: "windows",
+            serial: "SN-1",
+            macAddress: null,
+            osName: "Windows 11",
+            osVersion: "24H2",
+            vendor: "Dell",
+            model: "Latitude",
+            ipAddress: null,
+            lastSeenAt: "2026-12-11T14:00:00.000Z",
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-11T14:00:00.000Z",
+            sources: [],
+            facts: [],
+          },
+        ]}
+        initialDeviceId="d1"
+        fetcher={fetcher}
+      />,
+    );
+
+    await screen.findByTestId("remote-control-panel");
+
+    fireEvent.click(screen.getByTestId("rc-toggle-deploy-scripts"));
+    expect(screen.getByTestId("rc-deploy-scripts").textContent).toContain("MeshAgent64.exe");
+
+    fireEvent.change(screen.getByLabelText("Session reason"), { target: { value: "TICKET-999" } });
+    fireEvent.click(screen.getByTestId("rc-launch-btn"));
+
+    const iframe = await screen.findByTestId("rc-meshcentral-iframe");
+    expect(iframe.getAttribute("src")).toContain("https://mesh.msp.example/?");
+    expect(iframe.getAttribute("src")).toContain("consent=1");
+    expect(postCalls).toHaveLength(1);
+    expect(postCalls[0]!.body).toMatchObject({ mode: "attended", capability: "desktop", reason: "TICKET-999" });
   });
 });

@@ -146,6 +146,7 @@ import { FLEET_DEVICES_OPENAPI } from "./fleet-devices.js";
 import { NETWORK_POSTURE_OPENAPI } from "./network-posture.js";
 import { INTUNE_BASELINES_OPENAPI } from "./intune-baselines.js";
 import { PORTAL_SNAPSHOTS_OPENAPI } from "./portal-snapshots.js";
+import { REMOTE_CONTROL_OPENAPI } from "./remote-control.js";
 
 export type OpenApiOperation = Record<string, unknown>;
 
@@ -331,6 +332,7 @@ export const ROUTE_OPENAPI_FRAGMENTS: readonly OpenApiFragment[] = [
   { paths: NETWORK_POSTURE_OPENAPI } as unknown as OpenApiFragment,
   { paths: INTUNE_BASELINES_OPENAPI } as unknown as OpenApiFragment,
   { paths: PORTAL_SNAPSHOTS_OPENAPI } as unknown as OpenApiFragment,
+  { paths: REMOTE_CONTROL_OPENAPI } as unknown as OpenApiFragment,
   // EPIC-014 group owners and members for the detail drawer.
   GROUP_MEMBERSHIP_OPENAPI as unknown as OpenApiFragment,
 ];
