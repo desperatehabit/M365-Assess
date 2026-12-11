@@ -1,0 +1,12 @@
+# Secrets and rendered files never go into git.
+.env
+.env.*
+rendered/
+
+# The repository root ignores ".env.*"; the placeholder file is the one exception.
+!.env.example
+
+# Installers staged for an Intune Win32 package, and the package itself.
+intune/*.exe
+intune/*.intunewin
+*.msh

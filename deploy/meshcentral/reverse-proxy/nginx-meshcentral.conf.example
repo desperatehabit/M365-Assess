@@ -1,0 +1,56 @@
+# Example NGINX site for the TLS reverse proxy in front of MeshCentral.
+#
+# Adapted from the "NGINX Reverse-Proxy Setup" section of the MeshCentral guide
+# (https://docs.meshcentral.com/meshcentral/). It has NOT been run as part of
+# this repository's tests. Replace mesh.example.com and the certificate paths,
+# then test with "nginx -t" before reloading.
+#
+# This file goes inside the http { } block (for example /etc/nginx/conf.d/).
+#
+# MeshCentral listens on plain HTTP at 127.0.0.1:4430 (MESHCENTRAL_BIND_ADDRESS
+# and MESHCENTRAL_HOST_PORT in .env). NGINX terminates TLS on 443.
+
+# Plain HTTP only redirects to HTTPS. MeshCentral's own redirect port is off.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name mesh.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name mesh.example.com;
+
+    # A certificate from a public CA. MeshCentral reads it through certUrl at
+    # start-up so agents can pin it. Restart MeshCentral after it is renewed.
+    ssl_certificate     /etc/ssl/mesh.example.com/fullchain.pem;
+    ssl_certificate_key /etc/ssl/mesh.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:MESHSSL:10m;
+
+    # Agents and browsers hold long-lived web sockets. Keep these above
+    # MeshCentral's agentPong interval (300 seconds).
+    proxy_send_timeout 330s;
+    proxy_read_timeout 330s;
+
+    # File transfers through the Files tab can be large.
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass http://127.0.0.1:4430/;
+        proxy_http_version 1.1;
+
+        # Web sockets.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+
+        # Tell MeshCentral the real host, client address and protocol. It only
+        # trusts these from the address in MESHCENTRAL_TRUSTED_PROXY.
+        proxy_set_header X-Forwarded-Host $host:$server_port;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

@@ -1,0 +1,7 @@
+# These files are copied to Linux hosts. Keep LF line endings on every checkout,
+# including Windows ones, so a copied shell script or .env does not carry CRs.
+*.sh                  text eol=lf
+.env.example          text eol=lf
+docker-compose.yml    text eol=lf
+config.json.template  text eol=lf
+*.conf.example        text eol=lf
