@@ -125,9 +125,10 @@ type Result struct {
 
 // All returns the whole check set in a stable order.
 func All() []Check {
-	out := make([]Check, 0, len(windowsChecks)+len(linuxChecks))
+	out := make([]Check, 0, len(windowsChecks)+len(linuxChecks)+len(macChecks))
 	out = append(out, windowsChecks...)
 	out = append(out, linuxChecks...)
+	out = append(out, macChecks...)
 	return out
 }
 

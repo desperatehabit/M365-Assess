@@ -41,6 +41,7 @@ func TestChecksMatchTheControlCatalog(t *testing.T) {
 		probe.OSWindows + "/" + KindWorkstation: "endpoint-windows",
 		probe.OSWindows + "/" + KindServer:      "server-windows",
 		probe.OSLinux + "/" + KindServer:        "server-linux",
+		probe.OSMacOS + "/" + KindWorkstation:   "endpoint-macos",
 	}
 	for _, c := range All() {
 		control, ok := byID[c.ID]

@@ -140,3 +140,46 @@ func parseSshdEffective(output string) map[string]string {
 	}
 	return values
 }
+
+// weakCipher, weakMAC and weakKex name the algorithms the check flags. The
+// lists are the ones no current OpenSSH release offers by default: CBC-mode
+// and RC4 ciphers, MD5, truncated (96-bit) and RIPEMD-160 MACs, and
+// Diffie-Hellman key exchange hashed with SHA-1.
+func weakCipher(name string) bool {
+	return strings.HasSuffix(name, "-cbc") || strings.Contains(name, "-cbc@") || strings.HasPrefix(name, "arcfour") || name == "none"
+}
+
+func weakMAC(name string) bool {
+	return strings.Contains(name, "md5") || strings.Contains(name, "-96") || strings.Contains(name, "ripemd160") || name == "none"
+}
+
+func weakKex(name string) bool {
+	return strings.HasPrefix(name, "diffie-hellman-") && strings.HasSuffix(name, "-sha1")
+}
+
+// weakSshdAlgorithms lists the weak algorithms in the ciphers, macs and
+// kexalgorithms lines of `sshd -T` output, each prefixed with its kind.
+// assessed is false when the output carries none of those lines.
+func weakSshdAlgorithms(values map[string]string) (weak []string, assessed bool) {
+	weak = []string{}
+	for _, kind := range []struct {
+		keyword, label string
+		isWeak         func(string) bool
+	}{
+		{"ciphers", "cipher", weakCipher},
+		{"macs", "MAC", weakMAC},
+		{"kexalgorithms", "key exchange", weakKex},
+	} {
+		list, ok := values[kind.keyword]
+		if !ok || list == "" {
+			continue
+		}
+		assessed = true
+		for _, name := range strings.Split(list, ",") {
+			if name = strings.TrimSpace(name); name != "" && kind.isWeak(name) {
+				weak = append(weak, kind.label+" "+name)
+			}
+		}
+	}
+	return weak, assessed
+}

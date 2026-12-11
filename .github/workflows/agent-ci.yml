@@ -305,7 +305,7 @@ jobs:
             $checkin = Get-Content -LiteralPath $record -TotalCount 1 | ConvertFrom-Json
             $checkin | ConvertTo-Json -Compress | Write-Host
             # The runner is Windows Server, so the server check set applies.
-            if ($checkin.agentId -ne 'agent-ci' -or $checkin.facts -ne 4 -or ($checkin.checkIds | Where-Object { $_ -notlike 'SVR-*' })) {
+            if ($checkin.agentId -ne 'agent-ci' -or $checkin.facts -ne 5 -or ($checkin.checkIds | Where-Object { $_ -notlike 'SVR-*' })) {
               throw 'unexpected check-in'
             }
             if ((Get-Service -Name 'm365-assess-agent').Status -ne 'Running') { throw 'the service is not running' }
@@ -324,7 +324,7 @@ jobs:
             # One JSON document per line.
             $uploads = @(Get-Content -LiteralPath $evidenceRecord | ForEach-Object { $_ | ConvertFrom-Json })
             $uploads | ForEach-Object { $_ | ConvertTo-Json -Compress | Write-Host }
-            if ($uploads.Count -lt 1 -or $uploads.Count -gt 4) { throw "unexpected number of evidence uploads: $($uploads.Count)" }
+            if ($uploads.Count -lt 1 -or $uploads.Count -gt 5) { throw "unexpected number of evidence uploads: $($uploads.Count)" }
             foreach ($upload in $uploads) {
               if ($upload.agentId -ne 'agent-ci' -or $upload.checkIds.Count -ne 1 -or $upload.checkIds[0] -notlike 'SVR-*' -or
                   $upload.sha256.Length -ne 64 -or $upload.sizeBytes -le 0) {

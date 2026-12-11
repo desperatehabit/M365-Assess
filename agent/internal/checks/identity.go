@@ -64,6 +64,8 @@ func Identify(ctx context.Context, h probe.Host) Identity {
 		return identifyWindows(ctx, h)
 	case probe.OSLinux:
 		return identifyLinux(h)
+	case probe.OSMacOS:
+		return identifyMacOS(ctx, h)
 	default:
 		return Identity{Kind: KindWorkstation}
 	}

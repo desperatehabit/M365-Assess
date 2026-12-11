@@ -99,3 +99,6 @@ func (linuxHost) RegDWORD(string, string) (uint32, error)     { return 0, ErrUns
 func (linuxHost) RegString(string, string) (string, error)    { return "", ErrUnsupported }
 func (linuxHost) RegKeyExists(string) (bool, error)           { return false, ErrUnsupported }
 func (linuxHost) LocalAdministrators() ([]GroupMember, error) { return nil, ErrUnsupported }
+func (linuxHost) LocalAccountPolicy() (AccountPolicy, error) {
+	return AccountPolicy{}, ErrUnsupported
+}
