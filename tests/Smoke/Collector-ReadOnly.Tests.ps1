@@ -18,8 +18,8 @@ Describe 'Test-CollectorReadOnly' {
     }
 
     Context 'remediation folder boundary (T-0101)' {
-        It 'scans exactly the nine collector folders' {
-            $script:DefaultCollectorFolders.Count | Should -Be 9
+        It 'scans exactly the ten collector folders' {
+            $script:DefaultCollectorFolders.Count | Should -Be 10
         }
 
         It 'never includes the Remediate folder in the scan list' {

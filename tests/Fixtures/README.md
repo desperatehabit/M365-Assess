@@ -9,6 +9,7 @@ tests/Fixtures/
 ├── Graph/         Microsoft Graph API responses (Get-MgUser, Get-MgSubscribedSku, etc.)
 ├── Exchange/      Exchange Online cmdlet outputs (Get-OrganizationConfig, Get-Mailbox, etc.)
 ├── Intune/        Microsoft Graph DeviceManagement responses
+├── Network/       Hyper-V host snapshots, UniFi site data, FortiGate and SonicWall API responses and config exports
 └── Reports/       Full-tenant fixtures used by end-to-end report tests
 ```
 
@@ -24,6 +25,17 @@ tests/Fixtures/
 ### Baseline package fixtures (`Intune/*.example`)
 
 `Intune/baseline-*-synthetic.*.example` feed the Intune baseline importer and drift tests. They are invented from scratch: made-up setting ids, repeating-digit GUIDs, and no benchmark text. Real benchmark exports (CIS Build Kits, STIG packages) are licensed and must never be added here. The `.example` extension keeps them from being mistaken for a real export; a test copies one into `TestDrive` under `.json` or `.xml` before importing it.
+
+### Network and hypervisor fixtures (`Network/`)
+
+`Network/*-synthetic.*` and `Network/hyperv-snapshot-*.json` feed the network posture collector tests (`tests/Network`). They are invented from scratch, not captured from a device:
+
+- Addresses come from the documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), MAC addresses from `00:00:5e:00:53:xx`, and serial numbers start with `SYNTH`.
+- Every value that would be a secret on a real device (a Wi-Fi passphrase, a password hash, a private key, a shared secret, an API token) contains the marker `SYNTHETIC-SECRET`. The tests assert that the marker never appears in a collector's report, warnings or errors, so keep the marker on any secret-like value you add.
+- `fortigate-api-synthetic.json` and `sonicwall-api-synthetic.json` hold one response per request path; the tests answer a mocked `Invoke-RestMethod` from them.
+- `sonicwall-settings-synthetic.exp.txt` lists the key=value pairs of a settings export one per line so it can be reviewed. A real `.exp` file is those pairs joined by `&` and base64-encoded; the test builds that in `TestDrive`.
+
+Never add a real configuration backup, settings export or controller response here, even a redacted one: they carry credentials, keys and network layout.
 
 ## Loading a fixture
 

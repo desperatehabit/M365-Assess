@@ -14,6 +14,10 @@
 
     Setup/ and Common/ folders are intentionally excluded -- they host the
     consent helpers and shared utilities, which may legitimately mutate state.
+
+    Network/ is scanned too. Its collectors read on-premises devices instead of
+    the tenant, and tests/Network/Network-ReadOnly.Tests.ps1 adds the rules this
+    scan cannot express (which HTTP methods and paths each script may use).
 .PARAMETER RepoRoot
     Repository root. Defaults to the parent of the script's directory.
 .PARAMETER Path
@@ -54,6 +58,7 @@ $script:DefaultCollectorFolders = @(
     'src/M365-Assess/Collaboration'
     'src/M365-Assess/ActiveDirectory'
     'src/M365-Assess/Inventory'
+    'src/M365-Assess/Network'
 )
 
 function Test-CollectorReadOnly {

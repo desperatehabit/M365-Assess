@@ -1,0 +1,96 @@
+{
+  "snapshots": [
+    {
+      "snapshotVersion": "1.0.0",
+      "collectedAt": "2026-12-01T12:00:00.000Z",
+      "computerName": "HV-SYNTH-02",
+      "os": {
+        "caption": "Microsoft Windows Server 2019 Standard",
+        "version": "10.0.17763",
+        "buildNumber": "17763",
+        "updateRevision": 6000,
+        "installationType": "Server",
+        "lastBootUpTime": "2026-08-02T03:00:00.000Z"
+      },
+      "hardware": {
+        "manufacturer": "Example Hardware",
+        "model": "Tower Server 20",
+        "serialNumber": "To be filled by O.E.M."
+      },
+      "network": {
+        "ipAddress": "192.0.2.11",
+        "macAddress": "00-00-5E-00-53-02"
+      },
+      "hotfixes": [
+        { "hotFixId": "KB5000010", "installedOn": "2026-08-01", "description": "Security Update" }
+      ],
+      "bitLocker": [
+        {
+          "mountPoint": "C:",
+          "volumeType": "OperatingSystem",
+          "protectionStatus": "On",
+          "volumeStatus": "FullyEncrypted",
+          "encryptionMethod": "XtsAes256",
+          "keyProtectorTypes": [ "Tpm", "RecoveryPassword" ]
+        },
+        {
+          "mountPoint": "D:",
+          "volumeType": "Data",
+          "protectionStatus": "Off",
+          "volumeStatus": "FullyDecrypted",
+          "encryptionMethod": "None",
+          "keyProtectorTypes": []
+        }
+      ],
+      "firewallProfiles": [
+        { "name": "Domain", "enabled": true },
+        { "name": "Private", "enabled": true },
+        { "name": "Public", "enabled": false }
+      ],
+      "secureBoot": true,
+      "tpm": { "present": true, "ready": true },
+      "installedRoles": [ "DNS", "FileAndStorage-Services", "Hyper-V" ],
+      "virtualMachines": [
+        { "name": "SYNTH-DC-01", "generation": 2, "state": "Running", "secureBoot": "Off", "tpmEnabled": false, "shielded": false },
+        { "name": "SYNTH-LEGACY-01", "generation": 1, "state": "Running", "secureBoot": null, "tpmEnabled": false, "shielded": false },
+        { "name": "SYNTH-APP-02", "generation": 2, "state": "Off", "secureBoot": "On", "tpmEnabled": true, "shielded": false }
+      ],
+      "errors": []
+    },
+    {
+      "snapshotVersion": "1.0.0",
+      "collectedAt": "2026-12-01T12:05:00.000Z",
+      "computerName": "HV-SYNTH-03",
+      "os": {
+        "caption": "Microsoft Windows Server 2012 R2 Standard",
+        "version": "6.3.9600",
+        "buildNumber": "9600",
+        "updateRevision": null,
+        "installationType": "Server",
+        "lastBootUpTime": "2026-11-20T03:00:00.000Z"
+      },
+      "hardware": {
+        "manufacturer": "Example Hardware",
+        "model": "Tower Server 10",
+        "serialNumber": "SYNTH-HV-0003"
+      },
+      "network": {
+        "ipAddress": "192.0.2.12",
+        "macAddress": "00-00-5E-00-53-03"
+      },
+      "hotfixes": [
+        { "hotFixId": "KB5000020", "installedOn": "2026-11-19", "description": "Security Update" }
+      ],
+      "bitLocker": null,
+      "firewallProfiles": null,
+      "secureBoot": null,
+      "tpm": null,
+      "installedRoles": null,
+      "virtualMachines": null,
+      "errors": [
+        "bitLocker: Access is denied.",
+        "virtualMachines: You do not have the required permission to complete this task."
+      ]
+    }
+  ]
+}

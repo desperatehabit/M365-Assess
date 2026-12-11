@@ -1,0 +1,61 @@
+{
+  "snapshots": [
+    {
+      "snapshotVersion": "1.0.0",
+      "collectedAt": "2026-12-01T12:00:00.000Z",
+      "computerName": "HV-SYNTH-01",
+      "os": {
+        "caption": "Microsoft Windows Server 2022 Datacenter",
+        "version": "10.0.20348",
+        "buildNumber": "20348",
+        "updateRevision": 2700,
+        "installationType": "Server Core",
+        "lastBootUpTime": "2026-11-13T02:10:00.000Z"
+      },
+      "hardware": {
+        "manufacturer": "Example Hardware",
+        "model": "Rack Server 100",
+        "serialNumber": "SYNTH-HV-0001"
+      },
+      "network": {
+        "ipAddress": "192.0.2.10",
+        "macAddress": "00-00-5E-00-53-01"
+      },
+      "hotfixes": [
+        { "hotFixId": "KB5000002", "installedOn": "2026-11-12", "description": "Security Update" },
+        { "hotFixId": "KB5000001", "installedOn": "2026-10-15", "description": "Update" }
+      ],
+      "bitLocker": [
+        {
+          "mountPoint": "C:",
+          "volumeType": "OperatingSystem",
+          "protectionStatus": "On",
+          "volumeStatus": "FullyEncrypted",
+          "encryptionMethod": "XtsAes256",
+          "keyProtectorTypes": [ "Tpm", "RecoveryPassword" ]
+        },
+        {
+          "mountPoint": "D:",
+          "volumeType": "Data",
+          "protectionStatus": "On",
+          "volumeStatus": "FullyEncrypted",
+          "encryptionMethod": "XtsAes256",
+          "keyProtectorTypes": [ "ExternalKey", "RecoveryPassword" ]
+        }
+      ],
+      "firewallProfiles": [
+        { "name": "Domain", "enabled": true },
+        { "name": "Private", "enabled": true },
+        { "name": "Public", "enabled": true }
+      ],
+      "secureBoot": true,
+      "tpm": { "present": true, "ready": true },
+      "installedRoles": [ "FileAndStorage-Services", "Hyper-V" ],
+      "virtualMachines": [
+        { "name": "SYNTH-APP-01", "generation": 2, "state": "Running", "secureBoot": "On", "tpmEnabled": true, "shielded": false },
+        { "name": "SYNTH-SQL-01", "generation": 2, "state": "Running", "secureBoot": "On", "tpmEnabled": true, "shielded": false }
+      ],
+      "errors": []
+    }
+  ]
+}
