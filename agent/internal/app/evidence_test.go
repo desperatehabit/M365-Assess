@@ -55,7 +55,7 @@ func TestOnceWithTheFlagUploadsEveryExtract(t *testing.T) {
 	h.enrol(t, p)
 
 	report := runReport(t, h, "run", "--once", "--upload-evidence")
-	if len(p.checkins) != 1 || len(p.evidence) != 7 || actions(report.Evidence)[evidenceUploaded] != 7 {
+	if len(p.checkins) != 1 || len(p.evidence) != 8 || actions(report.Evidence)[evidenceUploaded] != 8 {
 		t.Fatalf("check-ins %d, uploads %d, outcomes %v", len(p.checkins), len(p.evidence), actions(report.Evidence))
 	}
 	first := p.evidence[0]
@@ -79,7 +79,7 @@ func TestOnceWithTheFlagUploadsEveryExtract(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := st.Evidence["WIN-FIREWALL-001"]
-	if len(st.Evidence) != 7 || rec.Status != "fail" || rec.ArtifactID == "" || !rec.UploadedAt.Equal(time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)) {
+	if len(st.Evidence) != 8 || rec.Status != "fail" || rec.ArtifactID == "" || !rec.UploadedAt.Equal(time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)) {
 		t.Errorf("recorded %d uploads; firewall record %+v", len(st.Evidence), rec)
 	}
 	if st.AgentSecret != testSecret {
@@ -89,10 +89,10 @@ func TestOnceWithTheFlagUploadsEveryExtract(t *testing.T) {
 	// Asked for by name again, nothing has changed and everything is still
 	// uploaded: the operator wants evidence now.
 	runReport(t, h, "run", "--once", "--upload-evidence")
-	if len(p.evidence) != 14 {
-		t.Errorf("a second explicit run made %d uploads in total, want 14", len(p.evidence))
+	if len(p.evidence) != 16 {
+		t.Errorf("a second explicit run made %d uploads in total, want 16", len(p.evidence))
 	}
-	if code := h.run("run", "--once", "--upload-evidence"); code != ExitOK || !strings.Contains(h.stdout.String(), "Evidence extracts: 7 uploaded.") {
+	if code := h.run("run", "--once", "--upload-evidence"); code != ExitOK || !strings.Contains(h.stdout.String(), "Evidence extracts: 8 uploaded.") {
 		t.Errorf("text output: exit %d\n%s", code, h.stdout.String())
 	}
 }
@@ -105,14 +105,14 @@ func TestConfiguredUploadSendsOnlyWhatChangedOrAged(t *testing.T) {
 	cfg := evidenceConfig(t, "")
 
 	report := runReport(t, h, "run", "--once", "--config", cfg)
-	if len(p.evidence) != 7 || actions(report.Evidence)[evidenceUploaded] != 7 {
+	if len(p.evidence) != 8 || actions(report.Evidence)[evidenceUploaded] != 8 {
 		t.Fatalf("first cycle: %d uploads, outcomes %v", len(p.evidence), actions(report.Evidence))
 	}
 
 	// An hour later nothing has changed, so nothing is uploaded.
 	host.Time = host.Time.Add(time.Hour)
 	report = runReport(t, h, "run", "--once", "--config", cfg)
-	if len(p.evidence) != 7 || actions(report.Evidence)[evidenceCurrent] != 7 {
+	if len(p.evidence) != 8 || actions(report.Evidence)[evidenceCurrent] != 8 {
 		t.Fatalf("unchanged cycle: %d uploads, outcomes %v", len(p.evidence), actions(report.Evidence))
 	}
 	if out := report.Evidence[0]; out.ArtifactID != "ev_1" || !strings.Contains(out.Reason, "2026-12-09") {
@@ -122,24 +122,24 @@ func TestConfiguredUploadSendsOnlyWhatChangedOrAged(t *testing.T) {
 	// The firewall is fixed: that check's status changes, and only it uploads.
 	host.SetCommand(probe.CmdWinFirewall, firewallAllOn)
 	report = runReport(t, h, "run", "--once", "--config", cfg)
-	if len(p.evidence) != 8 || p.evidence[7].CheckIDs[0] != "WIN-FIREWALL-001" || actions(report.Evidence)[evidenceCurrent] != 6 {
+	if len(p.evidence) != 9 || p.evidence[8].CheckIDs[0] != "WIN-FIREWALL-001" || actions(report.Evidence)[evidenceCurrent] != 7 {
 		t.Fatalf("after a status change: %d uploads, outcomes %v", len(p.evidence), actions(report.Evidence))
 	}
-	if !strings.Contains(p.evidence[7].ContentText, `"status": "pass"`) {
-		t.Errorf("the new extract does not record the new status:\n%s", p.evidence[7].ContentText)
+	if !strings.Contains(p.evidence[8].ContentText, `"status": "pass"`) {
+		t.Errorf("the new extract does not record the new status:\n%s", p.evidence[8].ContentText)
 	}
 
 	// One day short of the refresh age: still nothing.
 	host.Time = time.Date(2027, 1, 8, 17, 0, 0, 0, time.UTC)
 	runReport(t, h, "run", "--once", "--config", cfg)
-	if len(p.evidence) != 8 {
-		t.Fatalf("before the refresh age: %d uploads, want 8", len(p.evidence))
+	if len(p.evidence) != 9 {
+		t.Fatalf("before the refresh age: %d uploads, want 9", len(p.evidence))
 	}
-	// Thirty days after the first upload, the six unchanged extracts are
+	// Thirty days after the first upload, the seven unchanged extracts are
 	// refreshed. The firewall extract is newer and waits its own thirty days.
 	host.Time = time.Date(2027, 1, 8, 18, 0, 0, 0, time.UTC)
 	report = runReport(t, h, "run", "--once", "--config", cfg)
-	if len(p.evidence) != 14 || actions(report.Evidence)[evidenceUploaded] != 6 || actions(report.Evidence)[evidenceCurrent] != 1 {
+	if len(p.evidence) != 16 || actions(report.Evidence)[evidenceUploaded] != 7 || actions(report.Evidence)[evidenceCurrent] != 1 {
 		t.Fatalf("at the refresh age: %d uploads, outcomes %v", len(p.evidence), actions(report.Evidence))
 	}
 
@@ -147,8 +147,8 @@ func TestConfiguredUploadSendsOnlyWhatChangedOrAged(t *testing.T) {
 		host.Time = time.Date(2027, 1, 12, 18, 0, 0, 0, time.UTC)
 		before := len(p.evidence)
 		runReport(t, h, "run", "--once", "--config", evidenceConfig(t, `,"evidenceRefreshDays":3`))
-		if got := len(p.evidence) - before; got != 7 {
-			t.Errorf("with a 3-day refresh, %d uploads, want 7", got)
+		if got := len(p.evidence) - before; got != 8 {
+			t.Errorf("with a 3-day refresh, %d uploads, want 8", got)
 		}
 	})
 }
@@ -174,7 +174,7 @@ func TestAnUnreadCheckIsNotEvidence(t *testing.T) {
 	h.enrol(t, p)
 
 	report := runReport(t, h, "run", "--once", "--upload-evidence")
-	if len(p.evidence) != 6 || actions(report.Evidence)[evidenceSkipped] != 1 {
+	if len(p.evidence) != 7 || actions(report.Evidence)[evidenceSkipped] != 1 {
 		t.Fatalf("%d uploads, outcomes %v", len(p.evidence), actions(report.Evidence))
 	}
 	if out := report.Evidence[0]; out.CheckID != "WIN-DISK-001" || out.Action != evidenceSkipped || out.Reason == "" {
@@ -208,7 +208,7 @@ func TestEvidenceFailureDoesNotFailTheCheckIn(t *testing.T) {
 		t.Errorf("check-ins %d, response %v", len(p.checkins), report.Response)
 	}
 	// One refusal is enough: the rest wait for the next cycle.
-	if p.evidenceAttempts != 1 || actions(report.Evidence)[evidenceFailed] != 7 {
+	if p.evidenceAttempts != 1 || actions(report.Evidence)[evidenceFailed] != 8 {
 		t.Errorf("attempts %d, outcomes %v", p.evidenceAttempts, actions(report.Evidence))
 	}
 	st, err := state.Load(h.dataDir)
@@ -227,7 +227,7 @@ func TestEvidenceFailureDoesNotFailTheCheckIn(t *testing.T) {
 
 	// Once the portal accepts evidence, the next cycle uploads everything.
 	p.evidenceStatus = 0
-	if code := h.run("run", "--config", cfg); code != ExitOK || len(p.evidence) != 7 {
+	if code := h.run("run", "--config", cfg); code != ExitOK || len(p.evidence) != 8 {
 		t.Errorf("after recovery: exit %d, %d uploads", code, len(p.evidence))
 	}
 }
@@ -241,7 +241,7 @@ func TestDryRunPreviewsEvidenceAndSendsNothing(t *testing.T) {
 	if _, err := os.Stat(h.dataDir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a dry run created the data directory (%v)", err)
 	}
-	if len(report.EvidenceRequests) != 7 || actions(report.Evidence)[evidenceWouldUpload] != 7 {
+	if len(report.EvidenceRequests) != 8 || actions(report.Evidence)[evidenceWouldUpload] != 8 {
 		t.Fatalf("%d request bodies, outcomes %v", len(report.EvidenceRequests), actions(report.Evidence))
 	}
 	body := report.EvidenceRequests[0]
@@ -253,7 +253,7 @@ func TestDryRunPreviewsEvidenceAndSendsNothing(t *testing.T) {
 		t.Errorf("extract = %+v, %v", extract, err)
 	}
 
-	if code := h.run("run", "--dry-run", "--upload-evidence"); code != ExitOK || !strings.Contains(h.stdout.String(), "Evidence extracts: 7 would upload.") {
+	if code := h.run("run", "--dry-run", "--upload-evidence"); code != ExitOK || !strings.Contains(h.stdout.String(), "Evidence extracts: 8 would upload.") {
 		t.Errorf("text output: exit %d\n%s", code, h.stdout.String())
 	}
 	if code := h.run("run", "--dry-run", "--config", evidenceConfig(t, ""), "--output", "json"); code != ExitOK || !strings.Contains(h.stdout.String(), `"evidenceRequests"`) {

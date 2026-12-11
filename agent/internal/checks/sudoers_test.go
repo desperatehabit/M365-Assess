@@ -44,18 +44,18 @@ func TestBroadNoPasswd(t *testing.T) {
 		{"(ALL) NOPASSWD: SETENV: ALL", true},
 		{"(ALL) SETENV: NOPASSWD: ALL", true},
 		{"(ALL) NOPASSWD: ALL, !/usr/bin/su", true},
-		{"(ALL) NOPASSWD: /usr/bin/systemctl, ALL", true},            // the tag carries to later commands
-		{"(ALL) NOPASSWD: /usr/bin/systemctl, (root) ALL", true},     // and across a change of run-as user
-		{"(ALL) ALL : backuphost = (ALL) NOPASSWD: ALL", true},       // a second host specification
-		{"(ALL) NOPASSWD: ALL : backuphost = (ALL) ALL", true},       // the first of two
-		{"(ALL) /usr/bin/env PATH=/usr/bin, NOPASSWD: ALL", true},    // "=" inside a command argument
+		{"(ALL) NOPASSWD: /usr/bin/systemctl, ALL", true},         // the tag carries to later commands
+		{"(ALL) NOPASSWD: /usr/bin/systemctl, (root) ALL", true},  // and across a change of run-as user
+		{"(ALL) ALL : backuphost = (ALL) NOPASSWD: ALL", true},    // a second host specification
+		{"(ALL) NOPASSWD: ALL : backuphost = (ALL) ALL", true},    // the first of two
+		{"(ALL) /usr/bin/env PATH=/usr/bin, NOPASSWD: ALL", true}, // "=" inside a command argument
 		{"(ALL) ALL", false},
 		{"(ALL:ALL) ALL", false},
 		{"(root) NOPASSWD: /usr/bin/rsync", false},
 		{"(ALL) NOPASSWD: /usr/bin/systemctl restart app, /usr/bin/journalctl", false},
-		{"(ALL) NOPASSWD: /usr/bin/systemctl, PASSWD: ALL", false},   // PASSWD: turns the tag off again
+		{"(ALL) NOPASSWD: /usr/bin/systemctl, PASSWD: ALL", false}, // PASSWD: turns the tag off again
 		{"(ALL) PASSWD: ALL", false},
-		{"(ALL) NOPASSWD: ALLOWED_COMMANDS", false},                  // an alias is not expanded
+		{"(ALL) NOPASSWD: ALLOWED_COMMANDS", false}, // an alias is not expanded
 		{"(ALL) NOEXEC: ALL", false},
 		{"(ALL) ALL : backuphost = (ALL) ALL", false},
 		{"", false},

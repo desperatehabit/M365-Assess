@@ -247,8 +247,9 @@ func TestDryRunCollectsAndContactsNothing(t *testing.T) {
 		t.Errorf("device = %+v, want %+v", report.Device, wantDevice)
 	}
 	wantStatuses := map[string]string{
-		"WIN-DISK-001": "pass", "WIN-ADMIN-001": "pass", "WIN-EDR-001": "pass",
-		"WIN-PATCH-001": "pass", "WIN-FIREWALL-001": "fail", "WIN-LOCK-001": "pass", "WIN-USB-001": "pass",
+		"WIN-DISK-001": "pass", "WIN-ADMIN-001": "warning", "WIN-EDR-001": "pass",
+		"WIN-PATCH-001": "pass", "WIN-FIREWALL-001": "fail", "WIN-LOCK-001": "pass",
+		"WIN-USB-001": "pass", "WIN-DNS-001": "warning",
 	}
 	if len(report.Results) != len(wantStatuses) || len(report.Checkin.Facts) != len(wantStatuses) {
 		t.Fatalf("results %d, facts %d, want %d", len(report.Results), len(report.Checkin.Facts), len(wantStatuses))
@@ -283,7 +284,7 @@ func TestKindOverrideSelectsTheServerCheckSet(t *testing.T) {
 	}
 	var report Report
 	json.Unmarshal(h.stdout.Bytes(), &report)
-	if report.Device.Kind != "server" || len(report.Results) != 4 || !strings.HasPrefix(report.Results[0].CheckID, "SVR-") {
+	if report.Device.Kind != "server" || len(report.Results) != 5 || !strings.HasPrefix(report.Results[0].CheckID, "SVR-") {
 		t.Errorf("kind %q, results %d", report.Device.Kind, len(report.Results))
 	}
 }
@@ -341,14 +342,14 @@ func TestEnrolThenCheckIn(t *testing.T) {
 		t.Fatalf("check-ins %d, tokens %v", len(p.checkins), p.tokens)
 	}
 	got := p.checkins[0]
-	if got.AgentID != "agent-1" || got.AgentVersion != version.Agent || got.Hostname != "WKSTN-01" || got.IPAddress != "192.0.2.10" || len(got.Facts) != 7 {
+	if got.AgentID != "agent-1" || got.AgentVersion != version.Agent || got.Hostname != "WKSTN-01" || got.IPAddress != "192.0.2.10" || len(got.Facts) != 8 {
 		t.Errorf("check-in = %+v", got)
 	}
 	var report Report
 	if err := json.Unmarshal(h.stdout.Bytes(), &report); err != nil {
 		t.Fatalf("output is not JSON: %v", err)
 	}
-	if report.DryRun || report.Response == nil || report.Response.AcceptedFacts != 7 {
+	if report.DryRun || report.Response == nil || report.Response.AcceptedFacts != 8 {
 		t.Errorf("report = %+v", report)
 	}
 	if out := h.stdout.String() + h.stderr.String(); strings.Contains(out, testSecret) {
@@ -636,8 +637,8 @@ func TestChecksCommandDocumentsTheBoundary(t *testing.T) {
 	if err := json.Unmarshal(h.stdout.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Checks) != 16 {
-		t.Errorf("listed %d checks, want 16", len(doc.Checks))
+	if len(doc.Checks) != 19 {
+		t.Errorf("listed %d checks, want 19", len(doc.Checks))
 	}
 	if len(doc.Commands) != len(probe.Commands()) {
 		t.Errorf("listed %d commands, the allowlist has %d", len(doc.Commands), len(probe.Commands()))
