@@ -299,6 +299,8 @@ const ADMIN_ONLY_PERMISSIONS: readonly string[] = [
   "Exchange.MailSearch.Execute", // historical mail search and export (EPIC-024 SPEC §7: high privilege)
   "Exchange.MailRestore.Execute", // restoring mail from search results (EPIC-024 SPEC §7: high privilege)
   "Exchange.MailContent.Reveal", // reading message bodies (EPIC-024 SPEC §4: behind a higher permission)
+  "Endpoint.RemoteControl.Connect", // interactive MeshCentral/RustDesk remote control (ADR-0021: separate high-privilege permission)
+  "CIPP.Admin.RemoteControl", // global & per-client remote-control opt-in policy administration (ADR-0021)
 ];
 
 /** Excluded from readonly and editor by the base roles (EPIC-038 SPEC §4.1 table). */
