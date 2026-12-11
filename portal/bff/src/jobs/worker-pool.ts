@@ -53,6 +53,7 @@ export const UNPOOLED_ENTRYPOINTS: ReadonlySet<string> = new Set([
   "run-drift.ps1",
   "run-standards.ps1",
   "render-report.ps1",
+  "parse-firewall-config.ps1",
 ]);
 
 export interface FeatureWorkerPoolOptions {

@@ -185,6 +185,7 @@ import {
   type OffboardingRunner,
 } from "./adapters/users.js";
 import {
+  createFirewallConfigParser,
   createGdapSyncRunner,
   createOnboardRunner,
   createEnvelopeWorker,
@@ -1900,6 +1901,8 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       networkRepo: networkPostureRepo,
       evidenceStore: evidenceStoreAdapter,
       evidenceBlobs,
+      catalogs: () => loadAllFrameworkCatalogs(),
+      parseFirewallConfig: createFirewallConfigParser(run),
       ...caller,
     }),
     // Phase 6 Intune CIS & STIG Baseline Console (EPIC-044 + Phase 6B live Graph workers).

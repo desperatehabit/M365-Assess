@@ -6,8 +6,10 @@ import type { DevicePlatform } from "@m365-assess/contracts/fleet-devices";
 import type {
   BoundaryRecord,
   ExposureFindingRecord,
+  FirewallConfigFormat,
   FirmwareReferenceRecord,
   FirmwareStatus,
+  NetworkPostureImportResult,
   NetworkPostureInventoryView,
   NetworkScopeEntry,
 } from "@m365-assess/contracts/network-posture";
@@ -18,6 +20,8 @@ import {
   fetchNetworkBoundary,
   fetchNetworkPostureInventory,
   fetchNetworkScope,
+  importNetworkPostureReport,
+  parseFirewallConfig,
   runExposureScan,
   saveNetworkBoundary,
   saveNetworkScope,
@@ -89,7 +93,7 @@ function firmwareTone(status: FirmwareStatus): "pass" | "fail" | "warn" | "neutr
 }
 
 export function NetworkPostureConsole({ tenantId, fetcher }: NetworkPostureConsoleProps): ReactElement {
-  const [tab, setTab] = useState<"devices" | "exposure" | "boundary" | "firmware">("devices");
+  const [tab, setTab] = useState<"devices" | "collectors" | "exposure" | "boundary" | "firmware">("devices");
   const [inventory, setInventory] = useState<NetworkPostureInventoryView | null>(null);
   const [scope, setScope] = useState<NetworkScopeEntry[]>([]);
   const [exposures, setExposures] = useState<ExposureFindingRecord[]>([]);
@@ -99,6 +103,13 @@ export function NetworkPostureConsole({ tenantId, fetcher }: NetworkPostureConso
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Collectors & offline firewall backup import state
+  const [reportJsonText, setReportJsonText] = useState("");
+  const [fwFormat, setFwFormat] = useState<FirewallConfigFormat>("Auto");
+  const [fwFilename, setFwFilename] = useState("");
+  const [fwConfigText, setFwConfigText] = useState("");
+  const [lastImportResult, setLastImportResult] = useState<NetworkPostureImportResult | null>(null);
 
   // Manual network/hypervisor device form
   const [showAddDevice, setShowAddDevice] = useState(false);
@@ -293,6 +304,71 @@ export function NetworkPostureConsole({ tenantId, fetcher }: NetworkPostureConso
     }
   }
 
+  async function handleImportReport(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!reportJsonText.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const parsed = JSON.parse(reportJsonText) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error("Collector report must be a JSON object.");
+      }
+      const res = await importNetworkPostureReport(tenantId, parsed as Record<string, unknown>, true, fetcher);
+      setLastImportResult(res);
+      setReportJsonText("");
+      setNotice(
+        `Imported ${res.collectorKind} report: ${res.devicesUpserted} device(s), ${res.factsRecorded} fact(s), checks ${res.checkIdsUpdated.join(", ") || "none"}.`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleParseFirewall(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!fwConfigText.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await parseFirewallConfig(
+        tenantId,
+        {
+          configContent: fwConfigText,
+          format: fwFormat,
+          filename: fwFilename || undefined,
+          archiveEvidence: true,
+        },
+        fetcher,
+      );
+      setLastImportResult(res);
+      setFwConfigText("");
+      setFwFilename("");
+      setNotice(
+        `Parsed ${res.collectorKind} firewall backup: ${res.devicesUpserted} device(s), ${res.factsRecorded} fact(s), checks ${res.checkIdsUpdated.join(", ") || "none"}.`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReadTextFile(
+    file: File | undefined,
+    onLoaded: (content: string, filename: string) => void,
+  ): Promise<void> {
+    if (!file) return;
+    const text = await file.text();
+    onLoaded(text, file.name);
+  }
+
   return (
     <div style={pageStyle}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px", flexWrap: "wrap" }}>
@@ -431,6 +507,7 @@ export function NetworkPostureConsole({ tenantId, fetcher }: NetworkPostureConso
         {(
           [
             ["devices", `Network & Hypervisors (${inventory?.summary.totalDevices ?? 0})`],
+            ["collectors", "Collectors & Import"],
             ["exposure", `External Exposure (${exposures.filter((e) => e.state === "open").length})`],
             ["boundary", "Boundary & Diagram"],
             ["firmware", `Firmware & EoS Catalog (${firmwareRefs.length})`],
@@ -605,6 +682,180 @@ export function NetworkPostureConsole({ tenantId, fetcher }: NetworkPostureConso
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      ) : tab === "collectors" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          {lastImportResult && (
+            <div style={{ ...cardStyle, borderColor: "var(--success)" }}>
+              <div style={{ fontWeight: 700, marginBottom: "6px" }}>
+                Last Collector Import ({lastImportResult.collectorKind})
+              </div>
+              <div style={{ fontSize: "13px", display: "flex", gap: "16px", flexWrap: "wrap" }}>
+                <span>Devices upserted: <strong>{lastImportResult.devicesUpserted}</strong></span>
+                <span>Facts recorded: <strong>{lastImportResult.factsRecorded}</strong></span>
+                <span>Checks updated: <strong>{lastImportResult.checkIdsUpdated.join(", ") || "—"}</strong></span>
+                {lastImportResult.evidenceArtifactId && (
+                  <Link href={`/evidence?tenantId=${encodeURIComponent(tenantId)}`} style={{ color: "var(--accent)", fontWeight: 600 }}>
+                    Evidence Locker ({lastImportResult.evidenceArtifactId.slice(0, 8)})
+                  </Link>
+                )}
+              </div>
+              {lastImportResult.warnings.length > 0 && (
+                <ul style={{ margin: "8px 0 0", paddingLeft: "18px", fontSize: "12px", color: "var(--warn-text, #b45309)" }}>
+                  {lastImportResult.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              )}
+              {lastImportResult.failures.length > 0 && (
+                <ul style={{ margin: "8px 0 0", paddingLeft: "18px", fontSize: "12px", color: "var(--danger-text, #b91c1c)" }}>
+                  {lastImportResult.failures.map((f, idx) => (
+                    <li key={idx}>
+                      {f.externalId ?? "row"} {f.checkId ? `(${f.checkId})` : ""}: {f.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "14px" }}>
+            <form onSubmit={(e) => void handleImportReport(e)} style={cardStyle}>
+              <h2 style={{ margin: "0 0 8px", fontSize: "16px" }}>Import Collector JSON Report</h2>
+              <p style={{ margin: "0 0 10px", fontSize: "13px", color: "var(--text-soft)" }}>
+                Upload or paste a <code>schemaVersion 1.0.0</code> report produced by{" "}
+                <code>Get-HyperVPosture.ps1</code>, <code>Get-UniFiPosture.ps1</code>, or{" "}
+                <code>Get-FirewallPosture.ps1</code>. Devices and facts automatically upgrade matching CIS v8, CMMC, and HIPAA controls and archive sanitized evidence.
+              </p>
+              <label style={{ fontSize: "12px", display: "block", marginBottom: "8px" }}>
+                Load .json file
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: "block", marginTop: "4px", fontSize: "12px" }}
+                  onChange={(e) =>
+                    void handleReadTextFile(e.target.files?.[0], (content) => setReportJsonText(content))
+                  }
+                />
+              </label>
+              <label style={{ fontSize: "12px", display: "block", marginBottom: "10px" }}>
+                Report JSON
+                <textarea
+                  style={{ ...inputStyle, minHeight: "120px", marginTop: "4px", fontFamily: "monospace", fontSize: "12px" }}
+                  value={reportJsonText}
+                  onChange={(e) => setReportJsonText(e.target.value)}
+                  placeholder='{"schemaVersion":"1.0.0","collectorKind":"unifi","devices":[...],"facts":[...]}'
+                />
+              </label>
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button
+                  type="submit"
+                  disabled={busy || !reportJsonText.trim()}
+                  style={{
+                    padding: "8px 14px",
+                    borderRadius: "8px",
+                    border: "none",
+                    background: "var(--accent)",
+                    color: "#fff",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Import Collector Report
+                </button>
+              </div>
+            </form>
+
+            <form onSubmit={(e) => void handleParseFirewall(e)} style={cardStyle}>
+              <h2 style={{ margin: "0 0 8px", fontSize: "16px" }}>Parse Offline Firewall Backup</h2>
+              <p style={{ margin: "0 0 10px", fontSize: "13px", color: "var(--text-soft)" }}>
+                Upload an offline FortiGate (<code>.conf</code>) or SonicWall (<code>.exp</code>) configuration backup. Parsed strictly offline via <code>Get-FirewallPosture.ps1</code> against your Firmware Reference catalog — passwords and keys are never retained.
+              </p>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "8px" }}>
+                <label style={{ fontSize: "12px" }}>
+                  Format
+                  <select
+                    style={{ ...inputStyle, marginTop: "4px" }}
+                    value={fwFormat}
+                    onChange={(e) => setFwFormat(e.target.value as FirewallConfigFormat)}
+                  >
+                    <option value="Auto">Auto-detect (.conf / .exp)</option>
+                    <option value="FortiGateConfig">FortiGate (.conf)</option>
+                    <option value="SonicWallExport">SonicWall (.exp)</option>
+                  </select>
+                </label>
+                <label style={{ fontSize: "12px" }}>
+                  Backup file
+                  <input
+                    type="file"
+                    accept=".conf,.exp,.txt"
+                    style={{ display: "block", marginTop: "6px", fontSize: "12px" }}
+                    onChange={(e) =>
+                      void handleReadTextFile(e.target.files?.[0], (content, name) => {
+                        setFwConfigText(content);
+                        setFwFilename(name);
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <label style={{ fontSize: "12px", display: "block", marginBottom: "10px" }}>
+                Firewall config text {fwFilename ? `(${fwFilename})` : ""}
+                <textarea
+                  style={{ ...inputStyle, minHeight: "100px", marginTop: "4px", fontFamily: "monospace", fontSize: "12px" }}
+                  value={fwConfigText}
+                  onChange={(e) => setFwConfigText(e.target.value)}
+                  placeholder="Select a FortiGate .conf or SonicWall .exp file above, or paste sanitized config text..."
+                />
+              </label>
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button
+                  type="submit"
+                  disabled={busy || !fwConfigText.trim()}
+                  style={{
+                    padding: "8px 14px",
+                    borderRadius: "8px",
+                    border: "none",
+                    background: "var(--accent)",
+                    color: "#fff",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Parse &amp; Ingest Firewall Backup
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div style={cardStyle}>
+            <h2 style={{ margin: "0 0 8px", fontSize: "16px" }}>On-Site Read-Only Collector Commands</h2>
+            <p style={{ margin: "0 0 10px", fontSize: "13px", color: "var(--text-soft)" }}>
+              Run these read-only PowerShell collectors on a client jump box or collector host, then either push directly with{" "}
+              <code>Send-NetworkPostureReport.ps1</code> or upload the output JSON above:
+            </p>
+            <pre
+              style={{
+                margin: 0,
+                padding: "12px",
+                borderRadius: "8px",
+                background: "var(--bg)",
+                border: "1px solid var(--border)",
+                fontSize: "12px",
+                overflowX: "auto",
+              }}
+            >{`# 1. Hyper-V host posture (HYP-PATCH-001, HYP-HARDEN-001, HYP-VMSEC-001)
+.\\Network\\Get-HyperVPosture.ps1 -OutputPath .\\hyperv-posture.json
+
+# 2. UniFi wireless & switch posture (WIFI-CORP-001, WIFI-GUEST-001, NET-FW-PATCH-001)
+.\\Network\\Get-UniFiPosture.ps1 -Uri 'https://unifi.local' -ApiKey $apiKey -OutputPath .\\unifi-posture.json
+
+# 3. FortiGate / SonicWall firewall posture (NET-WANMGMT-001, NET-MFA-001, NET-FIPS-001, NET-FW-PATCH-001)
+.\\Network\\Get-FirewallPosture.ps1 -InputPath .\\firewall-backup.conf -OutputPath .\\firewall-posture.json
+
+# 4. Push directly to this tenant (or upload the .json file above)
+.\\Network\\Send-NetworkPostureReport.ps1 -PortalUrl '<portal-url>' -TenantId '${tenantId}' -AccessToken $token -InputPath .\\unifi-posture.json`}</pre>
           </div>
         </div>
       ) : tab === "boundary" ? (

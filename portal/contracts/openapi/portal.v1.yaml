@@ -9555,6 +9555,43 @@ paths:
           description: Finding not found.
           content: *a43
       x-permission: Endpoint.Network.ReadWrite
+  /tenants/{tenantId}/network/import-report:
+    post:
+      tags:
+        - Network Posture
+      operationId: importTenantNetworkPostureReport
+      summary: Import a schemaVersion 1.0.0 network or hypervisor posture collector JSON report (Hyper-V, UniFi, FortiGate, SonicWall) and archive sanitized evidence.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a42
+      responses:
+        "201":
+          description: Imported devices, facts, and archived Evidence Locker artifact ID.
+        "400":
+          description: Invalid report schema or payload.
+          content: *a43
+      x-permission: Endpoint.Network.ReadWrite
+  /tenants/{tenantId}/network/parse-firewall-config:
+    post:
+      tags:
+        - Network Posture
+      operationId: parseTenantFirewallConfig
+      summary: Parse an offline FortiGate (.conf) or SonicWall (.exp) configuration export with Get-FirewallPosture.ps1 and ingest the sanitized posture report.
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a42
+      responses:
+        "201":
+          description: Parsed and imported firewall posture report.
+        "400":
+          description: Invalid config or format.
+          content: *a43
+        "503":
+          description: Firewall config parser worker unavailable.
+          content: *a43
+      x-permission: Endpoint.Network.ReadWrite
   /tenants/{tenantId}/network/scope:
     get:
       tags:

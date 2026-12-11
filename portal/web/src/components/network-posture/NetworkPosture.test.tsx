@@ -133,6 +133,23 @@ describe("NetworkPostureConsole (Phase 8 / EPIC-047)", () => {
       if (url.includes("/network/firmware-references")) {
         return jsonResponse({ items: [] });
       }
+      if (url.includes("/network/import-report")) {
+        return jsonResponse(
+          {
+            tenantId: "tenant-1",
+            schemaVersion: "1.0.0",
+            collectorKind: "unifi",
+            collectedAt: "2026-12-11T18:00:00.000Z",
+            devicesUpserted: 2,
+            factsRecorded: 4,
+            checkIdsUpdated: ["WIFI-CORP-001", "WIFI-GUEST-001"],
+            warnings: [],
+            failures: [],
+            evidenceArtifactId: "ev-net-1234",
+          },
+          201,
+        );
+      }
       return jsonResponse({}, 404);
     });
 
@@ -148,5 +165,25 @@ describe("NetworkPostureConsole (Phase 8 / EPIC-047)", () => {
     await waitFor(() => {
       expect(screen.getByText("198.51.100.10:8443")).toBeTruthy();
     });
+
+    // Switch to Collectors & Import tab and submit a collector JSON report
+    fireEvent.click(screen.getByRole("button", { name: /Collectors & Import/i }));
+    const textarea = await screen.findByPlaceholderText(/schemaVersion/i);
+    fireEvent.change(textarea, {
+      target: {
+        value: JSON.stringify({
+          schemaVersion: "1.0.0",
+          collectorKind: "unifi",
+          devices: [],
+          facts: [],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import Collector Report/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Last Collector Import \(unifi\)/i)).toBeTruthy();
+      expect(screen.getByText(/Evidence Locker \(ev-net-1/i)).toBeTruthy();
+    });
+    expect(screen.getAllByText(/WIFI-CORP-001, WIFI-GUEST-001/i).length).toBeGreaterThanOrEqual(2);
   });
 });

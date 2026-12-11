@@ -21,6 +21,7 @@ import {
   type OnboardWorkerResult,
 } from "../routes/onboard.js";
 import type { PowerBiAccessResult, PowerBiAccessRunner } from "../routes/power-bi-access.js";
+import type { FirewallConfigParser } from "../routes/network-posture.js";
 import type { TestConnectionResult, TestConnectionRunner } from "../routes/test-connection.js";
 import { summarizeWorkerDiagnostics } from "./worker-error.js";
 
@@ -322,6 +323,25 @@ export function createOnboardRunner(run: WorkerRunner): OnboardRunner {
           : {}),
       },
     );
+}
+
+/** Offline FortiGate (.conf) / SonicWall (.exp) posture parser worker (Phase 8 / EPIC-047). */
+export function createFirewallConfigParser(run: WorkerRunner): FirewallConfigParser {
+  return (input) =>
+    run<Record<string, unknown>>("parse-firewall-config.ps1", {
+      tenantId: input.tenantId,
+      configContent: input.configContent,
+      format: input.format,
+      ...(input.filename ? { filename: input.filename } : {}),
+      ...(input.exportedAt ? { exportedAt: input.exportedAt } : {}),
+      firmwareReferences: input.firmwareReferences.map((r) => ({
+        vendor: r.vendor,
+        model: r.model,
+        latestVersion: r.latestVersion,
+        endOfSupportAt: r.endOfSupportAt,
+        verifiedAt: r.verifiedAt,
+      })),
+    });
 }
 
 /** GDAP discovery runs as the partner (MSP) tenant, using that tenant's own credential. */
