@@ -1,4 +1,4 @@
-# Test-TenantConnection.ps1 — EPIC-002 live read-only connect test (SPEC §4.1, §4.2, §6, §10).
+﻿# Test-TenantConnection.ps1 — EPIC-002 live read-only connect test (SPEC §4.1, §4.2, §6, §10).
 #
 # Runs a live, read-only connect check across Microsoft cloud services (Graph,
 # ExchangeOnline, Purview) and returns a per-service pass/fail envelope.
@@ -24,6 +24,9 @@ param(
     [string[]]$Services = @('Graph', 'ExchangeOnline', 'Purview'),
 
     [Parameter()]
+    [string]$InitialDomain = '',
+
+    [Parameter()]
     [string]$ConnectScript = '',
 
     [Parameter()]
@@ -38,6 +41,11 @@ if (-not $script:WorkerDirectory) {
 $script:ResolverScript = Join-Path -Path $script:WorkerDirectory -ChildPath 'Resolve-TenantCredential.ps1'
 if (Test-Path -LiteralPath $script:ResolverScript -PathType Leaf) {
     . $script:ResolverScript
+}
+
+$script:ModuleRootResolverScript = Join-Path -Path $script:WorkerDirectory -ChildPath 'Resolve-ModuleRoot.ps1'
+if (Test-Path -LiteralPath $script:ModuleRootResolverScript -PathType Leaf) {
+    . $script:ModuleRootResolverScript
 }
 
 function Test-TenantConnection {
@@ -87,6 +95,9 @@ function Test-TenantConnection {
         [string[]]$Services = @('Graph', 'ExchangeOnline', 'Purview'),
 
         [Parameter()]
+        [string]$InitialDomain = '',
+
+        [Parameter()]
         [string]$ConnectScript = '',
 
         [Parameter()]
@@ -109,8 +120,13 @@ function Test-TenantConnection {
                                     -CredentialStore $CredentialStore
 
     if (-not $ConnectScript -and -not $ConnectHandler) {
-        $repoRoot = Split-Path -Path (Split-Path -Path (Split-Path -Path $script:WorkerDirectory -Parent) -Parent) -Parent
-        $candidate = Join-Path -Path $repoRoot -ChildPath 'src/M365-Assess/Common/Connect-Service.ps1'
+        if (Get-Command -Name 'Resolve-M365AssessModulePath' -ErrorAction SilentlyContinue) {
+            $candidate = Resolve-M365AssessModulePath -RelativePath 'Common/Connect-Service.ps1'
+        }
+        else {
+            $repoRoot = Split-Path -Path (Split-Path -Path (Split-Path -Path $script:WorkerDirectory -Parent) -Parent) -Parent
+            $candidate = Join-Path -Path $repoRoot -ChildPath 'src/M365-Assess/Common/Connect-Service.ps1'
+        }
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $ConnectScript = $candidate
         }
@@ -118,6 +134,7 @@ function Test-TenantConnection {
 
     $serviceResults = @()
     $testedAt = (Get-Date).ToUniversalTime().ToString('o')
+    $resolvedOrganization = if (-not [string]::IsNullOrWhiteSpace($InitialDomain)) { $InitialDomain.Trim() } else { '' }
 
     foreach ($svc in $Services) {
         $svcStatus = 'pass'
@@ -144,9 +161,13 @@ function Test-TenantConnection {
                 $connected = $true
             }
             elseif ($ConnectScript -and (Test-Path -LiteralPath $ConnectScript -PathType Leaf)) {
+                $targetTenant = $TenantId
+                if (($svc -eq 'ExchangeOnline' -or $svc -eq 'Purview') -and $resolvedOrganization) {
+                    $targetTenant = $resolvedOrganization
+                }
                 $connectParams = @{
                     Service  = $svc
-                    TenantId = $TenantId
+                    TenantId = $targetTenant
                 }
                 if ($auth.ClientId) { $connectParams['ClientId'] = $auth.ClientId }
                 if ($auth.CertificateThumbprint) { $connectParams['CertificateThumbprint'] = $auth.CertificateThumbprint }
@@ -161,6 +182,22 @@ function Test-TenantConnection {
                     throw "Connect-Service returned false for service '$svc'."
                 }
                 $connected = $true
+
+                # Capture initial (*.onmicrosoft.*) domain while Graph is connected so
+                # subsequent ExchangeOnline / Purview probes succeed after Graph disconnects.
+                if ($svc -eq 'Graph' -and -not $resolvedOrganization -and (Get-Command -Name 'Invoke-MgGraphRequest' -ErrorAction SilentlyContinue)) {
+                    try {
+                        $orgResp = Invoke-MgGraphRequest -Method GET -Uri '/v1.0/organization?$select=verifiedDomains' -ErrorAction Stop
+                        $verifiedDomains = $orgResp.value.verifiedDomains
+                        $initialDom = $verifiedDomains | Where-Object { $_.isInitial } | Select-Object -First 1
+                        if ($initialDom -and $initialDom.name) {
+                            $resolvedOrganization = [string]$initialDom.name
+                        }
+                    }
+                    catch {
+                        Write-Verbose "Initial-domain lookup via Graph failed: $($_.Exception.Message)"
+                    }
+                }
             }
             else {
                 throw "No connect script or connect handler available to test service '$svc'."
@@ -178,15 +215,17 @@ function Test-TenantConnection {
             $connected = $false
         }
         finally {
-            # Disconnect sessions to maintain isolation and prevent state leaks
+            # Disconnect sessions to maintain isolation and prevent state leaks.
+            # Discard pipeline output so Disconnect-MgGraph's returned context object
+            # never pollutes the JSON envelope emitted by test-tenant-connection.ps1.
             if ($svc -eq 'ExchangeOnline' -or $svc -eq 'Purview') {
                 if (Get-Command -Name 'Disconnect-ExchangeOnline' -ErrorAction SilentlyContinue) {
-                    try { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+                    try { $null = Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue } catch { Write-Verbose "Disconnect of $svc failed: $($_.Exception.Message)" }
                 }
             }
             elseif ($svc -eq 'Graph') {
                 if (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue) {
-                    try { Disconnect-MgGraph -ErrorAction SilentlyContinue } catch {}
+                    try { $null = Disconnect-MgGraph -ErrorAction SilentlyContinue } catch { Write-Verbose "Disconnect of Graph failed: $($_.Exception.Message)" }
                 }
             }
         }
@@ -221,6 +260,7 @@ if ($TenantId -and $CredentialRef -and $CredentialRecord) {
                                    -CredentialRecord $CredentialRecord `
                                    -CredentialStore $CredentialStore `
                                    -Services $Services `
+                                   -InitialDomain $InitialDomain `
                                    -ConnectScript $ConnectScript `
                                    -ConnectHandler $ConnectHandler
     return $result

@@ -136,7 +136,7 @@ interface Harness {
   routes: Route[];
   tenants: MemoryTenantStore;
   credentials: MemoryCredentialStore;
-  runnerCalls: { tenantId: string; cred?: CredentialRecord }[];
+  runnerCalls: { tenantId: string; cred?: CredentialRecord; initialDomain?: string | null }[];
   seenPermissions: string[];
 }
 
@@ -146,11 +146,11 @@ function createHarness(
 ): Harness {
   const tenants = new MemoryTenantStore();
   const credentials = new MemoryCredentialStore();
-  const runnerCalls: { tenantId: string; cred?: CredentialRecord }[] = [];
+  const runnerCalls: { tenantId: string; cred?: CredentialRecord; initialDomain?: string | null }[] = [];
   const seenPermissions: string[] = [];
 
-  const runner: TestConnectionRunner = async (tenantId, cred) => {
-    runnerCalls.push({ tenantId, cred });
+  const runner: TestConnectionRunner = async (tenantId, cred, context) => {
+    runnerCalls.push({ tenantId, cred, initialDomain: context?.initialDomain });
     return runnerResult;
   };
 
@@ -201,6 +201,7 @@ describe("Test connection route (T-0024)", () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual(successResult);
+    expect(h.runnerCalls[0]?.initialDomain).toBe("contoso.onmicrosoft.com");
 
     // Verify tenant configuration was not changed
     const tenant = await h.tenants.getTenant(TENANT_ID);
@@ -317,6 +318,27 @@ describe("Test connection route (T-0024)", () => {
       code: CREDENTIAL_NOT_FOUND,
       status: 404,
     });
+  });
+
+  it("handles malformed worker output without services array safely", async () => {
+    const malformed = [{ ClientId: "leaked-context" }] as unknown as TestConnectionResult;
+    const h = createHarness(malformed);
+    await h.tenants.upsertTenant(sampleTenant({ errorCount: 0, status: "active" }));
+    await h.credentials.upsertCredential(sampleCredential());
+
+    const route = h.routes[0];
+    const res = await route.handler(makeContext({ id: TENANT_ID }));
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      tenantId: TENANT_ID,
+      success: false,
+      testedAt: NOW,
+      services: [],
+    });
+    const tenant = await h.tenants.getTenant(TENANT_ID);
+    expect(tenant?.errorCount).toBe(1);
+    expect(tenant?.lastError).toBe("connection test failed");
   });
 
   it("declares OpenAPI spec matching the route", () => {

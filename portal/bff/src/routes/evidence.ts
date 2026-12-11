@@ -295,12 +295,12 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
         const bytes = await options.blobs.readVerifiedBlob(artifact.storageRef, artifact.sha256);
         return {
           status: 200,
+          raw: bytes,
+          contentType: artifact.mediaType,
           headers: {
-            "content-type": artifact.mediaType,
-            "content-disposition": `attachment; filename="${safeDownloadFilename(artifact.filename)}"`,
-            "x-evidence-sha256": artifact.sha256,
+            "Content-Disposition": `attachment; filename="${safeDownloadFilename(artifact.filename)}"`,
+            "X-Evidence-Sha256": artifact.sha256,
           },
-          body: bytes,
         };
       } catch (err) {
         if (err instanceof EvidenceIntegrityError) {
@@ -497,12 +497,12 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
       const zipBytes = await options.blobs.readVerifiedExport(record.storageRef, record.sha256);
       return {
         status: 200,
+        raw: zipBytes,
+        contentType: "application/zip",
         headers: {
-          "content-type": "application/zip",
-          "content-disposition": `attachment; filename="evidence-${safeDownloadFilename(record.frameworkId)}-${record.id.slice(0, 8)}.zip"`,
-          "x-evidence-sha256": record.sha256,
+          "Content-Disposition": `attachment; filename="evidence-${safeDownloadFilename(record.frameworkId)}-${record.id.slice(0, 8)}.zip"`,
+          "X-Evidence-Sha256": record.sha256,
         },
-        body: zipBytes,
       };
     } catch (err) {
       if (err instanceof EvidenceIntegrityError) {
