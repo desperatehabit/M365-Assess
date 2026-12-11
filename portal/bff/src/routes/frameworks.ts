@@ -5,16 +5,14 @@
 //   PUT    /v1/tenants/:tenantId/frameworks/:frameworkId/controls              bulk record/clear control decisions
 //   PUT    /v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId   record one control decision
 //   DELETE /v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId   clear one control decision
-import {
-  cisDecisionNeedsJustification,
-  isCisDecision,
-  type CisCheckContext,
-} from "@m365-assess/contracts/cis";
+import type { CisCheckContext } from "@m365-assess/contracts/cis";
 import type { TenantEnvironmentProfile } from "@m365-assess/contracts/environment-profile";
-import type {
-  FrameworkControlDecisionRecord,
-  FrameworkEnrolmentRecord,
-  FrameworkHubView,
+import {
+  frameworkDecisionNeedsJustification,
+  isFrameworkControlDecision,
+  type FrameworkControlDecisionRecord,
+  type FrameworkEnrolmentRecord,
+  type FrameworkHubView,
 } from "@m365-assess/contracts/frameworks";
 import { CIS_MAX_RUNS_READ, type CisRunSource } from "./cis.js";
 import type { CisRunFindings } from "../domain/cis-benchmark/merge.js";
@@ -147,11 +145,13 @@ function parseDecisionFields(body: Record<string, unknown>): {
   evidence: string[];
   owner: string | null;
   reviewDate: string | null;
+  inheritedProvider: string | null;
+  crmReference: string | null;
   metadata: Record<string, unknown>;
 } {
   const rawDecision = body["decision"];
-  if (!isCisDecision(rawDecision)) {
-    throw invalid("decision", "decision must be implemented, not-implemented, accepted-risk, or not-applicable");
+  if (!isFrameworkControlDecision(rawDecision)) {
+    throw invalid("decision", "decision must be implemented, inherited, not-implemented, accepted-risk, or not-applicable");
   }
 
   const rawJustification = body["justification"] ?? "";
@@ -159,7 +159,7 @@ function parseDecisionFields(body: Record<string, unknown>): {
     throw invalid("justification", `justification must be a string up to ${MAX_JUSTIFICATION} characters`);
   }
   const justification = rawJustification.trim();
-  if (cisDecisionNeedsJustification(rawDecision) && justification.length === 0) {
+  if (frameworkDecisionNeedsJustification(rawDecision) && justification.length === 0) {
     throw invalid("justification", `justification is required when recording '${rawDecision}'`);
   }
 
@@ -191,6 +191,23 @@ function parseDecisionFields(body: Record<string, unknown>): {
   if (typeof rawMeta !== "object" || rawMeta === null || Array.isArray(rawMeta)) {
     throw invalid("metadata", "metadata must be a JSON object");
   }
+  const metadata = rawMeta as Record<string, unknown>;
+
+  const rawProvider = body["inheritedProvider"] ?? metadata["inheritedProvider"] ?? null;
+  if (rawProvider !== null && (typeof rawProvider !== "string" || rawProvider.length > MAX_OWNER)) {
+    throw invalid("inheritedProvider", `inheritedProvider must be null or a string up to ${MAX_OWNER} characters`);
+  }
+  const inheritedProvider = rawProvider === null ? null : rawProvider.trim() || null;
+
+  const rawCrm = body["crmReference"] ?? metadata["crmReference"] ?? null;
+  if (rawCrm !== null && (typeof rawCrm !== "string" || rawCrm.length > MAX_EVIDENCE_LENGTH)) {
+    throw invalid("crmReference", `crmReference must be null or a string up to ${MAX_EVIDENCE_LENGTH} characters`);
+  }
+  const crmReference = rawCrm === null ? null : rawCrm.trim() || null;
+
+  if (rawDecision === "inherited" && !inheritedProvider) {
+    throw invalid("inheritedProvider", "inheritedProvider is required when recording an 'inherited' control decision");
+  }
 
   return {
     decision: rawDecision,
@@ -198,7 +215,9 @@ function parseDecisionFields(body: Record<string, unknown>): {
     evidence,
     owner,
     reviewDate: rawReview,
-    metadata: rawMeta as Record<string, unknown>,
+    inheritedProvider: rawDecision === "inherited" ? inheritedProvider : null,
+    crmReference: rawDecision === "inherited" ? crmReference : null,
+    metadata,
   };
 }
 

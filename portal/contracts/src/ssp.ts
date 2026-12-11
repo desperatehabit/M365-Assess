@@ -14,6 +14,9 @@
 // The shape is shared by the BFF (storage, merge, document generation) and the
 // web questionnaire, so the catalog and status vocabulary cannot drift.
 import type { CisCheckContext, CisFindingEvidence, CisRunRef } from "./cis.js";
+import type { SspObjectivesOverview, SspPracticeObjectiveSummary, SspObjectiveStatus } from "./ssp-objectives.js";
+
+export * from "./ssp-objectives.js";
 
 export const SSP_IMPLEMENTATION_STATUSES = [
   "implemented",
@@ -157,6 +160,8 @@ export interface SspPracticeView {
   readonly checkContexts?: readonly CisCheckContext[];
   /** Assessment sections (Identity, Exchange, ...) to re-run after remediating this practice. */
   readonly assessmentSections?: readonly string[];
+  /** NIST SP 800-171A Rev. 2 assessment objective breakdown for this practice. */
+  readonly objectives?: SspPracticeObjectiveSummary;
 }
 
 export interface SspSprsDeduction {
@@ -193,6 +198,8 @@ export interface SspSummary {
   readonly level1Implemented: number;
   readonly level1Total: number;
   readonly sprs: SspSprsScore;
+  /** Roll-up across all 320 NIST SP 800-171A assessment objectives. */
+  readonly objectives?: SspObjectivesOverview;
 }
 
 export interface SspDocumentView {
@@ -215,6 +222,14 @@ export interface SspPracticeBulkInput {
   readonly evidence?: readonly string[];
   readonly owner?: string | null;
   readonly plannedCompletion?: string | null;
+}
+
+export interface SspObjectiveBulkInput {
+  readonly objectiveIds: readonly string[];
+  /** Set null to clear recorded objective responses. */
+  readonly status: SspObjectiveStatus | null;
+  readonly notes?: string;
+  readonly evidence?: readonly string[];
 }
 
 const MS_INHERITED = "Microsoft 365 (FedRAMP High / GCC High where applicable) implements this; the customer documents the inheritance.";

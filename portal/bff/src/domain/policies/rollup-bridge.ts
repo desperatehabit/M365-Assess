@@ -82,6 +82,8 @@ export interface PublishedPolicyFinding {
   readonly version: number;
   readonly approvedBy: string | null;
   readonly approvedAt: string | null;
+  readonly approvalEvidenceArtifactId?: string | null;
+  readonly approvedRecordedBy?: string | null;
   readonly nextReviewDate: string | null;
   readonly isReviewOverdue: boolean;
   readonly checkIds: readonly string[];
@@ -101,6 +103,8 @@ export function publishedPolicyFindings(
       version: d.currentVersion,
       approvedBy: d.approvedBy,
       approvedAt: d.approvedAt,
+      approvalEvidenceArtifactId: d.approvalEvidenceArtifactId ?? null,
+      approvedRecordedBy: d.approvedRecordedBy ?? null,
       nextReviewDate: d.nextReviewDate,
       isReviewOverdue: d.isReviewOverdue,
       checkIds: d.checkIds,

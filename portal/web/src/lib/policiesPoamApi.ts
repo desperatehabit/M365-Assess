@@ -103,7 +103,18 @@ export async function updateTenantPolicy(
 export async function publishTenantPolicy(
   tenantId: string,
   docId: string,
-  input: { readonly approvedBy: string; readonly approvedAt?: string; readonly nextReviewDate?: string },
+  input: {
+    readonly approvedBy: string;
+    readonly approvedAt?: string;
+    readonly nextReviewDate?: string;
+    readonly approvalNotes?: string;
+    readonly approvalEvidenceArtifactId?: string;
+    readonly approvalEvidenceFile?: {
+      readonly filename: string;
+      readonly mediaType: string;
+      readonly contentBase64: string;
+    };
+  },
   fetcher: Fetcher = fetch,
 ): Promise<{ document: PolicyDocumentRecord; version: PolicyVersionRecord }> {
   const res = await fetcher(

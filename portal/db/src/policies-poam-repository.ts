@@ -29,6 +29,9 @@ export interface PolicyVersionDbRow {
   approvedBy: string | null;
   approvedAt: string | null;
   evidenceArtifactId: string | null;
+  approvalEvidenceArtifactId?: string | null;
+  approvalNotes?: string | null;
+  approvedRecordedBy?: string | null;
   createdBy: string;
   createdAt: string;
 }
@@ -45,6 +48,9 @@ export interface PolicyDocumentDbRow {
   currentVersion: number;
   approvedBy: string | null;
   approvedAt: string | null;
+  approvalEvidenceArtifactId?: string | null;
+  approvalNotes?: string | null;
+  approvedRecordedBy?: string | null;
   nextReviewDate: string | null;
   checkIds: string[];
   controls: PolicyControlLinkDbRow[];
@@ -180,6 +186,9 @@ export class SqlitePoliciesPoamRepository {
       currentVersion: Number(row["currentVersion"] ?? 0),
       approvedBy: nullable(row["approvedBy"]),
       approvedAt: nullable(row["approvedAt"]),
+      approvalEvidenceArtifactId: nullable(row["approvalEvidenceArtifactId"]),
+      approvalNotes: nullable(row["approvalNotes"]),
+      approvedRecordedBy: nullable(row["approvedRecordedBy"]),
       nextReviewDate: nullable(row["nextReviewDate"]),
       checkIds: parseStringArray(row["checkIds"]),
       controls,
@@ -199,6 +208,9 @@ export class SqlitePoliciesPoamRepository {
       approvedBy: nullable(row["approvedBy"]),
       approvedAt: nullable(row["approvedAt"]),
       evidenceArtifactId: nullable(row["evidenceArtifactId"]),
+      approvalEvidenceArtifactId: nullable(row["approvalEvidenceArtifactId"]),
+      approvalNotes: nullable(row["approvalNotes"]),
+      approvedRecordedBy: nullable(row["approvedRecordedBy"]),
       createdBy: String(row["createdBy"]),
       createdAt: String(row["createdAt"]),
     };
@@ -385,12 +397,18 @@ export class SqlitePoliciesPoamRepository {
     nextReviewDate: string;
     sha256: string;
     evidenceArtifactId: string | null;
+    approvalEvidenceArtifactId?: string | null;
+    approvalNotes?: string | null;
+    approvedRecordedBy?: string | null;
     actor: string;
     timestamp?: string;
   }): Promise<{ document: PolicyDocumentDbRow; version: PolicyVersionDbRow } | undefined> {
     const existing = await this.getPolicy(input.tenantId, input.docId);
     if (!existing) return undefined;
     const ts = input.timestamp ?? nowIso();
+    const approvalEvidenceArtifactId = input.approvalEvidenceArtifactId ?? null;
+    const approvalNotes = input.approvalNotes ?? null;
+    const approvedRecordedBy = input.approvedRecordedBy ?? input.actor;
 
     const write = this.db.transaction(() => {
       const nextVer = existing.currentVersion + 1;
@@ -398,8 +416,8 @@ export class SqlitePoliciesPoamRepository {
       this.db
         .prepare(
           `INSERT INTO policy_versions
-             (id, documentId, versionNumber, body, sha256, approvedBy, approvedAt, evidenceArtifactId, createdBy, createdAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, documentId, versionNumber, body, sha256, approvedBy, approvedAt, evidenceArtifactId, approvalEvidenceArtifactId, approvalNotes, approvedRecordedBy, createdBy, createdAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           verId,
@@ -410,6 +428,9 @@ export class SqlitePoliciesPoamRepository {
           input.approvedBy,
           input.approvedAt,
           input.evidenceArtifactId,
+          approvalEvidenceArtifactId,
+          approvalNotes,
+          approvedRecordedBy,
           input.actor,
           ts,
         );
@@ -421,6 +442,9 @@ export class SqlitePoliciesPoamRepository {
              currentVersion = ?,
              approvedBy = ?,
              approvedAt = ?,
+             approvalEvidenceArtifactId = ?,
+             approvalNotes = ?,
+             approvedRecordedBy = ?,
              nextReviewDate = ?,
              updatedBy = ?,
              updatedAt = ?
@@ -430,6 +454,9 @@ export class SqlitePoliciesPoamRepository {
           nextVer,
           input.approvedBy,
           input.approvedAt,
+          approvalEvidenceArtifactId,
+          approvalNotes,
+          approvedRecordedBy,
           input.nextReviewDate,
           input.actor,
           ts,
@@ -448,7 +475,14 @@ export class SqlitePoliciesPoamRepository {
         "policy_document",
         input.docId,
         { state: existing.state, version: existing.currentVersion },
-        { state: "published", version: nextVer, approvedBy: input.approvedBy, sha256: input.sha256 },
+        {
+          state: "published",
+          version: nextVer,
+          approvedBy: input.approvedBy,
+          approvedRecordedBy,
+          approvalEvidenceArtifactId,
+          sha256: input.sha256,
+        },
         ts,
       );
       return { document, version };

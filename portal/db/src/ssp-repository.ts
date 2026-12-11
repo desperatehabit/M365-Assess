@@ -44,8 +44,22 @@ export interface SspPracticeResponseRecord {
   updatedAt: string;
 }
 
+export interface SspObjectiveResponseRecord {
+  tenantId: string;
+  objectiveId: string;
+  practiceId: string;
+  status: string;
+  notes: string;
+  evidence: string[];
+  assessedBy: string | null;
+  assessedAt: string | null;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export type SspProfileUpsert = Omit<SspProfileRecord, "updatedAt"> & { updatedAt?: string };
 export type SspPracticeResponseUpsert = Omit<SspPracticeResponseRecord, "updatedAt"> & { updatedAt?: string };
+export type SspObjectiveResponseUpsert = Omit<SspObjectiveResponseRecord, "updatedAt"> & { updatedAt?: string };
 
 export interface SspRepository {
   readonly schemaVersion: number;
@@ -56,6 +70,10 @@ export interface SspRepository {
   getPracticeResponse(tenantId: string, practiceId: string): Promise<SspPracticeResponseRecord | undefined>;
   upsertPracticeResponse(input: SspPracticeResponseUpsert): Promise<SspPracticeResponseRecord>;
   deletePracticeResponse(tenantId: string, practiceId: string, actor: string): Promise<boolean>;
+  listObjectiveResponses(tenantId: string, practiceId?: string): Promise<SspObjectiveResponseRecord[]>;
+  getObjectiveResponse(tenantId: string, objectiveId: string): Promise<SspObjectiveResponseRecord | undefined>;
+  upsertObjectiveResponse(input: SspObjectiveResponseUpsert): Promise<SspObjectiveResponseRecord>;
+  deleteObjectiveResponse(tenantId: string, objectiveId: string, actor: string): Promise<boolean>;
 }
 
 const PROFILE_FIELDS = [
@@ -124,6 +142,21 @@ export class SqliteSspRepository implements SspRepository {
       evidence: parseStringArray(row["evidence"]),
       owner: asNullableString(row["owner"]),
       plannedCompletion: asNullableString(row["plannedCompletion"]),
+      updatedBy: asString(row["updatedBy"]),
+      updatedAt: asString(row["updatedAt"]),
+    };
+  }
+
+  private mapObjectiveResponse(row: Row): SspObjectiveResponseRecord {
+    return {
+      tenantId: asString(row["tenantId"]),
+      objectiveId: asString(row["objectiveId"]),
+      practiceId: asString(row["practiceId"]),
+      status: asString(row["status"]),
+      notes: asString(row["notes"]),
+      evidence: parseStringArray(row["evidence"]),
+      assessedBy: asNullableString(row["assessedBy"]),
+      assessedAt: asNullableString(row["assessedAt"]),
       updatedBy: asString(row["updatedBy"]),
       updatedAt: asString(row["updatedAt"]),
     };
@@ -250,6 +283,79 @@ export class SqliteSspRepository implements SspRepository {
     const write = this.db.transaction(() => {
       this.db.prepare("DELETE FROM ssp_practice_responses WHERE tenantId = ? AND practiceId = ?").run(tenantId, practiceId);
       this.writeAudit("ssp.practice.clear", tenantId, actor, "ssp_practice", practiceId, before, null);
+    });
+    write();
+    return true;
+  }
+
+  async listObjectiveResponses(tenantId: string, practiceId?: string): Promise<SspObjectiveResponseRecord[]> {
+    const rows = practiceId
+      ? (this.db
+          .prepare("SELECT * FROM ssp_objective_responses WHERE tenantId = ? AND practiceId = ? ORDER BY objectiveId")
+          .all(tenantId, practiceId) as Row[])
+      : (this.db
+          .prepare("SELECT * FROM ssp_objective_responses WHERE tenantId = ? ORDER BY objectiveId")
+          .all(tenantId) as Row[]);
+    return rows.map((row) => this.mapObjectiveResponse(row));
+  }
+
+  async getObjectiveResponse(tenantId: string, objectiveId: string): Promise<SspObjectiveResponseRecord | undefined> {
+    const row = this.db
+      .prepare("SELECT * FROM ssp_objective_responses WHERE tenantId = ? AND objectiveId = ?")
+      .get(tenantId, objectiveId) as Row | undefined;
+    return row ? this.mapObjectiveResponse(row) : undefined;
+  }
+
+  async upsertObjectiveResponse(input: SspObjectiveResponseUpsert): Promise<SspObjectiveResponseRecord> {
+    const updatedAt = input.updatedAt ?? nowIso();
+    const before = await this.getObjectiveResponse(input.tenantId, input.objectiveId);
+    const write = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO ssp_objective_responses
+             (tenantId, objectiveId, practiceId, status, notes, evidence, assessedBy, assessedAt, updatedBy, updatedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(tenantId, objectiveId) DO UPDATE SET
+             practiceId = excluded.practiceId,
+             status = excluded.status,
+             notes = excluded.notes,
+             evidence = excluded.evidence,
+             assessedBy = excluded.assessedBy,
+             assessedAt = excluded.assessedAt,
+             updatedBy = excluded.updatedBy,
+             updatedAt = excluded.updatedAt`,
+        )
+        .run(
+          input.tenantId,
+          input.objectiveId,
+          input.practiceId,
+          input.status,
+          input.notes,
+          JSON.stringify(input.evidence),
+          input.assessedBy,
+          input.assessedAt,
+          input.updatedBy,
+          updatedAt,
+        );
+      const after = this.mapObjectiveResponse(
+        this.db
+          .prepare("SELECT * FROM ssp_objective_responses WHERE tenantId = ? AND objectiveId = ?")
+          .get(input.tenantId, input.objectiveId) as Row,
+      );
+      this.writeAudit("ssp.objective.update", input.tenantId, input.updatedBy, "ssp_objective", input.objectiveId, before, after);
+      return after;
+    });
+    return write();
+  }
+
+  async deleteObjectiveResponse(tenantId: string, objectiveId: string, actor: string): Promise<boolean> {
+    const before = await this.getObjectiveResponse(tenantId, objectiveId);
+    if (before === undefined) return false;
+    const write = this.db.transaction(() => {
+      this.db
+        .prepare("DELETE FROM ssp_objective_responses WHERE tenantId = ? AND objectiveId = ?")
+        .run(tenantId, objectiveId);
+      this.writeAudit("ssp.objective.clear", tenantId, actor, "ssp_objective", objectiveId, before, null);
     });
     write();
     return true;

@@ -16,13 +16,20 @@ import {
 import {
   SSP_IMPLEMENTATION_STATUSES,
   computeSprsScore,
+  getSspObjectivesForPractice,
+  SSP_OBJECTIVES,
   SSP_PRACTICES,
   type SspAutomatedEvidence,
   type SspAutomatedFinding,
   type SspAutomatedOutcome,
   type SspDocumentView,
   type SspImplementationStatus,
+  type SspObjectiveResponse,
+  type SspObjectivesOverview,
+  type SspObjectiveStatus,
+  type SspObjectiveView,
   type SspPractice,
+  type SspPracticeObjectiveSummary,
   type SspPracticeResponse,
   type SspPracticeView,
   type SspSummary,
@@ -59,6 +66,8 @@ export interface BuildSspViewInput {
   /** Finished runs (newest first) for provenance and detail drawer context. */
   readonly runs?: readonly CisRunRef[];
   readonly responses: readonly SspPracticeResponse[];
+  /** Optional NIST SP 800-171A assessment objective responses for this tenant. */
+  readonly objectiveResponses?: readonly SspObjectiveResponse[];
   readonly profile: SspSystemProfile | null;
   /** Optional check-level context (rationale, impact, disruption, what the fix changes). */
   readonly checkContext?: (checkId: string) => CisCheckContext | undefined;
@@ -197,12 +206,47 @@ function latestFindingsByCheck(runs: readonly SspRunFindings[]): Map<string, Ssp
   return latest;
 }
 
+function summarizePracticeObjectives(
+  practiceId: string,
+  responseByObjective: ReadonlyMap<string, SspObjectiveResponse>,
+): SspPracticeObjectiveSummary {
+  const catalog = getSspObjectivesForPractice(practiceId);
+  let met = 0;
+  let notMet = 0;
+  let notApplicable = 0;
+  let notAssessed = 0;
+  const items: SspObjectiveView[] = catalog.map((objective) => {
+    const response = responseByObjective.get(objective.id) ?? null;
+    const effectiveStatus: SspObjectiveStatus = response ? response.status : "not-assessed";
+    if (effectiveStatus === "met") met += 1;
+    else if (effectiveStatus === "not-met") notMet += 1;
+    else if (effectiveStatus === "not-applicable") notApplicable += 1;
+    else notAssessed += 1;
+    return { objective, response, effectiveStatus };
+  });
+  return { total: items.length, met, notMet, notApplicable, notAssessed, items };
+}
+
+function statusFromObjectives(summary: SspPracticeObjectiveSummary): SspImplementationStatus | "not-assessed" | null {
+  if (summary.total === 0) return null;
+  const assessed = summary.total - summary.notAssessed;
+  if (assessed === 0) return null;
+  if (summary.notMet > 0) {
+    return summary.met > 0 ? "partially-implemented" : "not-implemented";
+  }
+  if (summary.notAssessed === 0) {
+    return summary.met > 0 ? "implemented" : "not-applicable";
+  }
+  return summary.met > 0 ? "partially-implemented" : "not-assessed";
+}
+
 export function buildSspView(input: BuildSspViewInput): SspDocumentView {
   const practices = input.practices ?? SSP_PRACTICES;
   const findingsByCheck = input.current
     ? latestFindingsByCheck(input.current)
     : groupFindingsByCheck(input.findings, input.runId, null);
   const responses = new Map(input.responses.map((response) => [response.practiceId, response]));
+  const objectiveById = new Map((input.objectiveResponses ?? []).map((resp) => [resp.objectiveId, resp]));
 
   const views: SspPracticeView[] = practices.map((practice) => {
     const checkIds = input.practiceChecks.get(practice.id) ?? [];
@@ -212,6 +256,25 @@ export function buildSspView(input: BuildSspViewInput): SspDocumentView {
     const automated: SspAutomatedEvidence = { checkIds, findings, outcome, runId: findingRunId };
     const response = responses.get(practice.id) ?? null;
     const automatedStatus = STATUS_FROM_OUTCOME[outcome];
+    const objectives = summarizePracticeObjectives(practice.id, objectiveById);
+    const objectiveDerived = statusFromObjectives(objectives);
+
+    let effectiveStatus: SspImplementationStatus | "not-assessed";
+    let statusSource: SspPracticeView["statusSource"];
+    if (response) {
+      effectiveStatus = response.implementationStatus;
+      statusSource = "response";
+    } else if (objectives.notMet > 0 && automatedStatus === "implemented") {
+      // C3PAO all-or-nothing rule: a failed 800-171A objective prevents automated pass from masking a gap.
+      effectiveStatus = "partially-implemented";
+      statusSource = "response";
+    } else if (objectiveDerived !== null && (automatedStatus === "not-assessed" || objectives.notAssessed === 0)) {
+      effectiveStatus = objectiveDerived;
+      statusSource = objectiveDerived === "not-assessed" ? "none" : "response";
+    } else {
+      effectiveStatus = automatedStatus;
+      statusSource = automatedStatus === "not-assessed" ? "none" : "automated";
+    }
 
     const checkContexts: CisCheckContext[] = [];
     const sectionSet = new Set<string>();
@@ -234,9 +297,10 @@ export function buildSspView(input: BuildSspViewInput): SspDocumentView {
       practice,
       automated,
       response,
-      effectiveStatus: response ? response.implementationStatus : automatedStatus,
+      effectiveStatus,
       effectiveResponsibility: response?.responsibility ?? practice.defaultResponsibility ?? "customer",
-      statusSource: response ? "response" : automatedStatus === "not-assessed" ? "none" : "automated",
+      statusSource,
+      objectives,
       ...(checkContexts.length > 0 ? { checkContexts } : {}),
       ...(sectionSet.size > 0 ? { assessmentSections: [...sectionSet] } : {}),
     };
@@ -262,6 +326,11 @@ export function summarize(views: readonly SspPracticeView[]): SspSummary {
   let unanswered = 0;
   let level1Total = 0;
   let level1Implemented = 0;
+  let objTotal = 0;
+  let objMet = 0;
+  let objNotMet = 0;
+  let objNotApplicable = 0;
+  let objNotAssessed = 0;
   for (const view of views) {
     byStatus[view.effectiveStatus] += 1;
     if (view.statusSource === "none") unanswered += 1;
@@ -269,6 +338,30 @@ export function summarize(views: readonly SspPracticeView[]): SspSummary {
       level1Total += 1;
       if (view.effectiveStatus === "implemented" || view.effectiveStatus === "not-applicable") level1Implemented += 1;
     }
+    if (view.objectives) {
+      objTotal += view.objectives.total;
+      objMet += view.objectives.met;
+      objNotMet += view.objectives.notMet;
+      objNotApplicable += view.objectives.notApplicable;
+      objNotAssessed += view.objectives.notAssessed;
+    }
   }
-  return { total: views.length, byStatus, unanswered, level1Implemented, level1Total, sprs: computeSprsScore(views) };
+  const applicableObj = Math.max(0, objTotal - objNotApplicable);
+  const objectivesOverview: SspObjectivesOverview = {
+    total: objTotal || SSP_OBJECTIVES.length,
+    met: objMet,
+    notMet: objNotMet,
+    notApplicable: objNotApplicable,
+    notAssessed: objTotal > 0 ? objNotAssessed : SSP_OBJECTIVES.length,
+    completionPercent: applicableObj > 0 ? Math.round((objMet / applicableObj) * 100) : 0,
+  };
+  return {
+    total: views.length,
+    byStatus,
+    unanswered,
+    level1Implemented,
+    level1Total,
+    sprs: computeSprsScore(views),
+    objectives: objectivesOverview,
+  };
 }

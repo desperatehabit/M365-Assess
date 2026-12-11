@@ -68,6 +68,7 @@ const HUB_FIXTURE: FrameworkHubView = {
       summary: {
         total: 10,
         inPlace: 4,
+        inherited: 0,
         failed: 2,
         partial: 0,
         needsDecision: 2,
@@ -402,5 +403,60 @@ describe("FrameworksHub & FrameworkWorksheet", () => {
     expect(root.textContent).toContain("Bravo Clinic");
     expect(root.textContent).toContain("LNX-SSH-001");
     expect(root.textContent).toContain("Enrol Linux servers with the first-party posture agent");
+  });
+
+  it("renders dual-source corroboration banner and records an inherited control with provider and CRM reference", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const regulatedWorksheet: FrameworkWorksheetView = {
+      ...WORKSHEET_FIXTURE,
+      corroborationMode: "regulated-strictest-fails",
+      items: [
+        {
+          ...WORKSHEET_FIXTURE.items[0]!,
+          checks: [
+            {
+              ...WORKSHEET_FIXTURE.items[0]!.checks[0]!,
+              corroboration: {
+                required: true,
+                mode: "dual-source-strictest-fails",
+                status: "missing-on-device",
+                intuneStatus: "Pass",
+                onDeviceStatus: null,
+                onDeviceSource: null,
+                note: "Regulated/CMMC dual-source rule: Intune passes, but on-device agent or RMM corroboration is required.",
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT" && typeof init.body === "string") {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        return json(200, { ok: true });
+      }
+      return json(200, regulatedWorksheet);
+    });
+
+    render(<FrameworkWorksheet tenantId="t-1" frameworkId="cis-controls-v8" enableRemediation={false} fetcher={fetcher} />);
+
+    const banner = await screen.findByTestId("dual-source-corroboration-banner");
+    expect(banner.textContent).toContain("Dual-source endpoint corroboration active");
+
+    fireEvent.click(screen.getByText("Inspect"));
+    expect(screen.getByTestId("corroboration-NET-FIPS-001").textContent).toContain("on-device agent or RMM corroboration");
+
+    fireEvent.change(screen.getByLabelText("Decision for 12.6"), { target: { value: "inherited" } });
+    fireEvent.change(screen.getByLabelText("Inherited provider for 12.6"), { target: { value: "Microsoft 365 FedRAMP High" } });
+    fireEvent.change(screen.getByLabelText("CRM reference for 12.6"), { target: { value: "Microsoft 365 CRM §3.10.1" } });
+    fireEvent.click(screen.getByTestId("save-decision-12.6"));
+
+    await waitFor(() => expect(capturedBodies.length).toBe(1));
+    expect(capturedBodies[0]).toMatchObject({
+      decision: "inherited",
+      inheritedProvider: "Microsoft 365 FedRAMP High",
+      crmReference: "Microsoft 365 CRM §3.10.1",
+    });
   });
 });

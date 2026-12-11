@@ -23,6 +23,7 @@ import {
 import type {
   ControlCollectionMode,
   ControlFindingSource,
+  EndpointCorroborationInfo,
   FleetComplianceCell,
   FleetComplianceTenantRow,
   FleetComplianceView,
@@ -223,6 +224,8 @@ function deriveEffectiveStatus(
     switch (decision.decision) {
       case "implemented":
         return "in-place";
+      case "inherited":
+        return "inherited";
       case "not-implemented":
         return "failed";
       case "accepted-risk":
@@ -249,11 +252,54 @@ function deriveEffectiveStatus(
   }
 }
 
+const REGULATED_CORROBORATION_FLAGS = new Set(["cmmc", "nist-800-171", "itar", "hipaa"]);
+const REGULATED_CORROBORATION_FRAMEWORKS = new Set(["cmmc", "stig", "nist-800-53", "fedramp"]);
+
+/**
+ * Dual-source endpoint evidence policy (decided 2026-12-11):
+ * - Standard MSP workstations: Intune policy + device compliance readback suffices.
+ * - Regulated / CMMC clients: require on-device agent or RMM corroboration (strictest-fails).
+ */
+export function requiresDualSourceCorroboration(
+  profile: TenantEnvironmentProfile,
+  frameworkId: string,
+): boolean {
+  if (REGULATED_CORROBORATION_FRAMEWORKS.has(frameworkId)) return true;
+  return profile.regulatedFlags.some((flag) => REGULATED_CORROBORATION_FLAGS.has(flag));
+}
+
+function strictestStatusRank(status: string): number {
+  const s = status.trim().toLowerCase();
+  if (s === "fail" || s === "failed") return 4;
+  if (s === "warning" || s === "warn") return 3;
+  if (s === "review" || s === "manual" || s === "info") return 2;
+  if (s === "pass" || s === "passed") return 1;
+  return 0;
+}
+
+function toCisFindingFromDevice(checkId: string, severity: string, remediationMode: "auto" | "manual", df: DeviceAutomatedFinding): CisFinding {
+  return {
+    checkId,
+    status: df.status,
+    setting: df.setting,
+    currentValue: df.currentValue,
+    recommendedValue: df.recommendedValue,
+    collector: df.collector,
+    severity,
+    category: df.collector,
+    remediationMode,
+    runId: `fleet-${df.source}`,
+    collectedAt: df.collectedAt,
+    evidence: null,
+  };
+}
+
 function summarizeItems(items: readonly FrameworkControlItem[]): {
   summary: FrameworkCountsSummary;
   surfaceBreakdown: readonly SurfaceCoverageSummary[];
 } {
   let inPlace = 0;
+  let inherited = 0;
   let failed = 0;
   let partial = 0;
   let needsDecision = 0;
@@ -274,6 +320,7 @@ function summarizeItems(items: readonly FrameworkControlItem[]): {
       hybrid: number;
       manual: number;
       inPlace: number;
+      inherited: number;
       failed: number;
       notApplicable: number;
       unanswered: number;
@@ -292,6 +339,9 @@ function summarizeItems(items: readonly FrameworkControlItem[]): {
     switch (item.effectiveStatus) {
       case "in-place":
         inPlace++;
+        break;
+      case "inherited":
+        inherited++;
         break;
       case "failed":
         failed++;
@@ -323,6 +373,7 @@ function summarizeItems(items: readonly FrameworkControlItem[]): {
         hybrid: 0,
         manual: 0,
         inPlace: 0,
+        inherited: 0,
         failed: 0,
         notApplicable: 0,
         unanswered: 0,
@@ -333,7 +384,10 @@ function summarizeItems(items: readonly FrameworkControlItem[]): {
       else bucket.manual++;
 
       if (item.effectiveStatus === "in-place") bucket.inPlace++;
-      else if (item.effectiveStatus === "failed" || item.effectiveStatus === "partial") bucket.failed++;
+      else if (item.effectiveStatus === "inherited") {
+        bucket.inherited++;
+        bucket.inPlace++;
+      } else if (item.effectiveStatus === "failed" || item.effectiveStatus === "partial") bucket.failed++;
       else if (item.effectiveStatus === "not-applicable" || item.effectiveStatus === "not-licensed") {
         bucket.notApplicable++;
       } else {
@@ -344,7 +398,8 @@ function summarizeItems(items: readonly FrameworkControlItem[]): {
   }
 
   const applicableTotal = Math.max(0, items.length - notApplicable - notLicensed);
-  const readinessPercent = applicableTotal > 0 ? Math.round((inPlace / applicableTotal) * 100) : 0;
+  const satisfiedTotal = inPlace + inherited;
+  const readinessPercent = applicableTotal > 0 ? Math.round((satisfiedTotal / applicableTotal) * 100) : 0;
 
   const surfaceBreakdown: SurfaceCoverageSummary[] = ENVIRONMENT_SURFACES.filter((s) => surfaceAcc.has(s)).map((s) => ({
     surface: s,
@@ -355,6 +410,7 @@ function summarizeItems(items: readonly FrameworkControlItem[]): {
     summary: {
       total: items.length,
       inPlace,
+      inherited,
       failed,
       partial,
       needsDecision,
@@ -393,10 +449,16 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
   const latestRun: CisRunRef | null = input.runs[0]?.run ?? null;
   const policiesByCheck = new Map<string, PublishedPolicyFinding>();
   const policiesByControl = new Map<string, PublishedPolicyFinding[]>();
-  const deviceFindingsByCheck = new Map<string, DeviceAutomatedFinding>();
+  const dualSourceRequired = requiresDualSourceCorroboration(
+    input.environmentProfile,
+    input.catalog.meta.frameworkId,
+  );
+  const deviceFindingsByCheck = new Map<string, DeviceAutomatedFinding[]>();
   for (const df of input.deviceFindings ?? []) {
     const key = baseCheckId(df.checkId).toUpperCase();
-    if (!deviceFindingsByCheck.has(key)) deviceFindingsByCheck.set(key, df);
+    const list = deviceFindingsByCheck.get(key) ?? [];
+    list.push(df);
+    deviceFindingsByCheck.set(key, list);
   }
   for (const pf of input.policyFindings ?? []) {
     for (const cid of pf.checkIds) {
@@ -423,58 +485,155 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
 
     const evaluatedChecks: FrameworkControlCheck[] = control.checks.map((c) => {
       const liveFinding = findingsByCheck.get(baseCheckId(c.checkId)) ?? null;
-      const matchedDevice = deviceFindingsByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? null;
-      const deviceFinding: CisFinding | null =
-        !liveFinding && matchedDevice
-          ? {
-              checkId: c.checkId,
-              status: matchedDevice.status,
-              setting: matchedDevice.setting,
-              currentValue: matchedDevice.currentValue,
-              recommendedValue: matchedDevice.recommendedValue,
-              collector: matchedDevice.collector,
-              severity: c.severity,
-              category: matchedDevice.collector,
-              remediationMode: c.remediationMode,
-              runId: `fleet-${matchedDevice.source}`,
-              collectedAt: matchedDevice.collectedAt,
-              evidence: null,
-            }
+      const matchedDevices = deviceFindingsByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? [];
+      const intuneDeviceMatch = matchedDevices.find((d) => d.source === "intune") ?? null;
+      const onDeviceMatch =
+        matchedDevices.find((d) => d.source === "agent" || d.source === "rmm") ?? null;
+      const otherDeviceMatch =
+        matchedDevices.find((d) => d.source !== "intune" && d.source !== "agent" && d.source !== "rmm") ?? null;
+
+      const isEndpointSurface = c.surface === "endpoint-windows" || c.surface === "endpoint-macos";
+      const liveIsIntune =
+        liveFinding !== null &&
+        (c.defaultSource === "intune" || (liveFinding.collector ?? "").toLowerCase() === "intune");
+      const intuneFinding: CisFinding | null = liveIsIntune
+        ? liveFinding
+        : intuneDeviceMatch
+          ? toCisFindingFromDevice(c.checkId, c.severity, c.remediationMode, intuneDeviceMatch)
           : null;
-      const matchedPolicy = policiesByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? null;
-      const policyFinding: CisFinding | null =
-        !liveFinding && !deviceFinding && matchedPolicy
-          ? {
-              checkId: c.checkId,
-              status: matchedPolicy.isReviewOverdue ? "Warning" : "Pass",
-              setting: matchedPolicy.title,
-              currentValue: matchedPolicy.isReviewOverdue
-                ? `Published v${matchedPolicy.version} (review overdue since ${matchedPolicy.nextReviewDate ?? "unknown"})`
-                : `Published v${matchedPolicy.version} (approved by ${matchedPolicy.approvedBy ?? "client"} on ${matchedPolicy.approvedAt ?? "recorded"})`,
-              recommendedValue: "Published policy within annual review cycle",
-              collector: "Policy",
-              severity: c.severity,
-              category: "Policy",
-              remediationMode: "manual",
-              runId: matchedPolicy.documentId,
-              collectedAt: matchedPolicy.approvedAt,
-              evidence: null,
-            }
-          : null;
-      const finding = liveFinding ?? deviceFinding ?? policyFinding;
+      const onDeviceFinding: CisFinding | null = onDeviceMatch
+        ? toCisFindingFromDevice(c.checkId, c.severity, c.remediationMode, onDeviceMatch)
+        : null;
+
+      let finding: CisFinding | null = null;
+      let resolvedSource: ControlFindingSource = c.defaultSource;
+      let corroboration: EndpointCorroborationInfo | null = null;
+
+      if (isEndpointSurface && (intuneFinding || onDeviceFinding)) {
+        if (intuneFinding && onDeviceFinding && onDeviceMatch) {
+          const intuneRank = strictestStatusRank(intuneFinding.status);
+          const onDeviceRank = strictestStatusRank(onDeviceFinding.status);
+          const bothPass = intuneRank === 1 && onDeviceRank === 1;
+          const winner = onDeviceRank >= intuneRank ? onDeviceFinding : intuneFinding;
+          const status = bothPass ? "corroborated" : intuneRank !== onDeviceRank ? "conflict" : "corroborated";
+          finding = {
+            ...winner,
+            currentValue: `Intune: ${intuneFinding.status} (${intuneFinding.currentValue ?? "observed"}) | ${onDeviceMatch.collector}: ${onDeviceFinding.status} (${onDeviceFinding.currentValue ?? "observed"})`,
+          };
+          resolvedSource = onDeviceRank >= intuneRank ? onDeviceMatch.source : "intune";
+          corroboration = {
+            required: dualSourceRequired,
+            mode: dualSourceRequired ? "dual-source-strictest-fails" : "intune-sufficient",
+            status,
+            intuneStatus: intuneFinding.status,
+            onDeviceStatus: onDeviceFinding.status,
+            onDeviceSource: onDeviceMatch.source,
+            note: bothPass
+              ? `Corroborated: Intune and ${onDeviceMatch.collector} both pass.`
+              : `Strictest-fails applied across Intune (${intuneFinding.status}) and ${onDeviceMatch.collector} (${onDeviceFinding.status}).`,
+          };
+        } else if (intuneFinding) {
+          const intunePass = strictestStatusRank(intuneFinding.status) === 1;
+          if (dualSourceRequired && intunePass) {
+            finding = {
+              ...intuneFinding,
+              status: "Review",
+              currentValue: `Intune: Pass (${intuneFinding.currentValue ?? "policy compliant"}) — awaiting on-device agent/RMM corroboration`,
+            };
+            corroboration = {
+              required: true,
+              mode: "dual-source-strictest-fails",
+              status: "missing-on-device",
+              intuneStatus: intuneFinding.status,
+              onDeviceStatus: null,
+              onDeviceSource: null,
+              note: "Regulated/CMMC dual-source rule: Intune passes, but on-device agent or RMM corroboration is required.",
+            };
+          } else {
+            finding = intuneFinding;
+            corroboration = {
+              required: dualSourceRequired,
+              mode: dualSourceRequired ? "dual-source-strictest-fails" : "intune-sufficient",
+              status: dualSourceRequired ? "missing-on-device" : "intune-only-ok",
+              intuneStatus: intuneFinding.status,
+              onDeviceStatus: null,
+              onDeviceSource: null,
+              note: dualSourceRequired
+                ? "Intune reports non-passing status; on-device agent/RMM corroboration is also missing."
+                : "Intune policy and device compliance readback suffices for standard MSP workstations.",
+            };
+          }
+          resolvedSource = "intune";
+        } else if (onDeviceFinding && onDeviceMatch) {
+          finding = onDeviceFinding;
+          resolvedSource = onDeviceMatch.source;
+        }
+      } else {
+        const primaryDevice = onDeviceMatch ?? otherDeviceMatch ?? intuneDeviceMatch;
+        const deviceFinding: CisFinding | null =
+          !liveFinding && primaryDevice
+            ? toCisFindingFromDevice(c.checkId, c.severity, c.remediationMode, primaryDevice)
+            : null;
+        const matchedPolicy = policiesByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? null;
+        const policyFinding: CisFinding | null =
+          !liveFinding && !deviceFinding && matchedPolicy
+            ? {
+                checkId: c.checkId,
+                status: matchedPolicy.isReviewOverdue ? "Warning" : "Pass",
+                setting: matchedPolicy.title,
+                currentValue: matchedPolicy.isReviewOverdue
+                  ? `Published v${matchedPolicy.version} (review overdue since ${matchedPolicy.nextReviewDate ?? "unknown"})`
+                  : `Published v${matchedPolicy.version} (approved by ${matchedPolicy.approvedBy ?? "client"} on ${matchedPolicy.approvedAt ?? "recorded"})`,
+                recommendedValue: "Published policy within annual review cycle",
+                collector: "Policy",
+                severity: c.severity,
+                category: "Policy",
+                remediationMode: "manual",
+                runId: matchedPolicy.documentId,
+                collectedAt: matchedPolicy.approvedAt,
+                evidence: null,
+              }
+            : null;
+        finding = liveFinding ?? deviceFinding ?? policyFinding;
+        resolvedSource =
+          deviceFinding !== null && primaryDevice
+            ? primaryDevice.source
+            : policyFinding !== null
+              ? "policy"
+              : liveFinding !== null && c.defaultSource === "manual"
+                ? "agent"
+                : c.defaultSource;
+      }
+
+      if (!finding) {
+        const matchedPolicy = policiesByCheck.get(baseCheckId(c.checkId).toUpperCase()) ?? null;
+        if (matchedPolicy) {
+          finding = {
+            checkId: c.checkId,
+            status: matchedPolicy.isReviewOverdue ? "Warning" : "Pass",
+            setting: matchedPolicy.title,
+            currentValue: matchedPolicy.isReviewOverdue
+              ? `Published v${matchedPolicy.version} (review overdue since ${matchedPolicy.nextReviewDate ?? "unknown"})`
+              : `Published v${matchedPolicy.version} (approved by ${matchedPolicy.approvedBy ?? "client"} on ${matchedPolicy.approvedAt ?? "recorded"})`,
+            recommendedValue: "Published policy within annual review cycle",
+            collector: "Policy",
+            severity: c.severity,
+            category: "Policy",
+            remediationMode: "manual",
+            runId: matchedPolicy.documentId,
+            collectedAt: matchedPolicy.approvedAt,
+            evidence: null,
+          };
+          resolvedSource = "policy";
+        }
+      }
+
       const autoScopeReason = evaluateApplicabilityRule(c.applicabilityRule, input.environmentProfile);
       const playbook = selectVendorPlaybook(c, input.environmentProfile);
       // Seamless manual -> automated upgrade whenever any live collector, device posture fact, or published policy emits a finding.
       const collectionMode: "automated" | "manual" =
         finding !== null ? "automated" : c.defaultCollectionMode;
-      const source: ControlFindingSource =
-        deviceFinding !== null && matchedDevice
-          ? matchedDevice.source
-          : policyFinding !== null
-            ? "policy"
-            : liveFinding !== null && c.defaultSource === "manual"
-              ? "agent"
-              : c.defaultSource;
+      const source: ControlFindingSource = resolvedSource;
 
       if (input.checkContext) {
         const ctx = input.checkContext(c.checkId);
@@ -499,6 +658,7 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
         evidencePrompt: c.evidencePrompt,
         playbookVendor: playbook.vendor,
         playbookSteps: playbook.steps,
+        ...(corroboration ? { corroboration } : {}),
       };
     });
 
@@ -590,6 +750,7 @@ export function buildFrameworkWorksheet(input: BuildFrameworkWorksheetInput): Fr
     items,
     checkContexts,
     assessmentSections: [...sectionSet].sort(),
+    corroborationMode: dualSourceRequired ? "regulated-strictest-fails" : "standard",
   };
 }
 
@@ -687,7 +848,8 @@ export function buildFleetComplianceView(input: {
         enrolled: card.enrolled,
         targetProfile: card.enrolment?.targetProfile ?? null,
         readinessPercent: card.summary.readinessPercent,
-        inPlace: card.summary.inPlace,
+        inPlace: card.summary.inPlace + card.summary.inherited,
+        inherited: card.summary.inherited,
         applicableTotal: card.summary.applicableTotal,
         openGaps,
         unanswered,

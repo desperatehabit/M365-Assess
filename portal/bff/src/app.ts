@@ -493,7 +493,8 @@ import { createJobRoutes } from "./routes/jobs.js";
 import { createCisRunSource, createCisStore } from "./adapters/cis.js";
 import { loadCisCatalog } from "./domain/cis-benchmark/catalog.js";
 import { loadPracticeCheckMap } from "./domain/ssp/practice-map.js";
-import type { SspImplementationStatus, SspResponsibility } from "@m365-assess/contracts/ssp";
+import type { SspImplementationStatus, SspObjectiveStatus, SspResponsibility } from "@m365-assess/contracts/ssp";
+import type { FrameworkControlDecision } from "@m365-assess/contracts/frameworks";
 import { createStandardsAlignmentRoutes } from "./routes/standards-alignment.js";
 import { createStandardsCatalogRoutes } from "./routes/standards-catalog.js";
 import { createStandardsRunRoutes } from "./routes/standards-run.js";
@@ -1670,6 +1671,20 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
           };
         },
         deletePracticeResponse: (tenantId, practiceId, actor) => sspRepo.deletePracticeResponse(tenantId, practiceId, actor),
+        listObjectiveResponses: async (tenantId, practiceId) =>
+          (await sspRepo.listObjectiveResponses(tenantId, practiceId)).map((row) => ({
+            ...row,
+            status: row.status as SspObjectiveStatus,
+          })),
+        upsertObjectiveResponse: async (response) => {
+          const row = await sspRepo.upsertObjectiveResponse({ ...response, evidence: [...response.evidence] });
+          return {
+            ...row,
+            status: row.status as SspObjectiveStatus,
+          };
+        },
+        deleteObjectiveResponse: (tenantId, objectiveId, actor) =>
+          sspRepo.deleteObjectiveResponse(tenantId, objectiveId, actor),
       },
       findings: {
         latestRunId: (tenantId) => reportRuns.latestRunId(tenantId),
@@ -1730,7 +1745,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         listDecisions: async (tenantId, frameworkId) =>
           (await frameworkDecisionsRepo.listDecisions(tenantId, frameworkId)).map((row) => ({
             ...row,
-            decision: row.decision as CisDecision,
+            decision: row.decision as FrameworkControlDecision,
           })),
         upsertDecision: async (decision) => {
           const row = await frameworkDecisionsRepo.upsertDecision({
@@ -1738,7 +1753,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
             evidence: [...decision.evidence],
             metadata: { ...decision.metadata },
           });
-          return { ...row, decision: row.decision as CisDecision };
+          return { ...row, decision: row.decision as FrameworkControlDecision };
         },
         deleteDecision: (tenantId, frameworkId, controlId, actor) =>
           frameworkDecisionsRepo.deleteDecision(tenantId, frameworkId, controlId, actor),
@@ -1770,9 +1785,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
           exposures,
         });
         const netFindings = buildNetworkPostureFindings(netEval, exposures);
-        // Prefer evaluated network posture findings for NET-FW-PATCH-001 / NET-WANMGMT-001 / HYP-PATCH-001 when present,
-        // and fold in Phase 6 Intune CIS/STIG baseline drift readbacks (source: "intune") for WIN-* controls.
-        const byCheck = new Map(factFindings.map((f) => [f.checkId, f]));
+        // Preserve both on-device (agent/RMM) and Intune baseline findings for the same checkId so
+        // buildFrameworkWorksheet() can evaluate dual-source endpoint corroboration (strictest-fails).
+        const byCheckAndSource = new Map(factFindings.map((f) => [`${f.checkId}::${f.source}`, f]));
         const intuneDriftRuns = intuneBaselinesRepo.listDriftRuns(tenantId);
         const intuneExceptions = intuneBaselinesRepo.listExceptions(tenantId, {
           includeExpired: true,
@@ -1780,10 +1795,17 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         });
         const intuneFindings = buildIntuneBaselineRollupFindings(intuneDriftRuns, intuneExceptions);
         for (const inf of intuneFindings) {
-          if (!byCheck.has(inf.checkId)) byCheck.set(inf.checkId, inf);
+          const key = `${inf.checkId}::${inf.source}`;
+          if (!byCheckAndSource.has(key)) byCheckAndSource.set(key, inf);
         }
-        for (const nf of netFindings) byCheck.set(nf.checkId, nf);
-        return [...byCheck.values()];
+        // Network posture evaluator supersedes raw fact findings for NET-*/HYP-* checks.
+        for (const nf of netFindings) {
+          for (const k of [...byCheckAndSource.keys()]) {
+            if (k.startsWith(`${nf.checkId}::`)) byCheckAndSource.delete(k);
+          }
+          byCheckAndSource.set(`${nf.checkId}::${nf.source}`, nf);
+        }
+        return [...byCheckAndSource.values()];
       },
       runs: createCisRunSource(repo),
       getEnvironmentProfile: async (tenantId) =>
@@ -1832,7 +1854,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         listDecisions: async (tenantId, frameworkId) =>
           (await frameworkDecisionsRepo.listDecisions(tenantId, frameworkId)).map((row) => ({
             ...row,
-            decision: row.decision as CisDecision,
+            decision: row.decision as FrameworkControlDecision,
           })),
         upsertDecision: async (decision) => {
           const row = await frameworkDecisionsRepo.upsertDecision({
@@ -1840,7 +1862,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
             evidence: [...decision.evidence],
             metadata: { ...decision.metadata },
           });
-          return { ...row, decision: row.decision as CisDecision };
+          return { ...row, decision: row.decision as FrameworkControlDecision };
         },
         deleteDecision: (tenantId, frameworkId, controlId, actor) =>
           frameworkDecisionsRepo.deleteDecision(tenantId, frameworkId, controlId, actor),

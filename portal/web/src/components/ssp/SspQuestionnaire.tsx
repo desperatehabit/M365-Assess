@@ -11,12 +11,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, type CSSPrope
 import {
   SSP_FAMILIES,
   SSP_IMPLEMENTATION_STATUSES,
+  SSP_OBJECTIVE_STATUS_LABELS,
   SSP_RESPONSIBILITIES,
   SSP_SPRS_WEIGHTS,
   type SspAutomatedFinding,
   type SspDocumentView,
   type SspFamily,
   type SspImplementationStatus,
+  type SspObjectiveStatus,
+  type SspPracticeObjectiveSummary,
   type SspPracticeResponseInput,
   type SspPracticeView,
   type SspResponsibility,
@@ -29,8 +32,11 @@ import {
   type RemediationInputPicker,
 } from "../../lib/remediationApi";
 import {
+  clearSspObjective,
   clearSspPractice,
   getSsp,
+  saveSspObjective,
+  saveSspObjectivesBulk,
   saveSspPractice,
   saveSspPracticesBulk,
   saveSspProfile,
@@ -432,6 +438,210 @@ function ProfileEditor({
   );
 }
 
+function objectiveTone(status: SspObjectiveStatus): PillTone {
+  if (status === "met") return "ok";
+  if (status === "not-met") return "danger";
+  return "neutral";
+}
+
+function SspObjectivesPanel({
+  tenantId,
+  practiceId,
+  summary,
+  fetcher,
+  onSaved,
+}: {
+  readonly tenantId: string;
+  readonly practiceId: string;
+  readonly summary: SspPracticeObjectiveSummary;
+  readonly fetcher?: Fetcher;
+  readonly onSaved: () => void;
+}): ReactElement {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const setOneStatus = async (objectiveId: string, status: SspObjectiveStatus, existingNotes: string, existingEvidence: readonly string[]): Promise<void> => {
+    setBusyId(objectiveId);
+    setStatusMessage(null);
+    try {
+      const notes = notesDraft[objectiveId] !== undefined ? notesDraft[objectiveId]! : existingNotes;
+      await saveSspObjective(tenantId, objectiveId, { status, notes, evidence: existingEvidence }, fetcher);
+      onSaved();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const clearOne = async (objectiveId: string): Promise<void> => {
+    setBusyId(objectiveId);
+    setStatusMessage(null);
+    try {
+      await clearSspObjective(tenantId, objectiveId, fetcher);
+      onSaved();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const markAllMet = async (): Promise<void> => {
+    setBusyId("__bulk__");
+    setStatusMessage(null);
+    try {
+      await saveSspObjectivesBulk(
+        tenantId,
+        { objectiveIds: summary.items.map((item) => item.objective.id), status: "met" },
+        fetcher,
+      );
+      setStatusMessage(`Marked all ${summary.total} objective(s) of ${practiceId} as Met.`);
+      onSaved();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div
+      data-testid={`ssp-objectives-${practiceId}`}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+        padding: "12px",
+        borderRadius: "8px",
+        border: "1px solid var(--border)",
+        background: "var(--surface)",
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <div>
+          <strong style={{ fontSize: "13px" }}>
+            NIST SP 800-171A Assessment Objectives ({summary.met}/{summary.total} met)
+          </strong>
+          <div style={{ ...mutedStyle, fontSize: "12px" }}>
+            C3PAO all-or-nothing rule: every objective below must be Met or N/A for this practice to pass assessment.
+          </div>
+        </div>
+        <button
+          type="button"
+          style={{ ...buttonStyle, fontSize: "12px", padding: "4px 10px" }}
+          disabled={busyId !== null}
+          onClick={() => void markAllMet()}
+          data-testid={`ssp-objectives-mark-all-${practiceId}`}
+        >
+          {busyId === "__bulk__" ? "Updating…" : "Mark all Met"}
+        </button>
+      </div>
+
+      {statusMessage && (
+        <div role="status" style={{ fontSize: "12px", color: "var(--text-soft)" }}>
+          {statusMessage}
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        {summary.items.map((item) => {
+          const objId = item.objective.id;
+          const noteVal = notesDraft[objId] !== undefined ? notesDraft[objId]! : item.response?.notes ?? "";
+          const isBusy = busyId === objId || busyId === "__bulk__";
+          return (
+            <div
+              key={objId}
+              data-testid={`ssp-objective-row-${objId}`}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--border)",
+                background: "var(--bg-elev)",
+                fontSize: "12.5px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px", flexWrap: "wrap" }}>
+                <div style={{ flex: "1 1 320px" }}>
+                  <span style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, marginRight: "8px" }}>
+                    {objId}
+                  </span>
+                  <span>Determine if {item.objective.statement}</span>
+                </div>
+                <div style={{ display: "flex", gap: "4px", alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={pillStyle(objectiveTone(item.effectiveStatus))}>
+                    {SSP_OBJECTIVE_STATUS_LABELS[item.effectiveStatus]}
+                  </span>
+                  {(["met", "not-met", "not-applicable"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      disabled={isBusy}
+                      data-testid={`ssp-obj-${objId}-${st}`}
+                      onClick={() => void setOneStatus(objId, st, item.response?.notes ?? "", item.response?.evidence ?? [])}
+                      style={{
+                        ...buttonStyle,
+                        fontSize: "11px",
+                        padding: "3px 8px",
+                        borderColor: item.effectiveStatus === st ? "var(--accent)" : "var(--border)",
+                        background: item.effectiveStatus === st ? "var(--accent-soft)" : "var(--surface)",
+                        color: item.effectiveStatus === st ? "var(--accent-text)" : "var(--text)",
+                      }}
+                    >
+                      {st === "not-applicable" ? "N/A" : SSP_OBJECTIVE_STATUS_LABELS[st]}
+                    </button>
+                  ))}
+                  {item.response && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void clearOne(objId)}
+                      style={{ ...buttonStyle, fontSize: "11px", padding: "3px 7px" }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                <input
+                  type="text"
+                  aria-label={`Notes for ${objId}`}
+                  placeholder="Assessor note / artifact reference for this objective…"
+                  value={noteVal}
+                  onChange={(e) => setNotesDraft((prev) => ({ ...prev, [objId]: e.target.value }))}
+                  style={{ ...inputStyle, flex: "1 1 auto", fontSize: "12px", padding: "4px 8px" }}
+                />
+                {notesDraft[objId] !== undefined && notesDraft[objId] !== (item.response?.notes ?? "") && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      void setOneStatus(
+                        objId,
+                        item.effectiveStatus === "not-assessed" ? "met" : item.effectiveStatus,
+                        item.response?.notes ?? "",
+                        item.response?.evidence ?? [],
+                      )
+                    }
+                    style={{ ...primaryButtonStyle, fontSize: "11.5px", padding: "4px 9px" }}
+                  >
+                    Save note
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function PracticeCard({
   tenantId,
   view,
@@ -599,6 +809,20 @@ function PracticeCard({
               </span>
             )}
             <span style={pillStyle("neutral")}>{RESPONSIBILITY_LABELS[view.effectiveResponsibility]}</span>
+            {view.objectives && view.objectives.total > 0 && (
+              <span
+                style={pillStyle(
+                  view.objectives.notMet > 0
+                    ? "danger"
+                    : view.objectives.met === view.objectives.total
+                      ? "ok"
+                      : "neutral",
+                )}
+                data-testid={`ssp-objectives-pill-${practice.id}`}
+              >
+                800-171A: {view.objectives.met}/{view.objectives.total}
+              </span>
+            )}
             {view.statusSource === "response" && <span style={pillStyle("neutral")}>Answered</span>}
           </span>
         </button>
@@ -699,6 +923,16 @@ function PracticeCard({
               excludeButtonLabel="Mark Not Applicable / POA&M…"
               testIdPrefix="ssp"
               fetcher={fetcher}
+            />
+          )}
+
+          {view.objectives && view.objectives.items.length > 0 && (
+            <SspObjectivesPanel
+              tenantId={tenantId}
+              practiceId={practice.id}
+              summary={view.objectives}
+              fetcher={fetcher}
+              onSaved={onSaved}
             />
           )}
 
@@ -1110,6 +1344,13 @@ export function SspQuestionnaire({
         <h2 id="ssp-summary-heading" style={{ fontSize: "17px", margin: 0 }}>Readiness overview</h2>
         <div style={tileGridStyle}>
           <Tile label="Implemented" value={`${summary.byStatus.implemented} of ${summary.total}`} />
+          {summary.objectives && (
+            <Tile
+              label="800-171A Objectives"
+              value={`${summary.objectives.met} / ${summary.objectives.total}`}
+              sub={`${summary.objectives.completionPercent}% met · ${summary.objectives.notMet} not met`}
+            />
+          )}
           <Tile label="Partially implemented" value={String(summary.byStatus["partially-implemented"])} />
           <Tile label="Planned (POA&M)" value={String(summary.byStatus.planned)} />
           <Tile label="Not implemented" value={String(summary.byStatus["not-implemented"])} />
