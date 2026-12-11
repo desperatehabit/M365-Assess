@@ -4,7 +4,9 @@ import type {
   BoundaryRecord,
   ExposureFindingRecord,
   ExposureScanResult,
+  FirewallConfigFormat,
   FirmwareReferenceRecord,
+  NetworkPostureImportResult,
   NetworkPostureInventoryView,
   NetworkScopeEntry,
 } from "@m365-assess/contracts/network-posture";
@@ -168,4 +170,37 @@ export async function upsertFirmwareReference(
     body: JSON.stringify(input),
   });
   return parseJsonOrThrow(res, "Failed to save firmware reference");
+}
+
+export async function importNetworkPostureReport(
+  tenantId: string,
+  report: Record<string, unknown>,
+  archiveEvidence = true,
+  fetcher: Fetcher = fetch,
+): Promise<NetworkPostureImportResult> {
+  const res = await fetcher(`/v1/tenants/${encodeURIComponent(tenantId)}/network/import-report`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ report, archiveEvidence }),
+  });
+  return parseJsonOrThrow(res, "Failed to import network posture collector report");
+}
+
+export async function parseFirewallConfig(
+  tenantId: string,
+  input: {
+    readonly configContent: string;
+    readonly format?: FirewallConfigFormat;
+    readonly filename?: string;
+    readonly exportedAt?: string | null;
+    readonly archiveEvidence?: boolean;
+  },
+  fetcher: Fetcher = fetch,
+): Promise<NetworkPostureImportResult> {
+  const res = await fetcher(`/v1/tenants/${encodeURIComponent(tenantId)}/network/parse-firewall-config`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res, "Failed to parse offline firewall configuration");
 }

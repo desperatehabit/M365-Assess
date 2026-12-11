@@ -101,3 +101,46 @@ export interface ExposureScanResult {
   readonly openFindings: readonly ExposureFindingRecord[];
   readonly newUnacceptedCount: number;
 }
+
+export const NETWORK_COLLECTOR_KINDS = [
+  "hyper-v",
+  "unifi",
+  "fortigate",
+  "sonicwall",
+  "other",
+] as const;
+export type NetworkCollectorKind = (typeof NETWORK_COLLECTOR_KINDS)[number];
+
+export const FIREWALL_CONFIG_FORMATS = [
+  "Auto",
+  "FortiGateConfig",
+  "SonicWallExport",
+] as const;
+export type FirewallConfigFormat = (typeof FIREWALL_CONFIG_FORMATS)[number];
+
+export interface NetworkPostureImportFailure {
+  readonly externalId: string | null;
+  readonly checkId: string | null;
+  readonly reason: string;
+}
+
+export interface NetworkPostureImportResult {
+  readonly tenantId: string;
+  readonly schemaVersion: string;
+  readonly collectorKind: string;
+  readonly collectedAt: string;
+  readonly devicesUpserted: number;
+  readonly factsRecorded: number;
+  readonly checkIdsUpdated: readonly string[];
+  readonly warnings: readonly string[];
+  readonly failures: readonly NetworkPostureImportFailure[];
+  readonly evidenceArtifactId: string | null;
+}
+
+export interface NetworkPostureParseFirewallInput {
+  readonly format?: FirewallConfigFormat;
+  readonly filename?: string;
+  readonly configContent: string;
+  readonly exportedAt?: string | null;
+  readonly archiveEvidence?: boolean;
+}

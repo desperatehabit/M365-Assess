@@ -436,8 +436,8 @@ without APIs.
 - [x] NinjaOne network collector data (rides on the Phase 7 adapter). _Implemented 2026-12-09: `createNinjaOneAdapter` classifies `NMS_*` network/wireless/hypervisor devices._
 - [x] **Auvik adapter:** connect, map sites to tenants, sync switches, access points, routers,
       and firewalls. _Implemented 2026-12-09: live Auvik REST v1 HTTP client (`createAuvikAdapter`) with firmware + config backup fact extraction._
-- [ ] Vendor-direct read-only collectors where high-value (e.g., UniFi Network controller,
-      SonicWall / FortiGate config/firmware checks, VMware vCenter / Hyper-V host posture).
+- [x] Vendor-direct read-only collectors where high-value (e.g., UniFi Network controller,
+      SonicWall / FortiGate config/firmware checks, VMware vCenter / Hyper-V host posture). _Implemented 2026-12-11: PR #107 (`src/M365-Assess/Network/Get-HyperVPosture.ps1`, `Get-UniFiPosture.ps1`, `Get-FirewallPosture.ps1`, `Send-NetworkPostureReport.ps1`) + Portal BFF/UI collector report ingestion (`POST /v1/tenants/:tenantId/network/import-report`) and offline firewall backup parser (`POST /v1/tenants/:tenantId/network/parse-firewall-config`) with automatic Evidence Locker archival and EPIC-042 automated control rollup._
 - [x] Cross-source device matching: one device, both badges, conflicting facts shown. _Implemented 2026-12-09: `SqliteFleetDevicesRepository.upsertDeviceFromSource` matches by `(tenantId, source, externalId)` → serial → MAC → hostname._
 - [x] Firmware and end-of-support posture as findings. _Implemented 2026-12-09: migration `0145_network_posture.sql`, operator firmware/EoS reference catalog, stale reference (>90d) → `Review`, automatic `NET-FW-PATCH-001` / `HYP-PATCH-001` findings in EPIC-042._
 - [x] External exposure check, limited to operator-confirmed addresses. _Implemented 2026-12-09: `probeConfirmedNetworkScope` enforces `network_scope` confirmation (refuses unconfirmed addresses with `403`), acceptance-with-reason workflow, automatic `NET-WANMGMT-001` finding._

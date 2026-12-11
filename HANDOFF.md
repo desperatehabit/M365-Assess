@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97–#101**, **#103–#106**; Open on GitHub: Claude Track E **PR #102** [CI green, ready to merge], Antigravity Track 3 `feat/private-portal-repo-split-prep`)._
+_Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97–#110**; Active PR: Antigravity `feat/phase-8-network-collector-portal`)._
 
 ## Recently Merged on `main` (2026-12-09 – 2026-12-11)
 
@@ -16,48 +16,40 @@ _Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 - **PR #104 (Antigravity Handoff Update):** Updated Claude's parallel next-track queue (Track F/H/I/G).
 - **PR #105 (Antigravity Track 1, migration `0151`):** Compliance model decisions implemented end-to-end — distinct `inherited` control state (with provider & CRM reference, counted as satisfied in readiness rollups), full **NIST SP 800-171A 320-objective** CMMC L2 catalog/persistence/API/HTML+DOCX SSP export & `/ssp` UI, dual-source Intune + on-device agent/RMM corroboration (strictest-fails for regulated/CMMC clients), and operator-recorded policy approval with signed PDF/email Evidence Locker upload.
 - **PR #106 (Antigravity Track 2, migration `0152`):** Embedded MeshCentral remote control & RustDesk fallback (ADR-0021 + 2026-12-11 defaults) — short-lived AES-256-GCM brokered login tokens, separate high-privilege RBAC (`Endpoint.RemoteControl.Connect`, `CIPP.Admin.RemoteControl`), per-client opt-in policy & unattended client-approval gate, tenant-scoped Intune/RMM MeshAgent deployment scripts, Evidence Locker recording archival, and `/devices/all` Remote Control panel.
+- **PR #108 (Antigravity Track 3):** Private `portal/` repo split prep — centralized `M365_ASSESS_MODULE_ROOT` / `vendor/M365-Assess` resolver across DB, BFF & workers, `portal/scripts/prepare-private-split.mjs` (`--audit`/`--stage`), and `docs/portal/PRIVATE-REPO-SPLIT-GUIDE.md`.
+- **PR #109 (Antigravity Dry-Run Bugfix):** Fixed HTTP raw byte streaming (`raw:` + `contentType:`) on Evidence Locker, Policy, POA&M, and Portal Snapshot download routes, suppressed `Disconnect-MgGraph` stdout pollution in `Test-TenantConnection.ps1`, and forwarded `tenant.initialDomain` so live `Graph` + `ExchangeOnline` + `Purview` connection tests all pass.
+- **PR #102 (Claude Track E):** Phase 7B Go posture agent evidence upload (`POST /v1/agent/evidence`), signed release check (`update --check`), and 3 new checks (`WIN-USB-001`, `SVR-BACKUP-001`, `LNX-SERVICES-001`).
+- **PR #107 (Claude Track F):** Phase 8 read-only Hyper-V, UniFi, and SonicWall/FortiGate posture collectors (`src/M365-Assess/Network/**`) + `Send-NetworkPostureReport.ps1` + synthetic fixtures and Pester suites.
+- **PR #110 (Claude Track G — T-0906):** Global stub cleanup in worker tests + `tests/Smoke/Test-Stub-Cleanup.Tests.ps1` guard.
 
-## Open PRs
+## Active / Open PRs
 
-- **PR #102 (Claude Track E, `feat/phase-7b-agent-evidence-and-checks` → `main`):** On-device agent evidence upload (`POST /v1/agent/evidence`), signed release check (`update --check`), and 3 new checks (`WIN-USB-001`, `SVR-BACKUP-001`, `LNX-SERVICES-001`). **All CI checks green — ready to merge.**
-- **Track 3 (`feat/private-portal-repo-split-prep` → `main`):** Private `portal/` repository split preparation — centralized `M365_ASSESS_MODULE_ROOT` / `vendor/M365-Assess` resolver across DB, BFF & PowerShell workers, `portal/scripts/prepare-private-split.mjs` (`--audit` / `--stage`), and `docs/portal/PRIVATE-REPO-SPLIT-GUIDE.md`.
+- **Antigravity (`feat/phase-8-network-collector-portal` → `main`):** Wires PR #107's network & hypervisor collectors directly into the portal (`POST /v1/tenants/:tenantId/network/import-report`, `POST /v1/tenants/:tenantId/network/parse-firewall-config` + `portal/workers/parse-firewall-config.ps1`, Evidence Locker archival, and `/devices/network` Collectors & Import tab).
 
 ---
 
 ## Claude — Next Parallel Tracks (Zero Conflict with `portal/**`)
 
 > **Clear ownership rule:** Claude owns non-portal directories (`agent/**`, `src/M365-Assess/**`, `tests/**`, `docs/adr/**`, `deploy/**`, `.github/workflows/agent-ci.yml`). Do **not** touch `portal/**`, `MASTER_PLAN.md`, or `HANDOFF.md`.
-> **What Antigravity just shipped:** **Track 1 (PR #105, migration `0151`)**, **Track 2 (PR #106, migration `0152`)**, and **Track 3 (`feat/private-portal-repo-split-prep`)** — all strictly in `portal/**` and `docs/portal/**`.
+> **What just landed:** PRs #102, #107, #108, #109, #110 are all merged on `main`. Track F (Phase 8 collectors) and T-0906 are DONE!
 
-### Track F (Recommended Next — Directly Implements 2026-12-11 Hybrid Decision) — Phase 8 Read-Only Network & Hypervisor Collectors (`src/M365-Assess/Network/**`, EPIC-047)
-- **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/phase-8-vendor-collectors`.
-- **Exclusive ownership:** `src/M365-Assess/Network/**`, `tests/Network/**`, `src/M365-Assess/M365-Assess.psd1` (`FileList` entries only — do not bump module version).
-- **Context:** On 2026-12-11 we locked in the **Hybrid** collector model: network & hypervisor API collectors live in the PowerShell module / collector role, while on-box Windows/Linux CIS & STIG checks live in the read-only Go posture agent.
-- **Deliverables:**
-  - Strictly **read-only** collectors emitting normalized `Device` + `DeviceFact` + `ControlFinding` JSON compatible with the portal fleet ingestion contract (`POST /v1/tenants/:tenantId/fleet-devices` and `POST /v1/agent/checkin` facts/findings shapes), with deterministic synthetic fixtures and full Pester test coverage (`pwsh`, 0 PSScriptAnalyzer warnings, T-0950 compliant):
-    1. **Hyper-V Host Collector (`Get-HyperVPosture.ps1` / `HYP-*`):** read-only host OS patch recency, Secure Boot / vTPM VM state, and BitLocker status (`HYP-PATCH-001`, `HYP-HARDEN-001`).
-    2. **UniFi Network Controller Collector (`Get-UniFiPosture.ps1` / `WIFI-*`, `NET-*`):** read-only REST API client (read-only API key / local read-only account) checking AP/switch firmware versions, WPA2/WPA3-Enterprise SSID encryption (`WIFI-CORP-001`), and guest VLAN isolation (`WIFI-GUEST-001`).
-    3. **SonicWall / FortiGate Collector (`Get-FirewallPosture.ps1` / `NET-*`):** read-only REST API + offline config-export parser checking WAN management / admin MFA (`NET-WANMGMT-001`), FIPS mode (`NET-FIPS-001`), and firmware currency (`NET-FW-PATCH-001`).
-  - Shared normalizer helper (`src/M365-Assess/Network/NetworkPostureHelper.ps1`) mapping vendor outputs into standard `{ schemaVersion: "1.0.0", collectorKind, collectedAt, devices[], facts[], findings[] }` records without ever logging or persisting API keys, credentials, or client PII.
-
-### Track H (Alternative Parallel Option — Hybrid Go Agent Expansion) — Deeper Read-Only Windows/Linux CIS & STIG On-Box Checks (`agent/**`, EPIC-048)
-- **Worktree / branch:** Fresh worktree off `origin/main` (after PR #102 merges, or stacked on `feat/phase-7b-agent-evidence-and-checks`), branch `feat/phase-10-agent-cis-stig-checks`.
-- **Exclusive ownership:** `agent/**`, `.github/workflows/agent-ci.yml`.
-- **Deliverables:**
-  - Expand the read-only Go posture agent with high-value Windows & Linux CIS/STIG on-box checks (and optional macOS FileVault `MAC-DISK-001` / Application Firewall `MAC-FW-001` probes) emitting findings keyed to `manual-controls.json` check IDs, with unit tests for all parsers on both `ubuntu-latest` and `windows-latest`.
-
-### Track I (Alternative Parallel Option — Unblocks Antigravity Track 2) — Self-Hosted MeshCentral Deployment Stack & MeshAgent Intune/RMM Packaging (`deploy/meshcentral/**`, ADR-0021)
+### Track I (Recommended Next — Unblocks Live MeshCentral Deployment) — Self-Hosted MeshCentral Stack & MeshAgent Packaging (`deploy/meshcentral/**`, ADR-0021)
 - **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/meshcentral-selfhost-packaging`.
-- **Exclusive ownership:** `deploy/meshcentral/**`, `docs/adr/0021-remote-control-via-embedded-meshcentral.md` (add operational defaults addendum).
+- **Exclusive ownership:** `deploy/meshcentral/**`, `docs/adr/0021-remote-control-via-embedded-meshcentral.md` (operational defaults addendum).
 - **Deliverables:**
-  - Production-hardened self-hosted MeshCentral `docker-compose.yml` + pinned `config.json.template` implementing the 2026-12-11 operational defaults: TLS reverse-proxy ready, portal SSO/login-token handoff enabled, attended + per-client opt-in unattended device-group model, session recording enabled with export hook path for Evidence Locker archiving, and zero hardcoded secrets.
+  - Production-hardened self-hosted MeshCentral `docker-compose.yml` + pinned `config.json.template` implementing the 2026-12-11 operational defaults: TLS reverse-proxy ready, portal AES-256-GCM login-token handoff enabled (`loginKey` matching `portal/bff/src/domain/remote-control/meshcentral.ts`), attended + per-client opt-in unattended device-group model, session recording enabled with export path for Evidence Locker archiving, and zero hardcoded secrets.
   - Intune Win32 / PowerShell detection & install scripts (`deploy/meshcentral/intune/`) and RMM deployment script templates for silent MeshAgent rollout scoped per client device group.
 
-### Track G (Quick Quality Wins) — Phase 1 Hygiene Tickets (`T-0906`, `T-0907`, `T-0908`)
-- **Worktree / branch:** Fresh worktree off `origin/main`, branch `chore/test-hygiene-and-lint`.
+### Track H (Alternative Parallel Option — Hybrid Go Agent Expansion) — Deeper Read-Only Windows/Linux/macOS CIS & STIG On-Box Checks (`agent/**`, EPIC-048)
+- **Worktree / branch:** Fresh worktree off `origin/main`, branch `feat/phase-10-agent-cis-stig-checks`.
+- **Exclusive ownership:** `agent/**`, `.github/workflows/agent-ci.yml`.
+- **Deliverables:**
+  - Expand the read-only Go posture agent with high-value Windows & Linux CIS/STIG on-box checks (e.g., Windows Audit Policy / Credential Guard / SMB signing / RDP NLA, Linux `auditd` / unattended upgrades / kernel sysctl hardening, and optional macOS FileVault `MAC-DISK-001` / Application Firewall `MAC-FW-001`) emitting findings keyed to `manual-controls.json` check IDs, with unit tests on `ubuntu-latest` and `windows-latest`.
+
+### Track G2 (Remaining Quick Quality Wins) — Phase 1 Hygiene Tickets (`T-0907`, `T-0908`)
+- **Worktree / branch:** Fresh worktree off `origin/main`, branch `chore/lint-and-macos-smoke`.
 - **Exclusive ownership:** `tests/**`, `src/M365-Assess/Common/Invoke-DomainAction.ps1`, `.github/workflows/ci.yml`.
 - **Deliverables:**
-  - `T-0906`: Add `AfterAll { Remove-Item 'Function:\...' }` cleanup for global stub functions in Pester tests.
   - `T-0907`: Resolve pre-existing PSScriptAnalyzer findings in `Invoke-DomainAction.ps1` (`$Error` parameter / verb) and Linux test `ps` aliases.
   - `T-0908`: Gate/clean up the advisory macOS smoke job in `.github/workflows/ci.yml`.
 
@@ -65,10 +57,9 @@ _Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 
 ## Antigravity — Active & Next Queue (Strictly `portal/**`)
 
-1. **[DONE — PR #105, migration `0151`] Compliance Model Decisions Implementation:** distinct `inherited` state + provider/CRM, all 320 NIST SP 800-171A objectives on `/ssp` & HTML/DOCX exports, dual-source Intune + agent/RMM corroboration, and operator-recorded policy approval.
-2. **[DONE — PR #106, migration `0152`] Embedded MeshCentral & RustDesk Remote Control Integration (ADR-0021):** brokered AES-256-GCM login tokens, separate RBAC, per-client opt-in & unattended approval, Intune/RMM MeshAgent scripts, Evidence Locker recording archive, and `/devices/all` Remote Control panel.
-3. **[READY FOR MERGE — Track 3] Private `portal/` Repo Split Prep:** centralized `M365_ASSESS_MODULE_ROOT` / `vendor/M365-Assess` resolver, `portal/scripts/prepare-private-split.mjs`, and `docs/portal/PRIVATE-REPO-SPLIT-GUIDE.md`.
-4. **[NEXT] Live Test-Tenant & Business Premium Pilot Client Dry Run:** Walk the live portal end-to-end against the test tenant / first real client per `docs/portal/PRODUCTION-READINESS-RUNBOOK.md` (enrol, assess, collect evidence, remediate, produce assessor package) and execute the private repo split when ready.
+1. **[DONE — PRs #105, #106, #108, #109]** Track 1 (Compliance Model / 320 800-171A objectives / `inherited`), Track 2 (MeshCentral/RustDesk Remote Control), Track 3 (Private Repo Split Prep), and Live Test-Tenant Dry-Run Download & Test-Connection Fixes.
+2. **[IN PROGRESS — `feat/phase-8-network-collector-portal`]** Wire PR #107's Hyper-V, UniFi & SonicWall/FortiGate collectors into `/devices/network` (JSON import + offline `.conf`/`.exp` parser worker + Evidence Locker archival).
+3. **[NEXT]** Complete interactive live test-tenant dry-run write walkthrough per `docs/portal/PRODUCTION-READINESS-RUNBOOK.md` §4 (assessment run → Evidence Collect → policy publish + approval → POA&M → remediation → Assessor Package ZIP) and execute private repo split when ready for production MSP hosting.
 
 ---
 

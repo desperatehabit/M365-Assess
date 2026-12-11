@@ -12,6 +12,7 @@ import {
 } from "@m365-assess/contracts/fleet-devices";
 import type {
   ExposureScanResult,
+  FirewallConfigFormat,
   FirmwareReferenceRecord,
 } from "@m365-assess/contracts/network-posture";
 import type {
@@ -19,17 +20,21 @@ import type {
   SqliteNetworkPostureRepository,
 } from "@m365-assess/db";
 import type { EvidenceBlobStore } from "../domain/evidence/storage.js";
+import type { LoadedFrameworkCatalog } from "../domain/frameworks/catalog.js";
 import type { EvidenceStore } from "./evidence.js";
 import { evaluateNetworkPosture } from "../domain/network-posture/evaluate.js";
 import {
   probeConfirmedNetworkScope,
   type TcpProbeFn,
 } from "../domain/network-posture/exposure-probe.js";
+import { importNetworkPostureReport } from "../domain/network-posture/import-report.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const NETWORK_DEVICES_PATH = "/v1/tenants/:tenantId/network/devices";
+export const NETWORK_IMPORT_REPORT_PATH = "/v1/tenants/:tenantId/network/import-report";
+export const NETWORK_PARSE_FIREWALL_PATH = "/v1/tenants/:tenantId/network/parse-firewall-config";
 export const NETWORK_SCOPE_PATH = "/v1/tenants/:tenantId/network/scope";
 export const NETWORK_EXPOSURE_SCAN_PATH = "/v1/tenants/:tenantId/network/exposure/scan";
 export const NETWORK_EXPOSURE_PATH = "/v1/tenants/:tenantId/network/exposure";
@@ -43,16 +48,34 @@ export const NETWORK_POSTURE_PERMISSIONS = {
   write: "Endpoint.Network.ReadWrite",
 } as const;
 
+export type FirewallConfigParser = (input: {
+  readonly tenantId: string;
+  readonly configContent: string;
+  readonly format: FirewallConfigFormat;
+  readonly filename?: string;
+  readonly exportedAt?: string | null;
+  readonly firmwareReferences: readonly FirmwareReferenceRecord[];
+}) => Promise<Record<string, unknown>>;
+
 export interface NetworkPostureRouteOptions {
   readonly fleetRepo: SqliteFleetDevicesRepository;
   readonly networkRepo: SqliteNetworkPostureRepository;
   readonly evidenceStore?: EvidenceStore;
   readonly evidenceBlobs?: EvidenceBlobStore;
+  readonly catalogs?: () => readonly LoadedFrameworkCatalog[];
+  readonly parseFirewallConfig?: FirewallConfigParser;
   readonly tcpProbe?: TcpProbeFn;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
   readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
   readonly now?: () => string;
 }
+
+const ALLOWED_FIREWALL_FORMATS = new Set<FirewallConfigFormat>([
+  "Auto",
+  "FortiGateConfig",
+  "SonicWallExport",
+]);
+const MAX_FIREWALL_CONFIG_BYTES = 5 * 1024 * 1024;
 
 function invalid(field: string, message: string): AppError {
   return new AppError(ErrorCodes.validationFailed, message, 400, [{ field, reason: "invalid" }]);
@@ -417,9 +440,102 @@ export function createNetworkPostureRoutes(options: NetworkPostureRouteOptions):
     return { status: 204 };
   }
 
+  async function handleImportReport(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, NETWORK_POSTURE_PERMISSIONS.write);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    const body = bodyRecord(ctx);
+    const reportObj =
+      typeof body["report"] === "object" && body["report"] !== null && !Array.isArray(body["report"])
+        ? (body["report"] as Record<string, unknown>)
+        : body;
+    const archiveEvidence = body["archiveEvidence"] !== false;
+
+    const result = await importNetworkPostureReport({
+      tenantId,
+      report: reportObj,
+      fleetRepo: options.fleetRepo,
+      evidenceStore: options.evidenceStore,
+      evidenceBlobs: options.evidenceBlobs,
+      catalogs: options.catalogs ? options.catalogs() : undefined,
+      archiveEvidence,
+      actor: caller.userId ?? "system",
+      now: now(),
+    });
+    return { status: 201, body: result };
+  }
+
+  async function handleParseFirewallConfig(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, NETWORK_POSTURE_PERMISSIONS.write);
+    const tenantId = requireParam(ctx, "tenantId");
+    requireTenantInScope(caller, tenantId);
+
+    if (!options.parseFirewallConfig) {
+      throw new AppError(
+        "network.firewall_parser_unavailable",
+        "offline firewall config parser worker is not configured on this server",
+        503,
+      );
+    }
+
+    const body = bodyRecord(ctx);
+    const rawConfig = body["configContent"];
+    if (typeof rawConfig !== "string" || rawConfig.trim().length === 0) {
+      throw invalid("configContent", "configContent must be a non-empty string");
+    }
+    if (Buffer.byteLength(rawConfig, "utf8") > MAX_FIREWALL_CONFIG_BYTES) {
+      throw invalid("configContent", `configContent exceeds ${MAX_FIREWALL_CONFIG_BYTES} bytes`);
+    }
+
+    const rawFormat = body["format"] ?? "Auto";
+    if (typeof rawFormat !== "string" || !ALLOWED_FIREWALL_FORMATS.has(rawFormat as FirewallConfigFormat)) {
+      throw invalid("format", "format must be Auto, FortiGateConfig, or SonicWallExport");
+    }
+
+    const filename = optionalString(body, "filename", 255) ?? undefined;
+    const exportedAt = optionalString(body, "exportedAt", 64);
+    const archiveEvidence = body["archiveEvidence"] !== false;
+    const firmwareReferences = options.networkRepo.listFirmwareReferences() as FirmwareReferenceRecord[];
+
+    const parsedReport = await options.parseFirewallConfig({
+      tenantId,
+      configContent: rawConfig,
+      format: rawFormat as FirewallConfigFormat,
+      filename,
+      exportedAt,
+      firmwareReferences,
+    });
+
+    if (typeof parsedReport !== "object" || parsedReport === null || Array.isArray(parsedReport)) {
+      throw new AppError(
+        "network.firewall_parse_failed",
+        "firewall posture parser returned an invalid report envelope",
+        502,
+      );
+    }
+
+    const result = await importNetworkPostureReport({
+      tenantId,
+      report: parsedReport,
+      fleetRepo: options.fleetRepo,
+      evidenceStore: options.evidenceStore,
+      evidenceBlobs: options.evidenceBlobs,
+      catalogs: options.catalogs ? options.catalogs() : undefined,
+      archiveEvidence,
+      actor: caller.userId ?? "system",
+      now: now(),
+    });
+    return { status: 201, body: result };
+  }
+
   return [
     { method: "GET", path: NETWORK_DEVICES_PATH, handler: handleListNetworkDevices },
     { method: "POST", path: NETWORK_DEVICES_PATH, handler: handleAddManualNetworkDevice },
+    { method: "POST", path: NETWORK_IMPORT_REPORT_PATH, handler: handleImportReport },
+    { method: "POST", path: NETWORK_PARSE_FIREWALL_PATH, handler: handleParseFirewallConfig },
     { method: "GET", path: NETWORK_SCOPE_PATH, handler: handleGetScope },
     { method: "PUT", path: NETWORK_SCOPE_PATH, handler: handlePutScope },
     { method: "POST", path: NETWORK_EXPOSURE_SCAN_PATH, handler: handleScanExposure },
@@ -460,6 +576,35 @@ export const NETWORK_POSTURE_OPENAPI = {
       responses: {
         "201": { description: "Saved device." },
         "400": { description: "Invalid payload.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/network/import-report": {
+    post: {
+      tags: ["Network Posture"],
+      operationId: "importTenantNetworkPostureReport",
+      summary: "Import a schemaVersion 1.0.0 network or hypervisor posture collector JSON report (Hyper-V, UniFi, FortiGate, SonicWall) and archive sanitized evidence.",
+      permission: NETWORK_POSTURE_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "201": { description: "Imported devices, facts, and archived Evidence Locker artifact ID." },
+        "400": { description: "Invalid report schema or payload.", ...errorResponse },
+      },
+    },
+  },
+  "/tenants/{tenantId}/network/parse-firewall-config": {
+    post: {
+      tags: ["Network Posture"],
+      operationId: "parseTenantFirewallConfig",
+      summary: "Parse an offline FortiGate (.conf) or SonicWall (.exp) configuration export with Get-FirewallPosture.ps1 and ingest the sanitized posture report.",
+      permission: NETWORK_POSTURE_PERMISSIONS.write,
+      security: [{ bearerAuth: [] }],
+      parameters: [tenantParam],
+      responses: {
+        "201": { description: "Parsed and imported firewall posture report." },
+        "400": { description: "Invalid config or format.", ...errorResponse },
+        "503": { description: "Firewall config parser worker unavailable.", ...errorResponse },
       },
     },
   },
