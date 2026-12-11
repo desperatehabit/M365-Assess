@@ -1,0 +1,165 @@
+{
+  "collectedAt": "2026-12-01T12:00:00.000Z",
+  "sites": [
+    {
+      "name": "default",
+      "devices": [
+        {
+          "_id": "synthdevice0001",
+          "name": "AP-Lobby",
+          "mac": "00:00:5e:00:53:10",
+          "serial": "00005E005310",
+          "model": "U6LR",
+          "type": "uap",
+          "ip": "192.0.2.21",
+          "version": "6.6.77.15402",
+          "upgradable": false,
+          "adopted": true,
+          "state": 1,
+          "last_seen": 1796126400,
+          "model_in_eol": false,
+          "model_in_lts": false,
+          "unsupported": false
+        },
+        {
+          "_id": "synthdevice0002",
+          "name": "AP-Warehouse",
+          "mac": "00:00:5e:00:53:11",
+          "serial": "00005E005311",
+          "model": "U7PG2",
+          "type": "uap",
+          "ip": "192.0.2.22",
+          "version": "4.0.69.10871",
+          "upgradable": true,
+          "upgrade_to_firmware": "4.0.80.10875",
+          "adopted": true,
+          "state": 1,
+          "last_seen": 1796126400,
+          "model_in_eol": false,
+          "unsupported": false
+        },
+        {
+          "_id": "synthdevice0003",
+          "name": "SW-Core",
+          "mac": "00:00:5e:00:53:12",
+          "serial": "00005E005312",
+          "model": "US24P250",
+          "type": "usw",
+          "ip": "192.0.2.23",
+          "version": "7.1.26.15869",
+          "upgradable": false,
+          "adopted": true,
+          "state": 1,
+          "last_seen": 1796126400,
+          "model_in_eol": true,
+          "unsupported": false
+        },
+        {
+          "_id": "synthdevice0004",
+          "name": "",
+          "mac": "00:00:5e:00:53:13",
+          "serial": "00005E005313",
+          "model": "UXGPRO",
+          "type": "uxg",
+          "ip": "192.0.2.1",
+          "version": "4.1.13.16999",
+          "adopted": true,
+          "state": 1,
+          "last_seen": 1796126400,
+          "x_authkey": "SYNTHETIC-SECRET-device-authkey",
+          "x_ssh_hostkey": "SYNTHETIC-SECRET-device-hostkey"
+        },
+        {
+          "_id": "synthdevice0005",
+          "name": "AP-Pending",
+          "mac": "00:00:5e:00:53:14",
+          "model": "U6LR",
+          "type": "uap",
+          "version": "6.5.28.14491",
+          "upgradable": true,
+          "adopted": false,
+          "state": 2
+        }
+      ],
+      "wlans": [
+        {
+          "_id": "synthwlan0001",
+          "name": "Synth-Corp",
+          "enabled": true,
+          "security": "wpaeap",
+          "wpa_mode": "wpa2",
+          "wpa_enc": "ccmp",
+          "wpa3_support": false,
+          "is_guest": false,
+          "networkconf_id": "synthnet0001",
+          "radiusprofile_id": "synthradius0001",
+          "x_iapp_key": "SYNTHETIC-SECRET-iapp-key"
+        },
+        {
+          "_id": "synthwlan0002",
+          "name": "Synth-Staff-PSK",
+          "enabled": true,
+          "security": "wpapsk",
+          "wpa_mode": "wpa2",
+          "wpa_enc": "ccmp",
+          "wpa3_support": false,
+          "is_guest": false,
+          "networkconf_id": "synthnet0001",
+          "x_passphrase": "SYNTHETIC-SECRET-s",
+          "x_iapp_key": "SYNTHETIC-SECRET-iapp-key"
+        },
+        {
+          "_id": "synthwlan0003",
+          "name": "Synth-Guest",
+          "enabled": true,
+          "security": "wpapsk",
+          "wpa_mode": "wpa2",
+          "wpa_enc": "ccmp",
+          "wpa3_support": true,
+          "wpa3_transition": true,
+          "is_guest": true,
+          "l2_isolation": true,
+          "networkconf_id": "synthnet0002",
+          "x_passphrase": "SYNTHETIC-SECRET-guest-passphrase-long-enough",
+          "private_preshared_keys": [
+            { "password": "SYNTHETIC-SECRET-ppsk-entry", "networkconf_id": "synthnet0002" }
+          ]
+        },
+        {
+          "_id": "synthwlan0004",
+          "name": "Synth-Old-Open",
+          "enabled": false,
+          "security": "open",
+          "is_guest": false,
+          "networkconf_id": "synthnet0001"
+        }
+      ],
+      "networks": [
+        {
+          "_id": "synthnet0001",
+          "name": "Corporate",
+          "purpose": "corporate",
+          "vlan_enabled": false,
+          "ip_subnet": "192.0.2.1/24",
+          "networkgroup": "LAN"
+        },
+        {
+          "_id": "synthnet0002",
+          "name": "Guest",
+          "purpose": "guest",
+          "vlan_enabled": true,
+          "vlan": 40,
+          "ip_subnet": "198.51.100.1/24",
+          "networkgroup": "LAN"
+        },
+        {
+          "_id": "synthnet0003",
+          "name": "WAN",
+          "purpose": "wan",
+          "wan_networkgroup": "WAN",
+          "x_wan_password": "SYNTHETIC-SECRET-wan-password"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+{
+  "/api/v2/monitor/system/status": {
+    "http_method": "GET",
+    "results": {
+      "model_name": "FortiGate",
+      "model_number": "60F",
+      "model": "FGT60F",
+      "hostname": "fw-synth-hq",
+      "log_disk_status": "not_available"
+    },
+    "vdom": "root",
+    "path": "system",
+    "name": "status",
+    "action": "",
+    "status": "success",
+    "serial": "FGT60FSYNTH00001",
+    "version": "v7.2.8",
+    "build": 1639
+  },
+  "/api/v2/cmdb/system/interface": {
+    "http_method": "GET",
+    "results": [
+      {
+        "name": "wan1",
+        "vdom": "root",
+        "mode": "dhcp",
+        "ip": "203.0.113.2 255.255.255.252",
+        "allowaccess": "ping fgfm",
+        "type": "physical",
+        "role": "wan",
+        "status": "up",
+        "secondaryip": []
+      },
+      {
+        "name": "wan2",
+        "vdom": "root",
+        "mode": "static",
+        "ip": "198.51.100.2 255.255.255.252",
+        "allowaccess": "",
+        "type": "physical",
+        "role": "wan",
+        "status": "up",
+        "secondaryip": [
+          { "id": 1, "ip": "198.51.100.6 255.255.255.252", "allowaccess": "https" }
+        ]
+      },
+      {
+        "name": "internal",
+        "vdom": "root",
+        "mode": "static",
+        "ip": "192.0.2.1 255.255.255.0",
+        "allowaccess": "ping https ssh fabric",
+        "type": "hard-switch",
+        "role": "lan",
+        "status": "up",
+        "secondaryip": []
+      }
+    ],
+    "vdom": "root",
+    "path": "system",
+    "name": "interface",
+    "status": "success",
+    "http_status": 200
+  },
+  "/api/v2/cmdb/system/admin": {
+    "http_method": "GET",
+    "results": [
+      {
+        "name": "synthadmin",
+        "accprofile": "super_admin",
+        "two-factor": "fortitoken",
+        "fortitoken": "SYNTHETIC-SECRET-fortitoken-serial",
+        "remote-auth": "disable",
+        "wildcard": "disable",
+        "password": "ENC SYNTHETIC-SECRET-admin-password-hash",
+        "trusthost1": "203.0.113.10 255.255.255.255",
+        "trusthost2": "0.0.0.0 0.0.0.0",
+        "trusthost3": "0.0.0.0 0.0.0.0"
+      },
+      {
+        "name": "synthoperator",
+        "accprofile": "prof_admin",
+        "two-factor": "email",
+        "remote-auth": "disable",
+        "wildcard": "disable",
+        "password": "ENC SYNTHETIC-SECRET-operator-password-hash",
+        "trusthost1": "203.0.113.0 255.255.255.0",
+        "trusthost2": "0.0.0.0 0.0.0.0"
+      }
+    ],
+    "vdom": "root",
+    "path": "system",
+    "name": "admin",
+    "status": "success",
+    "http_status": 200
+  },
+  "/api/v2/cmdb/system/fips-cc": {
+    "http_method": "GET",
+    "results": {
+      "status": "disable",
+      "self-test-period": 1440,
+      "key-generation-self-test": "disable"
+    },
+    "vdom": "root",
+    "path": "system",
+    "name": "fips-cc",
+    "status": "success",
+    "http_status": 200
+  },
+  "/api/v2/monitor/system/firmware": {
+    "http_method": "GET",
+    "results": {
+      "current": {
+        "name": "FortiOS",
+        "id": "current",
+        "version": "v7.2.8",
+        "major": 7,
+        "minor": 2,
+        "patch": 8,
+        "build": 1639,
+        "release-type": "GA",
+        "source": "current",
+        "platform-id": "FGT60F"
+      },
+      "available": [
+        { "name": "FortiOS", "id": "07004008FIMG0000000001", "version": "v7.4.8", "major": 7, "minor": 4, "patch": 8, "build": 2795, "release-type": "GA", "source": "fortiguard" },
+        { "name": "FortiOS", "id": "07002011FIMG0000000001", "version": "v7.2.11", "major": 7, "minor": 2, "patch": 11, "build": 1740, "release-type": "GA", "source": "fortiguard" },
+        { "name": "FortiOS", "id": "07002010FIMG0000000001", "version": "v7.2.10", "major": 7, "minor": 2, "patch": 10, "build": 1706, "release-type": "GA", "source": "fortiguard" }
+      ]
+    },
+    "vdom": "root",
+    "path": "system",
+    "name": "firmware",
+    "status": "success"
+  }
+}

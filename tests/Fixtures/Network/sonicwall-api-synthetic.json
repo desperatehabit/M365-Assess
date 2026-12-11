@@ -1,0 +1,133 @@
+{
+  "/api/sonicos/auth": {
+    "status": {
+      "success": true,
+      "info": [
+        {
+          "level": "info",
+          "code": "E_OK",
+          "auth_code": "API_AUTH_SUCCESS",
+          "config_mode": "No",
+          "read_only": "Yes",
+          "privilege": "READ_ONLY_ADMIN",
+          "model": "TZ 370",
+          "inactivity_timer": 15,
+          "message": "User login in non-configuration mode."
+        }
+      ]
+    }
+  },
+  "/api/sonicos/version": {
+    "firmware_version": "SonicOS 7.0.1-5145",
+    "rom_version": "5.0.6.0",
+    "safemode_version": "7.0.1.0",
+    "serial_number": "SYNTH0000001",
+    "model": "TZ 370",
+    "system_time": "12/01/2026 12:00:00",
+    "system_uptime": "10 Days 01:02:03",
+    "last_modified_by": "synthadmin"
+  },
+  "/api/sonicos/zones": {
+    "zones": [
+      { "name": "LAN", "uuid": "11111111-1111-1111-1111-111111111111", "security_type": "trusted" },
+      { "name": "WAN", "uuid": "22222222-2222-2222-2222-222222222222", "security_type": "untrusted" },
+      { "name": "Internet-Backup", "uuid": "33333333-3333-3333-3333-333333333333", "security_type": "untrusted" },
+      { "name": "DMZ", "uuid": "44444444-4444-4444-4444-444444444444", "security_type": "public" }
+    ]
+  },
+  "/api/sonicos/interfaces/ipv4": {
+    "interfaces": [
+      {
+        "ipv4": {
+          "name": "X0",
+          "ip_assignment": { "zone": "LAN", "mode": { "static": { "ip": "192.0.2.1", "netmask": "255.255.255.0" } } },
+          "management": { "http": false, "https": true, "ping": true, "snmp": false, "ssh": true },
+          "user_login": { "http": false, "https": true },
+          "https_redirect": true
+        }
+      },
+      {
+        "ipv4": {
+          "name": "X1",
+          "ip_assignment": { "zone": "WAN", "mode": { "dhcp": {} } },
+          "management": { "http": false, "https": true, "ping": true, "snmp": false, "ssh": false },
+          "user_login": { "http": false, "https": false },
+          "https_redirect": true
+        }
+      },
+      {
+        "ipv4": {
+          "name": "X2",
+          "ip_assignment": { "zone": "Internet-Backup", "mode": { "dhcp": {} } },
+          "management": { "http": false, "https": false, "ping": false, "snmp": false, "ssh": false },
+          "user_login": { "http": false, "https": false }
+        }
+      },
+      {
+        "ipv4": {
+          "name": "X3",
+          "ip_assignment": null
+        }
+      }
+    ]
+  },
+  "/api/sonicos/fips": {
+    "fips": true
+  },
+  "/api/sonicos/administration/global": {
+    "administration": {
+      "firewall_name": "fw-synth-branch",
+      "admin": {
+        "name": "admin",
+        "one_time_password": { "totp": true }
+      },
+      "cloud_backup_enable": true,
+      "web_management": { "allow_http": false }
+    }
+  },
+  "/api/sonicos/user/local/groups": {
+    "user": {
+      "local": {
+        "group": [
+          { "name": "SonicWALL Administrators", "one_time_password": {} },
+          { "name": "SonicWALL Read-Only Admins", "one_time_password": { "totp": true }, "to_management_on_login": true },
+          { "name": "Trusted Users" }
+        ]
+      }
+    }
+  },
+  "/api/sonicos/user/local/users": {
+    "user": {
+      "local": {
+        "user": [
+          {
+            "name": "synth-admin-one",
+            "password": "SYNTHETIC-SECRET-user-password-hash",
+            "one_time_password": { "totp": true },
+            "member_of": [ { "name": "SonicWALL Administrators" }, { "name": "Trusted Users" } ]
+          },
+          {
+            "name": "synth-admin-two",
+            "password": "SYNTHETIC-SECRET-user-password-hash",
+            "member_of": [ { "name": "SonicWALL Administrators" } ]
+          },
+          {
+            "name": "synth-readonly",
+            "password": "SYNTHETIC-SECRET-user-password-hash",
+            "member_of": [ { "name": "SonicWALL Read-Only Admins" } ]
+          },
+          {
+            "name": "synth-vpn-user",
+            "password": "SYNTHETIC-SECRET-user-password-hash",
+            "member_of": [ { "name": "Trusted Users" } ]
+          }
+        ]
+      }
+    }
+  },
+  "/api/sonicos/reporting/firmware-update": {
+    "current_status": "A newer firmware version is available",
+    "update_version": "SonicOS 7.0.1-5161",
+    "update_url": "https://www.example.com/firmware"
+  }
+}
