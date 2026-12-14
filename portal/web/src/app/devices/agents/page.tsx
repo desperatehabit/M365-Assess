@@ -4,11 +4,11 @@ import React, { Suspense, type ReactElement } from "react";
 import { useSearchParams } from "next/navigation";
 import { AgentsConsole } from "../../../components/fleet-devices/AgentsConsole";
 import { RequireTenant } from "../../../components/shell/RequireTenant";
-import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { useCurrentClientScopeId } from "../../../lib/useCurrentClient";
 
 function AgentsPageInner(): ReactElement {
   const searchParams = useSearchParams();
-  const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
+  const tenantId = useCurrentClientScopeId(searchParams.get("clientId") ?? searchParams.get("tenantId"));
   return (
     <RequireTenant tenantId={tenantId}>
       <AgentsConsole key={tenantId} tenantId={tenantId} />

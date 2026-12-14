@@ -4,11 +4,11 @@ import React, { Suspense, type ReactElement } from "react";
 import { useSearchParams } from "next/navigation";
 import { EvidenceLocker } from "../../components/evidence/EvidenceLocker";
 import { RequireTenant } from "../../components/shell/RequireTenant";
-import { resolveTenantId, useCurrentTenantId } from "../../lib/useCurrentTenant";
+import { useCurrentClientScopeId } from "../../lib/useCurrentClient";
 
 function EvidenceLockerInner(): ReactElement {
   const searchParams = useSearchParams();
-  const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
+  const tenantId = useCurrentClientScopeId(searchParams.get("clientId") ?? searchParams.get("tenantId"));
   const frameworkId = searchParams.get("frameworkId") ?? "";
   const controlId = searchParams.get("controlId") ?? "";
   return (

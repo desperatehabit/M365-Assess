@@ -183,7 +183,13 @@ export async function fetchTenantAgentTokens(
 
 export async function createTenantAgentToken(
   tenantId: string,
-  input: { readonly label: string; readonly maxUses?: number; readonly expiresInHours?: number },
+  input: {
+    readonly label: string;
+    readonly enclaveTenantId?: string | null;
+    readonly siteLabel?: string | null;
+    readonly maxUses?: number;
+    readonly expiresInHours?: number;
+  },
   fetcher: Fetcher = fetch,
 ): Promise<CreatedAgentEnrolmentToken> {
   const res = await fetcher(`/v1/tenants/${encodeURIComponent(tenantId)}/agents/enrolment-tokens`, {

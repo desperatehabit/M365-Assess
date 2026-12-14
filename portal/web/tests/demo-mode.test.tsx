@@ -87,7 +87,7 @@ describe("Demo mode opt-in and fetch interceptor (T-0892)", () => {
       </DemoProvider>,
     );
 
-    await waitFor(() => expect(baselineFetch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(baselineFetch).toHaveBeenCalledTimes(2));
 
     // Turn ON via explicit toggle click
     fireEvent.click(screen.getByTestId("demo-mode-toggle"));
@@ -102,9 +102,9 @@ describe("Demo mode opt-in and fetch interceptor (T-0892)", () => {
       "Demo data active — Simulated tenant data is displayed; writes are not persisted.",
     );
 
-    // TenantBar reloads tenants from demo dataset without calling baselineFetch again
+    // TenantBar reloads tenants & clients from demo dataset without calling baselineFetch again
     await waitFor(() => expect(screen.getByTestId("tenant-selector-trigger")).toBeTruthy());
-    expect(baselineFetch).toHaveBeenCalledTimes(1);
+    expect(baselineFetch).toHaveBeenCalledTimes(2);
 
     // Turn OFF via persistent banner's Exit demo mode button
     fireEvent.click(screen.getByTestId("exit-demo-mode-button"));
@@ -115,7 +115,7 @@ describe("Demo mode opt-in and fetch interceptor (T-0892)", () => {
     expect(screen.queryByTestId("demo-banner")).toBeNull();
 
     // Live fetch resumes hitting the original fetch implementation
-    await waitFor(() => expect(baselineFetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(baselineFetch).toHaveBeenCalledTimes(4));
   });
 
   it("engages synchronously on ?demo=1 before child mount effects fire and exits cleanly", async () => {

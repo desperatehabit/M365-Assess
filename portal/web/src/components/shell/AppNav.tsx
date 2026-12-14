@@ -58,6 +58,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   ]),
   plain("Tenants", [
     {
+      href: "/clients",
+      label: "Clients",
+      description: "MSP client profiles, linked M365 tenants & enclaves, sites, contacts, and resource assignments.",
+    },
+    {
       href: "/tenants",
       label: "Tenants",
       description: "Managed tenants, their connection state, and onboarding status.",

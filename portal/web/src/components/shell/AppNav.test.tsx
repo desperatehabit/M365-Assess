@@ -21,6 +21,7 @@ const navHrefs = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.hr
 const LEGACY_NAV_HREFS = [
   "/dashboard",
   "/dashboard/custom",
+  "/clients",
   "/tenants",
   "/tenant-groups",
   "/variables",

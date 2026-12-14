@@ -1,6 +1,6 @@
 # Handoff — M365-Assess Portal & Assessment Engine
 
-_Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97–#113**; Zero open PRs)._
+_Last updated: 2026-12-14 (Merged on `main`: PRs **#83–#93**, **#96** [rolled up #94/#95/#96], **#97–#114**; Open PR: `feat/first-class-clients`)._
 
 ## Recently Merged on `main` (2026-12-09 – 2026-12-11)
 
@@ -27,7 +27,7 @@ _Last updated: 2026-12-11 (Merged on `main`: PRs **#83–#93**, **#96** [rolled 
 
 ## Active / Open PRs
 
-- None — `main` is completely green and clean!
+- **`feat/first-class-clients` (Antigravity, migration `0153`):** First-class MSP Clients (`1 Client → 0..N M365 Tenants`), client profile & sites hub (`/clients`, `/clients/new`, `/clients/[id]`), per-framework M365 tenant/CUI-enclave scoping with strictest-fails multi-tenant rollup, optional enclave/site tags on agents/devices/RMM maps, and Client-first top bar with Tenant/Enclave sub-selector.
 
 ---
 
@@ -130,5 +130,5 @@ pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path './src/M365-Assess' -Recur
 - **BFF guard test:** `portal/bff/src/guard.test.ts` bans collector constructs (`securityconfighelper`, `Initialize-SecurityConfig`, `Add-Setting`, raw PowerShell cmdlet calls) inside `portal/bff/src`.
 - **T-0950 if-assignment unroll guard:** `tests/Common/IfAssignmentUnroll.Tests.ps1` fails CI if module PowerShell code assigns `$x = if (...) { @(...) }` and later counts/indexes `$x`; always wrap the whole statement as `$x = @(if (...) { ... })`.
 - **Web Vitest / BFF load flakes:** `Settings.test.tsx` (Web) and `branding.test.ts` (BFF) can occasionally flake under heavy parallel load; rerun the single file before treating as a regression.
-- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0153_*` after PR #106).
+- **SQLite migrations:** Forward-only — always add a new numbered migration rather than editing an applied one (next migration is `0154_*` after `0153_clients.sql`).
 - **Git & privacy rules:** Never commit tenant names, domains, or UPNs; never bump module version without explicit user approval; never force-push `main` (always use a feature branch + PR).

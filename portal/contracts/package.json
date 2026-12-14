@@ -63,6 +63,10 @@
       "types": "./dist/remote-control.d.ts",
       "import": "./dist/remote-control.js"
     },
+    "./clients": {
+      "types": "./dist/clients.d.ts",
+      "import": "./dist/clients.js"
+    },
     "./openapi": "./openapi/portal.v1.yaml"
   },
   "files": [

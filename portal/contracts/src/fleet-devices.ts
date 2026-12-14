@@ -129,6 +129,8 @@ export interface FleetDeviceRecord {
   readonly vendor: string | null;
   readonly model: string | null;
   readonly ipAddress: string | null;
+  readonly enclaveTenantId?: string | null;
+  readonly siteLabel?: string | null;
   readonly lastSeenAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -191,6 +193,8 @@ export interface RmmClientMapRecord {
   readonly externalOrgName: string;
   readonly tenantId: string;
   readonly role: RmmMapRole;
+  readonly enclaveTenantId?: string | null;
+  readonly siteLabel?: string | null;
   readonly confidenceNote: string | null;
   readonly mappedBy: string;
   readonly updatedAt: string;
@@ -238,6 +242,8 @@ export interface AgentEnrolmentTokenRecord {
   readonly id: string;
   readonly tenantId: string;
   readonly label: string;
+  readonly enclaveTenantId?: string | null;
+  readonly siteLabel?: string | null;
   readonly maxUses: number;
   readonly uses: number;
   readonly expiresAt: string;
@@ -263,6 +269,8 @@ export interface AgentRecord {
   readonly version: string;
   readonly role: AgentRole;
   readonly state: AgentState;
+  readonly enclaveTenantId?: string | null;
+  readonly siteLabel?: string | null;
   readonly lastCheckInAt: string | null;
   readonly lastResultStatus: string | null;
   readonly lastResultCount: number;
