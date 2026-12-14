@@ -1250,6 +1250,204 @@ paths:
         "401":
           description: Authentication is required.
       x-permission: Security.Incident.Read
+  /clients:
+    get:
+      operationId: listClients
+      summary: List MSP clients visible to the caller
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of clients with linked tenants, framework scopes, and summary counts.
+        "401":
+          description: Authentication required.
+      x-permission: Tenant.Administration.Read
+    post:
+      operationId: createClient
+      summary: Create a new MSP client profile (supports 0..N linked M365 tenants)
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Created client detail view.
+        "400":
+          description: Validation failed.
+        "409":
+          description: One of the initial tenants is already linked to another client.
+      x-permission: Tenant.Administration.ReadWrite
+  /clients/{clientId}:
+    get:
+      operationId: getClient
+      summary: Get MSP client detail, linked M365 tenants, framework scopes, and resource counts
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Client detail view.
+        "404":
+          description: Client not found.
+      x-permission: Tenant.Administration.Read
+    patch:
+      operationId: updateClient
+      summary: Update MSP client profile, contacts, default policy approver, and sites
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated client detail view.
+        "404":
+          description: Client not found.
+      x-permission: Tenant.Administration.ReadWrite
+    delete:
+      operationId: deleteClient
+      summary: Soft-delete an MSP client and release its linked M365 tenants
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Client soft-deleted.
+        "404":
+          description: Client not found.
+      x-permission: Tenant.Administration.ReadWrite
+  /clients/{clientId}/framework-scopes/{frameworkId}:
+    put:
+      operationId: upsertClientFrameworkScope
+      summary: Configure which linked M365 tenants contribute automated findings to a specific compliance framework
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: frameworkId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Saved framework tenant scope.
+        "404":
+          description: Client not found.
+      x-permission: Tenant.Administration.ReadWrite
+    delete:
+      operationId: deleteClientFrameworkScope
+      summary: Reset a client's per-framework M365 tenant scope to default rules
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: frameworkId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Framework tenant scope reset.
+        "404":
+          description: Client not found.
+      x-permission: Tenant.Administration.ReadWrite
+  /clients/{clientId}/tenants:
+    post:
+      operationId: linkClientTenant
+      summary: Link an M365 tenant to an MSP client with role, compliance scope, and CUI boundary metadata
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Linked tenant record.
+        "404":
+          description: Client not found.
+        "409":
+          description: Tenant is already linked to another client.
+      x-permission: Tenant.Administration.ReadWrite
+  /clients/{clientId}/tenants/{tenantId}:
+    patch:
+      operationId: updateClientTenantLink
+      summary: Update role, label, primary status, compliance scope, or CUI boundary for a linked M365 tenant
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated tenant link.
+        "404":
+          description: Client or tenant link not found.
+      x-permission: Tenant.Administration.ReadWrite
+    delete:
+      operationId: unlinkClientTenant
+      summary: Unlink an M365 tenant from an MSP client
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Tenant unlinked.
+        "404":
+          description: Client or tenant link not found.
+      x-permission: Tenant.Administration.ReadWrite
   /compliance-templates:
     get:
       operationId: getComplianceTemplates

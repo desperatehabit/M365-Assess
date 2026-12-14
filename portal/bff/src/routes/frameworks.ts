@@ -86,7 +86,9 @@ export interface FrameworksRouteOptions {
   readonly enrolments?: FrameworkEnrolmentsStore;
   readonly listTenants?: () => Promise<readonly FleetTenantSummary[]>;
   readonly getPolicyFindings?: (tenantId: string) => Promise<readonly PublishedPolicyFinding[]>;
-  readonly getDeviceFindings?: (tenantId: string) => Promise<readonly DeviceAutomatedFinding[]>;
+  readonly getDeviceFindings?: (tenantId: string, frameworkId?: string) => Promise<readonly DeviceAutomatedFinding[]>;
+  /** Resolves in-scope M365 tenant IDs for a Client (1 Client -> 0..N M365 Tenants) and optional frameworkId. */
+  readonly resolveFrameworkTenantIds?: (scopeId: string, frameworkId?: string) => string[] | Promise<string[]>;
   readonly runs: CisRunSource;
   readonly getEnvironmentProfile: (tenantId: string) => Promise<TenantEnvironmentProfile>;
   readonly catalogs: () => readonly LoadedFrameworkCatalog[];
@@ -221,6 +223,16 @@ function parseDecisionFields(body: Record<string, unknown>): {
   };
 }
 
+function findingSeverityRank(status: string): number {
+  const s = status.trim().toLowerCase();
+  if (s === "fail" || s === "failed" || s === "error") return 5;
+  if (s === "review" || s === "warning" || s === "warn" || s === "manual") return 4;
+  if (s === "pass" || s === "passed") return 3;
+  if (s === "notlicensed" || s === "not-licensed") return 2;
+  if (s === "notapplicable" || s === "not-applicable") return 1;
+  return 0;
+}
+
 async function loadTenantRuns(runs: CisRunSource, tenantId: string): Promise<CisRunFindings[]> {
   const listed = (await runs.listRuns(tenantId)).slice(0, CIS_MAX_RUNS_READ);
   return Promise.all(
@@ -229,6 +241,58 @@ async function loadTenantRuns(runs: CisRunSource, tenantId: string): Promise<Cis
       findings: await runs.listFindings(tenantId, run.id),
     })),
   );
+}
+
+/**
+ * Loads M365 assessment runs for a scope (either a single tenantId or a first-class
+ * Client with 0..N in-scope linked M365 tenants). When multiple tenants are in scope,
+ * merges each tenant's newest finding per checkId using strictest-fails semantics
+ * (Fail > Review > Pass > NotLicensed > NotApplicable).
+ */
+async function loadScopedRuns(
+  options: FrameworksRouteOptions,
+  scopeId: string,
+  frameworkId?: string,
+): Promise<CisRunFindings[]> {
+  if (!options.resolveFrameworkTenantIds) {
+    return loadTenantRuns(options.runs, scopeId);
+  }
+  const targetIds = await options.resolveFrameworkTenantIds(scopeId, frameworkId);
+  if (targetIds.length === 0) return [];
+  if (targetIds.length === 1) {
+    return loadTenantRuns(options.runs, targetIds[0]!);
+  }
+
+  const perTenantRuns = await Promise.all(targetIds.map((tid) => loadTenantRuns(options.runs, tid)));
+  const allRuns = perTenantRuns.flat().filter((entry) => entry.findings.length > 0);
+  if (allRuns.length === 0) return [];
+
+  // For each tenant, pick its newest finding per base checkId; then merge across tenants with strictest-fails.
+  type FindingItem = CisRunFindings["findings"][number];
+  const mergedByBase = new Map<string, FindingItem>();
+  let latestRunRef = allRuns[0]!.run;
+
+  for (const tenantRuns of perTenantRuns) {
+    if (tenantRuns.length === 0) continue;
+    const newestRef = tenantRuns[0]!.run;
+    if ((newestRef.finishedAt ?? "") > (latestRunRef.finishedAt ?? "")) {
+      latestRunRef = newestRef;
+    }
+    const seenInTenant = new Set<string>();
+    for (const entry of tenantRuns) {
+      for (const f of entry.findings) {
+        const base = f.checkId.replace(/\.\d+$/, "");
+        if (seenInTenant.has(base)) continue;
+        seenInTenant.add(base);
+        const existing = mergedByBase.get(base);
+        if (!existing || findingSeverityRank(f.status) > findingSeverityRank(existing.status)) {
+          mergedByBase.set(base, f);
+        }
+      }
+    }
+  }
+
+  return [{ run: latestRunRef, findings: [...mergedByBase.values()] }];
 }
 
 export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[] {
@@ -248,10 +312,10 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const tenantId = requireParam(ctx, "tenantId");
     requireTenantInScope(caller, tenantId);
 
-    const [environmentProfile, runEntries, allDecisions, enrolments, policyFindings, deviceFindings, tenantName] =
+    const [environmentProfile, defaultRunEntries, allDecisions, enrolments, policyFindings, defaultDeviceFindings, tenantName] =
       await Promise.all([
         options.getEnvironmentProfile(tenantId),
-        loadTenantRuns(options.runs, tenantId),
+        loadScopedRuns(options, tenantId),
         options.store.listDecisions(tenantId),
         options.enrolments ? options.enrolments.listEnrolments(tenantId) : Promise.resolve([]),
         options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
@@ -259,24 +323,54 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
         options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
       ]);
 
-    const frameworks = buildFrameworkHubCards({
-      catalogs: options.catalogs(),
-      tenantId,
-      tenantName,
-      environmentProfile,
-      runs: runEntries,
-      allDecisions,
-      enrolments,
-      policyFindings,
-      deviceFindings,
-      now: now(),
-    });
+    const catalogs = options.catalogs();
+    let frameworks;
+    if (options.resolveFrameworkTenantIds) {
+      const defaultTargets = (await options.resolveFrameworkTenantIds(tenantId)).join(",");
+      const perCatalogCards = await Promise.all(
+        catalogs.map(async (catalog) => {
+          const fwId = catalog.meta.frameworkId;
+          const fwTargets = (await options.resolveFrameworkTenantIds!(tenantId, fwId)).join(",");
+          const fwRuns = fwTargets === defaultTargets ? defaultRunEntries : await loadScopedRuns(options, tenantId, fwId);
+          const fwDevices =
+            fwTargets === defaultTargets || !options.getDeviceFindings
+              ? defaultDeviceFindings
+              : await options.getDeviceFindings(tenantId, fwId);
+          return buildFrameworkHubCards({
+            catalogs: [catalog],
+            tenantId,
+            tenantName,
+            environmentProfile,
+            runs: fwRuns,
+            allDecisions,
+            enrolments,
+            policyFindings,
+            deviceFindings: fwDevices,
+            now: now(),
+          })[0]!;
+        }),
+      );
+      frameworks = perCatalogCards;
+    } else {
+      frameworks = buildFrameworkHubCards({
+        catalogs,
+        tenantId,
+        tenantName,
+        environmentProfile,
+        runs: defaultRunEntries,
+        allDecisions,
+        enrolments,
+        policyFindings,
+        deviceFindings: defaultDeviceFindings,
+        now: now(),
+      });
+    }
 
     const body: FrameworkHubView = {
       tenantId,
       tenantName,
       environmentProfile,
-      latestRun: runEntries[0]?.run ?? null,
+      latestRun: defaultRunEntries[0]?.run ?? null,
       frameworks,
     };
     return { status: 200, body };
@@ -292,10 +386,10 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const catalog = findCatalog(frameworkId);
     const [environmentProfile, runEntries, decisions, policyFindings, deviceFindings, tenantName] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
-      loadTenantRuns(options.runs, tenantId),
+      loadScopedRuns(options, tenantId, frameworkId),
       options.store.listDecisions(tenantId, frameworkId),
       options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
-      options.getDeviceFindings ? options.getDeviceFindings(tenantId) : Promise.resolve([]),
+      options.getDeviceFindings ? options.getDeviceFindings(tenantId, frameworkId) : Promise.resolve([]),
       options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
 
@@ -520,7 +614,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       allowedTenants.map(async (t) => {
         const [environmentProfile, runs, decisions, policyFindings, deviceFindings] = await Promise.all([
           options.getEnvironmentProfile(t.id),
-          loadTenantRuns(options.runs, t.id),
+          loadScopedRuns(options, t.id),
           options.store.listDecisions(t.id),
           options.getPolicyFindings ? options.getPolicyFindings(t.id) : Promise.resolve([]),
           options.getDeviceFindings ? options.getDeviceFindings(t.id) : Promise.resolve([]),
@@ -577,10 +671,10 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       allowedTenants.map(async (t) => {
         const [environmentProfile, runs, decisions, policyFindings, deviceFindings] = await Promise.all([
           options.getEnvironmentProfile(t.id),
-          loadTenantRuns(options.runs, t.id),
+          loadScopedRuns(options, t.id, catalog.meta.frameworkId),
           options.store.listDecisions(t.id, catalog.meta.frameworkId),
           options.getPolicyFindings ? options.getPolicyFindings(t.id) : Promise.resolve([]),
-          options.getDeviceFindings ? options.getDeviceFindings(t.id) : Promise.resolve([]),
+          options.getDeviceFindings ? options.getDeviceFindings(t.id, catalog.meta.frameworkId) : Promise.resolve([]),
         ]);
         return {
           tenantId: t.id,

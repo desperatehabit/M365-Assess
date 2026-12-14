@@ -2882,7 +2882,71 @@ export function resolveDemoResponse(url: string, method = "GET"): DemoResolvedRe
     };
   }
 
-  // ─── Tenants, Groups, Variables, GDAP ──────────────────────────────────────
+  // ─── Clients, Tenants, Groups, Variables, GDAP ─────────────────────────────
+  if (pathname === "/v1/clients" || pathname.startsWith("/v1/clients/")) {
+    const primaryDemoTenants = DEMO_TENANTS.slice(0, 2);
+    const demoClients = [
+      {
+        id: "cli_demo_contoso",
+        displayName: "Contoso Defense (Demo Multi-Tenant)",
+        legalName: "Contoso Defense Systems LLC",
+        status: "active",
+        serviceTier: "CMMC L2 Managed",
+        industry: "Defense Manufacturing",
+        primaryContactName: "Alex Rivera",
+        primaryContactEmail: "alex.rivera@contoso.demo.example.com",
+        primaryContactPhone: "555-0199",
+        securityContactName: "Morgan Lee",
+        securityContactEmail: "security@contoso.demo.example.com",
+        defaultPolicyApproverName: "Alex Rivera",
+        defaultPolicyApproverTitle: "VP Operations",
+        sites: [
+          { id: "hq", name: "Main HQ", address: "100 Example Way", cityState: "Huntsville, AL", isPrimary: true, notes: null },
+        ],
+        tags: ["cmmc-l2", "multi-tenant"],
+        notes: "Simulated multi-tenant client with Commercial + GCC High CUI enclave.",
+        createdBy: "demo-seed",
+        createdAt: "2026-01-15T12:00:00.000Z",
+        updatedAt: "2026-06-01T12:00:00.000Z",
+        deletedAt: null,
+        tenants: primaryDemoTenants.map((t, idx) => ({
+          clientId: "cli_demo_contoso",
+          tenantId: t.id,
+          label: idx === 0 ? "Corporate M365" : "GCC High CUI Enclave",
+          role: idx === 0 ? "commercial" : "gcc-high",
+          isPrimary: idx === 0,
+          inComplianceScope: true,
+          isCuiBoundary: idx === 1,
+          linkedBy: "demo-seed",
+          linkedAt: "2026-01-15T12:00:00.000Z",
+          updatedAt: "2026-06-01T12:00:00.000Z",
+          displayName: t.displayName,
+          defaultDomain: t.defaultDomain,
+          initialDomain: t.initialDomain,
+          environment: idx === 0 ? "global" : "gcc-high",
+          tenantStatus: t.status,
+        })),
+        frameworkScopes: [],
+        counts: {
+          tenantCount: primaryDemoTenants.length,
+          deviceCount: 12,
+          agentCount: 4,
+          activeAgentCount: 4,
+          rmmMapCount: 1,
+          enrolledFrameworkCount: 2,
+          policyCount: 8,
+          openPoamCount: 3,
+          evidenceCount: 18,
+        },
+      },
+    ];
+    if (pathname === "/v1/clients") {
+      return { status: 200, body: { items: demoClients, total: demoClients.length } };
+    }
+    const clientId = safeDecode(pathname.slice("/v1/clients/".length).split("/")[0] ?? "");
+    const match = demoClients.find((c) => c.id === clientId) ?? demoClients[0];
+    return { status: 200, body: match };
+  }
   if (pathname === "/v1/tenants") {
     return { status: 200, body: { items: DEMO_TENANTS, totalCount: DEMO_TENANTS.length, nextCursor: null } };
   }

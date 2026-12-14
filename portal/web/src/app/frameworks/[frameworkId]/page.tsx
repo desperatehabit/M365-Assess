@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { FrameworkWorksheet } from "../../../components/frameworks/FrameworkWorksheet";
 import { usePermission } from "../../../components/PermissionGate";
 import { RequireTenant } from "../../../components/shell/RequireTenant";
-import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { useCurrentClientScopeId } from "../../../lib/useCurrentClient";
 
 const REMEDIATION_PLAN_PERMISSION = "Remediation.Plan";
 const REMEDIATION_APPLY_PERMISSION = "Remediation.Apply";
@@ -14,7 +14,7 @@ const RUNS_CREATE_LEGACY_PERMISSION = "runs.create";
 
 function FrameworkWorksheetInner({ frameworkId }: { readonly frameworkId: string }): ReactElement {
   const searchParams = useSearchParams();
-  const tenantId = resolveTenantId(searchParams.get("tenantId"), useCurrentTenantId());
+  const tenantId = useCurrentClientScopeId(searchParams.get("clientId") ?? searchParams.get("tenantId"));
   const canPlan = usePermission(REMEDIATION_PLAN_PERMISSION) === true;
   const canApply = usePermission(REMEDIATION_APPLY_PERMISSION) === true;
   const canWriteRuns = usePermission(RUNS_WRITE_PERMISSION) === true;

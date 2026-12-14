@@ -99,6 +99,8 @@ export interface FleetDeviceDbRow {
   vendor: string | null;
   model: string | null;
   ipAddress: string | null;
+  enclaveTenantId: string | null;
+  siteLabel: string | null;
   lastSeenAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -161,6 +163,8 @@ export interface RmmClientMapDbRow {
   externalOrgName: string;
   tenantId: string;
   role: string;
+  enclaveTenantId: string | null;
+  siteLabel: string | null;
   confidenceNote: string | null;
   mappedBy: string;
   updatedAt: string;
@@ -181,6 +185,8 @@ export interface AgentEnrolmentTokenDbRow {
   id: string;
   tenantId: string;
   label: string;
+  enclaveTenantId: string | null;
+  siteLabel: string | null;
   tokenHash: string;
   maxUses: number;
   uses: number;
@@ -201,6 +207,8 @@ export interface PortalAgentDbRow {
   version: string;
   role: string;
   state: string;
+  enclaveTenantId: string | null;
+  siteLabel: string | null;
   credentialHash: string;
   lastCheckInAt: string | null;
   lastResultStatus: string | null;
@@ -225,6 +233,8 @@ export interface UpsertDeviceFromSourceInput {
   vendor?: string | null;
   model?: string | null;
   ipAddress?: string | null;
+  enclaveTenantId?: string | null;
+  siteLabel?: string | null;
   lastSeenAt?: string | null;
   actor: string;
   timestamp?: string;
@@ -263,6 +273,8 @@ export interface UpsertRmmClientMapInput {
   externalOrgName: string;
   tenantId: string;
   role: string;
+  enclaveTenantId?: string | null;
+  siteLabel?: string | null;
   confidenceNote?: string | null;
   actor: string;
   timestamp?: string;
@@ -281,6 +293,8 @@ export interface UpsertSourceAssignmentInput {
 export interface CreateAgentTokenInput {
   tenantId: string;
   label: string;
+  enclaveTenantId?: string | null;
+  siteLabel?: string | null;
   tokenHash: string;
   maxUses: number;
   expiresAt: string;
@@ -293,6 +307,8 @@ export interface RegisterAgentInput {
   tenantId: string;
   version: string;
   role?: string;
+  enclaveTenantId?: string | null;
+  siteLabel?: string | null;
   credentialHash: string;
   timestamp?: string;
 }
@@ -335,6 +351,8 @@ function mapDeviceRow(row: Row): FleetDeviceDbRow {
     vendor: row["vendor"] == null ? null : String(row["vendor"]),
     model: row["model"] == null ? null : String(row["model"]),
     ipAddress: row["ip_address"] == null ? null : String(row["ip_address"]),
+    enclaveTenantId: row["enclave_tenant_id"] == null ? null : String(row["enclave_tenant_id"]),
+    siteLabel: row["site_label"] == null ? null : String(row["site_label"]),
     lastSeenAt: row["last_seen_at"] == null ? null : String(row["last_seen_at"]),
     createdAt: String(row["created_at"]),
     updatedAt: String(row["updated_at"]),
@@ -401,6 +419,8 @@ function mapClientMapRow(row: Row): RmmClientMapDbRow {
     externalOrgName: String(row["external_org_name"]),
     tenantId: String(row["tenant_id"]),
     role: String(row["role"]),
+    enclaveTenantId: row["enclave_tenant_id"] == null ? null : String(row["enclave_tenant_id"]),
+    siteLabel: row["site_label"] == null ? null : String(row["site_label"]),
     confidenceNote: row["confidence_note"] == null ? null : String(row["confidence_note"]),
     mappedBy: String(row["mapped_by"]),
     updatedAt: String(row["updated_at"]),
@@ -425,6 +445,8 @@ function mapTokenRow(row: Row): AgentEnrolmentTokenDbRow {
     id: String(row["id"]),
     tenantId: String(row["tenant_id"]),
     label: String(row["label"]),
+    enclaveTenantId: row["enclave_tenant_id"] == null ? null : String(row["enclave_tenant_id"]),
+    siteLabel: row["site_label"] == null ? null : String(row["site_label"]),
     tokenHash: String(row["secretHash"]),
     maxUses: Number(row["max_uses"]),
     uses: Number(row["uses"]),
@@ -447,6 +469,8 @@ function mapAgentRow(row: Row): PortalAgentDbRow {
     version: String(row["version"]),
     role: String(row["role"]),
     state: String(row["state"]),
+    enclaveTenantId: row["enclave_tenant_id"] == null ? null : String(row["enclave_tenant_id"]),
+    siteLabel: row["site_label"] == null ? null : String(row["site_label"]),
     credentialHash: String(row["secretHash"]),
     lastCheckInAt: row["last_checkin_at"] == null ? null : String(row["last_checkin_at"]),
     lastResultStatus: row["last_result_status"] == null ? null : String(row["last_result_status"]),
@@ -625,6 +649,8 @@ export class SqliteFleetDevicesRepository {
     const vendor = normalizeOptional(input.vendor);
     const model = normalizeOptional(input.model);
     const ipAddress = normalizeOptional(input.ipAddress);
+    const enclaveTenantId = normalizeOptional(input.enclaveTenantId);
+    const siteLabel = normalizeOptional(input.siteLabel);
     const lastSeenAt = normalizeOptional(input.lastSeenAt) ?? now;
 
     const tx = this.db.transaction((): string => {
@@ -691,6 +717,8 @@ export class SqliteFleetDevicesRepository {
                  vendor = COALESCE(?, vendor),
                  model = COALESCE(?, model),
                  ip_address = COALESCE(?, ip_address),
+                 enclave_tenant_id = COALESCE(?, enclave_tenant_id),
+                 site_label = COALESCE(?, site_label),
                  last_seen_at = ?, updated_at = ?
              WHERE id = ?`,
           )
@@ -705,6 +733,8 @@ export class SqliteFleetDevicesRepository {
             vendor,
             model,
             ipAddress,
+            enclaveTenantId,
+            siteLabel,
             newerLastSeen,
             now,
             deviceId,
@@ -714,8 +744,8 @@ export class SqliteFleetDevicesRepository {
         this.db
           .prepare(
             `INSERT INTO fleet_devices
-             (id, tenant_id, kind, platform, hostname, serial, mac_address, os_name, os_version, vendor, model, ip_address, last_seen_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, tenant_id, kind, platform, hostname, serial, mac_address, os_name, os_version, vendor, model, ip_address, enclave_tenant_id, site_label, last_seen_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             deviceId,
@@ -730,6 +760,8 @@ export class SqliteFleetDevicesRepository {
             vendor,
             model,
             ipAddress,
+            enclaveTenantId,
+            siteLabel,
             lastSeenAt,
             now,
             now,
@@ -1001,6 +1033,13 @@ export class SqliteFleetDevicesRepository {
     return rows.map(mapClientMapRow);
   }
 
+  listClientMapsForTenant(tenantId: string): RmmClientMapDbRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM rmm_client_maps WHERE tenant_id = ? ORDER BY external_org_name ASC")
+      .all(tenantId) as Row[];
+    return rows.map(mapClientMapRow);
+  }
+
   replaceClientMaps(
     connectionId: string,
     entries: readonly Omit<UpsertRmmClientMapInput, "connectionId" | "actor" | "timestamp">[],
@@ -1013,8 +1052,8 @@ export class SqliteFleetDevicesRepository {
       this.db.prepare("DELETE FROM rmm_client_maps WHERE connection_id = ?").run(connectionId);
       const stmt = this.db.prepare(
         `INSERT INTO rmm_client_maps
-         (id, connection_id, external_org_id, external_org_name, tenant_id, role, confidence_note, mapped_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, connection_id, external_org_id, external_org_name, tenant_id, role, enclave_tenant_id, site_label, confidence_note, mapped_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const e of entries) {
         stmt.run(
@@ -1024,6 +1063,8 @@ export class SqliteFleetDevicesRepository {
           e.externalOrgName.trim(),
           e.tenantId.trim(),
           e.role,
+          normalizeOptional(e.enclaveTenantId),
+          normalizeOptional(e.siteLabel),
           normalizeOptional(e.confidenceNote),
           actor,
           now,
@@ -1087,10 +1128,21 @@ export class SqliteFleetDevicesRepository {
     this.db
       .prepare(
         `INSERT INTO agent_enrolment_tokens
-         (id, tenant_id, label, secretHash, max_uses, uses, expires_at, revoked_at, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)`,
+         (id, tenant_id, label, enclave_tenant_id, site_label, secretHash, max_uses, uses, expires_at, revoked_at, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)`,
       )
-      .run(id, input.tenantId, input.label.trim(), input.tokenHash, input.maxUses, input.expiresAt, input.actor, now);
+      .run(
+        id,
+        input.tenantId,
+        input.label.trim(),
+        normalizeOptional(input.enclaveTenantId),
+        normalizeOptional(input.siteLabel),
+        input.tokenHash,
+        input.maxUses,
+        input.expiresAt,
+        input.actor,
+        now,
+      );
 
     const saved = mapTokenRow(
       this.db.prepare("SELECT * FROM agent_enrolment_tokens WHERE id = ?").get(id) as Row,
@@ -1140,8 +1192,8 @@ export class SqliteFleetDevicesRepository {
     this.db
       .prepare(
         `INSERT INTO portal_agents
-         (id, device_id, tenant_id, version, role, state, secretHash, last_checkin_at, last_result_status, last_result_count, enrolled_at, revoked_at)
-         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, NULL, 0, ?, NULL)`,
+         (id, device_id, tenant_id, version, role, state, enclave_tenant_id, site_label, secretHash, last_checkin_at, last_result_status, last_result_count, enrolled_at, revoked_at)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, NULL, 0, ?, NULL)`,
       )
       .run(
         id,
@@ -1149,6 +1201,8 @@ export class SqliteFleetDevicesRepository {
         input.tenantId,
         input.version,
         input.role ?? "endpoint",
+        normalizeOptional(input.enclaveTenantId),
+        normalizeOptional(input.siteLabel),
         input.credentialHash,
         now,
         now,

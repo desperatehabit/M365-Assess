@@ -2,6 +2,7 @@
 
 import React, { type CSSProperties, type ReactElement } from "react";
 import { AddTenantWizard } from "../../../components/AddTenantWizard";
+import { linkTenantToClient } from "../../../lib/clientsApi";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -68,9 +69,27 @@ export default function NewTenantPage(): ReactElement {
     return res.json();
   };
 
-  const handleComplete = (result: Record<string, unknown>): void => {
-    const tenant = result["tenant"] as { id?: string } | undefined;
+  const handleComplete = async (result: Record<string, unknown>): Promise<void> => {
+    const tenant = result["tenant"] as { id?: string; displayName?: string; environment?: string } | undefined;
     const destId = tenant?.id;
+    const clientId =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("clientId")?.trim() : null;
+    if (clientId && destId) {
+      try {
+        const isGov = (tenant?.environment ?? "").toLowerCase().includes("gcc") || (tenant?.environment ?? "").toLowerCase().includes("usgov");
+        await linkTenantToClient(clientId, {
+          tenantId: destId,
+          label: tenant?.displayName ?? "",
+          role: isGov ? "gcc-high" : "commercial",
+          inComplianceScope: true,
+          isCuiBoundary: isGov,
+        });
+      } catch {
+        // Non-fatal: operator can still link manually on the Client page.
+      }
+      window.location.href = `/clients/${encodeURIComponent(clientId)}?tab=tenants`;
+      return;
+    }
     if (destId) {
       window.location.href = `/tenants/${destId}`;
     } else {

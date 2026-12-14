@@ -1,6 +1,6 @@
 # M365-Assess Portal — Production Readiness, Security & Onboarding Runbook
 
-_Last updated: 2026-12-10 (MASTER_PLAN Phase 11)._
+_Last updated: 2026-12-14 (MASTER_PLAN Phase 11 + First-Class MSP Clients)._
 
 This runbook covers hosting, TLS & security hardening, portal self-backup & disaster recovery, and end-to-end **Microsoft 365 Business Premium** client onboarding.
 
@@ -82,28 +82,31 @@ node portal/scripts/portal-backup.mjs restore `
 
 Follow this end-to-end procedure for each standard MSP client on **Microsoft 365 Business Premium** (127 applicable CIS M365 v6.0.1 controls; 12 E5/P2-only controls automatically flagged as `Not Licensed`):
 
-1. **Onboard Tenant & Credentials (`/tenants` → Onboard):**
-   - Register the certificate-based **Reader** app (assessment & read-only workers) and opt-in **Operator** app (remediation & Intune baseline deployment).
-   - Complete the one-time Fabric / Power BI tenant admin step documented in `docs/user/POWER-BI-SETUP.md`.
-   - Click **Test Connection** to confirm Graph, Exchange Online, Teams, SharePoint, and Power BI access.
-2. **Configure Client Environment Profile (`/tenants/:id` → Environment Profile tab):**
+1. **Create Client Profile (`/clients` → Add Client):**
+   - Create the MSP Client record with legal entity name (auto-populates Policies & SSP), primary & security contacts, default policy approver, and physical office sites. Works even before any M365 tenant is attached.
+   - Select the Client in the top bar; all compliance, policy, evidence, agent, and network pages automatically scope to the active Client.
+2. **Onboard & Link M365 Tenant(s) (`/clients/:id` → M365 Tenants & Enclaves tab):**
+   - Click **+ Onboard New M365 Tenant** (or attach an existing unlinked tenant). Register the certificate-based **Reader** app (assessment & read-only workers) and opt-in **Operator** app (remediation & Intune baseline deployment).
+   - For multi-tenant / CMMC clients (e.g., Commercial Corporate + GCC High CUI enclave), link each tenant with its role (`Commercial Corporate`, `GCC High`, `CUI Enclave`, `Subsidiary`), toggle **CUI Assessment Boundary** on enclave tenants, and optionally override **Per-Framework M365 Tenant Scope** (by default, CMMC / NIST 800-171 narrows to CUI-boundary tenants while CIS Controls v8 rolls up all in-scope tenants using strictest-fails).
+   - Complete the one-time Fabric / Power BI tenant admin step documented in `docs/user/POWER-BI-SETUP.md`, and click **Test Connection** on `/tenants/:id` to confirm Graph, Exchange Online, Teams, SharePoint, and Power BI access.
+3. **Configure Client Environment Profile (`/clients/:id` → Environment Profile tab):**
    - Select active surfaces (`m365`, `endpoint-windows`, `network`, `wireless`, `documentation`, plus `server-windows` / `server-linux` / `hypervisor` if present) and vendor stack (e.g., SonicWall FIPS, UniFi, Hyper-V, Intune-only).
    - Irrelevant controls automatically scope to `not-applicable` with explainable reasons, and manual checks select the client's exact vendor remediation playbooks.
-3. **Enrol Frameworks (`/frameworks`):**
+4. **Enrol Frameworks (`/frameworks`):**
    - Enrol **CIS Controls v8 (IG1/IG2)** as the standard MSP baseline (plus **CIS M365 v6.0.1**, **HIPAA**, or **CMMC 2.0** if regulated).
    - Verify tenant Evidence Locker retention policy (`GET/PUT /v1/tenants/:id/evidence/policy`, default **6 years / 2,190 days**).
-4. **Run Baseline M365 Assessment (`/runs`):**
-   - Launch a full assessment run. Findings automatically populate `/cis-benchmark`, `/frameworks/*`, and the immutable **Evidence Locker** (`/evidence`) with zero manual operator action.
-5. **Connect Endpoint, Server & Network Telemetry:**
+5. **Run Baseline M365 Assessment (`/runs`):**
+   - Launch a full assessment run (for multi-tenant clients, switch enclaves with the top-bar Tenant/Enclave sub-selector to run each tenant). Findings automatically roll up into `/cis-benchmark`, `/frameworks/*`, and the immutable **Evidence Locker** (`/evidence`) with zero manual operator action.
+6. **Connect Endpoint, Server & Network Telemetry (`/clients/:id` → Agents, RMM & Network tab):**
    - **Workstations (Intune-first):** Import your licensed CIS Windows 11 Build Kit via `Import-IntuneBaselinePackage.ps1` into `/intune/cis-baselines`, run **Preview Live Conflicts**, deploy to the **Pilot Ring** first, then run **Live Intune Readback** (`Compare-IntuneBaselineDrift.ps1`) to automate `WIN-*` controls.
-   - **Windows / Linux Servers:** Enrol the read-only first-party Go posture agent (`/devices/agents`) or map the client's NinjaOne / ConnectWise Automate connection (`/devices/all`).
-   - **Network & Wireless:** Connect Auvik or NinjaOne NMS, or record manual devices + network boundary diagram on `/devices/network`.
-6. **Remediate & Attest (`/cis-benchmark` & `/frameworks/cis-controls-v8`):**
+   - **Windows / Linux / macOS Servers & Workstations:** Generate a Client-scoped enrolment token right in `/clients/:id` (with optional **Enclave/Tenant** and **Physical Site** tags) to enrol the read-only Go posture agent, or map the client's NinjaOne / ConnectWise Automate org on `/devices/all`.
+   - **Network & Wireless:** Connect Auvik or NinjaOne NMS, import collector JSON / offline firewall config backups, or record manual devices + network boundary diagram on `/devices/network`.
+7. **Remediate & Attest (`/cis-benchmark` & `/frameworks/cis-controls-v8`):**
    - Configure per-tenant remediation inputs and allow-list on `/remediation`.
    - Apply approved M365 remediations (before/after evidence captured automatically) and trigger batched section re-assessment.
    - Record manual decisions (with justification, owner, and review date) for remaining manual checks; open/track POA&M items on `/poam`.
-7. **Publish Client Policies (`/policies`):**
-   - Instantiate the client's policy set from the 20 built-in templates (variables auto-filled from tenant + Environment Profile), record approval, and publish immutable SHA-256 versions into Evidence Locker to satisfy documentation controls.
-8. **Review Coverage Gaps & Produce Assessor Deliverables:**
+8. **Publish Client Policies (`/policies`):**
+   - Instantiate the client's policy set from the 20 built-in templates (variables auto-filled from Client legal name + primary domain + Environment Profile), record approval, and publish immutable SHA-256 versions into Evidence Locker to satisfy documentation controls.
+9. **Review Coverage Gaps & Produce Assessor Deliverables:**
    - Check `/frameworks/coverage-gaps` to verify manual vs. automated coverage across surfaces/OSes.
    - Export the **CIS Deliverable** (Word/HTML/CSV/JSON), **SSP & POA&M** (`/ssp`, `/poam`), and offline-verifiable **Auditor Evidence ZIP** (`/evidence`) containing `README.txt`, `manifest.json`, `index.csv`, and SHA-256-verified artifacts.

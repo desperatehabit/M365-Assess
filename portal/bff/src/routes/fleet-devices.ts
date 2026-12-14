@@ -179,6 +179,8 @@ function mapTokenPublic(row: ReturnType<SqliteFleetDevicesRepository["listEnrolm
     id: row.id,
     tenantId: row.tenantId,
     label: row.label,
+    enclaveTenantId: row.enclaveTenantId,
+    siteLabel: row.siteLabel,
     maxUses: row.maxUses,
     uses: row.uses,
     expiresAt: row.expiresAt,
@@ -211,6 +213,8 @@ function mapAgentPublic(
     version: row.version,
     role: (row.role === "collector" ? "collector" : "endpoint"),
     state,
+    enclaveTenantId: row.enclaveTenantId,
+    siteLabel: row.siteLabel,
     lastCheckInAt: row.lastCheckInAt,
     lastResultStatus: row.lastResultStatus,
     lastResultCount: row.lastResultCount,
@@ -450,6 +454,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
         externalOrgName: requireString(r, "externalOrgName", 200),
         tenantId,
         role,
+        enclaveTenantId: optionalString(r, "enclaveTenantId", 120),
+        siteLabel: optionalString(r, "siteLabel", 150),
         confidenceNote: optionalString(r, "confidenceNote", 400),
       };
     });
@@ -714,6 +720,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     const saved = options.repo.createEnrolmentToken({
       tenantId,
       label,
+      enclaveTenantId: optionalString(body, "enclaveTenantId", 120),
+      siteLabel: optionalString(body, "siteLabel", 150),
       tokenHash: generated.hash,
       maxUses,
       expiresAt,
@@ -789,6 +797,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
       macAddress,
       osName: optionalString(body, "osName", 200),
       osVersion: optionalString(body, "osVersion", 200),
+      enclaveTenantId: consumed.enclaveTenantId,
+      siteLabel: consumed.siteLabel,
       lastSeenAt: nowIso,
       actor: "portal-agent",
       timestamp: nowIso,
@@ -800,6 +810,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
       tenantId: consumed.tenantId,
       version: agentVersion,
       role: "endpoint",
+      enclaveTenantId: consumed.enclaveTenantId,
+      siteLabel: consumed.siteLabel,
       credentialHash: secret.hash,
       timestamp: nowIso,
     });
