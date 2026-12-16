@@ -14,7 +14,7 @@ import (
 
 const (
 	// Agent is reported to the portal as agentVersion.
-	Agent = "0.3.0"
+	Agent = "0.3.1"
 	// CheckSet identifies the compiled-in check set. The portal returns the
 	// version it expects at enrolment; a mismatch is logged, never acted on.
 	CheckSet = "1.2.0"
