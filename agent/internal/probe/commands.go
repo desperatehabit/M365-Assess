@@ -47,10 +47,10 @@ const (
 
 // Linux command IDs.
 const (
-	CmdSshdEffectiveConfig CommandID = "linux-sshd-effective-config"
-	CmdNftListRuleset      CommandID = "linux-nft-list-ruleset"
-	CmdAptConfigDump       CommandID = "linux-apt-config-dump"
-	CmdAptSimulateUpgrade  CommandID = "linux-apt-simulate-upgrade"
+	CmdSshdEffectiveConfig  CommandID = "linux-sshd-effective-config"
+	CmdNftListRuleset       CommandID = "linux-nft-list-ruleset"
+	CmdAptConfigDump        CommandID = "linux-apt-config-dump"
+	CmdAptSimulateUpgrade   CommandID = "linux-apt-simulate-upgrade"
 	CmdAuditctlList         CommandID = "linux-auditctl-list"
 	CmdSsListening          CommandID = "linux-ss-listening"
 	CmdLinuxMeshAgentNodeID CommandID = "linux-meshagent-nodeid"
