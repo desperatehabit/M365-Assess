@@ -67,6 +67,24 @@ type collection struct {
 
 func (a *App) collect(ctx context.Context, kindOverride string, cfg Config) collection {
 	device := a.device(ctx, kindOverride)
+	if cfg.RemoteControl != nil {
+		rc := &portal.RemoteControlLink{}
+		if device.RemoteControl != nil {
+			*rc = *device.RemoteControl
+		}
+		if cfg.RemoteControl.MeshNodeID != "" {
+			rc.MeshNodeID = cfg.RemoteControl.MeshNodeID
+		}
+		if cfg.RemoteControl.MeshGroupID != "" {
+			rc.MeshGroupID = cfg.RemoteControl.MeshGroupID
+		}
+		if cfg.RemoteControl.RustDeskID != "" {
+			rc.RustDeskID = cfg.RemoteControl.RustDeskID
+		}
+		if rc.MeshNodeID != "" || rc.MeshGroupID != "" || rc.RustDeskID != "" {
+			device.RemoteControl = rc
+		}
+	}
 	list := checks.For(a.Host.OS(), device.Kind)
 	results := checks.RunAll(ctx, a.Host, list, checks.Options{AllowedLocalAdmins: cfg.AllowedLocalAdmins})
 	return collection{device: device, results: results}

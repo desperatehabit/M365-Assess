@@ -19,7 +19,7 @@ const maxFileSize = 1 << 20
 
 // linuxBinDirs is where allowlisted executables are looked up. PATH is never
 // consulted.
-var linuxBinDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}
+var linuxBinDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/bin", "/usr/local/mesh_services/meshagent"}
 
 // linuxEnv is the whole environment given to child processes: a fixed PATH
 // and the C locale, so output parses the same on every system.

@@ -32,6 +32,17 @@ type Config struct {
 	// EvidenceRefreshDays is how old an uploaded extract may get before it is
 	// uploaded again. Zero means the default.
 	EvidenceRefreshDays int `json:"evidenceRefreshDays"`
+	// RemoteControl holds optional non-secret operator-supplied remote-control
+	// identifiers (e.g. a RustDesk ID on Windows) merged with auto-discovered
+	// MeshAgent identifiers on check-in.
+	RemoteControl *ConfigRemoteControl `json:"remoteControl,omitempty"`
+}
+
+// ConfigRemoteControl holds optional non-secret remote-control overrides.
+type ConfigRemoteControl struct {
+	MeshNodeID  string `json:"meshNodeId,omitempty"`
+	MeshGroupID string `json:"meshGroupId,omitempty"`
+	RustDeskID  string `json:"rustdeskId,omitempty"`
 }
 
 // loadConfig reads the configuration file. With no --config flag the default

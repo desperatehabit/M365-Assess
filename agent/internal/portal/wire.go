@@ -80,16 +80,26 @@ type Finding struct {
 	Evidence         map[string]any `json:"evidence"`
 }
 
+// RemoteControlLink holds non-secret local MeshCentral / RustDesk identifiers
+// discovered on the host so the portal can auto-link the device for remote
+// control without manual copy-paste.
+type RemoteControlLink struct {
+	MeshNodeID  string `json:"meshNodeId,omitempty"`
+	MeshGroupID string `json:"meshGroupId,omitempty"`
+	RustDeskID  string `json:"rustdeskId,omitempty"`
+}
+
 // CheckinRequest is the body of POST /v1/agent/checkin.
 type CheckinRequest struct {
-	AgentID      string    `json:"agentId"`
-	AgentVersion string    `json:"agentVersion"`
-	Hostname     string    `json:"hostname,omitempty"`
-	OSName       string    `json:"osName,omitempty"`
-	OSVersion    string    `json:"osVersion,omitempty"`
-	IPAddress    string    `json:"ipAddress,omitempty"`
-	Facts        []Fact    `json:"facts"`
-	Findings     []Finding `json:"findings,omitempty"`
+	AgentID       string             `json:"agentId"`
+	AgentVersion  string             `json:"agentVersion"`
+	Hostname      string             `json:"hostname,omitempty"`
+	OSName        string             `json:"osName,omitempty"`
+	OSVersion     string             `json:"osVersion,omitempty"`
+	IPAddress     string             `json:"ipAddress,omitempty"`
+	RemoteControl *RemoteControlLink `json:"remoteControl,omitempty"`
+	Facts         []Fact             `json:"facts"`
+	Findings      []Finding          `json:"findings,omitempty"`
 }
 
 // CheckinResponse is the 200 body of POST /v1/agent/checkin.
@@ -106,14 +116,15 @@ type CheckinResponse struct {
 
 // Device is the identity the agent reports about its host.
 type Device struct {
-	Hostname   string `json:"hostname"`
-	Kind       string `json:"kind"`
-	Platform   string `json:"platform"`
-	OSName     string `json:"osName"`
-	OSVersion  string `json:"osVersion"`
-	Serial     string `json:"serial,omitempty"`
-	MACAddress string `json:"macAddress,omitempty"`
-	IPAddress  string `json:"ipAddress,omitempty"`
+	Hostname      string             `json:"hostname"`
+	Kind          string             `json:"kind"`
+	Platform      string             `json:"platform"`
+	OSName        string             `json:"osName"`
+	OSVersion     string             `json:"osVersion"`
+	Serial        string             `json:"serial,omitempty"`
+	MACAddress    string             `json:"macAddress,omitempty"`
+	IPAddress     string             `json:"ipAddress,omitempty"`
+	RemoteControl *RemoteControlLink `json:"remoteControl,omitempty"`
 }
 
 // clamp shortens s to at most max UTF-16 code units, which is how the portal
@@ -180,13 +191,14 @@ func findingStatus(s checks.Status) string {
 // second fact for the same check, so sending both doubles every count.
 func NewCheckinRequest(agentID, agentVersion string, d Device, results []checks.Result, withFindings bool) CheckinRequest {
 	req := CheckinRequest{
-		AgentID:      agentID,
-		AgentVersion: clamp(agentVersion, maxAgentVersion),
-		Hostname:     clamp(d.Hostname, maxHostname),
-		OSName:       clamp(d.OSName, maxOSField),
-		OSVersion:    clamp(d.OSVersion, maxOSField),
-		IPAddress:    clamp(d.IPAddress, maxIPAddress),
-		Facts:        make([]Fact, 0, len(results)),
+		AgentID:       agentID,
+		AgentVersion:  clamp(agentVersion, maxAgentVersion),
+		Hostname:      clamp(d.Hostname, maxHostname),
+		OSName:        clamp(d.OSName, maxOSField),
+		OSVersion:     clamp(d.OSVersion, maxOSField),
+		IPAddress:     clamp(d.IPAddress, maxIPAddress),
+		RemoteControl: d.RemoteControl,
+		Facts:         make([]Fact, 0, len(results)),
 	}
 	for _, r := range results {
 		raw := r.Raw

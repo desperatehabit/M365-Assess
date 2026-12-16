@@ -21,12 +21,18 @@ var allowedExecutables = map[string]string{
 	"auditctl":       OSLinux,
 	"systemctl":      OSLinux,
 	"ss":             OSLinux,
+	"rustdesk":       OSLinux,
 	"sw_vers":        OSMacOS,
 	"ioreg":          OSMacOS,
 	"fdesetup":       OSMacOS,
 	"socketfilterfw": OSMacOS,
 	"spctl":          OSMacOS,
 	"profiles":       OSMacOS,
+}
+
+// crossPlatformExecutables are read-only tools approved on more than one OS.
+var crossPlatformExecutables = map[string]map[string]bool{
+	"meshagent": {OSLinux: true, OSMacOS: true},
 }
 
 // macOSArguments is the one argument list each macOS tool may be given. Every
@@ -40,6 +46,7 @@ var macOSArguments = map[string]string{
 	"socketfilterfw": "--getglobalstate",
 	"spctl":          "--status",
 	"profiles":       "status -type enrollment",
+	"meshagent":      "-nodeid",
 }
 
 // readOnlyCmdlets is every PowerShell cmdlet the scripts may call.
@@ -62,13 +69,19 @@ const dateFormatToken = "yyyy-MM"
 
 func TestAllowlistOnlyNamesKnownExecutables(t *testing.T) {
 	for _, c := range Commands() {
-		wantOS, ok := allowedExecutables[c.Exe]
-		if !ok {
-			t.Errorf("%s runs %q, which is not an approved executable", c.ID, c.Exe)
-			continue
-		}
-		if c.OS != wantOS {
-			t.Errorf("%s: %q is a %s program but the command is marked %s", c.ID, c.Exe, wantOS, c.OS)
+		if osMap, ok := crossPlatformExecutables[c.Exe]; ok {
+			if !osMap[c.OS] {
+				t.Errorf("%s: %q is not approved on %s", c.ID, c.Exe, c.OS)
+			}
+		} else {
+			wantOS, ok := allowedExecutables[c.Exe]
+			if !ok {
+				t.Errorf("%s runs %q, which is not an approved executable", c.ID, c.Exe)
+				continue
+			}
+			if c.OS != wantOS {
+				t.Errorf("%s: %q is a %s program but the command is marked %s", c.ID, c.Exe, wantOS, c.OS)
+			}
 		}
 		if strings.ContainsAny(c.Exe, `/\`) {
 			t.Errorf("%s: executable %q must be a bare name resolved against fixed directories", c.ID, c.Exe)
@@ -188,6 +201,14 @@ func TestLinuxCommandsCannotChangeTheSystem(t *testing.T) {
 			if strings.Join(c.Args, " ") != "-H -l -n -t -u" {
 				t.Errorf("%s: ss may only run \"-H -l -n -t -u\"", c.ID)
 			}
+		case "meshagent":
+			if strings.Join(c.Args, " ") != "-nodeid" {
+				t.Errorf("%s: meshagent may only run \"-nodeid\"", c.ID)
+			}
+		case "rustdesk":
+			if strings.Join(c.Args, " ") != "--get-id" {
+				t.Errorf("%s: rustdesk may only run \"--get-id\"", c.ID)
+			}
 		default:
 			t.Errorf("%s: %q has no rule in this test; add one before allowlisting it", c.ID, c.Exe)
 		}
@@ -276,6 +297,7 @@ func TestFileAllowlist(t *testing.T) {
 		"/sys/class/dmi/id/product_serial", "/proc/sys/kernel/osrelease", "/var/run/reboot-required",
 		"/usr/bin/unattended-upgrade", "/run/systemd/system", "/usr/sbin/sshd",
 		"/etc/sudoers", "/etc/sudoers.d/90-admins", "/etc/rsyslog.conf", "/etc/rsyslog.d/50-default.conf",
+		PathMeshAgentMsh,
 	}
 	refused := []string{
 		"", "etc/os-release", "/etc/shadow", "/etc/passwd", "/etc/ssh/../shadow", "/etc/ssh/../../root/.ssh/id_rsa",
@@ -284,6 +306,7 @@ func TestFileAllowlist(t *testing.T) {
 		"/etc/sudoers.d", "/etc/sudoers.d/../shadow", "/etc/sudoers.bak", "/etc/sudoers.d/../gshadow", "/etc/rsyslog.d",
 		"/etc/rsyslog.d/../shadow", "/etc/rsyslog.conf.d/x", "/etc/security/opasswd", "/etc/pam.d/common-auth",
 		"/etc/audit/audit.rules", "/var/log/auth.log", "/etc/krb5.keytab",
+		"/usr/local/mesh_services/meshagent/meshagent.db",
 	}
 	for _, p := range allowed {
 		if !FileAllowed(p) {
@@ -324,7 +347,7 @@ func TestRegistryAllowlist(t *testing.T) {
 		RegKeyWindowsSystemPolicy, RegKeyMDMSmartScreen, RegKeyEdgePolicy, RegKeyChromePolicy, RegKeyLAPSPolicyMDM,
 		RegKeyLAPSPolicyGPO, RegKeyLegacyLAPSPolicy, RegKeyTerminalServicesPolicy, RegKeyExplorerMachinePolicy,
 		RegKeyInstallerPolicy, RegKeyWinRMPolicy, RegKeyWinRMClientPolicy, RegKeyWinRMServicePolicy, RegKeyLanmanWorkstation,
-		RegKeyWDigest, RegKeySecureBootState,
+		RegKeyWDigest, RegKeySecureBootState, RegKeyMeshAgent2,
 	}
 	refused := []string{
 		"", `SAM`, `SECURITY\Policy\Secrets`, `SOFTWARE`, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies`,

@@ -115,6 +115,17 @@ func TestCheckinRequestShape(t *testing.T) {
 			t.Errorf("findings present: %s", data)
 		}
 	})
+	t.Run("remoteControl is included when present on Device", func(t *testing.T) {
+		dev := testDevice
+		dev.RemoteControl = &RemoteControlLink{MeshNodeID: "node//abc123", MeshGroupID: "mesh//grp1", RustDeskID: "123456789"}
+		req := NewCheckinRequest("agent-uuid", "0.1.0", dev, nil, false)
+		data, _ := json.Marshal(req)
+		for _, want := range []string{`"remoteControl"`, `"meshNodeId":"node//abc123"`, `"meshGroupId":"mesh//grp1"`, `"rustdeskId":"123456789"`} {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("check-in JSON missing %s: %s", want, data)
+			}
+		}
+	})
 	t.Run("no results still sends an empty facts array", func(t *testing.T) {
 		data, _ := json.Marshal(NewCheckinRequest("agent-uuid", "0.1.0", testDevice, nil, false))
 		if !strings.Contains(string(data), `"facts":[]`) {
