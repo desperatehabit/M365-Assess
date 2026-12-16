@@ -11,9 +11,8 @@ import (
 )
 
 // darwinBinDirs is where allowlisted executables are looked up. PATH is never
-// consulted. The last entry holds socketfilterfw, the Application Firewall's
-// own tool.
-var darwinBinDirs = []string{"/usr/bin", "/usr/sbin", "/usr/libexec/ApplicationFirewall"}
+// consulted. The last entries hold socketfilterfw and the MeshAgent binary.
+var darwinBinDirs = []string{"/usr/bin", "/usr/sbin", "/usr/libexec/ApplicationFirewall", "/usr/local/mesh_services/meshagent"}
 
 // darwinEnv is the whole environment given to child processes: a fixed PATH
 // and the C locale, so output parses the same on every system.

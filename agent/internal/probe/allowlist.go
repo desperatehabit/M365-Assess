@@ -56,6 +56,10 @@ const (
 	RegKeyLanmanWorkstation     = `SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters`
 	RegKeyWDigest               = `SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest`
 	RegKeySecureBootState       = `SYSTEM\CurrentControlSet\Control\SecureBoot\State`
+
+	// MeshCentral MeshAgent public node and mesh identifiers (non-secret; no
+	// private key or certificate material is stored under this key).
+	RegKeyMeshAgent2 = `SOFTWARE\Open Source\MeshAgent2`
 )
 
 // The client and service halves of the WinRM policy key.
@@ -94,6 +98,7 @@ var registryAllowlist = []string{
 	RegKeyLanmanWorkstation,
 	RegKeyWDigest,
 	RegKeySecureBootState,
+	RegKeyMeshAgent2,
 }
 
 // RegistryAllowed reports whether a HKEY_LOCAL_MACHINE key is one of the
@@ -133,6 +138,10 @@ const (
 	PathSudoersDir  = "/etc/sudoers.d"
 	PathRsyslogConf = "/etc/rsyslog.conf"
 	PathRsyslogDir  = "/etc/rsyslog.d"
+
+	// MeshCentral MeshAgent non-secret INI config (MeshID/MeshName). The
+	// agent's SQLite database (meshagent.db) stays outside the allowlist.
+	PathMeshAgentMsh = "/usr/local/mesh_services/meshagent/meshagent.msh"
 )
 
 // fileAllowlist: an entry ending in "/" allows everything beneath that
@@ -154,6 +163,7 @@ var fileAllowlist = []string{
 	PathSudoersDir + "/",
 	PathRsyslogConf,
 	PathRsyslogDir + "/",
+	PathMeshAgentMsh,
 }
 
 // FileAllowed reports whether an absolute Linux path is inside the allowlist.

@@ -218,6 +218,7 @@ func (a *App) fail(code int, format string, args ...any) int {
 // device assembles the identity the agent reports.
 func (a *App) device(ctx context.Context, kindOverride string) portal.Device {
 	id := checks.Identify(ctx, a.Host)
+	rc := checks.DiscoverRemoteControl(ctx, a.Host)
 	kind := id.Kind
 	if kindOverride != "" && kindOverride != "auto" {
 		kind = kindOverride
@@ -227,15 +228,24 @@ func (a *App) device(ctx context.Context, kindOverride string) portal.Device {
 		hostname = "unknown-host"
 	}
 	ip, mac := a.Network()
+	var rcLink *portal.RemoteControlLink
+	if rc.MeshNodeID != "" || rc.MeshGroupID != "" || rc.RustDeskID != "" {
+		rcLink = &portal.RemoteControlLink{
+			MeshNodeID:  rc.MeshNodeID,
+			MeshGroupID: rc.MeshGroupID,
+			RustDeskID:  rc.RustDeskID,
+		}
+	}
 	return portal.Device{
-		Hostname:   hostname,
-		Kind:       kind,
-		Platform:   a.Host.OS(),
-		OSName:     id.OSName,
-		OSVersion:  id.OSVersion,
-		Serial:     id.Serial,
-		MACAddress: mac,
-		IPAddress:  ip,
+		Hostname:      hostname,
+		Kind:          kind,
+		Platform:      a.Host.OS(),
+		OSName:        id.OSName,
+		OSVersion:     id.OSVersion,
+		Serial:        id.Serial,
+		MACAddress:    mac,
+		IPAddress:     ip,
+		RemoteControl: rcLink,
 	}
 }
 

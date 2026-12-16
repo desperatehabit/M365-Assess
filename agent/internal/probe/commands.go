@@ -47,22 +47,25 @@ const (
 
 // Linux command IDs.
 const (
-	CmdSshdEffectiveConfig CommandID = "linux-sshd-effective-config"
-	CmdNftListRuleset      CommandID = "linux-nft-list-ruleset"
-	CmdAptConfigDump       CommandID = "linux-apt-config-dump"
-	CmdAptSimulateUpgrade  CommandID = "linux-apt-simulate-upgrade"
-	CmdAuditctlList        CommandID = "linux-auditctl-list"
-	CmdSsListening         CommandID = "linux-ss-listening"
+	CmdSshdEffectiveConfig  CommandID = "linux-sshd-effective-config"
+	CmdNftListRuleset       CommandID = "linux-nft-list-ruleset"
+	CmdAptConfigDump        CommandID = "linux-apt-config-dump"
+	CmdAptSimulateUpgrade   CommandID = "linux-apt-simulate-upgrade"
+	CmdAuditctlList         CommandID = "linux-auditctl-list"
+	CmdSsListening          CommandID = "linux-ss-listening"
+	CmdLinuxMeshAgentNodeID CommandID = "linux-meshagent-nodeid"
+	CmdLinuxRustDeskID      CommandID = "linux-rustdesk-id"
 )
 
 // macOS command IDs. Each runs one Apple-supplied tool in its status mode.
 const (
-	CmdMacOSVersion    CommandID = "macos-os-version"
-	CmdMacSerial       CommandID = "macos-platform-serial"
-	CmdMacFileVault    CommandID = "macos-filevault-status"
-	CmdMacFirewall     CommandID = "macos-firewall-state"
-	CmdMacGatekeeper   CommandID = "macos-gatekeeper-status"
-	CmdMacMDMEnrolment CommandID = "macos-mdm-enrolment"
+	CmdMacOSVersion       CommandID = "macos-os-version"
+	CmdMacSerial          CommandID = "macos-platform-serial"
+	CmdMacFileVault       CommandID = "macos-filevault-status"
+	CmdMacFirewall        CommandID = "macos-firewall-state"
+	CmdMacGatekeeper      CommandID = "macos-gatekeeper-status"
+	CmdMacMDMEnrolment    CommandID = "macos-mdm-enrolment"
+	CmdMacMeshAgentNodeID CommandID = "macos-meshagent-nodeid"
 )
 
 // Systemd units the agent may ask systemctl about. SystemctlShow returns the
@@ -218,6 +221,8 @@ func buildCommands() map[CommandID]Command {
 		// Listening sockets only, numeric, no header. No -p: owning processes
 		// are not read, so the answer is the same at every privilege level.
 		linux(CmdSsListening, "ss", "Listening TCP and UDP sockets, by address and port", "-H", "-l", "-n", "-t", "-u"),
+		linux(CmdLinuxMeshAgentNodeID, "meshagent", "Public MeshCentral NodeId of the locally installed MeshAgent", "-nodeid"),
+		linux(CmdLinuxRustDeskID, "rustdesk", "Public RustDesk device ID of the locally installed RustDesk client", "--get-id"),
 
 		// macOS: each tool is run in the mode that prints a status. None of
 		// these invocations can change a setting.
@@ -227,6 +232,7 @@ func buildCommands() map[CommandID]Command {
 		macos(CmdMacFirewall, "socketfilterfw", "Whether the Application Firewall is on", "--getglobalstate"),
 		macos(CmdMacGatekeeper, "spctl", "Whether Gatekeeper assessments are enabled", "--status"),
 		macos(CmdMacMDMEnrolment, "profiles", "Whether the Mac is enrolled in an MDM service", "status", "-type", "enrollment"),
+		macos(CmdMacMeshAgentNodeID, "meshagent", "Public MeshCentral NodeId of the locally installed MeshAgent", "-nodeid"),
 	}
 	for _, unit := range systemdUnits {
 		list = append(list, linux(SystemctlShow(unit), "systemctl", "Load, active and enablement state of "+unit,
