@@ -16,6 +16,10 @@ depends_on:
 needs_scope_review: true
 children:
   - T-0957
+children:
+  - T-0996
+  - T-1006
+  - T-1013
 scope_kind: "epic"
 scope_note: "Rollup for RMM Integrations (ConnectWise Automate, NinjaOne). SPEC is Drafted, not Approved; first child: T-0957 (NinjaOne endpoint data ingestion)."
 ---

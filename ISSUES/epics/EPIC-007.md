@@ -28,6 +28,8 @@ children:
   - T-0902
   - T-0903
   - T-0904
+children:
+  - T-1007
 scope_kind: "epic"
 scope_note: "Rollup for Scheduler & Custom Scripts. Children are authored in ISSUES/ against the layout fixed in SPEC.md §1; scope: is empty by design (rollups are never dispatched)."
 ---

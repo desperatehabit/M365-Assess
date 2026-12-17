@@ -24,6 +24,8 @@ children:
   - T-0369
   - T-0370
   - T-0849
+children:
+  - T-1015
 scope_kind: "epic"
 scope_note: "Rollup for Defender & Vulnerabilities. Children are authored in ISSUES/ against the layout fixed in SPEC.md §1; scope: is empty by design (rollups are never dispatched)."
 ---

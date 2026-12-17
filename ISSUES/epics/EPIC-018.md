@@ -3,7 +3,7 @@ id: "EPIC-018"
 source: "docs/portal-specs/01-feature-epics/EPIC-018-device-actions/SPEC.md"
 section: "Portal skeleton (Session 1)"
 severity: "medium"
-status: "closed"
+status: "epic"
 original_status: "declared"
 parent: ""
 scope: []
@@ -24,6 +24,8 @@ children:
   - T-0349
   - T-0350
   - T-0848
+children:
+  - T-1018
 scope_kind: "epic"
 scope_note: "Rollup for Device Actions & BitLocker. Children are authored in ISSUES/ against the layout fixed in SPEC.md §1; scope: is empty by design (rollups are never dispatched)."
 ---

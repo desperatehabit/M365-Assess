@@ -4,30 +4,34 @@ _Maintained by hand (last regenerated 2026-11-22; T-0909 to T-0913 added 2026-11
 T-0914 to T-0916 added 2026-11-18; T-0917 to T-0939 added 2026-11-19; T-0940 and
 T-0941 added 2026-11-20; T-0943 and T-0944 added 2026-11-23; T-0945 to T-0958 added 2026-11-24;
 T-0899/T-0906/T-0907/T-0908/T-0913 verified and closed
-2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0963 fixed 2026-11-28; T-0971 and T-0972 added 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29; T-0990 and T-0991 added and fixed 2026-11-29; T-0992 added and fixed 2026-11-30; T-0993 added 2026-11-30; T-0994 added and fixed 2026-11-30; T-0995 added 2026-12-02). When a ticket's `status` changes, update its row and the counts below in
+2026-11-22; T-0958 verified and closed 2026-11-24; T-0943 fixed 2026-11-27; T-0954 fixed 2026-11-28; T-0956 fixed 2026-11-28; T-0947 fixed 2026-11-28; T-0948 fixed 2026-11-28; T-0949 fixed 2026-11-28; T-0943, T-0947, T-0950, T-0951, T-0954, T-0956 verified and closed 2026-11-28; T-0959 added 2026-11-28; T-0948 verified and closed 2026-11-28; T-0960 to T-0970 added 2026-11-28 from the live API sweep; T-0961 and T-0962 fixed 2026-11-28; T-0963 fixed 2026-11-28; T-0971 and T-0972 added 2026-11-28; T-0973 to T-0975 added 2026-11-28 from the first live remediation; T-0974 and T-0975 fixed 2026-11-28; T-0976 added 2026-11-28; T-0977 and T-0978 added and fixed 2026-11-28; T-0979 and T-0980 added and fixed 2026-11-29; T-0981 added 2026-11-29; T-0982 added and fixed 2026-11-29, T-0981 fixed with it; T-0983 added and fixed 2026-11-29; T-0984 to T-0987 added and fixed 2026-11-29; T-0988 and T-0989 added and fixed 2026-11-29; T-0990 and T-0991 added and fixed 2026-11-29; T-0992 added and fixed 2026-11-30; T-0993 added 2026-11-30; T-0994 added and fixed 2026-11-30; T-0995 added 2026-12-02; T-0996 to T-1021 added 2026-12-17 from the full audit in docs/audits/2026-12-17/). When a ticket's `status` changes, update its row and the counts below in
 the same commit. The ticket file is the source of truth._
 
-**164 open · 470 closed**
+**190 open · 470 closed**
 
 | Status | Count |
 |---|---|
-| epic | 40 |
+| epic | 43 |
 | fixed-unverified | 99 |
-| open | 16 |
+| open | 42 |
 | not-dispatchable | 1 |
-| closed | 8 |
+| closed | 5 |
 
 ## Open
 
 | Ticket | Sev | Status | Scope | Title |
 |---|---|---|---|---|
-| [EPIC-001](ISSUES/epics/EPIC-001.md) | critical | closed | 0 | Platform Foundation |
+| [EPIC-001](ISSUES/epics/EPIC-001.md) | critical | epic | 0 | Platform Foundation |
 | [EPIC-002](ISSUES/epics/EPIC-002.md) | critical | epic | 0 | Tenants & Onboarding |
 | [EPIC-006](ISSUES/epics/EPIC-006.md) | critical | closed | 0 | Remediation Engine |
 | [EPIC-008](ISSUES/epics/EPIC-008.md) | critical | epic | 0 | Standards Templates |
 | [EPIC-038](ISSUES/epics/EPIC-038.md) | critical | epic | 0 | RBAC & API Clients |
 | [EPIC-042](ISSUES/epics/EPIC-042.md) | critical | epic | 0 | Compliance Frameworks Console |
 | [T-0926](ISSUES/T-0926.md) | critical | fixed-unverified | 3 | Exchange Online and Purview connections pass the tenant GUID as `-Organization`, so 10 collectors never run |
+| [T-0996](ISSUES/T-0996.md) | critical | open | 8 | Close the cross-tenant secret exfiltration path and harden RMM, remote-control and agent trust boundaries |
+| [T-0998](ISSUES/T-0998.md) | critical | open | 14 | Repair client scoping: re-key pre-0153 compliance data and resolve client vs tenant IDs everywhere |
+| [T-0999](ISSUES/T-0999.md) | critical | open | 6 | Make Purview writes real: route DLP, label, SIT, retention and template deploys to write workers |
+| [T-1001](ISSUES/T-1001.md) | critical | open | 7 | Remove invented data: dashboard MFA/auth-method/Secure Score/alerts figures, group history, IP database, App Approval, CA placeholder |
 | [EPIC-003](ISSUES/epics/EPIC-003.md) | high | epic | 0 | Assessment Runs & Queue |
 | [EPIC-004](ISSUES/epics/EPIC-004.md) | high | epic | 0 | Dashboard & Widgets |
 | [EPIC-005](ISSUES/epics/EPIC-005.md) | high | epic | 0 | Executive/PDF Reports & Report Builder |
@@ -43,7 +47,7 @@ the same commit. The ticket file is the source of truth._
 | [EPIC-025](ISSUES/epics/EPIC-025.md) | high | epic | 0 | SharePoint & OneDrive |
 | [EPIC-028](ISSUES/epics/EPIC-028.md) | high | epic | 0 | Incidents & Alerts Triage |
 | [EPIC-029](ISSUES/epics/EPIC-029.md) | high | epic | 0 | Alerting & Notifications |
-| [EPIC-030](ISSUES/epics/EPIC-030.md) | high | closed | 0 | Purview, DLP & Labels |
+| [EPIC-030](ISSUES/epics/EPIC-030.md) | high | epic | 0 | Purview, DLP & Labels |
 | [EPIC-043](ISSUES/epics/EPIC-043.md) | high | epic | 0 | Evidence Locker & Automated Collection |
 | [EPIC-044](ISSUES/epics/EPIC-044.md) | high | epic | 0 | Workstation CIS Baselines via Intune |
 | [EPIC-045](ISSUES/epics/EPIC-045.md) | high | epic | 0 | RMM Integrations (ConnectWise Automate, NinjaOne) |
@@ -81,10 +85,21 @@ the same commit. The ticket file is the source of truth._
 | [T-0989](ISSUES/T-0989.md) | high | fixed-unverified | 2 | A run without the Tenant section writes no findings export |
 | [T-0990](ISSUES/T-0990.md) | high | fixed-unverified | 20 | There is nowhere to record a manual check or an accepted risk, and no CIS report |
 | [T-0995](ISSUES/T-0995.md) | high | open | 9 | Support uploading screenshots and file attachments as control evidence |
+| [T-0997](ISSUES/T-0997.md) | high | open | 3 | Patch Next.js to 16.5.3 and audit portal dependencies in CI |
+| [T-1000](ISSUES/T-1000.md) | high | open | 5 | Make Intune baseline rollback safe: restore pre-existing policies and stop destructive cascades |
+| [T-1002](ISSUES/T-1002.md) | high | open | 3 | Isolate demo mode: never pass unmocked reads to the real BFF |
+| [T-1003](ISSUES/T-1003.md) | high | open | 6 | No false success: read write results, fail closed on missing data, fix remediation evidence capture |
+| [T-1004](ISSUES/T-1004.md) | high | open | 3 | Licensed framework content clean-up and attributions |
+| [T-1006](ISSUES/T-1006.md) | high | open | 5 | Integrations onboarding: mount the integrations routes and add credential, discovery, mapping and source-assignment UI |
+| [T-1007](ISSUES/T-1007.md) | high | open | 10 | Operations flows and worker reliability: standards, scheduler, reports, run-now, device actions, worker hangs |
+| [T-1008](ISSUES/T-1008.md) | high | open | 11 | Identity flows: user detail, one-time password, disabled actions, tenant groups, offboarding delegation, roles/PIM, full CA editor |
+| [T-1009](ISSUES/T-1009.md) | high | open | 11 | Collaboration flows: MRM retention, mailbox edit and shared mailbox, resources, transport rules, site permissions, paging, Teams members, Copilot routes |
+| [T-1010](ISSUES/T-1010.md) | high | open | 8 | Compliance console correctness: history, test packs, custom tests, honest coverage, one CMMC catalog, one status vocabulary, evidence freshness, attestation review |
+| [T-1011](ISSUES/T-1011.md) | high | open | 6 | Framework foundation: authoritative catalogs, mapping hygiene gate and one coverage formula |
 | [EPIC-010](ISSUES/epics/EPIC-010.md) | medium | epic | 0 | Baselines & Rollouts |
 | [EPIC-014](ISSUES/epics/EPIC-014.md) | medium | epic | 0 | Groups |
 | [EPIC-017](ISSUES/epics/EPIC-017.md) | medium | closed | 0 | Intune Apps & Autopilot |
-| [EPIC-018](ISSUES/epics/EPIC-018.md) | medium | closed | 0 | Device Actions & BitLocker |
+| [EPIC-018](ISSUES/epics/EPIC-018.md) | medium | epic | 0 | Device Actions & BitLocker |
 | [EPIC-019](ISSUES/epics/EPIC-019.md) | medium | epic | 0 | Defender & Vulnerabilities |
 | [EPIC-021](ISSUES/epics/EPIC-021.md) | medium | epic | 0 | Transport & Connectors |
 | [EPIC-024](ISSUES/epics/EPIC-024.md) | medium | epic | 0 | Email Tools |
@@ -171,6 +186,15 @@ the same commit. The ticket file is the source of truth._
 | [T-0992](ISSUES/T-0992.md) | medium | fixed-unverified | 10 | Remediation inputs show generic labels without control context or Entra group/user pickers |
 | [T-0993](ISSUES/T-0993.md) | medium | open | 3 | Integrate standalone HTML Assessment Report views natively into the portal |
 | [T-0994](ISSUES/T-0994.md) | medium | fixed-unverified | 4 | Teams Access skips under certificate auth, cloud-only hybrid checks show Open, and Accept Risk cannot be undone |
+| [T-1005](ISSUES/T-1005.md) | medium | open | 3 | Shared UI building blocks: DataTable with server paging, permission-aware actions, confirm dialog, accessible dialogs, one context picker, nav clean-up |
+| [T-1012](ISSUES/T-1012.md) | medium | open | 9 | Tracking reset: specs, tickets for Phases 4–11, MASTER_PLAN/HANDOFF/CLAUDE.md accuracy, epic status, CI hardening |
+| [T-1013](ISSUES/T-1013.md) | medium | open | 5 | RMM and agent completion: Intune/Entra reconciliation, scheduled sync, richer facts, code signing, remote-control IDs, VMware collector |
+| [T-1014](ISSUES/T-1014.md) | medium | open | 7 | SSP, POA&M and assessor package from the unified rollup |
+| [T-1015](ISSUES/T-1015.md) | medium | open | 3 | Defender via the Defender for Endpoint API: vulnerabilities, onboarding, isolation, scans, recommendations |
+| [T-1016](ISSUES/T-1016.md) | medium | open | 3 | Missing MSP identity functions: user lifecycle, auth methods, risky users, CA what-if, GDAP, permission health, licences |
+| [T-1017](ISSUES/T-1017.md) | medium | open | 3 | Missing MSP collaboration functions: mailbox settings, SharePoint admin, OneDrive, Teams, sharing, Purview depth |
+| [T-1018](ISSUES/T-1018.md) | medium | open | 3 | Missing MSP endpoint functions: device actions, Autopilot, non-Windows policies, app protection, app types |
+| [T-1019](ISSUES/T-1019.md) | medium | open | 3 | Framework attributes, version refresh and hidden frameworks |
 | [EPIC-023](ISSUES/epics/EPIC-023.md) | low | epic | 0 | Contacts & Resources |
 | [EPIC-035](ISSUES/epics/EPIC-035.md) | low | epic | 0 | Backup & Restore |
 | [EPIC-041](ISSUES/epics/EPIC-041.md) | low | closed | 0 | Integrations, Copilot & Shadow AI |
@@ -185,6 +209,8 @@ the same commit. The ticket file is the source of truth._
 | [T-0949](ISSUES/T-0949.md) | low | fixed-unverified | 2 | A missing ActiveDirectory module logs one identical issue per collector |
 | [T-0959](ISSUES/T-0959.md) | low | open | 1 | QueueTracker is never mounted, so finished runs do not stay visible in a queue |
 | [T-0960](ISSUES/T-0960.md) | low | open | 2 | An aborted Graph request fails the Teams inventory with no retry |
+| [T-1020](ISSUES/T-1020.md) | low | open | 1 | Framework depth fill and new MSP frameworks (CJIS, Cyber Essentials, 800-171 r3, NYDFS, DORA, CSA CCM) |
+| [T-1021](ISSUES/T-1021.md) | low | open | 3 | Client compliance cockpit and UX enhancements |
 
 ## Closed
 

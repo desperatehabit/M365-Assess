@@ -3,7 +3,7 @@ id: "EPIC-001"
 source: "docs/portal-specs/01-feature-epics/EPIC-001-platform-foundation/SPEC.md"
 section: "Portal skeleton (Session 1)"
 severity: "critical"
-status: "closed"
+status: "epic"
 original_status: "declared"
 parent: ""
 scope: []
@@ -29,6 +29,10 @@ children:
   - T-0015
   - T-0016
   - T-0017
+children:
+  - T-0997
+  - T-1003
+  - T-1005
 scope_kind: "epic"
 scope_note: "Rollup for Platform Foundation. Children are authored in ISSUES/ against the layout fixed in SPEC.md §1; scope: is empty by design (rollups are never dispatched)."
 ---

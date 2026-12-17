@@ -15,7 +15,8 @@ depends_on:
   - EPIC-006
   - EPIC-042
 needs_scope_review: true
-children: []
+children:
+  - T-1000
 scope_kind: "epic"
 scope_note: "Rollup for Workstation CIS Baselines via Intune. SPEC is Drafted, not Approved; no child tickets authored yet (new children start at T-0905)."
 ---

@@ -14,7 +14,14 @@ depends_on:
   - EPIC-004
   - EPIC-036
 needs_scope_review: true
-children: []
+children:
+  - T-0998
+  - T-1004
+  - T-1010
+  - T-1011
+  - T-1019
+  - T-1020
+  - T-1021
 scope_kind: "epic"
 scope_note: "Rollup for Compliance Frameworks Console. SPEC is Drafted, not Approved; no child tickets authored yet (new children start at T-0905)."
 ---
