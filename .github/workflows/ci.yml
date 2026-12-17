@@ -413,6 +413,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      # T-0997: audit the portal's production dependency tree. The root-level
+      # npm audit does not see portal/, so a vulnerable Next.js went unflagged.
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Build
         run: npm run build
 
