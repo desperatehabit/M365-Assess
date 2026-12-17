@@ -27,6 +27,9 @@ children:
   - T-0894
   - T-0895
   - T-0901
+children:
+  - T-1009
+  - T-1017
 scope_kind: "epic"
 scope_note: "Rollup for Mailboxes. Children are authored in ISSUES/ against the layout fixed in SPEC.md §1; scope: is empty by design (rollups are never dispatched)."
 ---

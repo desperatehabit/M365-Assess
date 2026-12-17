@@ -3,7 +3,7 @@ id: "EPIC-030"
 source: "docs/portal-specs/01-feature-epics/EPIC-030-purview-dlp-labels/SPEC.md"
 section: "Portal skeleton (Session 1)"
 severity: "high"
-status: "closed"
+status: "epic"
 original_status: "declared"
 parent: ""
 scope: []
@@ -22,6 +22,8 @@ children:
   - T-0587
   - T-0588
   - T-0589
+children:
+  - T-0999
 scope_kind: "epic"
 scope_note: "Rollup for Purview, DLP & Labels. Children are authored in ISSUES/ against the layout fixed in SPEC.md §1; scope: is empty by design (rollups are never dispatched)."
 ---

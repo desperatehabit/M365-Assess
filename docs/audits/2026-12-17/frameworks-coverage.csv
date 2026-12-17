@@ -1,0 +1,16 @@
+framework,official_controls,catalog_controls,controls_with_automated_check,controls_with_manual_control,controls_with_no_source,catalog_completeness_pct,check_coverage_pct
+cis-controls-v8,153,106,93,50,40,69,61
+cis-m365-v6,~140,139,139,0,1,99,99
+nist-800-53,322,244,99,38,178,32,31
+nist-csf,106,73,56,17,48,55,53
+iso-27001,93,74,52,23,22,59,56
+stig,n/a,20,9,10,n/a,n/a,n/a
+iso-27002,93,74,51,23,38,59,55
+pci-dss,63,202,54,28,2,86,86
+cmmc,110,158,86,34,5,80,78
+hipaa,65,192,34,19,6,58,52
+cisa-scuba,~140,47,47,0,93,34,34
+soc2,61,201,43,14,12,70,70
+essential-eight,24,28,24,7,0,100,100
+fedramp,~323,153,153,1,170,47,47
+mitre-attack,~680,476,476,0,204,70,70

@@ -14,7 +14,8 @@ depends_on:
   - EPIC-043
   - EPIC-005
 needs_scope_review: true
-children: []
+children:
+  - T-1014
 scope_kind: "epic"
 scope_note: "Rollup for Policy Documentation, SSP & POA&M. SPEC is Drafted, not Approved; no child tickets authored yet (new children start at T-0905)."
 ---
