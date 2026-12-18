@@ -14,6 +14,7 @@
 // explicit confirmation. No direct Purview write bypasses EPIC-006.
 import { randomUUID } from "node:crypto";
 import type { JobEnvelope } from "@m365-assess/contracts";
+import { submitPurviewChange } from "../domain/compliance/purview-write.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { paginate, parsePagination } from "../pagination.js";
 import {
@@ -114,6 +115,7 @@ export interface EditPurviewRetentionInput {
 }
 
 export interface PurviewRetentionChangePlan {
+  readonly planId?: string;
   readonly action: PurviewRetentionChangeAction;
   readonly policyId: string;
   readonly policyName: string;
@@ -127,7 +129,8 @@ export interface PurviewRetentionChangePlan {
 }
 
 export interface PurviewRetentionChangeResult {
-  readonly success: boolean;
+  /** Always `pending` on 202: the write worker has not run yet (T-0999). */
+  readonly status: "pending";
   readonly plan: PurviewRetentionChangePlan;
   readonly jobId: string;
   readonly changeId: string;
@@ -303,35 +306,6 @@ function buildChangePlan(
   };
 }
 
-function buildRemediationEnvelope(
-  ctx: RequestContext,
-  tenantId: string,
-  jobId: string,
-  requestId: string,
-  createdAt: string,
-  extraPayload: Record<string, unknown>,
-): JobEnvelope {
-  return {
-    schemaVersion: "v1",
-    jobId,
-    jobType: "remediation",
-    tenantId,
-    runId: "",
-    requestId,
-    correlationId: ctx.correlationId,
-    createdAt,
-    payload: {
-      contextRef: `remediation/${tenantId}/${jobId}/job.json`,
-      outputRef: `remediation/${tenantId}/${jobId}`,
-      credentialRef: `tenants/${tenantId}/credential`,
-      sectionRefs: [],
-      artifactRefs: [],
-      operation: "apply",
-      ...extraPayload,
-    },
-  };
-}
-
 function auditActionFor(action: PurviewRetentionChangeAction): string {
   switch (action) {
     case "create":
@@ -349,6 +323,76 @@ function auditActionFor(action: PurviewRetentionChangeAction): string {
 
 function actorOf(caller: PurviewRetentionCaller): string {
   return caller.userId ?? "unknown";
+}
+
+function dryRunFlag(body: Record<string, unknown>): boolean {
+  return optionalBoolean(body["dryRun"], "dryRun") ?? false;
+}
+
+/**
+ * Records the change as `pending` and queues the Purview write job (T-0999), then writes
+ * the audit event. The job's outcome moves the history row to applied, failed or dry_run.
+ */
+async function submitChange(
+  options: PurviewRetentionRouteOptions,
+  ctx: RequestContext,
+  input: {
+    jobId: string;
+    requestId: string;
+    dryRun: boolean;
+    payload: Record<string, unknown>;
+    record: {
+      id?: string;
+      tenantId: string;
+      area: "retention";
+      policyId: string;
+      at: string;
+      by: string;
+      before: Record<string, unknown> | null;
+      after: Record<string, unknown> | null;
+    };
+  },
+): Promise<CompliancePolicyChange & { planId: string; dryRun: boolean }> {
+  const idGenerator = options.idGenerator ?? (() => randomUUID());
+  const planId = idGenerator();
+  const { record, payload } = input;
+  const action = String(payload["action"]) as PurviewRetentionChangeAction;
+  const change = await submitPurviewChange(
+    options,
+    {
+      tenantId: record.tenantId,
+      area: "retention",
+      action,
+      policyId: record.policyId,
+      policyName: String(payload["policyName"] ?? ""),
+      before: record.before,
+      after: record.after,
+      dryRun: input.dryRun,
+      actor: record.by,
+    },
+    {
+      jobId: input.jobId,
+      requestId: input.requestId,
+      changeId: record.id ?? idGenerator(),
+      planId,
+      correlationId: ctx.correlationId,
+      createdAt: record.at,
+    },
+  );
+  if (options.recordAudit) {
+    await options.recordAudit({
+      action: auditActionFor(action),
+      tenantId: record.tenantId,
+      actorUserId: record.by,
+      targetId: change.policyId,
+      correlationId: ctx.correlationId,
+      timestamp: record.at,
+      before: record.before,
+      after: record.after,
+      status: "pending",
+    });
+  }
+  return { ...change, planId, dryRun: input.dryRun };
 }
 
 export function createPurviewRetentionRoutes(options: PurviewRetentionRouteOptions): Route[] {
@@ -412,43 +456,33 @@ export function createPurviewRetentionRoutes(options: PurviewRetentionRouteOptio
     const createdAt = now();
     const actor = actorOf(caller);
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
-        area: "retention",
-        action: "create",
-        policyName: name.trim(),
-        changeId,
-        actor,
-      }),
-    );
-
-    const change = await options.repository.recordPolicyChange({
-      id: changeId,
-      tenantId,
-      area: "retention",
-      policyId: "",
-      at: createdAt,
-      by: actor,
-      before: null,
-      after,
-    });
-
-    if (options.recordAudit) {
-      await options.recordAudit({
-        action: auditActionFor("create"),
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "retention",
+          action: "create",
+          policyName: name.trim(),
+          changeId,
+          actor,
+      },
+      record: {
+        id: changeId,
         tenantId,
-        actorUserId: actor,
-        targetId: "",
-        correlationId: ctx.correlationId,
-        timestamp: createdAt,
+        area: "retention",
+        policyId: "",
+        at: createdAt,
+        by: actor,
         before: null,
         after,
-      });
-    }
+      },
+    });
+
 
     const result: PurviewRetentionChangeResult = {
-      success: true,
-      plan,
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
       jobId,
       changeId: change.id,
     };
@@ -511,44 +545,34 @@ export function createPurviewRetentionRoutes(options: PurviewRetentionRouteOptio
     const createdAt = now();
     const actor = actorOf(caller);
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
-        area: "retention",
-        action,
-        policyId,
-        policyName: existing.name,
-        changeId,
-        actor,
-      }),
-    );
-
-    const change = await options.repository.recordPolicyChange({
-      id: changeId,
-      tenantId,
-      area: "retention",
-      policyId,
-      at: createdAt,
-      by: actor,
-      before,
-      after,
-    });
-
-    if (options.recordAudit) {
-      await options.recordAudit({
-        action: auditActionFor(action),
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "retention",
+          action,
+          policyId,
+          policyName: existing.name,
+          changeId,
+          actor,
+      },
+      record: {
+        id: changeId,
         tenantId,
-        actorUserId: actor,
-        targetId: policyId,
-        correlationId: ctx.correlationId,
-        timestamp: createdAt,
+        area: "retention",
+        policyId,
+        at: createdAt,
+        by: actor,
         before,
         after,
-      });
-    }
+      },
+    });
+
 
     const result: PurviewRetentionChangeResult = {
-      success: true,
-      plan,
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
       jobId,
       changeId: change.id,
     };
@@ -589,44 +613,34 @@ export function createPurviewRetentionRoutes(options: PurviewRetentionRouteOptio
     const createdAt = now();
     const actor = actorOf(caller);
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
-        area: "retention",
-        action: "delete",
-        policyId,
-        policyName: existing.name,
-        changeId,
-        actor,
-      }),
-    );
-
-    const change = await options.repository.recordPolicyChange({
-      id: changeId,
-      tenantId,
-      area: "retention",
-      policyId,
-      at: createdAt,
-      by: actor,
-      before,
-      after: null,
-    });
-
-    if (options.recordAudit) {
-      await options.recordAudit({
-        action: auditActionFor("delete"),
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "retention",
+          action: "delete",
+          policyId,
+          policyName: existing.name,
+          changeId,
+          actor,
+      },
+      record: {
+        id: changeId,
         tenantId,
-        actorUserId: actor,
-        targetId: policyId,
-        correlationId: ctx.correlationId,
-        timestamp: createdAt,
+        area: "retention",
+        policyId,
+        at: createdAt,
+        by: actor,
         before,
         after: null,
-      });
-    }
+      },
+    });
+
 
     const result: PurviewRetentionChangeResult = {
-      success: true,
-      plan,
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
       jobId,
       changeId: change.id,
     };

@@ -24,17 +24,23 @@ const MIGRATION = readFileSync(
   "utf8",
 );
 
+const STATUS_MIGRATION = readFileSync(
+  fileURLToPath(new URL("../../../db/migrations/0156_compliance_policy_change_status.sql", import.meta.url)),
+  "utf8",
+);
+
 const TENANT_A = "11111111-1111-1111-1111-111111111111";
 const TENANT_B = "22222222-2222-2222-2222-222222222222";
 const NOW = "2026-01-01T00:00:00.000Z";
 
 const openDbs: Database.Database[] = [];
 
-function open(): { db: Database.Database; repo: SqlitePurviewComplianceRepository } {
+function open(withStatus = true): { db: Database.Database; repo: SqlitePurviewComplianceRepository } {
   const db = new Database(":memory:");
   db.pragma("foreign_keys = ON");
   db.exec(BASE_MIGRATION);
   db.exec(MIGRATION);
+  if (withStatus) db.exec(STATUS_MIGRATION);
   const seed = db.prepare(
     `INSERT INTO tenants (id, source, status, excluded, errorCount, createdAt, updatedAt)
      VALUES (?, 'direct', 'active', 0, 0, ?, ?)`,
@@ -230,7 +236,15 @@ describe("compliance policy changes", () => {
 
     const saved = await repo.recordPolicyChange(input);
 
-    expect(saved).toEqual({ ...input, id: "change-1", at: NOW });
+    expect(saved).toEqual({
+      ...input,
+      id: "change-1",
+      at: NOW,
+      status: "pending",
+      jobId: null,
+      statusDetail: null,
+      statusAt: null,
+    });
     expect(await repo.getPolicyChange(TENANT_A, "change-1")).toEqual(saved);
   });
 
@@ -287,6 +301,67 @@ describe("compliance policy changes", () => {
     expect("updatePolicyChange" in repo).toBe(false);
     expect("deletePolicyChange" in repo).toBe(false);
     expect("removePolicyChange" in repo).toBe(false);
+  });
+
+  it("starts a change pending and records its outcome exactly once (T-0999)", async () => {
+    const { repo } = open();
+    const saved = await repo.recordPolicyChange(change({ id: "queued", jobId: "job-1" }));
+    expect(saved.status).toBe("pending");
+    expect(saved.jobId).toBe("job-1");
+
+    const failed = await repo.recordPolicyChangeOutcome(TENANT_A, "queued", {
+      status: "failed",
+      detail: "Policy not found",
+      at: "2026-01-02T00:00:00.000Z",
+    });
+    expect(failed).toMatchObject({
+      status: "failed",
+      statusDetail: "Policy not found",
+      statusAt: "2026-01-02T00:00:00.000Z",
+      jobId: "job-1",
+    });
+    // A second outcome (for example a late success) never overwrites the first.
+    expect(await repo.recordPolicyChangeOutcome(TENANT_A, "queued", { status: "applied" })).toBeUndefined();
+    expect((await repo.getPolicyChange(TENANT_A, "queued"))?.status).toBe("failed");
+    // Another tenant cannot record an outcome on the row.
+    await repo.recordPolicyChange(change({ id: "other-tenant" }));
+    expect(await repo.recordPolicyChangeOutcome(TENANT_B, "other-tenant", { status: "applied" })).toBeUndefined();
+  });
+
+  it("records a dry run as dry_run, never applied", async () => {
+    const { repo } = open();
+    await repo.recordPolicyChange(change({ id: "dry" }));
+    const outcome = await repo.recordPolicyChangeOutcome(TENANT_A, "dry", { status: "dry_run" });
+    expect(outcome?.status).toBe("dry_run");
+    await expect(
+      repo.recordPolicyChangeOutcome(TENANT_A, "dry", { status: "pending" as never }),
+    ).rejects.toThrow(/invalid/);
+  });
+
+  it("lets only a pending row record its outcome at the database", async () => {
+    const { db, repo } = open();
+    await repo.recordPolicyChange(change({ id: "done", status: "applied" }));
+    expect(() =>
+      db.prepare("UPDATE compliance_policy_changes SET status = 'failed' WHERE id = ?").run("done"),
+    ).toThrow(/append-only/);
+    await repo.recordPolicyChange(change({ id: "pending-row" }));
+    expect(() =>
+      db.prepare("UPDATE compliance_policy_changes SET status = 'applied', \"after\" = '{}' WHERE id = ?").run("pending-row"),
+    ).toThrow(/append-only/);
+    expect(() =>
+      db.prepare("UPDATE compliance_policy_changes SET jobId = 'other' WHERE id = ?").run("pending-row"),
+    ).toThrow(/append-only/);
+  });
+
+  it("marks rows recorded before migration 0156 unverified, not applied", async () => {
+    const { db } = open(false);
+    db.prepare(
+      `INSERT INTO compliance_policy_changes (id, tenantId, area, policyId, at, "by", "before", "after", createdAt)
+       VALUES ('legacy', ?, 'dlp', 'p1', ?, 'operator-1', NULL, '{}', ?)`,
+    ).run(TENANT_A, NOW, NOW);
+    db.exec(STATUS_MIGRATION);
+    const repo = new SqlitePurviewComplianceRepository(db, 156);
+    expect((await repo.getPolicyChange(TENANT_A, "legacy"))?.status).toBe("unverified");
   });
 
   it("rejects an unknown tenant via the foreign key", async () => {

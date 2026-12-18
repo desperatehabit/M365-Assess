@@ -60,7 +60,10 @@ Describe 'Get-AuditCoverage worker (T-0624)' {
         }
         It 'connects ExchangeOnline (not Purview IPPS) so Get-AdminAuditLogConfig returns authoritative UAL state' {
             $source = Get-Content -LiteralPath $script:worker -Raw
-            $source | Should -Match "connectParams\['Service'\]\s*=\s*'ExchangeOnline'"
+            # Through Connect-WorkerTenant (T-0964), which connects Graph first and passes
+            # the tenant's initial domain to Exchange Online.
+            $source | Should -Match "Service\s*=\s*@\('ExchangeOnline'\)"
+            $source | Should -Match 'Connect-WorkerTenant @connectParams'
         }
     }
 

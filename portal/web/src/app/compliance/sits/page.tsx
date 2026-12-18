@@ -13,6 +13,7 @@ import React, { useCallback, useEffect, useState, type CSSProperties, type React
 import { useSearchParams } from "next/navigation";
 import { RequireTenant } from "../../../components/shell/RequireTenant";
 import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { PurviewChangeBanner, usePurviewChangeTracker } from "../change-status";
 
 export type Fetcher = typeof fetch;
 
@@ -316,6 +317,8 @@ export interface SitsViewProps {
   /** False disables write controls the caller lacks RBAC for. */
   readonly canWrite?: boolean;
   readonly fetcher?: Fetcher;
+  /** How often a queued change's status is polled (T-0999); tests shorten it. */
+  readonly changePollMs?: number;
 }
 
 interface EditorState {
@@ -339,7 +342,7 @@ function draftFromEditor(draft: EditorState): SitDraft {
   };
 }
 
-export function SitsView({ tenantId, canWrite = true, fetcher = fetch }: SitsViewProps): ReactElement {
+export function SitsView({ tenantId, canWrite = true, fetcher = fetch, changePollMs }: SitsViewProps): ReactElement {
   const [filter, setFilter] = useState<{ search?: string; type?: string }>({});
   const [items, setItems] = useState<SensitiveInfoTypeItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -369,6 +372,15 @@ export function SitsView({ tenantId, canWrite = true, fetcher = fetch }: SitsVie
     },
     [tenantId, fetcher],
   );
+
+  // Purview changes are queued, not applied, on 202 (T-0999): the banner shows the job
+  // as pending and follows it to applied / failed / dry run, then refreshes the list.
+  const changes = usePurviewChangeTracker(tenantId, fetcher, {
+    ...(changePollMs !== undefined ? { intervalMs: changePollMs } : {}),
+    onSettled: (settled) => {
+      if (settled.status === "applied") void fetchList(filter);
+    },
+  });
 
   useEffect(() => {
     void fetchList(filter);
@@ -415,7 +427,7 @@ export function SitsView({ tenantId, canWrite = true, fetcher = fetch }: SitsVie
     setBusy(true);
     setPlanError(null);
     try {
-      await applySitChange(
+      const queued = await applySitChange(
         tenantId,
         current,
         {
@@ -425,7 +437,12 @@ export function SitsView({ tenantId, canWrite = true, fetcher = fetch }: SitsVie
         },
         fetcher,
       );
-      setNotice(`Sensitive information type ${editor.mode === "edit" ? "updated" : "created"}.`);
+      setNotice(null);
+      changes.track(
+        editor.mode === "edit" ? "Sensitive information type update" : "Sensitive information type create",
+        current.sitName,
+        queued,
+      );
       setEditor(null);
       resetPlan();
       await fetchList(filter);
@@ -446,8 +463,9 @@ export function SitsView({ tenantId, canWrite = true, fetcher = fetch }: SitsVie
     setBusy(true);
     setPlanError(null);
     try {
-      await applySitChange(tenantId, pending.plan, {}, fetcher);
-      setNotice(`${pending.label} applied${pending.plan.sitName ? ` to “${pending.plan.sitName}”` : ""}.`);
+      const queued = await applySitChange(tenantId, pending.plan, {}, fetcher);
+      setNotice(null);
+      changes.track(pending.label, pending.plan.sitName, queued);
       setPending(null);
       resetPlan();
       await fetchList(filter);
@@ -532,6 +550,7 @@ export function SitsView({ tenantId, canWrite = true, fetcher = fetch }: SitsVie
         </button>
       </div>
 
+      <PurviewChangeBanner change={changes.change} testId="compliance-sits-change" />
       {notice && (
         <div style={{ padding: "12px 16px", borderRadius: "6px", background: "var(--success-soft)", border: "1px solid var(--success)", color: "var(--success-text)", fontSize: "14px" }} data-testid="compliance-sits-notice">
           {notice}

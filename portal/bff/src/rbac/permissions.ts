@@ -328,6 +328,7 @@ import { PURVIEW_DLP_OPENAPI } from "../routes/purview-dlp.js";
 import { PURVIEW_DLP_WRITE_OPENAPI } from "../routes/purview-dlp-write.js";
 import { PURVIEW_LABELS_OPENAPI } from "../routes/purview-labels.js";
 import { PURVIEW_RETENTION_OPENAPI } from "../routes/purview-retention.js";
+import { PURVIEW_CHANGES_OPENAPI } from "../routes/purview-changes.js";
 import { SAFELINKS_OPENAPI } from "../routes/safelinks.js";
 import {
   COMPLIANCE_TEMPLATE_DEPLOY_PATH,
@@ -1074,6 +1075,7 @@ export const PermissionRegistry: readonly PermissionRegistryEntry[] = Object.fre
   ...registryEntriesFromOpenApi(PURVIEW_DLP_WRITE_OPENAPI),
   ...registryEntriesFromOpenApi(PURVIEW_LABELS_OPENAPI),
   ...registryEntriesFromOpenApi(PURVIEW_RETENTION_OPENAPI),
+  ...registryEntriesFromOpenApi(PURVIEW_CHANGES_OPENAPI),
   ...registryEntriesFromOpenApi(SAFELINKS_OPENAPI),
   // Compliance templates publish no OpenAPI fragment. Reads need Purview read, template
   // changes need the template permission, and deploy is a Purview write.

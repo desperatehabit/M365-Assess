@@ -10098,6 +10098,26 @@ paths:
           description: Missing approver.
           content: *a45
       x-permission: Compliance.Policies.ReadWrite
+  /tenants/{tenantId}/purview/changes:
+    get:
+      operationId: getTenantsTenantIdPurviewChanges
+      summary: GET /tenants/{tenantId}/purview/changes
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Purview.Compliance.Read
+      security:
+        - bearerAuth: []
+  /tenants/{tenantId}/purview/changes/{changeId}:
+    get:
+      operationId: getTenantsTenantIdPurviewChangesChangeId
+      summary: GET /tenants/{tenantId}/purview/changes/{changeId}
+      responses:
+        "200":
+          description: Successful response.
+      x-permission: Purview.Compliance.Read
+      security:
+        - bearerAuth: []
   /tenants/{tenantId}/purview/dlp:
     get:
       operationId: getTenantsTenantIdPurviewDlp

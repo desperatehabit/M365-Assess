@@ -217,9 +217,11 @@ describe("worker runners (T-0822)", () => {
     await repo.upsertTenant(tenant("t-a"));
     const rows = createCredentialRowStore(repo);
     await rows.upsertCredential(credential("t-a", { expiresOn: "2027-01-01T00:00:00Z" }));
+    // T-0964: the block carries the tenant's stored initial domain for IPPS/EXO.
     expect(await credentialBlock(rows, "t-a")).toEqual({
       credentialRef: "tenants/t-a/credential",
       purpose: "reader",
+      initialDomain: "t-a.onmicrosoft.com",
       record: {
         tenantId: "t-a",
         authMethod: "certificate-thumbprint",
@@ -231,6 +233,14 @@ describe("worker runners (T-0822)", () => {
       },
     });
     await expect(credentialBlock(rows, "t-missing")).rejects.toMatchObject({ status: 409, code: NO_CREDENTIAL });
+  });
+
+  it("leaves the initial domain out of the block when the tenant has none stored (T-0964)", async () => {
+    const { repo } = openRepos();
+    await repo.upsertTenant(tenant("t-b", { initialDomain: null }));
+    const rows = createCredentialRowStore(repo);
+    await rows.upsertCredential(credential("t-b"));
+    expect(await credentialBlock(rows, "t-b")).not.toHaveProperty("initialDomain");
   });
 
   it("resolves the operator credential for write work and never falls back to the reader", async () => {
@@ -260,6 +270,7 @@ describe("worker runners (T-0822)", () => {
     expect(await credentialBlock(rows, "t-a", "operator")).toEqual({
       credentialRef: "tenants/t-a/operator-credential",
       purpose: "operator",
+      initialDomain: "t-a.onmicrosoft.com",
       record: expect.objectContaining({ clientId: "operator-app", purpose: "operator" }),
     });
     // The reader row is untouched.

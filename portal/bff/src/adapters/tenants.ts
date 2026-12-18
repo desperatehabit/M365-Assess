@@ -78,6 +78,7 @@ export function createCredentialRowStore(repo: SqliteRepository): CredentialStor
     upsertCredential: (input) => repo.upsertTenantCredential(input),
     deleteCredential: (tenantId, purpose) => repo.deleteTenantCredential(tenantId, purpose),
     appendAuditEvent: (input) => repo.appendAuditEvent(input),
+    getInitialDomain: async (tenantId) => (await repo.getTenant(tenantId))?.initialDomain ?? null,
   };
 }
 

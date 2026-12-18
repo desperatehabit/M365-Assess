@@ -9,7 +9,7 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { LabelsView } from "./labels/page";
-import { TemplatesView } from "./templates/page";
+import { TemplateDeployDrawer, TemplatesView } from "./templates/page";
 
 afterEach(() => {
   cleanup();
@@ -145,7 +145,8 @@ describe("Sensitivity labels page", () => {
     expect((screen.getByTestId("labels-editor-confirm") as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(screen.getByTestId("labels-editor-confirm"));
-    await waitFor(() => expect(screen.getByTestId("compliance-labels-notice")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("compliance-labels-change")).toBeTruthy());
+    expect(screen.getByTestId("compliance-labels-change").getAttribute("data-status")).toBe("pending");
 
     const apply = calls.find((call) => call.method === "PATCH");
     expect(apply?.body).toContain('"reviewerId":"reviewer-2"');
@@ -174,8 +175,12 @@ describe("Compliance templates page", () => {
     fireEvent.click(screen.getByTestId("template-deploy-run"));
 
     await waitFor(() => expect(screen.getByTestId("template-deploy-results")).toBeTruthy());
-    expect(screen.getByTestId("template-deploy-summary").textContent).toContain("1 of 2 targets succeeded");
-    expect(screen.getByTestId("template-deploy-result-tenant-a").textContent).toContain("succeeded");
+    // A queued deploy is pending, never shown as succeeded or applied (T-0999).
+    expect(screen.getByTestId("template-deploy-summary").textContent).toContain("0 applied, 1 pending, 1 failed of 2 targets");
+    const queued = screen.getByTestId("template-deploy-result-tenant-a").textContent ?? "";
+    expect(queued).toContain("pending");
+    expect(queued).not.toContain("succeeded");
+    expect(queued).not.toContain("applied");
     const failed = screen.getByTestId("template-deploy-result-tenant-b").textContent ?? "";
     expect(failed).toContain("failed");
     expect(failed).toContain("Policy name already exists");
@@ -183,5 +188,55 @@ describe("Compliance templates page", () => {
     const deploy = calls.find((call) => call.url.includes("/deploy"));
     expect(deploy?.body).toContain('"tenant-a"');
     expect(deploy?.body).toContain('"partner.example"');
+  });
+});
+
+describe("Template deploy status (T-0999)", () => {
+  it("follows each queued target to its write job outcome", async () => {
+    const statuses: Record<string, { status: string; statusDetail: string | null }> = {
+      "change-a": { status: "applied", statusDetail: null },
+      "change-b": { status: "failed", statusDetail: "New-DlpCompliancePolicy failed: name in use" },
+    };
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (String(url).includes("/deploy")) {
+        return jsonResponse({
+          success: true,
+          results: [
+            { tenantId: "tenant-a", success: true, state: "pending", jobId: "job-a", changeId: "change-a" },
+            { tenantId: "tenant-b", success: true, state: "pending", jobId: "job-b", changeId: "change-b" },
+          ],
+        });
+      }
+      const match = /purview\/changes\/([^/?]+)/.exec(String(url));
+      if (method === "GET" && match) {
+        return jsonResponse({ change: { id: match[1], ...statuses[match[1]!] } });
+      }
+      return jsonResponse({});
+    });
+    render(
+      <TemplateDeployDrawer
+        template={SAMPLE_TEMPLATES.items[0]! as never}
+        onClose={() => undefined}
+        changePollMs={5}
+        fetcher={fetcher as unknown as typeof fetch}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("template-deploy-targets"), { target: { value: "tenant-a, tenant-b" } });
+    fireEvent.click(screen.getByTestId("template-deploy-run"));
+
+    await waitFor(() => expect(screen.getByTestId("template-deploy-results")).toBeTruthy());
+    expect(screen.getByTestId("template-deploy-summary").textContent).toContain("0 applied, 2 pending, 0 failed");
+    expect(screen.getByTestId("template-deploy-result-tenant-a").textContent).toContain("queued (job job-a)");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("template-deploy-result-tenant-a").getAttribute("data-state")).toBe("applied"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("template-deploy-result-tenant-b").getAttribute("data-state")).toBe("failed"),
+    );
+    expect(screen.getByTestId("template-deploy-result-tenant-b").textContent).toContain("name in use");
+    expect(screen.getByTestId("template-deploy-summary").textContent).toContain("1 applied, 0 pending, 1 failed");
+    expect(fetcher.mock.calls.some(([url]) => String(url) === "/v1/tenants/tenant-a/purview/changes/change-a")).toBe(true);
   });
 });

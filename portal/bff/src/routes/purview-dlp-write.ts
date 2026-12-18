@@ -5,19 +5,17 @@
 // (T-0108): the route validates `Purview.Compliance.ReadWrite` (or `Remediation.Apply`) + tenant
 // scope, requires an Idempotency-Key, classifies the change with the DLP guard
 // (disable/delete are compliance-impacting and need explicit confirmation),
-// builds a before/after plan preview, enqueues a `remediation` apply job, and
-// records the append-only CompliancePolicyChange row (T-0581) plus an audit
-// event. Reads stay in the T-0582 module; this module issues no Purview write of
-// its own — the worker performs the tenant write behind the EPIC-006 gates.
+// builds a before/after plan preview, records the append-only CompliancePolicyChange
+// row (T-0581) as `pending`, and queues a Purview write job carrying the desired
+// policy settings, plan id and dry-run flag (T-0999). The response is 202 `pending`:
+// set-purview-policy.ps1 makes the tenant write and the job's outcome moves the row to
+// `applied`, `failed` or `dry_run`. This module issues no Purview write of its own.
 import { randomUUID } from "node:crypto";
 import type { JobEnvelope } from "@m365-assess/contracts";
 import { AppError, ErrorCodes } from "../errors.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
-import type {
-  CompliancePolicyChange,
-  PurviewComplianceRepository,
-} from "../repository/purview-compliance.js";
+import type { PurviewComplianceRepository } from "../repository/purview-compliance.js";
 import {
   parseRemediationIdempotencyKey,
   RemediationApplyInputError,
@@ -34,6 +32,10 @@ import {
   PURVIEW_DLP_PATH,
   type PurviewDlpPolicy,
 } from "./purview-dlp.js";
+import { submitPurviewChange } from "../domain/compliance/purview-write.js";
+
+/** DLP enforcement modes the write worker accepts from the portal. */
+export const DLP_POLICY_MODES = ["Enable", "Disable", "TestWithNotifications", "TestWithoutNotifications"] as const;
 
 export { PURVIEW_DLP_ITEM_PATH, PURVIEW_DLP_PATH, DLP_COMPLIANCE_IMPACTING_CODE };
 
@@ -60,6 +62,8 @@ export interface CreateDlpPolicyInput {
   readonly name: string;
   readonly enabled?: boolean;
   readonly locations?: readonly string[];
+  readonly mode?: (typeof DLP_POLICY_MODES)[number];
+  readonly dryRun?: boolean;
   readonly confirm?: boolean;
 }
 
@@ -71,6 +75,7 @@ export interface EditDlpPolicyInput {
 }
 
 export interface PurviewDlpChangePlan {
+  readonly planId: string;
   readonly action: DlpPolicyAction;
   readonly policyId: string;
   readonly policyName: string;
@@ -86,7 +91,8 @@ export interface PurviewDlpChangePlan {
 }
 
 export interface PurviewDlpChangeResult {
-  readonly success: boolean;
+  /** Always `pending` on 202: the write worker has not run yet (T-0999). */
+  readonly status: "pending";
   readonly plan: PurviewDlpChangePlan;
   readonly jobId: string;
   readonly changeId: string;
@@ -220,6 +226,20 @@ function confirmFlag(body: Record<string, unknown>): boolean {
   return optionalBoolean(body["confirm"], "confirm") ?? false;
 }
 
+function dryRunFlag(body: Record<string, unknown>): boolean {
+  return optionalBoolean(body["dryRun"], "dryRun") ?? false;
+}
+
+function optionalMode(body: Record<string, unknown>): string | undefined {
+  const mode = optionalString(body["mode"], "mode");
+  if (mode === undefined) return undefined;
+  const match = DLP_POLICY_MODES.find((candidate) => candidate.toLowerCase() === mode.toLowerCase());
+  if (match === undefined) {
+    throw validationError(`mode must be one of ${DLP_POLICY_MODES.join(", ")}`, "mode");
+  }
+  return match;
+}
+
 function stateOf(policy: PurviewDlpPolicy): DlpPolicyState {
   return {
     name: policy.name,
@@ -233,6 +253,8 @@ function stateRecord(state: DlpPolicyState): Record<string, unknown> {
 }
 
 function buildChangePlan(
+  planId: string,
+  dryRun: boolean,
   action: DlpPolicyAction,
   policyId: string,
   policyName: string,
@@ -263,6 +285,7 @@ function buildChangePlan(
   }
 
   return {
+    planId,
     action,
     policyId,
     policyName: name,
@@ -270,42 +293,11 @@ function buildChangePlan(
     after,
     diff,
     valid: assessment.valid,
-    dryRun: false,
+    dryRun,
     requiresConfirmation: assessment.requiresConfirmation,
     complianceImpacting: assessment.complianceImpacting,
     ...(assessment.warning !== undefined ? { warning: assessment.warning } : {}),
     reasons: assessment.reasons,
-  };
-}
-
-function buildRemediationEnvelope(
-  ctx: RequestContext,
-  tenantId: string,
-  jobId: string,
-  requestId: string,
-  createdAt: string,
-  extraPayload: Record<string, unknown>,
-): JobEnvelope {
-  const payload = {
-    contextRef: `remediation/${tenantId}/${jobId}/job.json`,
-    outputRef: `remediation/${tenantId}/${jobId}`,
-    credentialRef: `tenants/${tenantId}/credential`,
-    sectionRefs: [],
-    artifactRefs: [],
-    operation: "apply",
-    ...extraPayload,
-  } as JobEnvelope["payload"];
-
-  return {
-    schemaVersion: "v1",
-    jobId,
-    jobType: "remediation",
-    tenantId,
-    runId: "",
-    requestId,
-    correlationId: ctx.correlationId,
-    createdAt,
-    payload,
   };
 }
 
@@ -317,7 +309,7 @@ function actorOf(caller: PurviewDlpWriteCaller): string {
   return caller.userId ?? "unknown";
 }
 
-async function recordChange(
+async function recordAuditEvent(
   options: PurviewDlpWriteRouteOptions,
   ctx: RequestContext,
   input: {
@@ -329,16 +321,7 @@ async function recordChange(
     before: Record<string, unknown> | null;
     after: Record<string, unknown> | null;
   },
-): Promise<CompliancePolicyChange> {
-  const change = await options.repository.recordPolicyChange({
-    tenantId: input.tenantId,
-    area: "dlp",
-    policyId: input.policyId,
-    at: input.createdAt,
-    by: input.actor,
-    before: input.before,
-    after: input.after,
-  });
+): Promise<void> {
   if (options.recordAudit) {
     await options.recordAudit({
       action: auditActionFor(input.action),
@@ -349,9 +332,9 @@ async function recordChange(
       timestamp: input.createdAt,
       before: input.before,
       after: input.after,
+      status: "pending",
     });
   }
-  return change;
 }
 
 export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions): Route[] {
@@ -370,32 +353,42 @@ export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions
       after: DlpPolicyState | null;
       assessment: DlpPolicyAssessment;
       idempotencyKey: string;
+      mode?: string;
+      dryRun: boolean;
     },
   ): Promise<RouteResponse> {
     const actor = actorOf(requireCaller(options.resolveCaller, ctx));
     const jobId = idGenerator();
     const requestId = idGenerator();
     const changeId = idGenerator();
+    const planId = idGenerator();
     const createdAt = now();
 
     const beforeRecord = input.before === null ? null : stateRecord(input.before);
-    const afterRecord = input.after === null ? null : stateRecord(input.after);
+    const afterRecord =
+      input.after === null
+        ? null
+        : { ...stateRecord(input.after), ...(input.mode !== undefined ? { mode: input.mode } : {}) };
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, input.tenantId, jobId, requestId, createdAt, {
+    const change = await submitPurviewChange(
+      options,
+      {
+        tenantId: input.tenantId,
         area: "dlp",
         action: input.action,
-        ...(input.policyId.length > 0 ? { policyId: input.policyId } : {}),
-        policyName: input.policyName,
-        changeId,
-        idempotencyKey: input.idempotencyKey,
+        policyId: input.policyId,
+        policyName: input.after?.name ?? input.policyName,
+        before: beforeRecord,
+        after: afterRecord,
+        dryRun: input.dryRun,
         actor,
-      }),
+        idempotencyKey: input.idempotencyKey,
+      },
+      { jobId, requestId, changeId, planId, correlationId: ctx.correlationId, createdAt },
     );
-
-    const change = await recordChange(options, ctx, {
+    await recordAuditEvent(options, ctx, {
       tenantId: input.tenantId,
-      policyId: input.policyId,
+      policyId: change.policyId,
       actor,
       createdAt,
       action: input.action,
@@ -404,6 +397,8 @@ export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions
     });
 
     const plan = buildChangePlan(
+      planId,
+      input.dryRun,
       input.action,
       input.policyId,
       input.policyName,
@@ -412,7 +407,7 @@ export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions
       input.assessment,
     );
     const result: PurviewDlpChangeResult = {
-      success: true,
+      status: "pending",
       plan,
       jobId,
       changeId: change.id,
@@ -461,6 +456,8 @@ export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions
       after,
       assessment,
       idempotencyKey,
+      mode: optionalMode(body),
+      dryRun: dryRunFlag(body),
     });
     await idempotency.save(tenantId, idempotencyKey, response.body as PurviewDlpChangeResult);
     return response;
@@ -487,9 +484,10 @@ export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions
     const name = optionalString(body["name"], "name");
     const enabled = optionalBoolean(body["enabled"], "enabled");
     const locations = optionalStringArray(body["locations"], "locations");
-    if (name === undefined && enabled === undefined && locations === undefined) {
+    const mode = optionalMode(body);
+    if (name === undefined && enabled === undefined && locations === undefined && mode === undefined) {
       throw validationError(
-        "at least one of name, enabled, or locations is required",
+        "at least one of name, enabled, locations, or mode is required",
         "body",
       );
     }
@@ -524,6 +522,8 @@ export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions
       after,
       assessment,
       idempotencyKey,
+      ...(mode !== undefined ? { mode } : {}),
+      dryRun: dryRunFlag(body),
     });
     await idempotency.save(tenantId, idempotencyKey, response.body as PurviewDlpChangeResult);
     return response;
@@ -569,6 +569,7 @@ export function createPurviewDlpWriteRoutes(options: PurviewDlpWriteRouteOptions
       after: null,
       assessment,
       idempotencyKey,
+      dryRun: dryRunFlag(body),
     });
     await idempotency.save(tenantId, idempotencyKey, response.body as PurviewDlpChangeResult);
     return response;
@@ -600,7 +601,7 @@ export const PURVIEW_DLP_WRITE_OPENAPI = {
           },
         ],
         responses: {
-          "202": { description: "The create was queued through the EPIC-006 gated path." },
+          "202": { description: "The create was queued; status is pending until the Purview write job reports applied, failed or dry_run." },
           "400": { description: "name failed validation or the Idempotency-Key is missing." },
           "401": { description: "Authentication required." },
           "403": { description: "The caller lacks Purview.Compliance.ReadWrite or the tenant is out of scope." },
@@ -624,7 +625,7 @@ export const PURVIEW_DLP_WRITE_OPENAPI = {
           },
         ],
         responses: {
-          "202": { description: "The change was queued through the EPIC-006 gated path." },
+          "202": { description: "The change was queued; status is pending until the Purview write job reports applied, failed or dry_run." },
           "400": {
             description: "No editable field was supplied, or confirm is required to disable a policy.",
           },
@@ -649,7 +650,7 @@ export const PURVIEW_DLP_WRITE_OPENAPI = {
           },
         ],
         responses: {
-          "202": { description: "The delete was queued through the EPIC-006 gated path." },
+          "202": { description: "The delete was queued; status is pending until the Purview write job reports applied, failed or dry_run." },
           "400": { description: "confirm is required to delete a DLP policy." },
           "401": { description: "Authentication required." },
           "403": { description: "The caller lacks Purview.Compliance.ReadWrite or the tenant is out of scope." },

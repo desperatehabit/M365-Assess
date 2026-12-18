@@ -16,6 +16,7 @@ import React, { useCallback, useEffect, useState, type CSSProperties, type React
 import { useSearchParams } from "next/navigation";
 import { RequireTenant } from "../../../components/shell/RequireTenant";
 import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { PurviewChangeBanner, usePurviewChangeTracker } from "../change-status";
 
 export type Fetcher = typeof fetch;
 
@@ -453,6 +454,8 @@ export interface LabelsViewProps {
   /** False disables write controls the caller lacks RBAC for. */
   readonly canWrite?: boolean;
   readonly fetcher?: Fetcher;
+  /** How often a queued change's status is polled (T-0999); tests shorten it. */
+  readonly changePollMs?: number;
 }
 
 interface EditorState {
@@ -504,7 +507,7 @@ function draftFromEditor(draft: EditorState): LabelDraft {
   };
 }
 
-export function LabelsView({ tenantId, canWrite = true, fetcher = fetch }: LabelsViewProps): ReactElement {
+export function LabelsView({ tenantId, canWrite = true, fetcher = fetch, changePollMs }: LabelsViewProps): ReactElement {
   const [filter, setFilter] = useState<{ search?: string; state?: string }>({});
   const [items, setItems] = useState<SensitivityLabelItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -537,6 +540,15 @@ export function LabelsView({ tenantId, canWrite = true, fetcher = fetch }: Label
     },
     [tenantId, fetcher],
   );
+
+  // Purview changes are queued, not applied, on 202 (T-0999): the banner shows the job
+  // as pending and follows it to applied / failed / dry run, then refreshes the list.
+  const changes = usePurviewChangeTracker(tenantId, fetcher, {
+    ...(changePollMs !== undefined ? { intervalMs: changePollMs } : {}),
+    onSettled: (settled) => {
+      if (settled.status === "applied") void fetchList(filter);
+    },
+  });
 
   useEffect(() => {
     void fetchList(filter);
@@ -603,7 +615,7 @@ export function LabelsView({ tenantId, canWrite = true, fetcher = fetch }: Label
     setBusy(true);
     setPlanError(null);
     try {
-      await applyLabelChange(
+      const queued = await applyLabelChange(
         tenantId,
         current,
         {
@@ -619,7 +631,8 @@ export function LabelsView({ tenantId, canWrite = true, fetcher = fetch }: Label
         },
         fetcher,
       );
-      setNotice(`Sensitivity label ${editor.mode === "edit" ? "updated" : "created"}.`);
+      setNotice(null);
+      changes.track(editor.mode === "edit" ? "Sensitivity label update" : "Sensitivity label create", current.labelName, queued);
       setEditor(null);
       resetPlan();
       await fetchList(filter);
@@ -646,8 +659,9 @@ export function LabelsView({ tenantId, canWrite = true, fetcher = fetch }: Label
     setBusy(true);
     setPlanError(null);
     try {
-      await applyLabelChange(tenantId, current, { publishingPolicyName: publishPolicy.trim() }, fetcher);
-      setNotice(`Publishing policy assigned to “${publishFor.name}”.`);
+      const queued = await applyLabelChange(tenantId, current, { publishingPolicyName: publishPolicy.trim() }, fetcher);
+      setNotice(null);
+      changes.track("Publish", publishFor.name, queued);
       setPublishFor(null);
       resetPlan();
       await fetchList(filter);
@@ -674,13 +688,14 @@ export function LabelsView({ tenantId, canWrite = true, fetcher = fetch }: Label
     setBusy(true);
     setPlanError(null);
     try {
-      await applyLabelChange(
+      const queued = await applyLabelChange(
         tenantId,
         pending.plan,
         pending.needsReviewer ? { encryptionApproval: { reviewerId: pendingReviewerId.trim() } } : {},
         fetcher,
       );
-      setNotice(`${pending.label} applied${pending.plan.labelName ? ` to “${pending.plan.labelName}”` : ""}.`);
+      setNotice(null);
+      changes.track(pending.label, pending.plan.labelName, queued);
       setPending(null);
       resetPlan();
       await fetchList(filter);
@@ -766,6 +781,7 @@ export function LabelsView({ tenantId, canWrite = true, fetcher = fetch }: Label
         </button>
       </div>
 
+      <PurviewChangeBanner change={changes.change} testId="compliance-labels-change" />
       {notice && (
         <div style={{ padding: "12px 16px", borderRadius: "6px", background: "var(--success-soft)", border: "1px solid var(--success)", color: "var(--success-text)", fontSize: "14px" }} data-testid="compliance-labels-notice">
           {notice}

@@ -11,6 +11,11 @@
 import { randomUUID } from "node:crypto";
 import type { JobEnvelope } from "@m365-assess/contracts";
 import { AppError, ErrorCodes } from "../errors.js";
+import {
+  applyTemplateVariables,
+  isPurviewWriteArea,
+  submitPurviewChange,
+} from "../domain/compliance/purview-write.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
 import type {
   ComplianceTemplateRecord,
@@ -62,8 +67,12 @@ export interface ComplianceTemplateDeployPlan {
 
 export interface ComplianceTemplateDeployTargetResult {
   readonly tenantId: string;
+  /** True when the deploy job was queued for the target; the write itself is still pending. */
   readonly success: boolean;
+  /** `pending` until the Purview write job reports, or `failed` when it could not be queued. */
   readonly state?: string;
+  readonly jobId?: string;
+  readonly changeId?: string;
   readonly error?: string | null;
 }
 
@@ -205,44 +214,6 @@ function parseTargets(body: Record<string, unknown>): string[] {
     return [tenantId.trim()];
   }
   throw validationError("targets is required", "targets", "required");
-}
-
-function buildDeployEnvelope(
-  ctx: RequestContext,
-  tenantId: string,
-  template: ComplianceTemplateRecord,
-  variables: Record<string, unknown>,
-  jobId: string,
-  changeId: string,
-  actor: string,
-  createdAt: string,
-): JobEnvelope {
-  return {
-    schemaVersion: "v1",
-    jobId,
-    jobType: "remediation",
-    tenantId,
-    runId: "",
-    requestId: changeId,
-    correlationId: ctx.correlationId,
-    createdAt,
-    payload: {
-      contextRef: `remediation/${tenantId}/${jobId}/job.json`,
-      outputRef: `remediation/${tenantId}/${jobId}`,
-      credentialRef: `tenants/${tenantId}/credential`,
-      sectionRefs: [],
-      artifactRefs: [],
-      operation: "apply",
-      area: template.area,
-      action: "deploy",
-      templateId: template.id,
-      templateName: template.name,
-      payload: template.payload,
-      variables,
-      changeId,
-      actor,
-    },
-  };
 }
 
 function messageOf(error: unknown): string {
@@ -393,24 +364,45 @@ export function createComplianceTemplatesRoutes(options: ComplianceTemplatesRout
     const results: ComplianceTemplateDeployTargetResult[] = [];
     const auditEvents: Record<string, unknown>[] = [];
 
+    const dryRun = body["dryRun"] === true;
     for (const tenantId of targets) {
       const createdAt = now();
       const jobId = idGenerator();
       const changeId = idGenerator();
-      try {
-        await options.queue.enqueue(
-          buildDeployEnvelope(ctx, tenantId, template, variables, jobId, changeId, actor, createdAt),
-        );
-        await options.repository.recordPolicyChange({
-          id: changeId,
+      const area = template.area;
+      if (!isPurviewWriteArea(area)) {
+        results.push({
           tenantId,
-          area: template.area,
-          policyId: id,
-          at: createdAt,
-          by: actor,
-          before: null,
-          after: { payload: template.payload, variables },
+          success: false,
+          state: "failed",
+          error: `${area} templates cannot be deployed through the Purview write worker`,
         });
+        continue;
+      }
+      try {
+        // A deploy creates the policy from the template's settings (T-0999).
+        const settings = applyTemplateVariables(template.payload, variables) as Record<string, unknown>;
+        const policyName =
+          typeof settings["name"] === "string" && settings["name"].trim().length > 0
+            ? settings["name"].trim()
+            : template.name;
+        await submitPurviewChange(
+          options,
+          {
+            tenantId,
+            area,
+            action: "deploy",
+            policyId: "",
+            policyName,
+            before: null,
+            after: { templateId: id, payload: template.payload, variables },
+            settings: { ...settings, name: policyName },
+            dryRun,
+            actor,
+            extra: { templateId: template.id, templateName: template.name },
+          },
+          { jobId, requestId: idGenerator(), changeId, planId: idGenerator(), correlationId: ctx.correlationId, createdAt },
+        );
         if (options.recordAudit) {
           const event = {
             action: "compliance.template.deploy",
@@ -425,9 +417,9 @@ export function createComplianceTemplatesRoutes(options: ComplianceTemplatesRout
           await options.recordAudit(event);
           auditEvents.push(event);
         }
-        results.push({ tenantId, success: true, state: "queued" });
+        results.push({ tenantId, success: true, state: "pending", jobId, changeId });
       } catch (error) {
-        results.push({ tenantId, success: false, error: messageOf(error) });
+        results.push({ tenantId, success: false, state: "failed", error: messageOf(error) });
       }
     }
 
