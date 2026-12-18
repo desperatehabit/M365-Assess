@@ -20,6 +20,7 @@ import { MFACard } from "../../../components/dashboard/MFACard";
 import { LicenseCard } from "../../../components/dashboard/LicenseCard";
 import { IdentityDevicesTabs } from "../../../components/dashboard/IdentityDevicesTabs";
 import { EmptyState } from "../../../components/dashboard/EmptyState";
+import { CustomDashboard } from "../../../components/dashboard/CustomDashboard";
 import { setCurrentTenantId } from "../../../lib/tenant-preference";
 
 export interface TenantDashboardPageProps {
@@ -256,7 +257,7 @@ export default function TenantDashboardPage(props: TenantDashboardPageProps): Re
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))",
                 gap: "20px",
               }}
             >
@@ -267,6 +268,8 @@ export default function TenantDashboardPage(props: TenantDashboardPageProps): Re
             </div>
           }
           devicesContent={
+            // No device-compliance source feeds the dashboard read model (T-1001):
+            // say so plainly instead of implying a collector run will fill it.
             <div
               data-testid="devices-tab-content"
               style={{
@@ -277,25 +280,28 @@ export default function TenantDashboardPage(props: TenantDashboardPageProps): Re
                 borderRadius: "var(--radius, 10px)",
                 color: "var(--muted)",
                 fontSize: "14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+                alignItems: "center",
               }}
             >
-              Endpoint compliance & Defender device posture will populate upon Intune collector execution.
+              <strong data-testid="devices-tab-no-data" style={{ color: "var(--text-soft)" }}>
+                No data
+              </strong>
+              <span>
+                The dashboard has no device compliance source yet. Managed devices and their
+                compliance are on the{" "}
+                <a href="/devices/all" style={{ color: "var(--accent-text)" }}>
+                  Devices
+                </a>{" "}
+                page.
+              </span>
             </div>
           }
           customContent={
-            <div
-              data-testid="custom-tab-content"
-              style={{
-                padding: "48px 24px",
-                textAlign: "center",
-                background: "var(--surface)",
-                border: "1px solid var(--border)",
-                borderRadius: "var(--radius, 10px)",
-                color: "var(--muted)",
-                fontSize: "14px",
-              }}
-            >
-              Customizable widget canvas: drag, resize, and configure widgets.
+            <div data-testid="custom-tab-content">
+              <CustomDashboard tenantId={tenantId} payload={payload} />
             </div>
           }
         />

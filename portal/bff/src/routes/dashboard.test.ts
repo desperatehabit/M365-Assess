@@ -31,7 +31,7 @@ const POPULATED_PAYLOAD: DashboardPayload = {
   },
   isEmpty: false,
   emptyState: null,
-  score: { current: 85, max: 100, percentage: 85, evaluatedCount: 20 },
+  score: { current: 85, max: 100, percentage: 85, measuredAt: "2026-09-26T12:00:00.000Z" },
   assessment: {
     runId: "run-001",
     finishedAt: NOW,

@@ -1,7 +1,19 @@
 # Get-GroupUsage.ps1 — EPIC-014 Group usage report (SPEC §3.5, §6, §11.3; T-0270).
 #
-# Read-only worker handler: computes group activity, membership growth, inactive groups,
-# ownerless groups, and guest counts. Never writes or modifies groups.
+# Read-only worker handler: computes group activity, inactive groups, ownerless groups,
+# and guest counts. Never writes or modifies groups.
+#
+# T-1001 (MOCK-04):
+#   - No synthetic membership history. membershipGrowth is always empty: the portal
+#     keeps no membership snapshots to build a real series from.
+#   - "Inactive" uses a real activity signal only: the Microsoft 365 groups activity
+#     report (reports/getOffice365GroupsActivityDetail). Creation or renewal dates are
+#     never treated as activity. Groups the report does not cover (security and
+#     distribution groups, concealed names) have no activity date and are not counted
+#     as inactive. When the report cannot be read, activitySource is 'unavailable' and
+#     inactiveGroupsCount is $null rather than 0.
+#   - The Graph group read follows @odata.nextLink, so tenants with more than one page
+#     of groups are read in full.
 
 function Read-GroupUsageJob {
     <#
@@ -53,10 +65,19 @@ function Calculate-GroupUsage {
         [object[]]$Groups = @(),
 
         [Parameter()]
-        [datetime]$ReferenceDate = (Get-Date)
+        [datetime]$ReferenceDate = (Get-Date),
+
+        # Where lastActivityDate came from. 'unavailable' means no activity signal was
+        # read, so no group is classified as inactive and the count is $null.
+        [Parameter()]
+        [string]$ActivitySource = ''
     )
 
-    $thresholdDate = $ReferenceDate.AddDays(-$InactiveDaysThreshold)
+    if ([string]::IsNullOrWhiteSpace($ActivitySource)) {
+        $hasActivity = @($Groups | Where-Object { $_.lastActivityDate }).Count -gt 0
+        $ActivitySource = if ($hasActivity) { 'provided' } else { 'unavailable' }
+    }
+    $activityKnown = $ActivitySource -ne 'unavailable'
 
     $ownerless = [System.Collections.Generic.List[object]]::new()
     $inactive = [System.Collections.Generic.List[object]]::new()
@@ -99,22 +120,18 @@ function Calculate-GroupUsage {
         $totalMembers += $mCount
         $totalGuests += $gCount
 
-        # Determine last activity date
+        # Last activity comes only from a real activity signal (lastActivityDate). Creation
+        # and renewal dates are not activity, so they are never used here (T-1001).
         $activityDate = $null
         if ($g.lastActivityDate) {
             try { $activityDate = [datetime]$g.lastActivityDate } catch { $activityDate = $null }
         }
-        elseif ($g.renewedDateTime) {
-            try { $activityDate = [datetime]$g.renewedDateTime } catch { $activityDate = $null }
-        }
-        elseif ($g.createdDateTime) {
-            try { $activityDate = [datetime]$g.createdDateTime } catch { $activityDate = $null }
-        }
 
+        # Unknown activity is unknown: it is never counted as inactive.
         $daysInactive = if ($activityDate) {
             [math]::Max(0, [int]($ReferenceDate - $activityDate).TotalDays)
         } else {
-            $InactiveDaysThreshold + 1
+            $null
         }
 
         # Check ownerless
@@ -129,8 +146,8 @@ function Calculate-GroupUsage {
             })
         }
 
-        # Check inactive
-        if ($daysInactive -gt $InactiveDaysThreshold) {
+        # Check inactive (only groups with a real activity date)
+        if ($activityKnown -and $null -ne $daysInactive -and $daysInactive -gt $InactiveDaysThreshold) {
             $inactive.Add([pscustomobject]@{
                 id               = $id
                 displayName      = $displayName
@@ -153,13 +170,9 @@ function Calculate-GroupUsage {
         }
     }
 
-    # Membership growth (simulated/computed buckets: 90d ago, 60d ago, 30d ago, current)
-    $growth = @(
-        [pscustomobject]@{ period = $ReferenceDate.AddDays(-90).ToString('yyyy-MM'); memberCount = [int]($totalMembers * 0.85) }
-        [pscustomobject]@{ period = $ReferenceDate.AddDays(-60).ToString('yyyy-MM'); memberCount = [int]($totalMembers * 0.90) }
-        [pscustomobject]@{ period = $ReferenceDate.AddDays(-30).ToString('yyyy-MM'); memberCount = [int]($totalMembers * 0.96) }
-        [pscustomobject]@{ period = $ReferenceDate.ToString('yyyy-MM'); memberCount = $totalMembers }
-    )
+    # No membership history is stored, so there is no growth series to report (T-1001).
+    # An empty array is the honest answer; the UI shows "No data".
+    $growth = @()
 
     $sortedGuestGroups = $guestGroups | Sort-Object -Property guestCount -Descending
 
@@ -167,14 +180,15 @@ function Calculate-GroupUsage {
         tenantId              = $TenantId
         generatedAt           = $ReferenceDate.ToString('o')
         inactiveDaysThreshold = $InactiveDaysThreshold
+        activitySource        = $ActivitySource
         summary               = [pscustomobject]@{
             totalGroups          = @($Groups).Count
             ownerlessGroupsCount = $ownerless.Count
-            inactiveGroupsCount  = $inactive.Count
+            inactiveGroupsCount  = if ($activityKnown) { $inactive.Count } else { $null }
             totalGuestsCount     = $totalGuests
             totalMembersCount    = $totalMembers
         }
-        membershipGrowth      = $growth
+        membershipGrowth      = @($growth)
         ownerlessGroups       = @($ownerless)
         inactiveGroups        = @($inactive)
         guestMetrics          = [pscustomobject]@{
@@ -183,6 +197,99 @@ function Calculate-GroupUsage {
             topGuestGroups        = @($sortedGuestGroups | Select-Object -First 10)
         }
     }
+}
+
+function Import-GroupActivityReportCsv {
+    <#
+    .SYNOPSIS
+        Downloads a Graph usage report CSV and returns its rows. Read-only GET.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Uri
+    )
+
+    $tempFile = [System.IO.Path]::GetTempFileName()
+    try {
+        Invoke-MgGraphRequest -Method GET -Uri $Uri -OutputFilePath $tempFile -ErrorAction Stop
+        return @(Import-Csv -Path $tempFile)
+    }
+    finally {
+        Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-GroupUsageGraphGroupList {
+    <#
+    .SYNOPSIS
+        Reads every group from Graph, following @odata.nextLink. Read-only.
+    .PARAMETER Invoke
+        Graph GET seam: receives -Uri and returns the parsed page. Defaults to Invoke-MgGraphRequest.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [scriptblock]$Invoke = $null
+    )
+
+    if (-not $Invoke) {
+        $Invoke = {
+            param([string]$Uri)
+            Invoke-MgGraphRequest -Method GET -Uri $Uri -Headers @{ 'ConsistencyLevel' = 'eventual' } -OutputType PSObject -ErrorAction Stop
+        }
+    }
+
+    $items = [System.Collections.Generic.List[object]]::new()
+    $uri = "https://graph.microsoft.com/v1.0/groups?`$select=id,displayName,mail,groupTypes,securityEnabled,mailEnabled&`$expand=owners(`$select=id),members(`$select=id,userType,userPrincipalName)&`$top=999"
+    $pages = 0
+    while ($uri) {
+        $pages++
+        if ($pages -gt 10000) { throw 'group paging did not terminate' }
+        $page = & $Invoke -Uri $uri
+        foreach ($item in @($page.value)) {
+            if ($null -ne $item) { $items.Add($item) }
+        }
+        $next = $page.'@odata.nextLink'
+        $uri = if ($next) { [string]$next } else { $null }
+    }
+    return , $items.ToArray()
+}
+
+function Get-GroupActivityDateMap {
+    <#
+    .SYNOPSIS
+        Reads last-activity dates for Microsoft 365 groups from the groups activity report.
+        Returns @{ Source; Dates } where Dates maps group id to its last activity date.
+    .PARAMETER ImportReport
+        Report seam: receives -Uri and returns CSV rows. Defaults to Import-GroupActivityReportCsv.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [scriptblock]$ImportReport = $null
+    )
+
+    if (-not $ImportReport) { $ImportReport = ${function:Import-GroupActivityReportCsv} }
+
+    $dates = @{}
+    try {
+        $rows = @(& $ImportReport -Uri "/v1.0/reports/getOffice365GroupsActivityDetail(period='D180')")
+    }
+    catch {
+        Write-Verbose "Groups activity report unavailable: $($_.Exception.Message)"
+        return @{ Source = 'unavailable'; Dates = $dates }
+    }
+
+    foreach ($row in $rows) {
+        $groupId = [string]$row.'Group Id'
+        $last = [string]$row.'Last Activity Date'
+        if ($groupId -and $last) {
+            $dates[$groupId.ToLowerInvariant()] = $last
+        }
+    }
+    return @{ Source = 'office365GroupsActivityReport'; Dates = $dates }
 }
 
 function Get-GroupUsage {
@@ -200,16 +307,20 @@ function Get-GroupUsage {
         [int]$InactiveDaysThreshold = 90,
 
         [Parameter()]
-        [object[]]$Groups = $null
+        [object[]]$Groups = $null,
+
+        [Parameter()]
+        [scriptblock]$Invoke = $null,
+
+        [Parameter()]
+        [scriptblock]$ImportReport = $null
     )
 
+    $activitySource = ''
     if ($null -eq $Groups) {
-        $headers = @{
-            'ConsistencyLevel' = 'eventual'
-        }
-        $uri = "https://graph.microsoft.com/v1.0/groups?`$select=id,displayName,mail,groupTypes,securityEnabled,mailEnabled,renewedDateTime,createdDateTime&`$expand=owners(`$select=id),members(`$select=id,userType,userPrincipalName)&`$top=999"
-        $raw = Invoke-MgGraphRequest -Method GET -Uri $uri -Headers $headers -OutputType PSObject -ErrorAction Stop
-        $items = if ($raw.value) { @($raw.value) } else { @() }
+        $items = Get-GroupUsageGraphGroupList -Invoke $Invoke
+        $activity = Get-GroupActivityDateMap -ImportReport $ImportReport
+        $activitySource = $activity.Source
 
         $mapped = [System.Collections.Generic.List[object]]::new()
         foreach ($item in $items) {
@@ -229,6 +340,7 @@ function Get-GroupUsage {
             elseif ($item.mailEnabled -and $item.securityEnabled) { $type = 'mailEnabledSecurity' }
             elseif ($item.mailEnabled) { $type = 'distribution' }
 
+            $groupKey = ([string]$item.id).ToLowerInvariant()
             $mapped.Add([pscustomobject]@{
                 id               = $item.id
                 displayName      = $item.displayName
@@ -237,11 +349,20 @@ function Get-GroupUsage {
                 membershipCount  = $mCount
                 ownerCount       = $oCount
                 guestCount       = $gCount
-                lastActivityDate = if ($item.renewedDateTime) { $item.renewedDateTime } else { $item.createdDateTime }
+                lastActivityDate = if ($activity.Dates.ContainsKey($groupKey)) { $activity.Dates[$groupKey] } else { $null }
             })
         }
         $Groups = @($mapped)
+
+        # When the tenant conceals user/group names in usage reports, the report's ids do not
+        # match directory ids. If no Microsoft 365 group matched, the report gave no usable
+        # signal: claim nothing rather than report zero inactive groups.
+        $m365Count = @($mapped | Where-Object { $_.groupType -eq 'm365' }).Count
+        $matchedCount = @($mapped | Where-Object { $_.lastActivityDate }).Count
+        if ($activitySource -ne 'unavailable' -and $m365Count -gt 0 -and $matchedCount -eq 0) {
+            $activitySource = 'unavailable'
+        }
     }
 
-    return Calculate-GroupUsage -TenantId $TenantId -InactiveDaysThreshold $InactiveDaysThreshold -Groups $Groups
+    return Calculate-GroupUsage -TenantId $TenantId -InactiveDaysThreshold $InactiveDaysThreshold -Groups $Groups -ActivitySource $activitySource
 }

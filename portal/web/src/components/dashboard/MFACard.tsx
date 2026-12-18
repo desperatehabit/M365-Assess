@@ -1,8 +1,8 @@
 "use client";
 
 // MFACard widget (EPIC-004 SPEC.md §3.1, §4.1, T-0065).
-// Displays MFA adoption, registration percentage, total users, and admin MFA enforcement.
-// Renders empty-state affordance prompting an assessment run when no data exists.
+// Displays MFA registration coverage from the MFA report's per-user registration rows,
+// including admin coverage only when the report has admin rows. "No data" otherwise.
 // Strictly uses report theme tokens with zero colour literals.
 
 import React, { type CSSProperties, type ReactElement } from "react";
@@ -13,6 +13,7 @@ export interface MFAWidget {
   readonly registeredCount: number;
   readonly totalUsers: number;
   readonly adminMfaPercentage?: number;
+  readonly adminCount?: number;
 }
 
 export interface MFACardProps {
@@ -27,17 +28,20 @@ export interface MFACardProps {
 export function MFACard(props: MFACardProps): ReactElement {
   const { mfa, isEmpty = false, onDrillDown, onRunAssessment, className, style } = props;
 
-  const enforcedPercentage = mfa ? Math.round(mfa.enforcedPercentage) : 0;
+  const enforcedPercentage = mfa ? Math.min(100, Math.max(0, Math.round(mfa.enforcedPercentage))) : 0;
   const registeredCount = mfa?.registeredCount ?? 0;
   const totalUsers = mfa?.totalUsers ?? 0;
-  const adminPercentage = mfa?.adminMfaPercentage !== undefined ? Math.round(mfa.adminMfaPercentage) : null;
+  const adminPercentage =
+    mfa?.adminMfaPercentage !== undefined && mfa.adminMfaPercentage !== null
+      ? Math.min(100, Math.max(0, Math.round(mfa.adminMfaPercentage)))
+      : null;
 
   return (
     <WidgetCard
       title="MFA Adoption"
-      subtitle="MFA registration & enforcement"
+      subtitle="MFA registration (Entra registration details)"
       isEmpty={isEmpty || !mfa}
-      emptyMessage="No MFA telemetry available. Run an assessment to evaluate user posture."
+      emptyMessage="No MFA registration data. Run an assessment that includes the Identity section's MFA Report to populate this card."
       onRunAssessment={onRunAssessment}
       onDrillDown={onDrillDown}
       drillDownLabel="View MFA details →"
@@ -129,7 +133,7 @@ export function MFACard(props: MFACardProps): ReactElement {
                 padding: "3px 10px",
               }}
             >
-              {adminPercentage}% admin MFA
+              {adminPercentage}% admin MFA{mfa?.adminCount !== undefined ? ` (${mfa.adminCount} admins)` : ""}
             </span>
           )}
           <span

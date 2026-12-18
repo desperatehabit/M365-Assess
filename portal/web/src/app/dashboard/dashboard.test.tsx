@@ -70,7 +70,7 @@ const SAMPLE_TENANT_POPULATED = {
     current: 287,
     max: 350,
     percentage: 82,
-    evaluatedCount: 42,
+    measuredAt: "2026-09-26T12:00:00.000Z",
   },
   assessment: {
     runId: "run-contoso-1",
@@ -280,6 +280,61 @@ describe("Dashboard Pages & Fleet View (T-0066)", () => {
       expect(screen.getByTestId("mfa-enforced-percentage").textContent).toBe("80%");
       expect(screen.getByTestId("auth-method-total-users").textContent).toBe("100 users");
       expect(screen.getByTestId("license-total-assigned").textContent).toBe("80 / 100");
+    });
+
+    it("shows No data on the Devices tab and real cards on the Custom tab (T-1001)", async () => {
+      vi.spyOn(global, "fetch").mockImplementation(async (url) => {
+        const u = String(url);
+        if (u === "/v1/dashboard/tenant-contoso") {
+          return { ok: true, json: async () => SAMPLE_TENANT_POPULATED } as Response;
+        }
+        if (u.startsWith("/v1/dashboard/widgets")) {
+          return {
+            ok: true,
+            json: async () => ({
+              items: [
+                { id: "SecureScoreCard", name: "Secure Score", category: "identity", description: "", defaultSize: { width: 4, height: 2 } },
+              ],
+            }),
+          } as Response;
+        }
+        if (u.startsWith("/v1/dashboard/layout")) {
+          return {
+            ok: true,
+            json: async () => ({
+              layout: {
+                id: "layout-t",
+                userId: "user-1",
+                scope: "tenant",
+                tenantId: "tenant-contoso",
+                isDefault: true,
+                createdAt: null,
+                updatedAt: null,
+                widgets: [{ id: "SecureScoreCard", position: 0, size: { width: 4, height: 2 }, settings: {} }],
+              },
+            }),
+          } as Response;
+        }
+        return { ok: false, json: async () => ({}) } as Response;
+      });
+
+      render(<TenantDashboardPage params={{ tenantId: "tenant-contoso" }} />);
+      await waitFor(() => {
+        expect(screen.getByTestId("tenant-dashboard-page")).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByTestId("tab-devices"));
+      expect(screen.getByTestId("devices-tab-no-data").textContent).toBe("No data");
+      // The payload's device counts are not shown as if they were a compliance source.
+      expect(screen.getByTestId("devices-tab-content").textContent).not.toContain("130");
+
+      fireEvent.click(screen.getByTestId("tab-custom"));
+      expect(screen.getByTestId("custom-tab-content")).toBeDefined();
+      await waitFor(() => {
+        expect(screen.getByTestId("canvas-widget-body-SecureScoreCard")).toBeDefined();
+      });
+      expect(screen.getByTestId("canvas-widget-body-SecureScoreCard").textContent).toContain("82%");
+      expect(screen.queryByText(/Secure Score Content/)).toBeNull();
     });
 
     it("renders EmptyState prompting a run when tenant has no completed assessment (isEmpty: true)", async () => {

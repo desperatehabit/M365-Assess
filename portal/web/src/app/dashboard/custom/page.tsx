@@ -7,6 +7,7 @@
 
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { CustomDashboard } from "../../../components/dashboard/CustomDashboard";
+import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -31,17 +32,21 @@ const backLinkStyle: CSSProperties = {
 };
 
 export default function CustomDashboardPage(): ReactElement {
-  const [tenantId, setTenantId] = useState<string | null>(null);
+  const [queryTenantId, setQueryTenantId] = useState<string | null>(null);
+  // RUN-12: default to the tenant chosen in the shell selector; ?tenantId= overrides it.
+  const currentTenantId = useCurrentTenantId();
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const tid = params.get("tenantId");
       if (tid && tid.trim().length > 0) {
-        setTenantId(tid.trim());
+        setQueryTenantId(tid.trim());
       }
     }
   }, []);
+
+  const tenantId = resolveTenantId(queryTenantId, currentTenantId) || null;
 
   const backHref = tenantId ? `/dashboard/${encodeURIComponent(tenantId)}` : "/dashboard";
 

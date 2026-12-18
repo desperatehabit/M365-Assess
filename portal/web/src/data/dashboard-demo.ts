@@ -43,7 +43,7 @@ export interface DemoDashboardPayload {
     readonly current: number;
     readonly max: number;
     readonly percentage: number;
-    readonly evaluatedCount: number;
+    readonly measuredAt: string;
   };
   readonly assessment: {
     readonly runId: string;
@@ -160,7 +160,7 @@ export const DEMO_DASHBOARD_PAYLOAD: DemoDashboardPayload = {
     current: 295,
     max: 350,
     percentage: 84,
-    evaluatedCount: 46,
+    measuredAt: "2026-09-26T12:00:00.000Z",
   },
   assessment: {
     runId: "run-demo-sample-001",

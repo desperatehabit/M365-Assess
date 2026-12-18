@@ -18,6 +18,7 @@ import {
   DOMAIN_CHECK_PATH,
   DOMAIN_CHECK_UNAVAILABLE,
   GEOIP_INVALID_ADDRESS,
+  GEOIP_NOT_CONFIGURED,
   GEOIP_NOT_FOUND,
   GEOIP_PATH,
   TOOLS_READ_PERMISSION,
@@ -95,53 +96,82 @@ describe("parseIpAddress", () => {
   });
 });
 
-describe("GeoIpService lookup", () => {
-  it("returns GeoIP fields for a known address from the offline database", async () => {
-    const service = createGeoIpService();
-    const result = await service.lookup("8.8.8.8");
+// Test fixture only: RFC 5737 / RFC 3849 documentation ranges, so no record reads
+// like a real network. The portal ships no GeoIP table (T-1001).
+const FIXTURE_DATABASE: readonly GeoIpRecord[] = [
+  {
+    network: "192.0.2.0/24",
+    country: "ZZ",
+    countryName: "Fixture Country One",
+    region: "R1",
+    city: "Fixture City One",
+    latitude: 1.5,
+    longitude: 2.5,
+    isp: "Fixture ISP One",
+    organization: "Fixture Org One",
+  },
+  {
+    network: "198.51.100.0/24",
+    country: "ZZ",
+    countryName: "Fixture Country Two",
+    region: "",
+    city: "",
+    latitude: 0,
+    longitude: 0,
+    isp: "Fixture ISP Two",
+    organization: "Fixture Org Two",
+  },
+  {
+    network: "2001:db8::/32",
+    country: "ZZ",
+    countryName: "Fixture Country Six",
+    region: "",
+    city: "",
+    latitude: 0,
+    longitude: 0,
+    isp: "Fixture ISP Six",
+    organization: "Fixture Org Six",
+  },
+];
 
-    expect(result.ip).toBe("8.8.8.8");
+function fixtureService() {
+  return createGeoIpService({ database: FIXTURE_DATABASE });
+}
+
+describe("GeoIpService lookup", () => {
+  it("returns GeoIP fields for an address in the configured database", async () => {
+    const service = fixtureService();
+    const result = await service.lookup("192.0.2.10");
+
+    expect(result.ip).toBe("192.0.2.10");
     expect(result.version).toBe(4);
-    expect(result.country).toBe("US");
-    expect(result.countryName).toBe("United States");
-    expect(result.city).toBe("Mountain View");
-    expect(result.isp).toBe("Google LLC");
-    expect(result.organization).toBe("Google Public DNS");
+    expect(result.country).toBe("ZZ");
+    expect(result.countryName).toBe("Fixture Country One");
+    expect(result.city).toBe("Fixture City One");
+    expect(result.isp).toBe("Fixture ISP One");
+    expect(result.organization).toBe("Fixture Org One");
     expect(result.source).toBe("database");
   });
 
   it("serves repeat lookups from the in-memory cache", async () => {
-    const service = createGeoIpService();
-    const first = await service.lookup("1.1.1.1");
-    const second = await service.lookup("1.1.1.1");
+    const service = fixtureService();
+    const first = await service.lookup("198.51.100.7");
+    const second = await service.lookup("198.51.100.7");
 
     expect(first.source).toBe("database");
     expect(second.source).toBe("cache");
-    expect(second.organization).toBe("Cloudflare DNS");
-  });
-
-  it("resolves private, loopback, and documentation ranges without geolocation", async () => {
-    const service = createGeoIpService();
-    const privateResult = await service.lookup("192.168.1.1");
-    expect(privateResult.country).toBe("ZZ");
-    expect(privateResult.countryName).toBe("Private Network");
-
-    const loopback = await service.lookup("127.0.0.1");
-    expect(loopback.countryName).toBe("Loopback");
-
-    const documentation = await service.lookup("203.0.113.10");
-    expect(documentation.isp).toContain("RFC 5737");
+    expect(second.organization).toBe("Fixture Org Two");
   });
 
   it("resolves IPv6 addresses", async () => {
-    const service = createGeoIpService();
-    const result = await service.lookup("2001:4860:4860::8888");
+    const service = fixtureService();
+    const result = await service.lookup("2001:db8::1");
     expect(result.version).toBe(6);
-    expect(result.organization).toBe("Google Public DNS");
+    expect(result.organization).toBe("Fixture Org Six");
   });
 
   it("throws a structured invalid-address error for malformed input", async () => {
-    const service = createGeoIpService();
+    const service = fixtureService();
     await expect(service.lookup("not-an-ip")).rejects.toMatchObject({
       name: "GeoIpInvalidAddressError",
       code: "geoip.invalid_address",
@@ -151,30 +181,19 @@ describe("GeoIpService lookup", () => {
   });
 
   it("throws a structured not-found error for valid addresses absent from the database", async () => {
-    const service = createGeoIpService();
-    await expect(service.lookup("4.4.4.4")).rejects.toMatchObject({
+    const service = fixtureService();
+    await expect(service.lookup("203.0.113.9")).rejects.toMatchObject({
       name: "GeoIpNotFoundError",
       code: "geoip.not_found",
       status: 404,
     });
   });
 
-  it("honors an injected database", async () => {
-    const entry: GeoIpRecord = {
-      network: "203.0.113.0/24",
-      country: "ZZ",
-      countryName: "Reserved (documentation)",
-      region: "",
-      city: "",
-      latitude: 0,
-      longitude: 0,
-      isp: "RFC 5737 TEST-NET-3",
-      organization: "Reserved (documentation)",
-    };
-    const service = createGeoIpService({ database: [entry] });
-    const result = await service.lookup("203.0.113.9");
-    expect(result.organization).toBe("Reserved (documentation)");
-    await expect(service.lookup("8.8.8.8")).rejects.toBeInstanceOf(GeoIpNotFoundError);
+  it("ships no built-in GeoIP table: an empty database knows no address (T-1001)", async () => {
+    const service = createGeoIpService({ database: [] });
+    for (const ip of ["8.8.8.8", "1.1.1.1", "192.168.1.1", "127.0.0.1"]) {
+      await expect(service.lookup(ip)).rejects.toBeInstanceOf(GeoIpNotFoundError);
+    }
   });
 });
 
@@ -185,22 +204,35 @@ describe("GET /v1/geoip/{ip}", () => {
     expect(route.path).toBe(GEOIP_PATH);
   });
 
-  it("returns GeoIP fields for a valid IP", async () => {
+  it("answers 501 geoip.not_configured when no GeoIP source is configured (T-1001)", async () => {
     const baseUrl = await startServer(createGeoipRoutes({ resolveCaller: () => toolsReadCaller() }));
 
-    const response = await fetch(`${baseUrl}/v1/geoip/8.8.8.8`);
+    const response = await fetch(`${baseUrl}/v1/geoip/192.0.2.10`);
+    expect(response.status).toBe(501);
+    const body = (await response.json()) as { code: string; message: string };
+    expect(body.code).toBe(GEOIP_NOT_CONFIGURED);
+    expect(body.message).toContain("No GeoIP database is configured");
+  });
+
+  it("returns GeoIP fields for a valid IP from the configured source", async () => {
+    const baseUrl = await startServer(
+      createGeoipRoutes({ service: fixtureService(), resolveCaller: () => toolsReadCaller() }),
+    );
+
+    const response = await fetch(`${baseUrl}/v1/geoip/192.0.2.10`);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/json");
 
     const body = (await response.json()) as GeoIpLookupResult;
-    expect(body.ip).toBe("8.8.8.8");
-    expect(body.country).toBe("US");
-    expect(body.organization).toBe("Google Public DNS");
+    expect(body.ip).toBe("192.0.2.10");
+    expect(body.organization).toBe("Fixture Org One");
     expect(body.source).toBe("database");
   });
 
   it("answers a structured 400 for an invalid IP", async () => {
-    const baseUrl = await startServer(createGeoipRoutes({ resolveCaller: () => toolsReadCaller() }));
+    const baseUrl = await startServer(
+      createGeoipRoutes({ service: fixtureService(), resolveCaller: () => toolsReadCaller() }),
+    );
 
     const response = await fetch(`${baseUrl}/v1/geoip/not-an-ip`);
     expect(response.status).toBe(400);
@@ -212,9 +244,11 @@ describe("GET /v1/geoip/{ip}", () => {
   });
 
   it("answers a structured 404 for a valid IP missing from the database", async () => {
-    const baseUrl = await startServer(createGeoipRoutes({ resolveCaller: () => toolsReadCaller() }));
+    const baseUrl = await startServer(
+      createGeoipRoutes({ service: fixtureService(), resolveCaller: () => toolsReadCaller() }),
+    );
 
-    const response = await fetch(`${baseUrl}/v1/geoip/4.4.4.4`);
+    const response = await fetch(`${baseUrl}/v1/geoip/203.0.113.9`);
     expect(response.status).toBe(404);
 
     const body = (await response.json()) as { code: string; message: string };
@@ -224,7 +258,7 @@ describe("GET /v1/geoip/{ip}", () => {
   it("rejects anonymous requests with 401", async () => {
     const baseUrl = await startServer(createGeoipRoutes({ resolveCaller: () => undefined }));
 
-    const response = await fetch(`${baseUrl}/v1/geoip/8.8.8.8`);
+    const response = await fetch(`${baseUrl}/v1/geoip/192.0.2.10`);
     expect(response.status).toBe(401);
   });
 
@@ -239,7 +273,7 @@ describe("GET /v1/geoip/{ip}", () => {
       }),
     );
 
-    const response = await fetch(`${baseUrl}/v1/geoip/8.8.8.8`);
+    const response = await fetch(`${baseUrl}/v1/geoip/192.0.2.10`);
     expect(response.status).toBe(403);
   });
 
@@ -255,8 +289,8 @@ describe("GET /v1/geoip/{ip}", () => {
       route.handler({
         correlationId: "corr-1",
         method: "GET",
-        path: "/v1/geoip/8.8.8.8",
-        params: { ip: "8.8.8.8" },
+        path: "/v1/geoip/192.0.2.10",
+        params: { ip: "192.0.2.10" },
         query: new URLSearchParams(),
         headers: {},
       }),

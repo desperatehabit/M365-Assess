@@ -16,7 +16,7 @@ const EXISTING_POLICY: CaPolicyItem = {
   state: "enabled",
   usersTargeted: {
     includeUsers: ["All"],
-    excludeUsers: ["breakglass@contoso.com"],
+    excludeUsers: ["00000000-0000-4000-8000-0000000000b1"],
     excludeRoles: ["62e90394-69f5-4237-9190-012177145e10"],
     summary: "All users (excludes 2)",
   },
@@ -60,10 +60,44 @@ describe("CaPolicyEditor component (T-0284)", () => {
     const quickAddBtn = screen.getByTestId("warning-quick-add-btn");
     fireEvent.click(quickAddBtn);
 
-    // Warning should disappear
+    // Warning should disappear (the Global Administrator role is now excluded)
     expect(screen.queryByTestId("ca-warning-banner")).toBeNull();
-    // Excluded chip should appear
-    expect(screen.getByText("breakglass@contoso.com")).toBeTruthy();
+    // T-1001: no placeholder break-glass user is invented
+    expect(screen.queryByText(/breakglass@/i)).toBeNull();
+    expect(document.body.textContent ?? "").not.toMatch(/contoso/i);
+  });
+
+  it("does not let a free-text user exclusion satisfy the lockout guardrail (T-1001)", () => {
+    const blockAll: CaPolicyItem = {
+      ...EXISTING_POLICY,
+      usersTargeted: {
+        includeUsers: ["All"],
+        excludeUsers: ["someone@example.invalid"],
+        excludeRoles: [],
+        summary: "All users",
+      },
+      grantControls: { operator: "OR", builtInControls: ["block"], summary: "Block" },
+    };
+    render(<CaPolicyEditor isNew={false} initialPolicy={blockAll} />);
+
+    expect(screen.getByTestId("ca-hardblock-banner")).toBeTruthy();
+    expect((screen.getByTestId("apply-policy-btn") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("accepts an object-ID user exclusion for an All users block", () => {
+    const blockAll: CaPolicyItem = {
+      ...EXISTING_POLICY,
+      usersTargeted: {
+        includeUsers: ["All"],
+        excludeUsers: ["00000000-0000-4000-8000-0000000000b1"],
+        excludeRoles: [],
+        summary: "All users",
+      },
+      grantControls: { operator: "OR", builtInControls: ["block"], summary: "Block" },
+    };
+    render(<CaPolicyEditor isNew={false} initialPolicy={blockAll} />);
+
+    expect(screen.queryByTestId("ca-hardblock-banner")).toBeNull();
   });
 
   it("hard-blocks All users + Block control without break-glass exclusion", () => {
@@ -81,7 +115,7 @@ describe("CaPolicyEditor component (T-0284)", () => {
     const applyBtn = screen.getByTestId("apply-policy-btn") as HTMLButtonElement;
     expect(applyBtn.disabled).toBe(true);
 
-    // Click + Add Break-Glass Exclusion in hard-block banner
+    // Click "+ Exclude Global Administrator role" in the hard-block banner
     const addBreakGlassBtn = screen.getByTestId("hardblock-quick-add-btn");
     fireEvent.click(addBreakGlassBtn);
 

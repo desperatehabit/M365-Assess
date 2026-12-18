@@ -14,7 +14,7 @@ import {
   type FrameworkEnrolmentRecord,
   type FrameworkHubView,
 } from "@m365-assess/contracts/frameworks";
-import { CIS_MAX_RUNS_READ, type CisRunSource } from "./cis.js";
+import { CIS_MAX_RUNS_READ, CIS_RUN_NOT_FOUND, type CisRunSource } from "./cis.js";
 import type { CisRunFindings } from "../domain/cis-benchmark/merge.js";
 import type { LoadedFrameworkCatalog } from "../domain/frameworks/catalog.js";
 import {
@@ -233,6 +233,15 @@ function findingSeverityRank(status: string): number {
   return 0;
 }
 
+/** One finished run of the tenant, or 404 when the run is not one of its finished runs. */
+async function loadSingleRun(runs: CisRunSource, tenantId: string, runId: string): Promise<CisRunFindings[]> {
+  const run = (await runs.listRuns(tenantId)).find((r) => r.id === runId);
+  if (!run) {
+    throw new AppError(CIS_RUN_NOT_FOUND, `run ${runId} is not a finished run of this tenant`, 404);
+  }
+  return [{ run, findings: await runs.listFindings(tenantId, run.id) }];
+}
+
 async function loadTenantRuns(runs: CisRunSource, tenantId: string): Promise<CisRunFindings[]> {
   const listed = (await runs.listRuns(tenantId)).slice(0, CIS_MAX_RUNS_READ);
   return Promise.all(
@@ -311,11 +320,15 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
     requireTenantInScope(caller, tenantId);
+    // RUN-11 (T-1001): ?runId= scores one finished run of this tenant through the same
+    // buildFrameworkHubCards path the Frameworks page uses, so a run summary and the
+    // Frameworks page never compute framework scores two different ways.
+    const runId = ctx.query?.get("runId")?.trim() || null;
 
     const [environmentProfile, defaultRunEntries, allDecisions, enrolments, policyFindings, defaultDeviceFindings, tenantName] =
       await Promise.all([
         options.getEnvironmentProfile(tenantId),
-        loadScopedRuns(options, tenantId),
+        runId !== null ? loadSingleRun(options.runs, tenantId, runId) : loadScopedRuns(options, tenantId),
         options.store.listDecisions(tenantId),
         options.enrolments ? options.enrolments.listEnrolments(tenantId) : Promise.resolve([]),
         options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
@@ -325,7 +338,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
 
     const catalogs = options.catalogs();
     let frameworks;
-    if (options.resolveFrameworkTenantIds) {
+    if (options.resolveFrameworkTenantIds && runId === null) {
       const defaultTargets = (await options.resolveFrameworkTenantIds(tenantId)).join(",");
       const perCatalogCards = await Promise.all(
         catalogs.map(async (catalog) => {
@@ -771,10 +784,21 @@ export const FRAMEWORKS_OPENAPI = {
       summary: "Multi-surface compliance hub across all 15 shipped frameworks with readiness and surface coverage.",
       permission: FRAMEWORKS_PERMISSIONS.read,
       security: [{ bearerAuth: [] }],
-      parameters: [tenantParam],
+      parameters: [
+        tenantParam,
+        {
+          name: "runId",
+          in: "query",
+          required: false,
+          schema: { type: "string" },
+          description:
+            "Score a single finished run of the tenant (as the run summary does) instead of the merged recent runs. Same scoring path as the hub.",
+        },
+      ],
       responses: {
         "200": { description: "Framework hub summary." },
         "403": { description: "Missing permission or tenant out of scope.", ...errorResponse },
+        "404": { description: "The runId is not a finished run of this tenant.", ...errorResponse },
       },
     },
   },

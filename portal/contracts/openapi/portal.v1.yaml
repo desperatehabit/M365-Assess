@@ -2523,7 +2523,9 @@ paths:
         "403":
           description: The caller lacks tools.read.
         "404":
-          description: The address is valid but absent from the offline database.
+          description: The address is valid but absent from the configured GeoIP database.
+        "501":
+          description: No GeoIP database is configured (geoip.not_configured).
       x-permission: tools.read
   /graph-presets:
     get:
@@ -8140,11 +8142,20 @@ paths:
           required: true
           schema:
             type: string
+        - name: runId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Score a single finished run of the tenant (as the run summary does) instead of the merged recent runs. Same scoring path as the hub.
       responses:
         "200":
           description: Framework hub summary.
         "403":
           description: Missing permission or tenant out of scope.
+          content: *a5
+        "404":
+          description: The runId is not a finished run of this tenant.
           content: *a5
       x-permission: Compliance.Frameworks.Read
   /tenants/{tenantId}/frameworks/enrolments:

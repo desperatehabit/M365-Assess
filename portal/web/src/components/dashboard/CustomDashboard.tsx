@@ -3,10 +3,90 @@
 // CustomDashboard canvas component (EPIC-004 SPEC.md §3.4, §4.3, §11.2, T-0068).
 // Consumes GET /v1/dashboard/widgets (RBAC-filtered) and layout from GET/PUT /v1/dashboard/layout.
 // Supports add, remove, reorder, and grid resize with optimistic updates and revert on failure.
+// Each placed widget renders the real card for the selected tenant from GET /v1/dashboard/:tenantId
+// (T-1001): a widget whose source is empty shows "No data", never placeholder text or numbers.
 // Strictly uses report theme tokens with zero colour literals.
 
-import React, { useState, useEffect, useCallback, type CSSProperties, type ReactElement } from "react";
+import React, { useState, useEffect, useCallback, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { WidgetPicker, type StockWidgetDefinition } from "./WidgetPicker";
+import { TenantInfoCard, type TenantInfoWidget } from "./TenantInfoCard";
+import { TenantMetricsGrid, type TenantMetricsGridWidget } from "./TenantMetricsGrid";
+import { AssessmentCard, type AssessmentCardWidget } from "./AssessmentCard";
+import { AlertsOverviewCard, type AlertsOverviewWidget } from "./AlertsOverviewCard";
+import { SecureScoreCard, type SecureScoreWidget } from "./SecureScoreCard";
+import { AuthMethodCard, type AuthMethodWidget } from "./AuthMethodCard";
+import { MFACard, type MFAWidget } from "./MFACard";
+import { LicenseCard, type LicenseWidget } from "./LicenseCard";
+
+/** The slice of GET /v1/dashboard/:tenantId the canvas widgets render. */
+export interface CustomDashboardPayload {
+  readonly tenantInfo?: TenantInfoWidget | null;
+  readonly metrics?: TenantMetricsGridWidget | null;
+  readonly assessment?: AssessmentCardWidget | null;
+  readonly alerts?: AlertsOverviewWidget | null;
+  readonly score?: SecureScoreWidget | null;
+  readonly authMethods?: AuthMethodWidget | null;
+  readonly mfa?: MFAWidget | null;
+  readonly licenses?: LicenseWidget | null;
+}
+
+// The canvas frame already draws a border; the embedded card drops its own chrome.
+const embeddedCardStyle: CSSProperties = {
+  border: "none",
+  boxShadow: "none",
+  background: "transparent",
+  padding: 0,
+};
+
+function noData(message: string, testId: string): ReactElement {
+  return (
+    <div
+      data-testid={testId}
+      style={{ display: "flex", flexDirection: "column", gap: "6px", alignItems: "center", textAlign: "center" }}
+    >
+      <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-soft)" }}>No data</div>
+      <div style={{ fontSize: "11px", color: "var(--muted)" }}>{message}</div>
+    </div>
+  );
+}
+
+/** Renders the real card for a stock widget id, or a "No data" state. */
+export function renderCanvasWidget(
+  widgetId: string,
+  tenantId: string | null,
+  payload: CustomDashboardPayload | null,
+  payloadError: string | null,
+): ReactNode {
+  if (!tenantId) {
+    return noData("Select a tenant to show this widget's data.", `widget-no-tenant-${widgetId}`);
+  }
+  if (payloadError) {
+    return noData(`Dashboard data could not be loaded: ${payloadError}`, `widget-load-error-${widgetId}`);
+  }
+  if (!payload) {
+    return noData("Loading tenant data…", `widget-loading-${widgetId}`);
+  }
+  switch (widgetId) {
+    case "TenantInfoCard":
+      return <TenantInfoCard tenantInfo={payload.tenantInfo} style={embeddedCardStyle} />;
+    case "TenantMetricsGrid":
+      return <TenantMetricsGrid metrics={payload.metrics} isEmpty={!payload.metrics} style={embeddedCardStyle} />;
+    case "AssessmentCard":
+      return <AssessmentCard assessment={payload.assessment} style={embeddedCardStyle} />;
+    case "AlertsOverviewCard":
+      return <AlertsOverviewCard alerts={payload.alerts} style={embeddedCardStyle} />;
+    case "SecureScoreCard":
+      return <SecureScoreCard score={payload.score} style={embeddedCardStyle} />;
+    case "AuthMethodCard":
+      return <AuthMethodCard authMethods={payload.authMethods} style={embeddedCardStyle} />;
+    case "MFACard":
+      return <MFACard mfa={payload.mfa} style={embeddedCardStyle} />;
+    case "LicenseCard":
+      return <LicenseCard licenses={payload.licenses} style={embeddedCardStyle} />;
+    default:
+      return noData("This widget has no data source.", `widget-unknown-${widgetId}`);
+  }
+}
 
 export interface DashboardWidgetSize {
   readonly width: number;
@@ -32,14 +112,16 @@ export interface DashboardLayout {
 }
 
 export interface CustomDashboardProps {
-  /** Optional tenant context for tenant-scoped layout */
+  /** Tenant whose layout and data the canvas shows; null shows "select a tenant". */
   readonly tenantId?: string | null;
+  /** Already-loaded tenant dashboard payload (skips the canvas's own fetch). */
+  readonly payload?: CustomDashboardPayload | null;
   readonly className?: string;
   readonly style?: CSSProperties;
 }
 
 export function CustomDashboard(props: CustomDashboardProps): ReactElement {
-  const { tenantId = null, className, style } = props;
+  const { tenantId = null, payload: providedPayload, className, style } = props;
 
   const [layout, setLayout] = useState<DashboardLayout | null>(null);
   const [availableWidgets, setAvailableWidgets] = useState<StockWidgetDefinition[]>([]);
@@ -48,6 +130,9 @@ export function CustomDashboard(props: CustomDashboardProps): ReactElement {
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fetchedPayload, setFetchedPayload] = useState<CustomDashboardPayload | null>(null);
+  const [payloadError, setPayloadError] = useState<string | null>(null);
+  const payload = providedPayload ?? fetchedPayload;
 
   // Load available widgets and initial layout
   const loadData = useCallback(async () => {
@@ -58,7 +143,8 @@ export function CustomDashboard(props: CustomDashboardProps): ReactElement {
       const widgetsRes = await fetch("/v1/dashboard/widgets");
       if (widgetsRes.ok) {
         const widgetsData = await widgetsRes.json();
-        setAvailableWidgets(widgetsData.widgets ?? []);
+        // The BFF returns { items, count }; older fixtures use { widgets }.
+        setAvailableWidgets(widgetsData.items ?? widgetsData.widgets ?? []);
       }
 
       // 2. Dashboard layout for user and tenant
@@ -82,6 +168,27 @@ export function CustomDashboard(props: CustomDashboardProps): ReactElement {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // Real widget data for the selected tenant (skipped when the parent already loaded it).
+  useEffect(() => {
+    setFetchedPayload(null);
+    setPayloadError(null);
+    if (!tenantId || providedPayload) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/v1/dashboard/${encodeURIComponent(tenantId)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as CustomDashboardPayload;
+        if (!cancelled) setFetchedPayload(data);
+      } catch (err) {
+        if (!cancelled) setPayloadError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, providedPayload]);
 
   // Persist updated widgets to layout endpoint with optimistic revert on error
   const persistWidgets = async (
@@ -259,7 +366,7 @@ export function CustomDashboard(props: CustomDashboardProps): ReactElement {
       >
         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
           <span style={{ fontWeight: 600, fontSize: "14px" }}>
-            {tenantId ? `Tenant Layout: ${tenantId}` : "Global Default Layout"}
+            {tenantId ? `Tenant Layout: ${tenantId}` : "Global Default Layout (no tenant selected)"}
           </span>
           {layout?.isDefault && (
             <span
@@ -387,6 +494,7 @@ export function CustomDashboard(props: CustomDashboardProps): ReactElement {
                 data-testid={`canvas-widget-${placement.id}`}
                 style={{
                   gridColumn: `span ${colSpan}`,
+                  minWidth: 0,
                   background: "var(--surface)",
                   border: "1px solid var(--border)",
                   borderRadius: "var(--radius, 10px)",
@@ -508,30 +616,12 @@ export function CustomDashboard(props: CustomDashboardProps): ReactElement {
                   </div>
                 </div>
 
-                {/* Widget Preview Card Body */}
+                {/* Widget body: the real card for the selected tenant, or "No data" */}
                 <div
-                  style={{
-                    padding: "24px 16px",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    textAlign: "center",
-                    gap: "8px",
-                  }}
+                  data-testid={`canvas-widget-body-${placement.id}`}
+                  style={{ padding: "16px", minWidth: 0, overflowWrap: "anywhere" }}
                 >
-                  <div
-                    style={{
-                      fontSize: "13px",
-                      fontWeight: 600,
-                      color: "var(--text-soft)",
-                    }}
-                  >
-                    {widgetName} Content
-                  </div>
-                  <div style={{ fontSize: "11px", color: "var(--muted)" }}>
-                    {widgetDef?.description ?? "Stock widget telemetry"}
-                  </div>
+                  {renderCanvasWidget(placement.id, tenantId, payload, payloadError)}
                 </div>
               </div>
             );

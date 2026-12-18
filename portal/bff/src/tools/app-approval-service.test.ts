@@ -7,6 +7,7 @@ import type { RequestContext } from "../server.js";
 import {
   CONSENT_DECISION_APPROVE,
   CONSENT_DECISION_DENY,
+  CONSENT_NOT_CONNECTED,
   CONSENT_REASON_REQUIRED,
   CONSENT_REQUEST_NOT_FOUND,
   createAppApprovalService,
@@ -320,5 +321,38 @@ describe("app-approval-routes", () => {
         }),
       ),
     ).rejects.toMatchObject({ status: 404, code: CONSENT_REQUEST_NOT_FOUND });
+  });
+});
+
+describe("app-approval without a consent-request source (T-1001)", () => {
+  function unconnected() {
+    return createAppApprovalService({
+      writePort: new FakeWritePort(),
+      auditPort: new FakeAuditPort(),
+      decisions: new FakeDecisionStore(),
+      now: () => NOW,
+    });
+  }
+
+  it("reports connected: false when no request source is supplied", () => {
+    expect(unconnected().connected).toBe(false);
+    expect(makeService().service.connected).toBe(true);
+  });
+
+  it("GET answers 501 consent.not_connected instead of an empty list", async () => {
+    const route = createAppApprovalRoutes(makeRouteOptions(unconnected())).find((r) => r.method === "GET")!;
+    await expect(route.handler(ctx("GET", `/v1/tenants/${TENANT_1}/consent-requests`))).rejects.toMatchObject({
+      code: CONSENT_NOT_CONNECTED,
+      status: 501,
+    });
+  });
+
+  it("POST answers 501 consent.not_connected", async () => {
+    const route = createAppApprovalRoutes(makeRouteOptions(unconnected())).find((r) => r.method === "POST")!;
+    await expect(
+      route.handler(
+        ctx("POST", `/v1/tenants/${TENANT_1}/consent-requests`, { requestId: "req-1", decision: "approve" }),
+      ),
+    ).rejects.toMatchObject({ code: CONSENT_NOT_CONNECTED, status: 501 });
   });
 });

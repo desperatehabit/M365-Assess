@@ -1,6 +1,9 @@
 "use client";
 
 // CaDeployDrawer — Deploy drawer with CIPP parity for Conditional Access templates (EPIC-015 SPEC.md §3.2, §4.2; T-0287).
+// T-1001 (MOCK-05): the break-glass field starts empty and takes the object ID of a real
+// user, verified against the tenant directory before preview or deploy (the BFF checks
+// again). The drawer never invents a plan or a deploy result when no handler is wired.
 import React, { useState, type CSSProperties } from "react";
 import type {
   CaTemplate,
@@ -8,6 +11,14 @@ import type {
   CaDeployPlan,
   CaDeployResult,
 } from "../../lib/caApi";
+import { isGuid, resolveDirectoryIds } from "../../lib/directoryApi";
+
+/** A verified break-glass account: an existing user in the tenant. */
+export interface ResolvedBreakGlassAccount {
+  readonly id: string;
+  readonly displayName: string;
+  readonly upn?: string | null;
+}
 
 export interface CaDeployDrawerProps {
   readonly template: CaTemplate | null;
@@ -16,7 +27,22 @@ export interface CaDeployDrawerProps {
   readonly onClose: () => void;
   readonly onPreviewPlan?: (options: CaDeployDrawerOptions) => Promise<CaDeployPlan>;
   readonly onExecuteDeploy?: (options: CaDeployDrawerOptions) => Promise<CaDeployResult>;
+  /** Resolves an object ID to an existing tenant user; defaults to POST /directory/resolve. */
+  readonly resolveAccount?: (tenantId: string, objectId: string) => Promise<ResolvedBreakGlassAccount | null>;
 }
+
+async function resolveUserAccount(tenantId: string, objectId: string): Promise<ResolvedBreakGlassAccount | null> {
+  const resolved = await resolveDirectoryIds(tenantId, [objectId], { types: ["user"] });
+  const item = resolved[objectId.toLowerCase()];
+  if (!item || item.type !== "user") return null;
+  return { id: item.id, displayName: item.displayName, upn: item.upn ?? null };
+}
+
+type BreakGlassCheck =
+  | { readonly state: "idle" }
+  | { readonly state: "checking" }
+  | { readonly state: "verified"; readonly account: ResolvedBreakGlassAccount }
+  | { readonly state: "invalid"; readonly message: string };
 
 const overlayStyle: CSSProperties = {
   position: "fixed",
@@ -148,6 +174,7 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
   onClose,
   onPreviewPlan,
   onExecuteDeploy,
+  resolveAccount = resolveUserAccount,
 }) => {
   if (!isOpen || !template) return null;
 
@@ -158,7 +185,9 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
   const [overwrite, setOverwrite] = useState<boolean>(false);
   const [disableSecurityDefaults, setDisableSecurityDefaults] = useState<boolean>(false);
   const [createGroups, setCreateGroups] = useState<boolean>(false);
-  const [breakGlassAccount, setBreakGlassAccount] = useState<string>("breakglass@contoso.com");
+  // Empty by default: a break-glass exclusion must be a real, verified tenant user.
+  const [breakGlassAccount, setBreakGlassAccount] = useState<string>("");
+  const [breakGlassCheck, setBreakGlassCheck] = useState<BreakGlassCheck>({ state: "idle" });
 
   const [plan, setPlan] = useState<CaDeployPlan | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -174,38 +203,56 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
     createGroups,
     overwrite,
     disableSecurityDefaults,
-    breakGlassExclusions: breakGlassAccount ? [breakGlassAccount.trim()] : [],
+    breakGlassExclusions:
+      breakGlassCheck.state === "verified" ? [breakGlassCheck.account.id] : [],
     preview: isPreview,
   });
+
+  const breakGlassEntered = breakGlassAccount.trim().length > 0;
+  // An entered but unverified value blocks preview and deploy; it is never sent.
+  const breakGlassBlocking = breakGlassEntered && breakGlassCheck.state !== "verified";
+
+  const verifyBreakGlass = async (): Promise<void> => {
+    const value = breakGlassAccount.trim();
+    if (!value) {
+      setBreakGlassCheck({ state: "idle" });
+      return;
+    }
+    if (!isGuid(value)) {
+      setBreakGlassCheck({
+        state: "invalid",
+        message: "Enter the object ID of the break-glass user (a GUID), not a UPN or display name.",
+      });
+      return;
+    }
+    setBreakGlassCheck({ state: "checking" });
+    try {
+      const account = await resolveAccount(tenantId, value);
+      setBreakGlassCheck(
+        account
+          ? { state: "verified", account }
+          : { state: "invalid", message: "No user with this object ID exists in the tenant." },
+      );
+    } catch (err) {
+      setBreakGlassCheck({
+        state: "invalid",
+        message: `Could not verify the account: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
 
   const handlePreview = async () => {
     setPreviewLoading(true);
     setError(null);
     try {
-      if (onPreviewPlan) {
-        const p = await onPreviewPlan(getOptions(true));
-        setPlan(p);
-      } else {
-        setPlan({
-          action: overwrite ? "update" : "create",
-          tenantId,
-          templateId: template.id,
-          policyName: policyName || template.name,
-          policyState,
-          disableSecurityDefaults,
-          overwrite,
-          conflict: false,
-          conflictMessage: null,
-          diff: [
-            disableSecurityDefaults ? "! Security Defaults will be disabled in the target tenant" : "",
-            createGroups ? "+ Create Group: SG-CA-Included" : "",
-            `+ Policy: ${policyName || template.name} (State: ${policyState})`,
-          ].filter(Boolean),
-          groupsToCreate: createGroups ? ["SG-CA-Included"] : [],
-          valid: true,
-          dryRun: true,
-        });
+      if (breakGlassBlocking) {
+        throw new Error("Verify the break-glass account before previewing.");
       }
+      if (!onPreviewPlan) {
+        throw new Error("Plan preview is not available here.");
+      }
+      const p = await onPreviewPlan(getOptions(true));
+      setPlan(p);
     } catch (err: any) {
       setError(err.message || "Failed to generate plan");
     } finally {
@@ -217,29 +264,14 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
     setDeployLoading(true);
     setError(null);
     try {
-      if (onExecuteDeploy) {
-        const res = await onExecuteDeploy(getOptions(false));
-        setDeployResult(res);
-      } else {
-        setDeployResult({
-          success: true,
-          plan: plan || {
-            action: overwrite ? "update" : "create",
-            tenantId,
-            templateId: template.id,
-            policyName: policyName || template.name,
-            policyState,
-            disableSecurityDefaults,
-            overwrite,
-            conflict: false,
-            diff: ["+ Policy deployed"],
-            groupsToCreate: [],
-            valid: true,
-            dryRun: false,
-          },
-          result: { id: "deployed-id" },
-        });
+      if (breakGlassBlocking) {
+        throw new Error("Verify the break-glass account before deploying.");
       }
+      if (!onExecuteDeploy) {
+        throw new Error("Deploy is not available here.");
+      }
+      const res = await onExecuteDeploy(getOptions(false));
+      setDeployResult(res);
     } catch (err: any) {
       setError(err.message || "Deployment failed");
     } finally {
@@ -435,20 +467,47 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
           {/* Break-glass Exclusion */}
           <div style={sectionStyle}>
             <label style={labelStyle} htmlFor="ca-deploy-breakglass">
-              Break-Glass Exclusion Account
+              Break-Glass Exclusion Account (user object ID)
             </label>
-            <input
-              id="ca-deploy-breakglass"
-              style={inputStyle}
-              type="text"
-              placeholder="breakglass@domain.com"
-              value={breakGlassAccount}
-              onChange={(e) => setBreakGlassAccount(e.target.value)}
-              data-testid="ca-deploy-breakglass-input"
-            />
-            <span style={{ fontSize: "12px", color: "var(--text-muted, #6b7280)" }}>
-              Guarantees lockout prevention guardrails are satisfied.
-            </span>
+            <div style={{ display: "flex", gap: "8px" }}>
+              <input
+                id="ca-deploy-breakglass"
+                style={{ ...inputStyle, flex: 1 }}
+                type="text"
+                placeholder="Object ID of an existing emergency-access user"
+                value={breakGlassAccount}
+                onChange={(e) => {
+                  setBreakGlassAccount(e.target.value);
+                  setBreakGlassCheck({ state: "idle" });
+                }}
+                onBlur={() => void verifyBreakGlass()}
+                data-testid="ca-deploy-breakglass-input"
+              />
+              <button
+                type="button"
+                style={secondaryButtonStyle}
+                onClick={() => void verifyBreakGlass()}
+                disabled={!breakGlassEntered || breakGlassCheck.state === "checking"}
+                data-testid="ca-deploy-breakglass-verify"
+              >
+                {breakGlassCheck.state === "checking" ? "Checking..." : "Verify"}
+              </button>
+            </div>
+            {breakGlassCheck.state === "verified" ? (
+              <span style={{ fontSize: "12px", color: "var(--success-text)" }} data-testid="ca-deploy-breakglass-verified">
+                Verified: {breakGlassCheck.account.displayName}
+                {breakGlassCheck.account.upn ? ` (${breakGlassCheck.account.upn})` : ""}
+              </span>
+            ) : breakGlassCheck.state === "invalid" ? (
+              <span style={{ fontSize: "12px", color: "var(--danger-text)" }} role="alert" data-testid="ca-deploy-breakglass-invalid">
+                {breakGlassCheck.message}
+              </span>
+            ) : (
+              <span style={{ fontSize: "12px", color: "var(--muted)" }}>
+                Optional. Only an account that resolves to an existing user in this tenant is excluded; an
+                &quot;All users&quot; block template is refused without one.
+              </span>
+            )}
           </div>
 
           {/* Plan Preview */}
@@ -487,7 +546,7 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
           <button
             style={secondaryButtonStyle}
             onClick={handlePreview}
-            disabled={previewLoading || deployLoading}
+            disabled={previewLoading || deployLoading || breakGlassBlocking}
             data-testid="preview-deploy-btn"
           >
             {previewLoading ? "Generating plan..." : "Preview plan"}
@@ -495,7 +554,7 @@ export const CaDeployDrawer: React.FC<CaDeployDrawerProps> = ({
           <button
             style={primaryButtonStyle}
             onClick={handleDeploy}
-            disabled={deployLoading}
+            disabled={deployLoading || breakGlassBlocking}
             data-testid="execute-deploy-btn"
           >
             {deployLoading ? "Deploying..." : "Deploy policy"}

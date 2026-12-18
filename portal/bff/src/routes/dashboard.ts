@@ -90,7 +90,7 @@ export const STOCK_V1_WIDGETS: readonly StockWidgetDefinition[] = [
     id: "TenantMetricsGrid",
     name: "Key Metrics",
     category: "overview",
-    description: "Headline score and security metric breakdown.",
+    description: "Assessment pass rate and check result breakdown.",
     requiredPermission: "Portal.Dashboard.Read",
     defaultSize: { width: 4, height: 2 },
   },
@@ -104,9 +104,9 @@ export const STOCK_V1_WIDGETS: readonly StockWidgetDefinition[] = [
   },
   {
     id: "AlertsOverviewCard",
-    name: "Alerts Overview",
+    name: "Failed Checks",
     category: "alerts",
-    description: "Open security alerts by severity (Critical, High, Medium, Low).",
+    description: "Failed assessment checks by severity (Critical, High, Medium, Low, unrated). Not Defender alerts.",
     requiredPermission: "Tenant.Alert.Read",
     defaultSize: { width: 12, height: 2 },
   },
@@ -114,7 +114,7 @@ export const STOCK_V1_WIDGETS: readonly StockWidgetDefinition[] = [
     id: "SecureScoreCard",
     name: "Secure Score",
     category: "identity",
-    description: "Compliance posture and benchmark score.",
+    description: "Microsoft Secure Score from the latest stored snapshot.",
     requiredPermission: "Portal.Dashboard.Read",
     defaultSize: { width: 3, height: 2 },
   },
@@ -122,7 +122,7 @@ export const STOCK_V1_WIDGETS: readonly StockWidgetDefinition[] = [
     id: "AuthMethodCard",
     name: "Authentication Methods",
     category: "identity",
-    description: "Phishing-resistant, Authenticator, SMS, and password-only mix.",
+    description: "Users by strongest registered method, from the MFA report's registration details.",
     requiredPermission: "Identity.User.Read",
     defaultSize: { width: 3, height: 2 },
   },
@@ -130,7 +130,7 @@ export const STOCK_V1_WIDGETS: readonly StockWidgetDefinition[] = [
     id: "MFACard",
     name: "MFA Adoption",
     category: "identity",
-    description: "Multi-Factor Authentication enforcement and registration coverage.",
+    description: "MFA registration coverage (all users and admins) from the MFA report's registration details.",
     requiredPermission: "Identity.User.Read",
     defaultSize: { width: 3, height: 2 },
   },
@@ -340,7 +340,7 @@ export const DASHBOARD_OPENAPI = {
       tags: ["Dashboard"],
       summary: "Get aggregated dashboard payload for a tenant",
       description:
-        "Returns read-model metrics and widget data for the tenant from persisted runs and findings. Returns an explicit empty state if no completed assessment run exists.",
+        "Returns read-model metrics and widget data for the tenant from persisted runs, findings, run artifacts and Secure Score snapshots. A widget whose source is absent is null (never estimated): score needs a Secure Score snapshot; mfa, authMethods and identity need the MFA report (03-MFA-Report.csv); devices is null. alerts counts failed checks by severity, not Defender alerts. Returns an explicit empty state if no completed assessment run exists.",
       operationId: "getTenantDashboard",
       parameters: [
         {
@@ -384,7 +384,7 @@ export const DASHBOARD_OPENAPI = {
       tags: ["Dashboard"],
       summary: "Get all-tenants fleet dashboard payload",
       description:
-        "Returns the fleet overview for all tenants within the caller's RBAC scope, with compliance rates, scores, and alert counts.",
+        "Returns the fleet overview for all tenants within the caller's RBAC scope. score is the latest Microsoft Secure Score percentage (null without a snapshot); complianceRate is the latest run's assessment pass rate; openAlerts counts failed checks by severity.",
       operationId: "getFleetDashboard",
       responses: {
         "200": {

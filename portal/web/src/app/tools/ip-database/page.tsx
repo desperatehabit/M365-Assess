@@ -185,13 +185,14 @@ export default function IpDatabasePage(): ReactElement {
       <div style={breadcrumbStyle}>CIPP &rarr; Tools &rarr; Tenant Tools &rarr; IP Database</div>
       <h1 style={headingStyle}>IP Database</h1>
       <p style={subtitleStyle}>
-        Look up GeoIP details for an IP address from the offline database.
+        Look up GeoIP details for an IP address from the configured GeoIP source. The portal ships
+        no GeoIP data; without a configured source, lookups report that none is configured.
       </p>
 
       <div style={formStyle}>
         <input
           type="text"
-          placeholder="IP address (e.g. 8.8.8.8)"
+          placeholder="IP address"
           value={ip}
           onChange={(e) => setIp(e.target.value)}
           onKeyDown={(e) => {

@@ -137,22 +137,87 @@ function parseLicenseSummaryCsv(filePath: string): LicenseWidget | null {
   }
 }
 
-interface ParsedUserSummary {
+/**
+ * Per-user MFA registration totals from the MFA report collector's
+ * `03-MFA-Report.csv` (Entra `userRegistrationDetails`, one row per user).
+ * Every dashboard MFA and auth-method figure is derived from these rows only.
+ */
+export interface ParsedMfaRegistration {
   readonly totalUsers: number;
-  readonly withMfa: number;
+  readonly mfaRegistered: number;
+  readonly phishingResistant: number;
+  readonly standard: number;
+  readonly weak: number;
+  readonly none: number;
+  readonly unclassified: number;
+  readonly adminTotal: number;
+  readonly adminMfaRegistered: number;
 }
 
-function parseUserSummaryCsv(filePath: string): ParsedUserSummary | null {
+function csvTrue(value: string | undefined): boolean {
+  return (value ?? "").trim().toLowerCase() === "true";
+}
+
+export function parseMfaReportCsv(filePath: string): ParsedMfaRegistration | null {
   try {
     const records = parseCsvRecords(readFileSync(filePath, "utf8"));
-    const first = records[0];
-    if (!first) return null;
-    const totalUsers = Math.max(0, Math.round(asNumber(first["TotalUsers"], 0)));
-    const withMfa = Math.max(0, Math.round(asNumber(first["WithMFA"], 0)));
-    return { totalUsers, withMfa };
+    if (records.length === 0) return null;
+    // The collector always writes these columns; a file without them is not an MFA report.
+    const first = records[0]!;
+    if (!("IsMfaRegistered" in first) || !("MfaStrength" in first)) return null;
+
+    let mfaRegistered = 0;
+    let phishingResistant = 0;
+    let standard = 0;
+    let weak = 0;
+    let none = 0;
+    let unclassified = 0;
+    let adminTotal = 0;
+    let adminMfaRegistered = 0;
+
+    for (const row of records) {
+      const registered = csvTrue(row["IsMfaRegistered"]);
+      if (registered) mfaRegistered += 1;
+      switch ((row["MfaStrength"] ?? "").trim().toLowerCase()) {
+        case "phishing-resistant":
+          phishingResistant += 1;
+          break;
+        case "standard":
+          standard += 1;
+          break;
+        case "weak":
+          weak += 1;
+          break;
+        case "none":
+          none += 1;
+          break;
+        default:
+          unclassified += 1;
+      }
+      if (csvTrue(row["IsAdmin"])) {
+        adminTotal += 1;
+        if (registered) adminMfaRegistered += 1;
+      }
+    }
+
+    return {
+      totalUsers: records.length,
+      mfaRegistered,
+      phishingResistant,
+      standard,
+      weak,
+      none,
+      unclassified,
+      adminTotal,
+      adminMfaRegistered,
+    };
   } catch {
     return null;
   }
+}
+
+function percentOf(part: number, whole: number): number {
+  return whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : 0;
 }
 
 type Row = Record<string, unknown>;
@@ -207,6 +272,15 @@ function parseJsonRecord(val: unknown): Record<string, unknown> | null {
   }
 }
 
+type SeverityBucket = "critical" | "high" | "medium" | "low" | "unrated";
+
+function severityBucket(severity: string): SeverityBucket {
+  if (severity === "critical" || severity === "high" || severity === "medium" || severity === "low") {
+    return severity;
+  }
+  return "unrated";
+}
+
 export const DASHBOARD_SCHEMA_VERSION = "v1" as const;
 
 export type DashboardSchemaVersion = typeof DASHBOARD_SCHEMA_VERSION;
@@ -232,11 +306,13 @@ export interface TenantInfoWidget {
   readonly lastRunAt: string | null;
 }
 
+/** Latest Microsoft Secure Score snapshot (secure_score_snapshots), never the assessment pass rate. */
 export interface SecureScoreWidget {
   readonly current: number;
   readonly max: number;
   readonly percentage: number;
-  readonly evaluatedCount: number;
+  /** When Microsoft reported the score (snapshot `at`). */
+  readonly measuredAt: string;
 }
 
 export interface AssessmentSummaryCounts {
@@ -273,27 +349,41 @@ export interface TenantMetricsGridWidget {
   readonly metrics: readonly TenantMetricItem[];
 }
 
+/**
+ * Failed assessment checks by severity. These are check results, not Defender alerts:
+ * the portal stores no security-alert data for the dashboard to count.
+ */
 export interface AlertsOverviewWidget {
   readonly critical: number;
   readonly high: number;
   readonly medium: number;
   readonly low: number;
+  /** Failed checks with no severity; never folded into High. */
+  readonly unrated: number;
   readonly total: number;
 }
 
+/** Users by strongest registered method, from the MFA report rows (03-MFA-Report.csv). */
 export interface AuthMethodWidget {
   readonly phishingResistant: number;
   readonly authenticatorApp: number;
+  /** SMS, voice or email (the collector's "Weak" class). */
   readonly smsOrVoice: number;
+  /** No MFA method registered. */
   readonly passwordOnly: number;
+  /** Users whose methods the collector could not classify. */
+  readonly unclassified: number;
   readonly totalUsers: number;
 }
 
+/** MFA registration coverage from the MFA report rows (03-MFA-Report.csv). */
 export interface MFAWidget {
   readonly enforcedPercentage: number;
   readonly registeredCount: number;
   readonly totalUsers: number;
+  /** Omitted when the report has no admin rows; never estimated. */
   readonly adminMfaPercentage?: number;
+  readonly adminCount?: number;
 }
 
 export interface LicenseSkuItem {
@@ -308,10 +398,12 @@ export interface LicenseWidget {
   readonly totalPurchased: number;
 }
 
+/** Identity counts from the MFA report rows; null on the payload when that report is absent. */
 export interface IdentityWidgetData {
   readonly mfaEnforcedCount: number;
   readonly adminCount: number;
-  readonly riskyUserCount: number;
+  /** No risky-user source is persisted for the dashboard, so this is always null. */
+  readonly riskyUserCount: number | null;
   readonly totalUsers: number;
 }
 
@@ -352,12 +444,15 @@ export interface FleetTenantItem {
   readonly defaultDomain: string | null;
   readonly status: string;
   readonly hasCompletedRun: boolean;
+  /** Latest Microsoft Secure Score percentage, or null when no snapshot exists. */
   readonly score: number | null;
+  /** Assessment pass rate of the latest run (pass / (pass + fail + warning)). */
   readonly complianceRate: number | null;
   readonly lastRunAt: string | null;
   readonly lastRunId: string | null;
   readonly lastRunStatus: string | null;
   readonly findingCounts: FleetFindingCounts | null;
+  /** Failed checks by severity for the latest run (not Defender alerts). */
   readonly openAlerts: AlertsOverviewWidget;
 }
 
@@ -408,17 +503,40 @@ export class SqliteDashboardRepository implements DashboardRepository {
     this.db.close();
   }
 
+  /** Latest Microsoft Secure Score snapshot for the tenant, or null when none is stored. */
+  private readLatestSecureScore(tenantId: string): SecureScoreWidget | null {
+    const row = this.db
+      .prepare(
+        `SELECT current, max, percentage, at
+         FROM secure_score_snapshots
+         WHERE tenantId = ?
+         ORDER BY at DESC
+         LIMIT 1`
+      )
+      .get(tenantId) as Row | undefined;
+    if (!row) return null;
+    const max = asNumber(row["max"], 0);
+    const current = asNumber(row["current"], 0);
+    const stored = asNumber(row["percentage"], Number.NaN);
+    const percentage = Number.isFinite(stored)
+      ? Math.round(stored * 100) / 100
+      : max > 0
+        ? Math.round((current / max) * 10000) / 100
+        : 0;
+    return { current, max, percentage, measuredAt: asString(row["at"]) };
+  }
+
   private readTenantArtifactTelemetry(tenantId: string): {
     readonly licenses: LicenseWidget | null;
-    readonly userSummary: ParsedUserSummary | null;
+    readonly mfaReport: ParsedMfaRegistration | null;
   } {
     if (!this.artifactRoot) {
-      return { licenses: null, userSummary: null };
+      return { licenses: null, mfaReport: null };
     }
 
     // Scan recent completed leaf runs for this tenant (newest first) so a narrow
     // section run (e.g. Identity-only) still surfaces license telemetry from the
-    // most recent run that collected 08-License-Summary.csv.
+    // most recent run that collected 08-License-Summary.csv / 03-MFA-Report.csv.
     const recentRuns = this.db
       .prepare(
         `SELECT artifactPath
@@ -433,7 +551,7 @@ export class SqliteDashboardRepository implements DashboardRepository {
       .all(tenantId) as Row[];
 
     let licenses: LicenseWidget | null = null;
-    let userSummary: ParsedUserSummary | null = null;
+    let mfaReport: ParsedMfaRegistration | null = null;
 
     for (const row of recentRuns) {
       const artifactPath = asNullableString(row["artifactPath"]);
@@ -448,17 +566,17 @@ export class SqliteDashboardRepository implements DashboardRepository {
         }
       }
 
-      if (userSummary === null) {
-        const userCsv = findArtifactCsv(runDir, "02-User-Summary.csv");
-        if (userCsv) {
-          userSummary = parseUserSummaryCsv(userCsv);
+      if (mfaReport === null) {
+        const mfaCsv = findArtifactCsv(runDir, "03-MFA-Report.csv");
+        if (mfaCsv) {
+          mfaReport = parseMfaReportCsv(mfaCsv);
         }
       }
 
-      if (licenses !== null && userSummary !== null) break;
+      if (licenses !== null && mfaReport !== null) break;
     }
 
-    return { licenses, userSummary };
+    return { licenses, mfaReport };
   }
 
   async getTenantDashboard(
@@ -514,6 +632,9 @@ export class SqliteDashboardRepository implements DashboardRepository {
       )
       .get(tenantId) as Row | undefined;
 
+    // Microsoft Secure Score comes from its own snapshots, independent of assessment runs.
+    const secureScore = this.readLatestSecureScore(tenantId);
+
     // 4. If no completed run exists, return explicit empty-state signal (not zeros)
     if (!runRow) {
       return {
@@ -527,7 +648,7 @@ export class SqliteDashboardRepository implements DashboardRepository {
           message:
             "No completed assessment run found for this tenant. Run an assessment to generate dashboard metrics.",
         },
-        score: null,
+        score: secureScore,
         assessment: null,
         metrics: null,
         alerts: null,
@@ -563,51 +684,21 @@ export class SqliteDashboardRepository implements DashboardRepository {
     let skippedCount = 0;
     let notLicensedCount = 0;
 
-    let criticalAlerts = 0;
-    let highAlerts = 0;
-    let mediumAlerts = 0;
-    let lowAlerts = 0;
-
-    // Findings by category
-    let mfaEnforcedCount = 0;
-    let adminCount = 0;
-    let riskyUserCount = 0;
-    let compliantDevices = 0;
-    let nonCompliantDevices = 0;
+    // Failed checks by severity. A check with no severity is "unrated", never High.
+    const failedBySeverity = { critical: 0, high: 0, medium: 0, low: 0, unrated: 0 };
 
     for (const f of findings) {
       const status = asString(f["status"]).toLowerCase();
       const severity = asString(f["severity"]).toLowerCase();
-      const category = asString(f["category"]).toLowerCase();
-      const checkId = asString(f["checkId"]).toLowerCase();
 
       if (status === "pass") passCount += 1;
       else if (status === "fail") {
         failCount += 1;
-        if (severity === "critical") criticalAlerts += 1;
-        else if (severity === "high") highAlerts += 1;
-        else if (severity === "medium") mediumAlerts += 1;
-        else if (severity === "low") lowAlerts += 1;
-        else highAlerts += 1; // Default fail severity
-      } else if (status === "warning") {
-        warningCount += 1;
-        if (severity === "critical" || severity === "high") highAlerts += 1;
-        else mediumAlerts += 1;
-      } else if (status === "review") reviewCount += 1;
+        failedBySeverity[severityBucket(severity)] += 1;
+      } else if (status === "warning") warningCount += 1;
+      else if (status === "review") reviewCount += 1;
       else if (status === "skipped") skippedCount += 1;
       else if (status === "notlicensed" || status === "not_licensed") notLicensedCount += 1;
-
-      // Extract specific domain signals from findings
-      if (category.includes("identity") || checkId.includes("mfa")) {
-        if (status === "pass") mfaEnforcedCount += 1;
-        if (checkId.includes("admin")) adminCount += 1;
-        if (checkId.includes("risk") && status === "fail") riskyUserCount += 1;
-      }
-
-      if (category.includes("device") || category.includes("intune")) {
-        if (status === "pass") compliantDevices += 1;
-        else if (status === "fail") nonCompliantDevices += 1;
-      }
     }
 
     // If summaryCounts was stored on the run row, reconcile totals
@@ -642,13 +733,6 @@ export class SqliteDashboardRepository implements DashboardRepository {
       total: totalChecks,
     };
 
-    const scoreWidget: SecureScoreWidget = {
-      current: headlineScore,
-      max: 100,
-      percentage: headlineScore,
-      evaluatedCount: totalEvaluated,
-    };
-
     const assessmentWidget: AssessmentCardWidget = {
       runId,
       finishedAt: asNullableString(runRow["finishedAt"]) || asNullableString(runRow["createdAt"]),
@@ -658,22 +742,25 @@ export class SqliteDashboardRepository implements DashboardRepository {
       ...summarizeRunIssues(parseJsonRecord(runRow["provenance"])),
     };
 
-    const totalAlerts = criticalAlerts + highAlerts + mediumAlerts + lowAlerts;
+    // When the stored summaryCounts disagree with the finding rows (e.g. findings not
+    // ingested), the severity split cannot be trusted; report the stored fail total as unrated.
+    const severityTotal =
+      failedBySeverity.critical + failedBySeverity.high + failedBySeverity.medium + failedBySeverity.low + failedBySeverity.unrated;
+    if (severityTotal < failCount) failedBySeverity.unrated += failCount - severityTotal;
     const alertsWidget: AlertsOverviewWidget = {
-      critical: criticalAlerts,
-      high: highAlerts,
-      medium: mediumAlerts,
-      low: lowAlerts,
-      total: totalAlerts,
+      ...failedBySeverity,
+      total:
+        failedBySeverity.critical + failedBySeverity.high + failedBySeverity.medium + failedBySeverity.low + failedBySeverity.unrated,
     };
+    const criticalHighFailed = failedBySeverity.critical + failedBySeverity.high;
 
     const metricsWidget: TenantMetricsGridWidget = {
       metrics: [
-        { id: "score", label: "Security Score", value: `${headlineScore}%`, status: headlineScore >= 80 ? "pass" : headlineScore >= 60 ? "warn" : "fail" },
+        { id: "score", label: "Assessment pass rate", value: `${headlineScore}%`, status: headlineScore >= 80 ? "pass" : headlineScore >= 60 ? "warn" : "fail" },
         { id: "evaluated", label: "Evaluated Checks", value: totalEvaluated, status: "neutral" },
         { id: "passed", label: "Passed Checks", value: passCount, status: "pass" },
         { id: "failed", label: "Failed Checks", value: failCount, status: failCount === 0 ? "pass" : "fail" },
-        { id: "critical-high", label: "Critical/High Alerts", value: criticalAlerts + highAlerts, status: (criticalAlerts + highAlerts) === 0 ? "pass" : "fail" },
+        { id: "critical-high", label: "Critical/High Failed Checks", value: criticalHighFailed, status: criticalHighFailed === 0 ? "pass" : "fail" },
         { id: "warnings", label: "Warnings & Review", value: warningCount + reviewCount, status: "warn" },
       ],
     };
@@ -687,47 +774,51 @@ export class SqliteDashboardRepository implements DashboardRepository {
         ? tenantInfo
         : { ...tenantInfo, lastRunAt: resolvedLastRunAt };
 
-    const mfaWidget: MFAWidget = telemetry.userSummary
-      ? {
-          enforcedPercentage:
-            telemetry.userSummary.totalUsers > 0
-              ? Math.round((telemetry.userSummary.withMfa / telemetry.userSummary.totalUsers) * 100)
-              : 0,
-          registeredCount: telemetry.userSummary.withMfa,
-          totalUsers: telemetry.userSummary.totalUsers,
-          adminMfaPercentage: headlineScore >= 80 ? 100 : Math.min(100, headlineScore + 10),
-        }
-      : {
-          enforcedPercentage: headlineScore,
-          registeredCount: mfaEnforcedCount,
-          totalUsers: mfaEnforcedCount + (failCount > 0 ? 1 : 0),
-          adminMfaPercentage: headlineScore >= 80 ? 100 : Math.min(100, headlineScore + 10),
-        };
+    // MFA, auth-method and identity figures come only from the MFA report's per-user
+    // registration rows. Without that report they are null, never derived from check counts.
+    const mfaReport = telemetry.mfaReport;
+    const mfaWidget: MFAWidget | null =
+      mfaReport && mfaReport.totalUsers > 0
+        ? {
+            enforcedPercentage: percentOf(mfaReport.mfaRegistered, mfaReport.totalUsers),
+            registeredCount: mfaReport.mfaRegistered,
+            totalUsers: mfaReport.totalUsers,
+            ...(mfaReport.adminTotal > 0
+              ? {
+                  adminMfaPercentage: percentOf(mfaReport.adminMfaRegistered, mfaReport.adminTotal),
+                  adminCount: mfaReport.adminTotal,
+                }
+              : {}),
+          }
+        : null;
 
-    const authMethodWidget: AuthMethodWidget = {
-      phishingResistant: Math.max(0, passCount - 2),
-      authenticatorApp: passCount,
-      smsOrVoice: warningCount,
-      passwordOnly: failCount,
-      totalUsers: telemetry.userSummary?.totalUsers ?? Math.max(1, passCount + failCount),
-    };
+    const authMethodWidget: AuthMethodWidget | null =
+      mfaReport && mfaReport.totalUsers > 0
+        ? {
+            phishingResistant: mfaReport.phishingResistant,
+            authenticatorApp: mfaReport.standard,
+            smsOrVoice: mfaReport.weak,
+            passwordOnly: mfaReport.none,
+            unclassified: mfaReport.unclassified,
+            totalUsers: mfaReport.totalUsers,
+          }
+        : null;
 
     // Never return fabricated license numbers; surface real per-tenant CSV telemetry or null.
     const licenseWidget: LicenseWidget | null = telemetry.licenses;
 
-    const identityWidget: IdentityWidgetData = {
-      mfaEnforcedCount: telemetry.userSummary?.withMfa ?? mfaEnforcedCount,
-      adminCount: Math.max(1, adminCount),
-      riskyUserCount,
-      totalUsers: telemetry.userSummary?.totalUsers ?? Math.max(1, mfaEnforcedCount + failCount),
-    };
+    const identityWidget: IdentityWidgetData | null =
+      mfaReport && mfaReport.totalUsers > 0
+        ? {
+            mfaEnforcedCount: mfaReport.mfaRegistered,
+            adminCount: mfaReport.adminTotal,
+            riskyUserCount: null,
+            totalUsers: mfaReport.totalUsers,
+          }
+        : null;
 
-    const totalDevices = compliantDevices + nonCompliantDevices;
-    const deviceWidget: DeviceWidgetData = {
-      compliantCount: compliantDevices,
-      nonCompliantCount: nonCompliantDevices,
-      totalDevices: Math.max(0, totalDevices),
-    };
+    // No device-compliance source feeds the dashboard read model, so devices stay null.
+    const deviceWidget: DeviceWidgetData | null = null;
 
     return {
       schemaVersion: DASHBOARD_SCHEMA_VERSION,
@@ -735,7 +826,7 @@ export class SqliteDashboardRepository implements DashboardRepository {
       tenantInfo: resolvedTenantInfo,
       isEmpty: false,
       emptyState: null,
-      score: scoreWidget,
+      score: secureScore,
       assessment: assessmentWidget,
       metrics: metricsWidget,
       alerts: alertsWidget,
@@ -788,13 +879,13 @@ export class SqliteDashboardRepository implements DashboardRepository {
           defaultDomain: asNullableString(t["defaultDomain"]),
           status: asString(t["status"], "active"),
           hasCompletedRun: false,
-          score: null,
+          score: this.readLatestSecureScore(tId)?.percentage ?? null,
           complianceRate: null,
           lastRunAt: asNullableString(t["lastRunAt"]),
           lastRunId: null,
           lastRunStatus: null,
           findingCounts: null,
-          openAlerts: { critical: 0, high: 0, medium: 0, low: 0, total: 0 },
+          openAlerts: { critical: 0, high: 0, medium: 0, low: 0, unrated: 0, total: 0 },
         });
         continue;
       }
@@ -807,11 +898,6 @@ export class SqliteDashboardRepository implements DashboardRepository {
       let warning = 0;
       let total = 0;
 
-      let critical = 0;
-      let high = 0;
-      let medium = 0;
-      let low = 0;
-
       if (rawCounts) {
         pass = asNumber(rawCounts["pass"], 0);
         fail = asNumber(rawCounts["fail"], 0);
@@ -820,45 +906,33 @@ export class SqliteDashboardRepository implements DashboardRepository {
       } else {
         // Fallback: aggregate from findings
         const findings = this.db
-          .prepare("SELECT status, severity FROM findings WHERE runId = ?")
+          .prepare("SELECT status FROM findings WHERE runId = ?")
           .all(runId) as Row[];
 
         for (const f of findings) {
           const st = asString(f["status"]).toLowerCase();
-          const sev = asString(f["severity"]).toLowerCase();
           if (st === "pass") pass += 1;
-          else if (st === "fail") {
-            fail += 1;
-            if (sev === "critical") critical += 1;
-            else if (sev === "high") high += 1;
-            else if (sev === "medium") medium += 1;
-            else low += 1;
-          } else if (st === "warning") warning += 1;
+          else if (st === "fail") fail += 1;
+          else if (st === "warning") warning += 1;
         }
         total = pass + fail + warning;
       }
 
-      // Compute alerts from failed findings if not computed yet
-      if (critical === 0 && high === 0 && medium === 0 && low === 0 && fail > 0) {
-        const severityRows = this.db
-          .prepare(
-            `SELECT severity, count(*) as cnt
-             FROM findings
-             WHERE runId = ? AND LOWER(status) = 'fail'
-             GROUP BY severity`
-          )
-          .all(runId) as { severity: string | null; cnt: number }[];
-
-        for (const sr of severityRows) {
-          const sev = asString(sr.severity).toLowerCase();
-          const count = asNumber(sr.cnt, 0);
-          if (sev === "critical") critical += count;
-          else if (sev === "high") high += count;
-          else if (sev === "medium") medium += count;
-          else if (sev === "low") low += count;
-          else high += count;
-        }
+      // Failed checks by severity, from the finding rows. Unknown severity is "unrated".
+      const failed = { critical: 0, high: 0, medium: 0, low: 0, unrated: 0 };
+      const severityRows = this.db
+        .prepare(
+          `SELECT severity, count(*) as cnt
+           FROM findings
+           WHERE runId = ? AND LOWER(status) = 'fail'
+           GROUP BY severity`
+        )
+        .all(runId) as { severity: string | null; cnt: number }[];
+      for (const sr of severityRows) {
+        failed[severityBucket(asString(sr.severity).toLowerCase())] += asNumber(sr.cnt, 0);
       }
+      const severityTotal = failed.critical + failed.high + failed.medium + failed.low + failed.unrated;
+      if (severityTotal < fail) failed.unrated += fail - severityTotal;
 
       const evaluated = pass + fail + warning;
       const score =
@@ -874,18 +948,15 @@ export class SqliteDashboardRepository implements DashboardRepository {
         defaultDomain: asNullableString(t["defaultDomain"]),
         status: asString(t["status"], "active"),
         hasCompletedRun: true,
-        score,
+        score: this.readLatestSecureScore(tId)?.percentage ?? null,
         complianceRate: score,
         lastRunAt: asNullableString(runRow["finishedAt"]) || asNullableString(runRow["createdAt"]),
         lastRunId: runId,
         lastRunStatus: asString(runRow["status"]),
         findingCounts: { pass, fail, warning, total },
         openAlerts: {
-          critical,
-          high,
-          medium,
-          low,
-          total: critical + high + medium + low,
+          ...failed,
+          total: failed.critical + failed.high + failed.medium + failed.low + failed.unrated,
         },
       });
     }

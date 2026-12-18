@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CA_BREAK_GLASS_UNRESOLVED } from "../domain/ca-exclusion-resolution.js";
 import { AppError } from "../errors.js";
 import { tenantScope } from "../rbac/scope.js";
 import {
@@ -176,6 +177,42 @@ describe("CA Policy CRUD Routes (T-0282)", () => {
         },
       }),
     ).rejects.toThrow(AppError);
+  });
+
+  it("rejects an 'All users' block whose only exclusion does not resolve in the tenant (T-1001)", async () => {
+    const provider = new FakeCaCrudProvider();
+    const realUser = "00000000-0000-4000-8000-0000000000b1";
+    const directory = {
+      resolveIds: async (tenantId: string, request: { ids: readonly string[] }) => ({
+        tenantId,
+        items: request.ids
+          .filter((id) => id === realUser)
+          .map((id) => ({ id, type: "user" as const, displayName: "Emergency access", subtitle: null })),
+      }),
+    };
+    const postRoute = createCaPoliciesCrudRoutes({ ...makeOptions(provider), directory }).find(
+      (r) => r.method === "POST",
+    )!;
+    const body = (excludeUsers: string[]) => ({
+      path: `/v1/tenants/${TENANT}/ca/policies`,
+      method: "POST",
+      headers: {},
+      params: { tenantId: TENANT },
+      query: new URLSearchParams(),
+      body: {
+        displayName: "Block Everyone",
+        preview: true,
+        conditions: { users: { includeUsers: ["All"], excludeUsers } },
+        grantControls: { builtInControls: ["block"] },
+      },
+    });
+
+    await expect(postRoute.handler(body(["placeholder@example.invalid"]))).rejects.toMatchObject({
+      code: CA_BREAK_GLASS_UNRESOLVED,
+      status: 400,
+    });
+    const ok = await postRoute.handler(body([realUser]));
+    expect(ok.status).toBe(200);
   });
 
   it("defaults new policy state to report-only when unspecified", async () => {

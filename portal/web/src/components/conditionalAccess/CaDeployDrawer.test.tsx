@@ -165,4 +165,106 @@ describe("CaDeployDrawer component (T-0287)", () => {
 
     expect(screen.getByText("Deployment Succeeded!")).toBeTruthy();
   });
+
+  describe("break-glass account (T-1001, MOCK-05)", () => {
+    const USER_ID = "00000000-0000-4000-8000-0000000000b1";
+
+    it("starts empty: no placeholder account is pre-filled", () => {
+      render(<CaDeployDrawer template={SAMPLE_TEMPLATE} tenantId="tenant-test" isOpen={true} onClose={vi.fn()} />);
+      const input = screen.getByTestId("ca-deploy-breakglass-input") as HTMLInputElement;
+      expect(input.value).toBe("");
+      expect(document.body.textContent ?? "").not.toMatch(/contoso/i);
+    });
+
+    it("refuses a UPN, blocks preview and deploy, and never calls the handlers", async () => {
+      const onPreview = vi.fn();
+      const onExecute = vi.fn();
+      const resolveAccount = vi.fn();
+      render(
+        <CaDeployDrawer
+          template={SAMPLE_TEMPLATE}
+          tenantId="tenant-test"
+          isOpen={true}
+          onClose={vi.fn()}
+          onPreviewPlan={onPreview}
+          onExecuteDeploy={onExecute}
+          resolveAccount={resolveAccount}
+        />,
+      );
+
+      fireEvent.change(screen.getByTestId("ca-deploy-breakglass-input"), {
+        target: { value: "someone@example.invalid" },
+      });
+      fireEvent.click(screen.getByTestId("ca-deploy-breakglass-verify"));
+
+      await waitFor(() => expect(screen.getByTestId("ca-deploy-breakglass-invalid")).toBeTruthy());
+      expect(resolveAccount).not.toHaveBeenCalled();
+      expect((screen.getByTestId("preview-deploy-btn") as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByTestId("execute-deploy-btn") as HTMLButtonElement).disabled).toBe(true);
+      expect(onPreview).not.toHaveBeenCalled();
+      expect(onExecute).not.toHaveBeenCalled();
+    });
+
+    it("refuses an object ID that does not resolve in the tenant", async () => {
+      const resolveAccount = vi.fn().mockResolvedValue(null);
+      render(
+        <CaDeployDrawer
+          template={SAMPLE_TEMPLATE}
+          tenantId="tenant-test"
+          isOpen={true}
+          onClose={vi.fn()}
+          resolveAccount={resolveAccount}
+        />,
+      );
+
+      fireEvent.change(screen.getByTestId("ca-deploy-breakglass-input"), { target: { value: USER_ID } });
+      fireEvent.click(screen.getByTestId("ca-deploy-breakglass-verify"));
+
+      await waitFor(() => expect(screen.getByTestId("ca-deploy-breakglass-invalid")).toBeTruthy());
+      expect(resolveAccount).toHaveBeenCalledWith("tenant-test", USER_ID);
+      expect((screen.getByTestId("execute-deploy-btn") as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("sends only the verified object ID", async () => {
+      const resolveAccount = vi.fn().mockResolvedValue({ id: USER_ID, displayName: "Emergency access" });
+      const onPreview = vi.fn().mockResolvedValue({
+        action: "create",
+        tenantId: "tenant-test",
+        templateId: "tmpl-mfa",
+        policyName: "Require MFA Baseline",
+        policyState: "enabledForReportingButNotEnforced",
+        disableSecurityDefaults: false,
+        overwrite: false,
+        conflict: false,
+        diff: ["+ Policy"],
+        groupsToCreate: [],
+        valid: true,
+        dryRun: true,
+      } satisfies CaDeployPlan);
+      render(
+        <CaDeployDrawer
+          template={SAMPLE_TEMPLATE}
+          tenantId="tenant-test"
+          isOpen={true}
+          onClose={vi.fn()}
+          onPreviewPlan={onPreview}
+          resolveAccount={resolveAccount}
+        />,
+      );
+
+      fireEvent.change(screen.getByTestId("ca-deploy-breakglass-input"), { target: { value: USER_ID } });
+      fireEvent.click(screen.getByTestId("ca-deploy-breakglass-verify"));
+      await waitFor(() => expect(screen.getByTestId("ca-deploy-breakglass-verified")).toBeTruthy());
+
+      fireEvent.click(screen.getByTestId("preview-deploy-btn"));
+      await waitFor(() => expect(onPreview).toHaveBeenCalledTimes(1));
+      expect(onPreview.mock.calls[0]![0].breakGlassExclusions).toEqual([USER_ID]);
+    });
+
+    it("never invents a deploy result when no deploy handler is wired", async () => {
+      render(<CaDeployDrawer template={SAMPLE_TEMPLATE} tenantId="tenant-test" isOpen={true} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByTestId("execute-deploy-btn"));
+      await waitFor(() => expect(screen.getByText(/Deploy is not available here/)).toBeTruthy());
+    });
+  });
 });

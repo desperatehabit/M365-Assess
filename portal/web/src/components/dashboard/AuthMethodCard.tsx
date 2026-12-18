@@ -1,8 +1,8 @@
 "use client";
 
 // AuthMethodCard widget (EPIC-004 SPEC.md §3.1, §4.1, T-0065).
-// Displays authentication methods mix: phishing-resistant, Authenticator app, SMS/voice, and password-only.
-// Renders empty-state affordance prompting an assessment run when no data exists.
+// Displays users by strongest registered method (phishing-resistant, Authenticator/TOTP,
+// SMS/voice/email, none) from the MFA report's per-user rows. "No data" when the report is absent.
 // Strictly uses report theme tokens with zero colour literals.
 
 import React, { type CSSProperties, type ReactElement } from "react";
@@ -13,6 +13,7 @@ export interface AuthMethodWidget {
   readonly authenticatorApp: number;
   readonly smsOrVoice: number;
   readonly passwordOnly: number;
+  readonly unclassified?: number;
   readonly totalUsers: number;
 }
 
@@ -61,7 +62,7 @@ export function AuthMethodCard(props: AuthMethodCardProps): ReactElement {
     },
     {
       key: "sms-voice",
-      label: "SMS / Voice",
+      label: "SMS / Voice / Email",
       count: authMethods?.smsOrVoice ?? 0,
       tokenColor: "var(--warn)",
       tokenSoft: "var(--warn-soft)",
@@ -70,7 +71,7 @@ export function AuthMethodCard(props: AuthMethodCardProps): ReactElement {
     },
     {
       key: "password-only",
-      label: "Password Only (No MFA)",
+      label: "No MFA Method Registered",
       count: authMethods?.passwordOnly ?? 0,
       tokenColor: "var(--danger)",
       tokenSoft: "var(--danger-soft)",
@@ -82,9 +83,9 @@ export function AuthMethodCard(props: AuthMethodCardProps): ReactElement {
   return (
     <WidgetCard
       title="Authentication Methods"
-      subtitle="Auth method distribution & strength"
+      subtitle="Users by strongest registered method"
       isEmpty={isEmpty || !authMethods}
-      emptyMessage="No auth method distribution data available. Run an assessment to analyze credentials."
+      emptyMessage="No authentication method data. Run an assessment that includes the Identity section's MFA Report to populate this card."
       onRunAssessment={onRunAssessment}
       onDrillDown={() => onDrillDown?.()}
       drillDownLabel="View auth methods →"
@@ -125,7 +126,7 @@ export function AuthMethodCard(props: AuthMethodCardProps): ReactElement {
           }}
         >
           {methods.map((m) => {
-            const pct = total > 0 ? (m.count / total) * 100 : 0;
+            const pct = total > 0 ? Math.min(100, (m.count / total) * 100) : 0;
             if (pct <= 0) return null;
             return (
               <div
@@ -144,7 +145,7 @@ export function AuthMethodCard(props: AuthMethodCardProps): ReactElement {
         {/* Breakdown List */}
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {methods.map((m) => {
-            const pct = total > 0 ? Math.round((m.count / total) * 100) : 0;
+            const pct = total > 0 ? Math.min(100, Math.round((m.count / total) * 100)) : 0;
             return (
               <div
                 key={m.key}

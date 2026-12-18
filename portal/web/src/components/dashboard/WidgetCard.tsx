@@ -68,6 +68,10 @@ export function WidgetCard(props: WidgetCardProps): ReactElement {
     color: "var(--text)",
     gridColumn: `span ${colSpan}`,
     position: "relative",
+    // Grid children default to min-width:auto, which lets long values push the card
+    // past its track and clip; allow shrinking and wrap long tokens instead (RUN-12).
+    minWidth: 0,
+    overflowWrap: "anywhere",
     ...style,
   };
 
@@ -168,6 +172,9 @@ export function WidgetCard(props: WidgetCardProps): ReactElement {
         {/* Content or Empty State */}
         {isEmpty ? (
           <div data-testid="widget-card-empty-state" style={emptyContainerStyle}>
+            <div data-testid="widget-card-no-data" style={{ fontWeight: 700, color: "var(--text-soft)" }}>
+              No data
+            </div>
             <div>{emptyMessage}</div>
             {onRunAssessment && (
               <button

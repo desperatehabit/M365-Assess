@@ -1,8 +1,8 @@
 "use client";
 
 // SecureScoreCard widget (EPIC-004 SPEC.md §3.1, §4.1, T-0065).
-// Displays Microsoft Secure Score percentage, points, evaluated controls count, and progress bar.
-// Renders empty-state affordance prompting an assessment run when no data exists.
+// Displays the latest stored Microsoft Secure Score snapshot (percentage, points, measured date).
+// Shows "No data" when no snapshot is stored; it never falls back to the assessment pass rate.
 // Strictly uses report theme tokens with zero colour literals.
 
 import React, { type CSSProperties, type ReactElement } from "react";
@@ -12,7 +12,8 @@ export interface SecureScoreWidget {
   readonly current: number;
   readonly max: number;
   readonly percentage: number;
-  readonly evaluatedCount: number;
+  /** When Microsoft reported the score. */
+  readonly measuredAt: string;
 }
 
 export interface SecureScoreCardProps {
@@ -28,19 +29,21 @@ export function SecureScoreCard(props: SecureScoreCardProps): ReactElement {
   const { score, isEmpty = false, onDrillDown, onRunAssessment, className, style } = props;
 
   const percentage = score ? Math.round(score.percentage) : 0;
-  const current = score?.current ?? 0;
-  const max = score?.max ?? 0;
-  const evaluated = score?.evaluatedCount ?? 0;
+  const current = score ? Math.round(score.current * 100) / 100 : 0;
+  const max = score ? Math.round(score.max * 100) / 100 : 0;
+  const measured = score?.measuredAt ? new Date(score.measuredAt) : null;
+  const measuredLabel =
+    measured && !Number.isNaN(measured.getTime()) ? measured.toLocaleDateString() : null;
 
   return (
     <WidgetCard
       title="Secure Score"
-      subtitle="Microsoft Secure Score posture"
+      subtitle="Microsoft Secure Score (latest snapshot)"
       isEmpty={isEmpty || !score}
-      emptyMessage="No Secure Score data available. Run an assessment to evaluate controls."
+      emptyMessage="No Microsoft Secure Score snapshot is stored for this tenant. Snapshots are collected from the Secure Score page."
       onRunAssessment={onRunAssessment}
       onDrillDown={onDrillDown}
-      drillDownLabel="View controls →"
+      drillDownLabel="View Secure Score →"
       testId="widget-secure-score-card"
       className={className}
       style={style}
@@ -106,9 +109,9 @@ export function SecureScoreCard(props: SecureScoreCardProps): ReactElement {
           />
         </div>
 
-        {/* Evaluated Controls Pill */}
+        {/* Snapshot date pill */}
         <div
-          data-testid="secure-score-evaluated"
+          data-testid="secure-score-measured"
           style={{
             fontSize: "12px",
             color: "var(--muted)",
@@ -121,7 +124,7 @@ export function SecureScoreCard(props: SecureScoreCardProps): ReactElement {
             gap: "6px",
           }}
         >
-          {evaluated} controls evaluated
+          {measuredLabel ? `Measured ${measuredLabel}` : "Measured date unknown"}
         </div>
       </div>
     </WidgetCard>
