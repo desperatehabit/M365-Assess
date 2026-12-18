@@ -120,6 +120,76 @@ describe("AllDevicesConsole & AgentsConsole (Phases 6/7/8)", () => {
     });
   });
 
+  // T-0996: the connection form sends write-only vendor credentials, never a keystore reference.
+  it("creates RMM connections with write-only credential fields and no secret reference input", async () => {
+    const posted: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const connection = {
+      id: "c-1",
+      vendor: "ninjaone",
+      displayName: "Primary NinjaOne",
+      baseUrl: "https://app.ninjarmm.com",
+      secretRef: "rmm/c-1",
+      enabled: true,
+      dispatchEnabled: false,
+      lastSyncAt: null,
+      lastSyncStatus: "never",
+      lastSyncError: null,
+      deviceCount: 0,
+      createdBy: "admin",
+      createdAt: "2026-12-17T10:00:00.000Z",
+      updatedAt: "2026-12-17T10:00:00.000Z",
+    };
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST" || init?.method === "PUT") {
+        posted.push({ url, body: JSON.parse(String(init.body ?? "{}")) as Record<string, unknown> });
+        if (url.endsWith("/secret")) return jsonResponse({ connectionId: "c-1", credentialStored: true });
+        return jsonResponse(connection, 201);
+      }
+      if (url.includes("/fleet-devices/reconciliation")) {
+        return jsonResponse({
+          tenantId: "tenant-1",
+          generatedAt: "2026-12-17T10:00:00.000Z",
+          assignedSources: [],
+          summary: { totalDevices: 0, multiSourceDevices: 0, singleSourceDevices: 0, gapCount: 0, staleDeviceCount: 0 },
+          sourceCounts: {},
+          gaps: [],
+        });
+      }
+      if (url.includes("/fleet-devices")) return jsonResponse({ tenantId: "tenant-1", totalCount: 0, items: [] });
+      if (url.includes("/integrations/rmm/connections")) return jsonResponse({ items: [connection] });
+      return jsonResponse({}, 404);
+    });
+
+    render(<AllDevicesConsole tenantId="tenant-1" fetcher={fetcher} />);
+    fireEvent.click(await screen.findByRole("button", { name: /RMM & Network Connections/i }));
+
+    expect(screen.queryByText(/Secret Reference/i)).toBeNull();
+    const secretInput = screen.getByLabelText(/Client Secret/i) as HTMLInputElement;
+    expect(secretInput.type).toBe("password");
+
+    fireEvent.change(screen.getByLabelText(/Display Name/i), { target: { value: "Primary NinjaOne" } });
+    fireEvent.change(screen.getByLabelText(/Base URL/i), { target: { value: "https://app.ninjarmm.com" } });
+    fireEvent.change(screen.getByLabelText(/^Client ID/i), { target: { value: "cid-1" } });
+    fireEvent.change(secretInput, { target: { value: "csec-1" } });
+    fireEvent.click(screen.getByRole("button", { name: /Add Connection/i }));
+
+    await waitFor(() => expect(posted.some((p) => p.url.endsWith("/integrations/rmm/connections"))).toBe(true));
+    const create = posted.find((p) => p.url.endsWith("/integrations/rmm/connections"))!;
+    expect(create.body["secretRef"]).toBeUndefined();
+    expect(create.body["secret"]).toEqual({ clientId: "cid-1", clientSecret: "csec-1" });
+
+    // Rotating an existing connection's credential goes through the write-only secret route.
+    fireEvent.click(await screen.findByRole("button", { name: /Update Credential/i }));
+    const form = screen.getByRole("form", { name: /Update connection credential/i });
+    const inputs = form.querySelectorAll("input");
+    fireEvent.change(inputs[0]!, { target: { value: "cid-2" } });
+    fireEvent.change(inputs[1]!, { target: { value: "csec-2" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save Credential/i }));
+    await waitFor(() => expect(posted.some((p) => p.url.endsWith("/connections/c-1/secret"))).toBe(true));
+    expect(posted.find((p) => p.url.endsWith("/secret"))!.body).toEqual({ secret: { clientId: "cid-2", clientSecret: "csec-2" } });
+  });
+
   it("renders enrolled portal agents and generates an enrolment token", async () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

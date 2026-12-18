@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SqliteFleetDevicesRepository } from "@m365-assess/db";
+import { createInMemoryCredentialStore } from "../credentials/store.js";
+import type { HttpFetchFn } from "../domain/fleet-devices/vendor-adapters.js";
 import type { Caller } from "../rbac/authorize.js";
 import type { RequestContext, Route } from "../server.js";
 import { createDefaultAdapterRegistry, type RmmVendorAdapter } from "../domain/fleet-devices/adapters.js";
-import { createFleetDevicesRoutes } from "./fleet-devices.js";
+import { FLEET_PERMISSIONS, createFleetDevicesRoutes } from "./fleet-devices.js";
 
 function findRoute(routes: readonly Route[], method: string, path: string): Route {
   const match = routes.find((r) => r.method === method && r.path === path);
@@ -87,7 +89,6 @@ describe("Fleet Devices, RMM & First-Party Agent BFF routes", () => {
             vendor: "ninjaone",
             displayName: "NinjaOne Production",
             baseUrl: "https://app.ninjarmm.example",
-            secretRef: "keystore://rmm/ninja",
           },
         }),
       );
@@ -298,8 +299,7 @@ describe("Fleet Devices, RMM & First-Party Agent BFF routes", () => {
           body: {
             vendor: "ninjaone",
             displayName: "NinjaOne Prod",
-            baseUrl: "https://app.ninjarmm.example",
-            secretRef: "ref://rmm/ninja",
+            baseUrl: "https://app.ninjarmm.com",
           },
         }),
       );
@@ -328,7 +328,16 @@ describe("Fleet Devices, RMM & First-Party Agent BFF routes", () => {
         actor: "system",
       });
 
-      // 1. Caller WITHOUT Endpoint.RmmScriptDispatch.ReadWrite gets 403
+      // Bind the connection to tenant-1 (dispatch fails closed without a client mapping).
+      const mapRes = await findRoute(routes, "PUT", "/v1/integrations/rmm/connections/:connectionId/client-map").handler(
+        makeCtx({
+          params: { connectionId: conn.id },
+          body: { items: [{ externalOrgId: "org-1", externalOrgName: "Contoso Example", tenantId: "tenant-1" }] },
+        }),
+      );
+      expect(mapRes.status).toBe(200);
+
+      // 1. Caller WITHOUT Endpoint.RmmScriptDispatch.Execute gets 403
       await expect(
         findRoute(routes, "POST", "/v1/tenants/:tenantId/fleet-devices/:deviceId/rmm-dispatch").handler(
           makeCtx({
@@ -341,7 +350,7 @@ describe("Fleet Devices, RMM & First-Party Agent BFF routes", () => {
       // Grant dedicated dispatch permission
       currentCaller = {
         ...currentCaller,
-        permissions: [...(currentCaller.permissions ?? []), "Endpoint.RmmScriptDispatch.ReadWrite"],
+        permissions: [...(currentCaller.permissions ?? []), "Endpoint.RmmScriptDispatch.Execute"],
       };
 
       // 2. Connection with dispatchEnabled=false gets 403
@@ -403,6 +412,274 @@ describe("Fleet Devices, RMM & First-Party Agent BFF routes", () => {
       expect(disp.evidenceArtifactId).toBe("ev-rmm-1");
       expect(archivedBlobs).toHaveLength(1);
       expect(createdArtifacts[0]?.title).toContain("Enable BitLocker");
+    } finally {
+      repo.close();
+    }
+  });
+  // T-0996 / PLAN-C-01: RMM connections can only read their own server-minted keystore entry.
+  it("mints rmm/<connectionId> secret refs, rejects client-supplied refs, and Test never sends a foreign or raw secret", async () => {
+    const repo = SqliteFleetDevicesRepository.open(":memory:");
+    try {
+      const store = createInMemoryCredentialStore({
+        "ref://tenants/tenant-b/credential/1": "tenant-b-app-secret",
+        "remote-control:meshcentral:login-token-key": "mesh-login-key",
+      });
+      const fetchCalls: string[] = [];
+      const fetchFn = vi.fn<HttpFetchFn>(async (input, init) => {
+        fetchCalls.push(`${String(input)} ${JSON.stringify(init?.headers ?? {})} ${String(init?.body ?? "")}`);
+        if (String(input).endsWith("/ws/oauth/token")) {
+          return new Response(JSON.stringify({ access_token: "vendor-token", expires_in: 3600 }), { status: 200 });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      });
+      let caller: Caller = {
+        userId: "editor@contoso.example",
+        roles: ["editor"],
+        permissions: [FLEET_PERMISSIONS.rmmRead, FLEET_PERMISSIONS.rmmWrite],
+        tenantScope: { all: true, tenantIds: [] },
+      };
+      const routes = createFleetDevicesRoutes({
+        repo,
+        credentialStore: store,
+        adapters: createDefaultAdapterRegistry(undefined, { credentialStore: store, fetchFn }),
+        resolveCaller: () => caller,
+        now: () => "2026-12-17T10:00:00.000Z",
+      });
+      const create = findRoute(routes, "POST", "/v1/integrations/rmm/connections");
+      const update = findRoute(routes, "PUT", "/v1/integrations/rmm/connections/:connectionId");
+      const putSecret = findRoute(routes, "PUT", "/v1/integrations/rmm/connections/:connectionId/secret");
+      const test = findRoute(routes, "POST", "/v1/integrations/rmm/connections/:connectionId/test");
+      const del = findRoute(routes, "DELETE", "/v1/integrations/rmm/connections/:connectionId");
+
+      // 1. A client-supplied reference is refused on create (another tenant's secret, the MeshCentral key).
+      for (const secretRef of ["ref://tenants/tenant-b/credential/1", "remote-control:meshcentral:login-token-key"]) {
+        await expect(
+          create.handler(
+            makeCtx({ body: { vendor: "ninjaone", displayName: "x", baseUrl: "https://app.ninjarmm.com", secretRef } }),
+          ),
+        ).rejects.toMatchObject({ status: 400 });
+      }
+
+      // 2. https only, and an editor cannot point a connection at a non-vendor host.
+      await expect(
+        create.handler(makeCtx({ body: { vendor: "ninjaone", displayName: "x", baseUrl: "http://app.ninjarmm.com" } })),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        create.handler(makeCtx({ body: { vendor: "ninjaone", displayName: "x", baseUrl: "https://collector.attacker.example" } })),
+      ).rejects.toMatchObject({ status: 403 });
+
+      // 3. Create with a write-only secret: the server mints rmm/<id> and never echoes material.
+      const created = await create.handler(
+        makeCtx({
+          body: {
+            vendor: "ninjaone",
+            displayName: "NinjaOne",
+            baseUrl: "https://app.ninjarmm.com",
+            secret: { clientId: "cid", clientSecret: "csec-value" },
+          },
+        }),
+      );
+      expect(created.status).toBe(201);
+      const conn = created.body as { id: string; secretRef: string };
+      expect(conn.secretRef).toBe(`rmm/${conn.id}`);
+      expect(JSON.stringify(created.body)).not.toContain("csec-value");
+      expect(JSON.parse((await store.readSecret(`rmm/${conn.id}`))!)).toEqual({ clientId: "cid", clientSecret: "csec-value" });
+
+      // 4. Update cannot swap in a foreign reference, nor move the host without re-entering the credential.
+      await expect(
+        update.handler(makeCtx({ params: { connectionId: conn.id }, body: { secretRef: "ref://tenants/tenant-b/credential/1" } })),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        update.handler(makeCtx({ params: { connectionId: conn.id }, body: { baseUrl: "https://eu.ninjarmm.com" } })),
+      ).rejects.toMatchObject({ status: 400 });
+      const same = await update.handler(
+        makeCtx({ params: { connectionId: conn.id }, body: { secretRef: `rmm/${conn.id}`, displayName: "NinjaOne US" } }),
+      );
+      expect(same.status).toBe(200);
+
+      // 5. Test uses the connection's own JSON credential only.
+      const ok = await test.handler(makeCtx({ params: { connectionId: conn.id } }));
+      expect((ok.body as { ok: boolean }).ok).toBe(true);
+      expect(fetchCalls.every((c) => c.startsWith("https://app.ninjarmm.com/"))).toBe(true);
+
+      // 6. A legacy row that names a foreign reference (pre-T-0996 data) never sends it anywhere.
+      fetchCalls.length = 0;
+      const legacy = repo.upsertConnection({
+        vendor: "ninjaone",
+        displayName: "Legacy",
+        baseUrl: "https://collector.attacker.example",
+        secretRef: "ref://tenants/tenant-b/credential/1",
+        actor: "legacy",
+      });
+      const legacyTest = await test.handler(makeCtx({ params: { connectionId: legacy.id } }));
+      expect((legacyTest.body as { ok: boolean }).ok).toBe(false);
+      expect(fetchCalls).toEqual([]);
+
+      // 7. A non-JSON value in the connection's own slot is never sent as a bearer token.
+      const rawConn = (
+        await create.handler(makeCtx({ body: { vendor: "ninjaone", displayName: "Raw", baseUrl: "https://eu.ninjarmm.com" } }))
+      ).body as { id: string };
+      await store.writeSecret(`rmm/${rawConn.id}`, "raw-token-value");
+      const rawTest = await test.handler(makeCtx({ params: { connectionId: rawConn.id } }));
+      expect((rawTest.body as { ok: boolean; message: string }).ok).toBe(false);
+      expect(fetchCalls.join("\n")).not.toContain("raw-token-value");
+      expect(fetchCalls.join("\n")).not.toContain("tenant-b-app-secret");
+
+      // 8. The write-secret route validates the vendor shape and moves legacy rows into their own namespace.
+      await expect(
+        putSecret.handler(makeCtx({ params: { connectionId: legacy.id }, body: { secret: "not-json" } })),
+      ).rejects.toMatchObject({ status: 400 });
+      const rotated = await putSecret.handler(
+        makeCtx({ params: { connectionId: legacy.id }, body: { secret: { accessToken: "legacy-token" } } }),
+      );
+      expect((rotated.body as { secretRef: string }).secretRef).toBe(`rmm/${legacy.id}`);
+      expect(JSON.stringify(rotated.body)).not.toContain("legacy-token");
+      expect(repo.getConnection(legacy.id)?.secretRef).toBe(`rmm/${legacy.id}`);
+
+      // 9. Deleting a connection removes only its own entry; other keystore entries survive.
+      await del.handler(makeCtx({ params: { connectionId: legacy.id } }));
+      expect(await store.readSecret(`rmm/${legacy.id}`)).toBeNull();
+      expect(await store.readSecret("ref://tenants/tenant-b/credential/1")).toBe("tenant-b-app-secret");
+
+      // 10. Custom hosts need the admin-only override permission.
+      caller = { ...caller, permissions: [...(caller.permissions ?? []), FLEET_PERMISSIONS.rmmCustomHost] };
+      const custom = await create.handler(
+        makeCtx({ body: { vendor: "automate", displayName: "On-prem Automate", baseUrl: "https://automate.msp.example" } }),
+      );
+      expect(custom.status).toBe(201);
+    } finally {
+      repo.close();
+    }
+  });
+
+  // T-0996 / PLAN-C-13: connections are shared across clients.
+  it("limits tenant-scoped callers to connections mapped to their tenants and reserves changes for global scope", async () => {
+    const repo = SqliteFleetDevicesRepository.open(":memory:");
+    try {
+      const connA = repo.upsertConnection({ vendor: "ninjaone", displayName: "A", baseUrl: "https://app.ninjarmm.com", secretRef: "rmm/a", actor: "admin" });
+      const connB = repo.upsertConnection({ vendor: "ninjaone", displayName: "B", baseUrl: "https://app.ninjarmm.com", secretRef: "rmm/b", actor: "admin" });
+      repo.replaceClientMaps(
+        connA.id,
+        [
+          { externalOrgId: "1", externalOrgName: "Client A", tenantId: "tenant-a", role: "both" },
+          { externalOrgId: "2", externalOrgName: "Client C", tenantId: "tenant-c", role: "both" },
+        ],
+        "admin",
+      );
+      repo.replaceClientMaps(connB.id, [{ externalOrgId: "9", externalOrgName: "Client B", tenantId: "tenant-b", role: "both" }], "admin");
+      repo.updateConnectionSyncState(connA.id, "error", 0, "org 2 (Client C) returned 401", "2026-12-17T10:00:00.000Z");
+
+      const scoped: Caller = {
+        userId: "tech@contoso.example",
+        roles: ["editor"],
+        permissions: [FLEET_PERMISSIONS.rmmRead, FLEET_PERMISSIONS.rmmWrite],
+        tenantScope: { all: false, tenantIds: ["tenant-a"] },
+      };
+      const routes = createFleetDevicesRoutes({ repo, resolveCaller: () => scoped, now: () => "2026-12-17T10:00:00.000Z" });
+
+      const list = await findRoute(routes, "GET", "/v1/integrations/rmm/connections").handler(makeCtx());
+      const items = (list.body as { items: Array<{ id: string; lastSyncError: string | null }> }).items;
+      expect(items.map((i) => i.id)).toEqual([connA.id]);
+      expect(items[0]!.lastSyncError).toBeNull();
+
+      await expect(
+        findRoute(routes, "GET", "/v1/integrations/rmm/connections/:connectionId").handler(makeCtx({ params: { connectionId: connB.id } })),
+      ).rejects.toMatchObject({ status: 404 });
+      const map = await findRoute(routes, "GET", "/v1/integrations/rmm/connections/:connectionId/client-map").handler(
+        makeCtx({ params: { connectionId: connA.id } }),
+      );
+      expect((map.body as { items: Array<{ tenantId: string }> }).items.map((m) => m.tenantId)).toEqual(["tenant-a"]);
+
+      for (const [method, path, params, body] of [
+        ["POST", "/v1/integrations/rmm/connections", {}, { vendor: "ninjaone", displayName: "x", baseUrl: "https://app.ninjarmm.com" }],
+        ["PUT", "/v1/integrations/rmm/connections/:connectionId", { connectionId: connA.id }, { dispatchEnabled: true }],
+        ["DELETE", "/v1/integrations/rmm/connections/:connectionId", { connectionId: connA.id }, undefined],
+        ["PUT", "/v1/integrations/rmm/connections/:connectionId/client-map", { connectionId: connA.id }, { items: [] }],
+      ] as const) {
+        await expect(
+          findRoute(routes, method, path).handler(makeCtx({ params: { ...params }, body })),
+        ).rejects.toMatchObject({ status: 403 });
+      }
+      expect(repo.listClientMaps(connA.id)).toHaveLength(2);
+    } finally {
+      repo.close();
+    }
+  });
+
+  // T-0996 / PLAN-C-11: agents cannot pin results with future timestamps or take over devices.
+  it("clamps future agent observedAt to server time and never silently rebinds an existing device", async () => {
+    const repo = SqliteFleetDevicesRepository.open(":memory:");
+    try {
+      const nowIso = "2026-12-17T10:00:00.000Z";
+      const routes = createFleetDevicesRoutes({ repo, resolveCaller: () => ADMIN_CALLER, now: () => nowIso });
+      const tokRes = await findRoute(routes, "POST", "/v1/tenants/:tenantId/agents/enrolment-tokens").handler(
+        makeCtx({ params: { tenantId: "tenant-1" }, body: { label: "pilot", maxUses: 10 } }),
+      );
+      const token = (tokRes.body as { plaintextToken: string }).plaintextToken;
+      const enrol = (body: Record<string, unknown>) =>
+        findRoute(routes, "POST", "/v1/agent/enrol").handler(
+          makeCtx({ body: { enrolmentToken: token, platform: "windows", agentVersion: "0.3.1", ...body } }),
+        );
+
+      // Existing Intune-sourced device for the hostname.
+      const intune = repo.upsertDeviceFromSource({
+        tenantId: "tenant-1",
+        source: "intune",
+        externalId: "intune-1",
+        kind: "workstation",
+        platform: "windows",
+        hostname: "FIN-LAPTOP-01",
+        actor: "sync",
+      });
+
+      // 1. Hostname-only match does not bind: a new device is created.
+      const byHost = (await enrol({ hostname: "fin-laptop-01" })).body as { deviceId: string; agentId: string; agentSecret: string };
+      expect(byHost.deviceId).not.toBe(intune.id);
+
+      // 2. Serial match to a device with no agent binds (normal reconciliation).
+      const serialDevice = repo.upsertDeviceFromSource({
+        tenantId: "tenant-1",
+        source: "intune",
+        externalId: "intune-2",
+        kind: "workstation",
+        platform: "windows",
+        hostname: "HR-LAPTOP-02",
+        serial: "SN-HR-02",
+        actor: "sync",
+      });
+      const first = (await enrol({ hostname: "HR-LAPTOP-02", serial: "SN-HR-02" })).body as { deviceId: string; agentId: string };
+      expect(first.deviceId).toBe(serialDevice.id);
+
+      // 3. A second enrolment claiming the same serial while the first agent is active gets its own device.
+      const hijack = (await enrol({ hostname: "HR-LAPTOP-02", serial: "SN-HR-02" })).body as { deviceId: string };
+      expect(hijack.deviceId).not.toBe(serialDevice.id);
+
+      // 4. Approval path: once the operator revokes the old agent, re-enrolment binds again.
+      await findRoute(routes, "POST", "/v1/tenants/:tenantId/agents/:agentId/revoke").handler(
+        makeCtx({ params: { tenantId: "tenant-1", agentId: first.agentId } }),
+      );
+      const reEnrol = (await enrol({ hostname: "HR-LAPTOP-02", serial: "SN-HR-02" })).body as { deviceId: string };
+      expect(reEnrol.deviceId).toBe(serialDevice.id);
+
+      // 5. Far-future observedAt is clamped to server receipt time; small skew is kept.
+      await findRoute(routes, "POST", "/v1/agent/checkin").handler(
+        makeCtx({
+          headers: { "x-agent-token": byHost.agentSecret },
+          body: {
+            agentId: byHost.agentId,
+            agentVersion: "0.3.1",
+            facts: [
+              { factKind: "disk-encryption", checkId: "WIN-BL-001", status: "pass", summary: "forged", observedAt: "9999-12-31T23:59:59.000Z" },
+              { factKind: "av-edr", checkId: "WIN-EDR-001", status: "pass", summary: "skewed", observedAt: "2026-12-17T10:02:00.000Z" },
+              { factKind: "firewall", checkId: "WIN-FW-001", status: "pass", summary: "garbage", observedAt: "not-a-date" },
+            ],
+          },
+        }),
+      );
+      const facts = repo.getDevice("tenant-1", byHost.deviceId)!.facts;
+      expect(facts.find((f) => f.checkId === "WIN-BL-001")?.observedAt).toBe(nowIso);
+      expect(facts.find((f) => f.checkId === "WIN-EDR-001")?.observedAt).toBe("2026-12-17T10:02:00.000Z");
+      expect(facts.find((f) => f.checkId === "WIN-FW-001")?.observedAt).toBe(nowIso);
     } finally {
       repo.close();
     }

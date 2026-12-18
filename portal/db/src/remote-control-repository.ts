@@ -273,6 +273,14 @@ export class SqliteRemoteControlRepository {
     return row ? this.mapPolicy(row) : undefined;
   }
 
+  /** Every per-tenant policy row; used to detect shared-group or shared-broker isolation gaps (T-0996). */
+  listTenantPolicies(): TenantRemoteControlPolicyRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tenant_remote_control_policies ORDER BY tenantId")
+      .all() as Row[];
+    return rows.map((r) => this.mapPolicy(r));
+  }
+
   upsertTenantPolicy(
     input: Omit<TenantRemoteControlPolicyRow, "updatedAt"> & { updatedAt?: string },
   ): TenantRemoteControlPolicyRow {
@@ -343,6 +351,14 @@ export class SqliteRemoteControlRepository {
       .prepare("SELECT * FROM device_remote_control_links WHERE tenantId = ? AND deviceId = ?")
       .get(tenantId, deviceId) as Row | undefined;
     return row ? this.mapLink(row) : undefined;
+  }
+
+  /** Links that claim a MeshCentral node, across all tenants (T-0996 cross-tenant node check). */
+  findDeviceLinksByMeshNodeId(meshNodeId: string): DeviceRemoteControlLinkRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM device_remote_control_links WHERE meshNodeId = ? ORDER BY tenantId, deviceId")
+      .all(meshNodeId) as Row[];
+    return rows.map((r) => this.mapLink(r));
   }
 
   upsertDeviceLink(

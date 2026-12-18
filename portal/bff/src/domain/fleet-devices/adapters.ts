@@ -107,13 +107,10 @@ export interface NetworkSourceAdapter {
 
 function validateBaseUrl(baseUrl: string): string | null {
   try {
-    const parsed = new URL(baseUrl);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      return "baseUrl must use https:// or http://";
-    }
+    parseRmmBaseUrl(baseUrl);
     return null;
-  } catch {
-    return "baseUrl is not a valid URL";
+  } catch (err) {
+    return err instanceof Error ? err.message : "baseUrl is not a valid URL";
   }
 }
 
@@ -141,8 +138,12 @@ function createStubVendorAdapter(options: {
       if (urlErr) {
         return { ok: false, message: urlErr, capabilities };
       }
-      if (!connection.secretRef.trim()) {
-        return { ok: false, message: "secretRef is required (credentials must be stored by reference)", capabilities };
+      if (!isOwnRmmSecretRef(connection)) {
+        return {
+          ok: false,
+          message: "connection credential reference is outside this connection's namespace; re-enter the credential",
+          capabilities,
+        };
       }
       return {
         ok: true,
@@ -169,6 +170,7 @@ import {
   createNinjaOneAdapter,
   type HttpFetchFn,
 } from "./vendor-adapters.js";
+import { isOwnRmmSecretRef, parseRmmBaseUrl } from "./rmm-secrets.js";
 
 export interface FleetAdapterRegistry {
   get(vendor: RmmVendor): RmmVendorAdapter | undefined;

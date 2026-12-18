@@ -71,6 +71,29 @@ export const REMOTE_CONTROL_PERMISSIONS = {
 } as const;
 
 const MAX_RECORDING_BYTES = 50 * 1024 * 1024; // 50 MB max session recording upload
+
+/** Keystore namespace the MeshCentral login-token key may live in (T-0996: never a tenant or RMM secret). */
+export const MESHCENTRAL_KEY_REF_NAMESPACE = "remote-control:meshcentral:";
+export const DEFAULT_MESHCENTRAL_KEY_REF = `${MESHCENTRAL_KEY_REF_NAMESPACE}login-token-key`;
+
+/**
+ * Placeholder in `meshcentralUser` that selects a per-tenant MeshCentral broker account
+ * (for example `portal-broker-{tenantId}`). Each account should hold rights only on that
+ * client's device group, so a brokered login token cannot open another client's devices.
+ */
+export const MESH_USER_TENANT_PLACEHOLDER = "{tenantId}";
+
+/** Resolves the MeshCentral account a login token is minted for, per tenant when configured. */
+export function resolveMeshBrokerUser(meshcentralUser: string, tenantId: string): string {
+  const template = meshcentralUser.trim() || "portal-broker";
+  if (!template.includes(MESH_USER_TENANT_PLACEHOLDER)) return template;
+  const tenantKey = tenantId.toLowerCase().replace(/[^a-z0-9._-]/g, "-");
+  return template.split(MESH_USER_TENANT_PLACEHOLDER).join(tenantKey);
+}
+
+export function usesPerTenantMeshBroker(meshcentralUser: string): boolean {
+  return meshcentralUser.includes(MESH_USER_TENANT_PLACEHOLDER);
+}
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -179,7 +202,7 @@ export function createRemoteControlRoutes(options: RemoteControlRouteOptions): R
 
   async function resolveLoginTokenKey(secretRef: string | null): Promise<string | null> {
     if (!secretRef) return null;
-    if (options.credentialStore) {
+    if (options.credentialStore && secretRef.startsWith(MESHCENTRAL_KEY_REF_NAMESPACE)) {
       const fromStore = await options.credentialStore.readSecret(secretRef);
       if (fromStore) return fromStore;
     }
@@ -244,13 +267,25 @@ export function createRemoteControlRoutes(options: RemoteControlRouteOptions): R
           body["meshcentralLoginTokenKeyRef"] !== undefined
             ? optionalString(body, "meshcentralLoginTokenKeyRef", 200)
             : existing.meshcentralLoginTokenKeyRef;
+        // T-0996: the key reference may not name another keystore entry (a tenant app secret
+        // or an RMM credential); only the remote-control namespace is accepted.
+        if (
+          body["meshcentralLoginTokenKeyRef"] !== undefined &&
+          meshcentralLoginTokenKeyRef !== null &&
+          !meshcentralLoginTokenKeyRef.startsWith(MESHCENTRAL_KEY_REF_NAMESPACE)
+        ) {
+          throw invalid(
+            "meshcentralLoginTokenKeyRef",
+            `meshcentralLoginTokenKeyRef must start with '${MESHCENTRAL_KEY_REF_NAMESPACE}'`,
+          );
+        }
 
         // If caller supplies a raw loginTokenKeySecret once during setup, store it in OS credential store
         // and never persist plaintext in SQLite.
         const inlineSecret = optionalString(body, "loginTokenKeySecret", 512);
         let finalKeyRef = meshcentralLoginTokenKeyRef;
         if (inlineSecret && options.credentialStore) {
-          finalKeyRef = finalKeyRef ?? "remote-control:meshcentral:login-token-key";
+          finalKeyRef = finalKeyRef ?? DEFAULT_MESHCENTRAL_KEY_REF;
           await options.credentialStore.writeSecret(finalKeyRef, inlineSecret);
         }
 
@@ -331,6 +366,20 @@ export function createRemoteControlRoutes(options: RemoteControlRouteOptions): R
           body["meshGroupId"] !== undefined ? optionalString(body, "meshGroupId", 160) : existing.meshGroupId;
         const meshGroupName =
           body["meshGroupName"] !== undefined ? optionalString(body, "meshGroupName", 200) : existing.meshGroupName;
+        // T-0996: one MeshCentral device group belongs to exactly one client tenant.
+        if (meshGroupId && meshGroupId !== existing.meshGroupId) {
+          const claimed = options.repo
+            .listTenantPolicies()
+            .some((p) => p.tenantId !== tenantId && p.meshGroupId === meshGroupId);
+          if (claimed) {
+            throw new AppError(
+              ErrorCodes.forbidden,
+              "meshGroupId is already assigned to another client tenant",
+              403,
+              [{ field: "meshGroupId", reason: "assigned_to_other_tenant" }],
+            );
+          }
+        }
         const allowAttended =
           typeof body["allowAttended"] === "boolean" ? body["allowAttended"] : existing.allowAttended;
         const allowUnattended =
@@ -456,6 +505,27 @@ export function createRemoteControlRoutes(options: RemoteControlRouteOptions): R
             403,
           );
         }
+        if (meshNodeId) {
+          // T-0996 / PLAN-C-03: a MeshCentral node link needs the tenant's isolated device
+          // group, and a node can belong to only one client device.
+          if (!policy.meshGroupId) {
+            throw invalid(
+              "meshGroupId",
+              "Set this tenant's isolated MeshCentral device group (meshGroupId) in the remote-control policy before linking MeshCentral nodes",
+            );
+          }
+          const claimedElsewhere = options.repo
+            .findDeviceLinksByMeshNodeId(meshNodeId)
+            .some((l) => l.tenantId !== tenantId || l.deviceId !== deviceId);
+          if (claimedElsewhere) {
+            throw new AppError(
+              ErrorCodes.forbidden,
+              "This MeshCentral node is already linked to another device",
+              403,
+              [{ field: "meshNodeId", reason: "linked_elsewhere" }],
+            );
+          }
+        }
 
         const saved = options.repo.upsertDeviceLink({
           tenantId,
@@ -568,6 +638,48 @@ export function createRemoteControlRoutes(options: RemoteControlRouteOptions): R
             403,
           );
         }
+        let meshBrokerUser: string | null = null;
+        if (providerRaw === "meshcentral") {
+          // T-0996 / PLAN-C-03: server-side scoping for the brokered MeshCentral login.
+          // Fail closed unless the device sits in this tenant's own device group and the
+          // node is not claimed by any other tenant's device.
+          if (!policy.meshGroupId || link.meshGroupId !== policy.meshGroupId) {
+            throw new AppError(
+              ErrorCodes.forbidden,
+              "MeshCentral sessions require the device to be linked inside this tenant's isolated device group",
+              403,
+            );
+          }
+          if (
+            link.meshNodeId &&
+            options.repo
+              .findDeviceLinksByMeshNodeId(link.meshNodeId)
+              .some((l) => l.tenantId !== tenantId || l.deviceId !== deviceId)
+          ) {
+            throw new AppError(
+              ErrorCodes.forbidden,
+              "This MeshCentral node is linked to more than one device; resolve the duplicate link first",
+              403,
+            );
+          }
+          // A shared broker account can open every client's devices once signed in, so it is
+          // only allowed while a single client tenant has remote control enabled. Otherwise a
+          // per-tenant broker account (`meshcentralUser` containing {tenantId}) is required.
+          if (!usesPerTenantMeshBroker(config.meshcentralUser)) {
+            const otherEnabled = options.repo
+              .listTenantPolicies()
+              .some((p) => p.tenantId !== tenantId && p.enabled);
+            if (otherEnabled) {
+              throw new AppError(
+                ErrorCodes.forbidden,
+                `Remote control is enabled for more than one client, so the shared MeshCentral broker account cannot isolate them. Configure per-client broker accounts by setting meshcentralUser to include ${MESH_USER_TENANT_PLACEHOLDER}.`,
+                403,
+                [{ field: "meshcentralUser", reason: "per_tenant_broker_required" }],
+              );
+            }
+          }
+          meshBrokerUser = resolveMeshBrokerUser(config.meshcentralUser, tenantId);
+        }
 
         const startedAt = now();
         const expiresAt = new Date(Date.parse(startedAt) + config.tokenTtlSeconds * 1000).toISOString();
@@ -591,7 +703,7 @@ export function createRemoteControlRoutes(options: RemoteControlRouteOptions): R
           }
           const token = createMeshCentralLoginToken({
             keyMaterial,
-            meshUser: config.meshcentralUser,
+            meshUser: meshBrokerUser ?? resolveMeshBrokerUser(config.meshcentralUser, tenantId),
             meshDomain: config.meshcentralDomain,
             nowEpochSeconds: Math.floor(Date.parse(startedAt) / 1000),
           });

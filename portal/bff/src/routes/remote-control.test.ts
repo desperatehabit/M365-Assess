@@ -22,6 +22,7 @@ import {
   RC_TENANT_POLICY_PATH,
   RC_TENANT_SESSIONS_PATH,
   REMOTE_CONTROL_PERMISSIONS,
+  resolveMeshBrokerUser,
 } from "./remote-control.js";
 
 function ctxOf(params: Record<string, string>, body?: unknown, query = new URLSearchParams()): RequestContext {
@@ -295,6 +296,100 @@ describe("MeshCentral token broker & remote-control routes (ADR-0021)", () => {
           ctxOf({ tenantId: "t-1", deviceId: "dev-1" }, { mode: "attended", capability: "desktop", reason: "No perm" }),
         ),
       ).rejects.toThrow(AppError);
+    } finally {
+      repo.close();
+    }
+  });
+  // T-0996 / PLAN-C-03: the brokered login is scoped server-side as far as the portal can.
+  it("scopes MeshCentral logins per tenant: mandatory isolated group, unique node links, per-tenant broker accounts", async () => {
+    const repo = await openSqliteRemoteControlRepository({ filename: ":memory:" });
+    try {
+      const secrets = new Map<string, string>([["ref://tenants/t-b/credential/1", "tenant-b-app-secret"]]);
+      const caller = {
+        userId: "admin-1",
+        permissions: [REMOTE_CONTROL_PERMISSIONS.read, REMOTE_CONTROL_PERMISSIONS.connect, REMOTE_CONTROL_PERMISSIONS.admin],
+        tenantScope: ALL_TENANTS,
+      };
+      const routes = createRemoteControlRoutes({
+        repo,
+        credentialStore: {
+          readSecret: async (k) => secrets.get(k) ?? null,
+          writeSecret: async (k, v) => {
+            secrets.set(k, v);
+          },
+          deleteSecret: async (k) => {
+            secrets.delete(k);
+          },
+        },
+        resolveCaller: () => caller,
+        now: () => "2026-12-17T10:00:00.000Z",
+      });
+      const find = (method: string, path: string): Route => routes.find((r) => r.method === method && r.path === path)!;
+      const launch = (tenantId: string, deviceId: string) =>
+        find("POST", RC_DEVICE_LAUNCH_PATH).handler(ctxOf({ tenantId, deviceId }, { mode: "attended", reason: "TICKET-7" }));
+
+      // The login-token key reference cannot point at another keystore entry.
+      await expect(
+        find("PUT", RC_CONFIG_PATH).handler(
+          ctxOf({}, { enabled: true, provider: "meshcentral", meshcentralUrl: "https://mesh.msp.example", meshcentralLoginTokenKeyRef: "ref://tenants/t-b/credential/1" }),
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+
+      const key = "c".repeat(64);
+      await find("PUT", RC_CONFIG_PATH).handler(
+        ctxOf({}, { enabled: true, provider: "meshcentral", meshcentralUrl: "https://mesh.msp.example", loginTokenKeySecret: key }),
+      );
+
+      // Linking a MeshCentral node requires the tenant's isolated device group.
+      await find("PUT", RC_TENANT_POLICY_PATH).handler(ctxOf({ tenantId: "t-a" }, { enabled: true, allowAttended: true }));
+      await expect(
+        find("PUT", RC_DEVICE_LINK_PATH).handler(ctxOf({ tenantId: "t-a", deviceId: "dev-a" }, { meshNodeId: "node//aaaa" })),
+      ).rejects.toMatchObject({ status: 400 });
+      // Legacy link without a group cannot be launched.
+      repo.upsertDeviceLink({
+        tenantId: "t-a",
+        deviceId: "dev-legacy",
+        meshNodeId: "node//legacy",
+        meshGroupId: null,
+        rustdeskId: null,
+        meshAgentVersion: null,
+        online: true,
+        lastSeenAt: null,
+        updatedBy: "legacy",
+      });
+      await expect(launch("t-a", "dev-legacy")).rejects.toMatchObject({ status: 403 });
+
+      await find("PUT", RC_TENANT_POLICY_PATH).handler(ctxOf({ tenantId: "t-a" }, { meshGroupId: "mesh//a" }));
+      await find("PUT", RC_TENANT_POLICY_PATH).handler(
+        ctxOf({ tenantId: "t-b" }, { enabled: true, allowAttended: true, meshGroupId: "mesh//b" }),
+      );
+      // One device group per client.
+      await expect(
+        find("PUT", RC_TENANT_POLICY_PATH).handler(ctxOf({ tenantId: "t-c" }, { meshGroupId: "mesh//a" })),
+      ).rejects.toMatchObject({ status: 403 });
+
+      await find("PUT", RC_DEVICE_LINK_PATH).handler(ctxOf({ tenantId: "t-a", deviceId: "dev-a" }, { meshNodeId: "node//aaaa" }));
+      // Tenant B cannot link tenant A's node to one of its devices.
+      await expect(
+        find("PUT", RC_DEVICE_LINK_PATH).handler(ctxOf({ tenantId: "t-b", deviceId: "dev-b" }, { meshNodeId: "node//aaaa" })),
+      ).rejects.toMatchObject({ status: 403 });
+      await find("PUT", RC_DEVICE_LINK_PATH).handler(ctxOf({ tenantId: "t-b", deviceId: "dev-b" }, { meshNodeId: "node//bbbb" }));
+
+      // Two clients enabled + one shared broker account: fail closed.
+      await expect(launch("t-a", "dev-a")).rejects.toMatchObject({ status: 403 });
+
+      // Per-tenant broker accounts: each token signs in only as that client's broker.
+      await find("PUT", RC_CONFIG_PATH).handler(ctxOf({}, { meshcentralUser: "portal-broker-{tenantId}" }));
+      const a = await launch("t-a", "dev-a");
+      const b = await launch("t-b", "dev-b");
+      const tokenUser = (res: { body: unknown }) =>
+        verifyMeshCentralLoginToken(new URL((res.body as { launchUrl: string }).launchUrl).searchParams.get("login")!, key).u;
+      expect(tokenUser(a)).toBe("user//portal-broker-t-a");
+      expect(tokenUser(b)).toBe("user//portal-broker-t-b");
+      expect(new URL((a.body as { launchUrl: string }).launchUrl).searchParams.get("gotonode")).toBe("node//aaaa");
+
+      expect(resolveMeshBrokerUser("portal-broker", "t-a")).toBe("portal-broker");
+      expect(resolveMeshBrokerUser("broker-{tenantId}", "Contoso Tenant/1")).toBe("broker-contoso-tenant-1");
     } finally {
       repo.close();
     }

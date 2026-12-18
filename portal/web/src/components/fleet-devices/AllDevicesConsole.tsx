@@ -29,6 +29,7 @@ import {
   fetchTenantFleetDevices,
   fetchTenantReconciliation,
   recordTenantDeviceFact,
+  setRmmConnectionSecret,
   setRmmScriptApproval,
   syncRmmConnection,
   syncRmmScripts,
@@ -42,6 +43,46 @@ import { RemoteControlPanel } from "./RemoteControlPanel";
 export interface AllDevicesConsoleProps {
   readonly tenantId: string;
   readonly fetcher?: Fetcher;
+}
+
+// Write-only vendor credential fields (T-0996). The BFF mints the keystore reference for each
+// connection; the UI never sees or sends a reference and never reads a credential back.
+interface RmmSecretField {
+  readonly key: string;
+  readonly label: string;
+  readonly secret: boolean;
+}
+
+const RMM_SECRET_FIELDS: Readonly<Record<RmmVendor, readonly RmmSecretField[]>> = {
+  ninjaone: [
+    { key: "clientId", label: "Client ID", secret: false },
+    { key: "clientSecret", label: "Client Secret", secret: true },
+  ],
+  automate: [
+    { key: "clientId", label: "Client ID", secret: false },
+    { key: "username", label: "API Username", secret: false },
+    { key: "password", label: "API Password", secret: true },
+  ],
+  auvik: [
+    { key: "username", label: "API Username", secret: false },
+    { key: "apiKey", label: "API Key", secret: true },
+  ],
+};
+
+const RMM_URL_PLACEHOLDER: Readonly<Record<RmmVendor, string>> = {
+  ninjaone: "https://app.ninjarmm.com",
+  automate: "https://<instance>.hostedrmm.com",
+  auvik: "https://auvikapi.us1.my.auvik.com",
+};
+
+function collectSecret(vendor: RmmVendor, values: Readonly<Record<string, string>>): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const field of RMM_SECRET_FIELDS[vendor]) {
+    const v = (values[field.key] ?? "").trim();
+    if (!v) return null;
+    out[field.key] = v;
+  }
+  return out;
 }
 
 const pageStyle: CSSProperties = {
@@ -146,7 +187,10 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
   const [connVendor, setConnVendor] = useState<RmmVendor>("ninjaone");
   const [connName, setConnName] = useState("");
   const [connUrl, setConnUrl] = useState("");
-  const [connSecretRef, setConnSecretRef] = useState("");
+  const [connSecret, setConnSecret] = useState<Record<string, string>>({});
+  // Re-enter / rotate the credential of an existing connection
+  const [credConn, setCredConn] = useState<RmmConnectionRecord | null>(null);
+  const [credValues, setCredValues] = useState<Record<string, string>>({});
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -249,7 +293,8 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
 
   async function handleAddConnection(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!connName.trim() || !connUrl.trim() || !connSecretRef.trim()) return;
+    const secret = collectSecret(connVendor, connSecret);
+    if (!connName.trim() || !connUrl.trim() || !secret) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -259,14 +304,35 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
           vendor: connVendor,
           displayName: connName.trim(),
           baseUrl: connUrl.trim(),
-          secretRef: connSecretRef.trim(),
+          secret,
         },
         fetcher,
       );
       setConnName("");
       setConnUrl("");
-      setConnSecretRef("");
-      setNotice("RMM / Network connection saved (credentials stored by reference).");
+      setConnSecret({});
+      setNotice("RMM / Network connection saved. The credential is stored server-side and cannot be read back.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveCredential(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!credConn) return;
+    const secret = collectSecret(credConn.vendor, credValues);
+    if (!secret) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await setRmmConnectionSecret(credConn.id, secret, fetcher);
+      setNotice(`Credential updated for "${credConn.displayName}".`);
+      setCredConn(null);
+      setCredValues({});
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -829,7 +895,14 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px" }}>
               <label style={{ fontSize: "12px" }}>
                 Vendor
-                <select style={inputStyle} value={connVendor} onChange={(e) => setConnVendor(e.target.value as RmmVendor)}>
+                <select
+                  style={inputStyle}
+                  value={connVendor}
+                  onChange={(e) => {
+                    setConnVendor(e.target.value as RmmVendor);
+                    setConnSecret({});
+                  }}
+                >
                   <option value="ninjaone">NinjaOne (Endpoints + Network)</option>
                   <option value="automate">ConnectWise Automate (Endpoints)</option>
                   <option value="auvik">Auvik (Network)</option>
@@ -841,13 +914,25 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
               </label>
               <label style={{ fontSize: "12px" }}>
                 Base URL *
-                <input style={inputStyle} value={connUrl} onChange={(e) => setConnUrl(e.target.value)} placeholder="https://app.ninjarmm.example" required />
+                <input style={inputStyle} value={connUrl} onChange={(e) => setConnUrl(e.target.value)} placeholder={RMM_URL_PLACEHOLDER[connVendor]} required />
               </label>
-              <label style={{ fontSize: "12px" }}>
-                Secret Reference *
-                <input style={inputStyle} value={connSecretRef} onChange={(e) => setConnSecretRef(e.target.value)} placeholder="keystore://rmm/ninjaone-primary" required />
-              </label>
+              {RMM_SECRET_FIELDS[connVendor].map((field) => (
+                <label key={field.key} style={{ fontSize: "12px" }}>
+                  {field.label} *
+                  <input
+                    style={inputStyle}
+                    type={field.secret ? "password" : "text"}
+                    autoComplete="off"
+                    value={connSecret[field.key] ?? ""}
+                    onChange={(e) => setConnSecret((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                    required
+                  />
+                </label>
+              ))}
             </div>
+            <p style={{ margin: "8px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
+              Credentials are write-only: the portal stores them in its keystore under this connection and never shows them again. Base URLs must use https:// on the vendor&apos;s own domain; other hosts need an administrator.
+            </p>
             <div style={{ marginTop: "10px", display: "flex", justifyContent: "flex-end" }}>
               <button type="submit" disabled={busy} style={{ padding: "8px 14px", borderRadius: "8px", border: "none", background: "var(--accent)", color: "#fff", fontWeight: 600, cursor: "pointer" }}>
                 Add Connection
@@ -895,6 +980,17 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
                         <button
                           type="button"
                           disabled={busy}
+                          onClick={() => {
+                            setCredConn(c);
+                            setCredValues({});
+                          }}
+                          style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: "12px" }}
+                        >
+                          Update Credential
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
                           onClick={() => void handleSyncConnection(c.id)}
                           style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: "12px" }}
                         >
@@ -927,6 +1023,41 @@ export function AllDevicesConsole({ tenantId, fetcher }: AllDevicesConsoleProps)
               </table>
             )}
           </div>
+          {credConn && (
+            <form onSubmit={(e) => void handleSaveCredential(e)} style={cardStyle} aria-label="Update connection credential">
+              <h2 style={{ margin: "0 0 10px", fontSize: "16px" }}>Update Credential: {credConn.displayName}</h2>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px" }}>
+                {RMM_SECRET_FIELDS[credConn.vendor].map((field) => (
+                  <label key={field.key} style={{ fontSize: "12px" }}>
+                    {field.label} *
+                    <input
+                      style={inputStyle}
+                      type={field.secret ? "password" : "text"}
+                      autoComplete="off"
+                      value={credValues[field.key] ?? ""}
+                      onChange={(e) => setCredValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      required
+                    />
+                  </label>
+                ))}
+              </div>
+              <div style={{ marginTop: "10px", display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCredConn(null);
+                    setCredValues({});
+                  }}
+                  style={{ padding: "8px 14px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", cursor: "pointer" }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={busy} style={{ padding: "8px 14px", borderRadius: "8px", border: "none", background: "var(--accent)", color: "#fff", fontWeight: 600, cursor: "pointer" }}>
+                  Save Credential
+                </button>
+              </div>
+            </form>
+          )}
 
           {scriptConn && (
             <div style={cardStyle}>
