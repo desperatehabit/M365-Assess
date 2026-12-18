@@ -57,7 +57,7 @@ function isRealClientList(items: unknown): items is ClientDetailView[] {
 }
 
 export function TenantBar(): ReactElement {
-  const { enabled: demoEnabled, toggle: toggleDemo } = useDemoMode();
+  const { enabled: demoEnabled, canEnable: canEnableDemo, toggle: toggleDemo } = useDemoMode();
   const pathname = usePathname() ?? "";
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
@@ -278,29 +278,33 @@ export function TenantBar(): ReactElement {
         />
       )}
 
-      <button
-        type="button"
-        data-testid="demo-mode-toggle"
-        aria-pressed={demoActive}
-        onClick={toggleDemo}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "6px",
-          padding: "6px 12px",
-          background: demoActive ? "var(--accent-soft)" : "var(--surface)",
-          color: demoActive ? "var(--accent-text)" : "var(--text-soft)",
-          border: `1px solid ${demoActive ? "var(--accent-border)" : "var(--border)"}`,
-          borderRadius: "var(--radius, 6px)",
-          fontSize: "12px",
-          fontWeight: 600,
-          cursor: "pointer",
-          fontFamily: "var(--font-sans, system-ui, sans-serif)",
-        }}
-      >
-        <span>Demo mode</span>
-        {demoActive && <span>On</span>}
-      </button>
+      {/* Admin-only (T-1002): shown to admins, and to anyone while demo mode is on so they can leave it. */}
+      {mounted && (demoActive || canEnableDemo === true) && (
+        <button
+          type="button"
+          data-testid="demo-mode-toggle"
+          title={demoActive ? "Exit demo mode" : "Turn on demo mode (asks for confirmation)"}
+          aria-pressed={demoActive}
+          onClick={toggleDemo}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            padding: "6px 12px",
+            background: demoActive ? "var(--accent-soft)" : "var(--surface)",
+            color: demoActive ? "var(--accent-text)" : "var(--text-soft)",
+            border: `1px solid ${demoActive ? "var(--accent-border)" : "var(--border)"}`,
+            borderRadius: "var(--radius, 6px)",
+            fontSize: "12px",
+            fontWeight: 600,
+            cursor: "pointer",
+            fontFamily: "var(--font-sans, system-ui, sans-serif)",
+          }}
+        >
+          <span>Demo mode</span>
+          {demoActive && <span>On</span>}
+        </button>
+      )}
     </div>
   );
 }

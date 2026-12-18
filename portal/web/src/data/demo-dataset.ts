@@ -6,6 +6,7 @@
 // and report theme tokens (zero color literals).
 
 import { DEMO_DASHBOARD_PAYLOAD, DEMO_FLEET_PAYLOAD } from "./dashboard-demo";
+import { resolveDemoComplianceResponse } from "./demo-compliance";
 
 export const DEMO_WRITE_MESSAGE = "Demo mode: changes are simulated and not persisted.";
 
@@ -2849,6 +2850,18 @@ export function resolveDemoResponse(url: string, method = "GET"): DemoResolvedRe
   }
   if (upperMethod !== "GET" && upperMethod !== "HEAD") {
     return null;
+  }
+
+  // ─── Compliance overviews (T-1002 / UI-CMP-30) ─────────────────────────────
+  const compliance = resolveDemoComplianceResponse(pathname);
+  if (compliance) return compliance;
+
+  // ─── Shell job tray (polled on every page): an empty queue ─────────────────
+  if (pathname === "/v1/jobs") {
+    return {
+      status: 200,
+      body: { poolSize: 4, activeCount: 0, queuedCount: 0, active: [], queued: [], recent: [] },
+    };
   }
 
   // ─── Dashboard ─────────────────────────────────────────────────────────────

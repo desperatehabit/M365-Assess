@@ -12,6 +12,7 @@ import {
   type NewBackupFormData,
 } from "../../components/backup/NewBackupDialog";
 import { RestoreWizard, type RestoreRequest } from "../../components/backup/RestoreWizard";
+import { navigateToApiUrl } from "../../lib/demo-mode";
 
 export const BACKUPS_API_PATH = "/v1/backups";
 
@@ -189,7 +190,7 @@ export function BackupsView({ fetcher = fetch }: BackupsViewProps): ReactElement
   }, [refresh]);
 
   const handleDownload = (backup: BackupView): void => {
-    window.location.assign(`${BACKUPS_API_PATH}/${encodeURIComponent(backup.id)}/download`);
+    navigateToApiUrl(`${BACKUPS_API_PATH}/${encodeURIComponent(backup.id)}/download`);
   };
 
   const handleNewBackup = async (data: NewBackupFormData): Promise<void> => {
