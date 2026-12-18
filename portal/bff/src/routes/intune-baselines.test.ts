@@ -11,6 +11,7 @@ import {
   INTUNE_BASELINE_DRIFT_PATH,
   INTUNE_BASELINE_DRIFT_SYNC_PATH,
   INTUNE_BASELINE_EXCEPTIONS_PATH,
+  INTUNE_BASELINE_PACKAGE_ITEM_PATH,
   INTUNE_BASELINE_PACKAGES_PATH,
   INTUNE_BASELINE_PREVIEW_PATH,
   createIntuneBaselinesRoutes,
@@ -408,7 +409,7 @@ describe("Intune CIS & STIG Baseline routes (Phase 6 / EPIC-044)", () => {
             pilotGroupId: "grp-pilot",
             broadGroupId: "grp-broad",
             executeLive: true,
-            overwrite: true,
+            overwritePolicyKeys: ["win-bitlocker"],
           },
         }),
       );
@@ -416,6 +417,11 @@ describe("Intune CIS & STIG Baseline routes (Phase 6 / EPIC-044)", () => {
       const dep = depRes.body as { id: string; executionMode: string; deployedPolicies: { graphPolicyId: string }[] };
       expect(dep.executionMode).toBe("live");
       expect(dep.deployedPolicies[0]?.graphPolicyId).toBe("graph-pol-42");
+      expect(liveProvider.deployPilot).toHaveBeenCalledWith(
+        "tenant-1",
+        expect.anything(),
+        expect.objectContaining({ overwritePolicyKeys: ["win-bitlocker"] }),
+      );
 
       // 3. Live advance pilot -> broad automatically invokes liveProvider.advanceRing
       const advRes = await findRoute(routes, "POST", INTUNE_BASELINE_DEPLOYMENT_ADVANCE_PATH).handler(
@@ -464,5 +470,384 @@ describe("Intune CIS & STIG Baseline routes (Phase 6 / EPIC-044)", () => {
     } finally {
       repo.close();
     }
+  });
+
+  describe("T-1000 rollback safety", () => {
+    const SNAPSHOT = {
+      graphPolicyId: "client-pol-1",
+      capturedAt: "2026-12-17T10:00:00.000Z",
+      body: { name: "Synthetic BitLocker Baseline", description: "Client original", settings: [] },
+      assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "grp-client" } }],
+    };
+
+    async function importPackage(routes: readonly Route[], name = "Synthetic Shared Baseline"): Promise<string> {
+      const res = await findRoute(routes, "POST", INTUNE_BASELINE_PACKAGES_PATH).handler(
+        makeCtx({
+          method: "POST",
+          body: {
+            schemaVersion: "1.0.0",
+            name,
+            sourceKind: "custom",
+            benchmarkVersion: "1.0.0",
+            policies: [
+              { policyKey: "win-bitlocker", name: "Synthetic BitLocker Baseline", settings: [] },
+              { policyKey: "win-firewall", name: "Synthetic Firewall Baseline", settings: [] },
+            ],
+          },
+        }),
+      );
+      return (res.body as { id: string }).id;
+    }
+
+    function makeProvider(): IntuneBaselinesLiveProvider {
+      return {
+        previewConflicts: vi.fn(),
+        deployPilot: vi.fn(async (tenantId, _pkg, opts) => ({
+          success: true,
+          action: "deploy" as const,
+          stage: "pilot" as const,
+          tenantId,
+          actor: opts.actor,
+          deployedPolicies: [
+            {
+              policyKey: "win-bitlocker",
+              name: "Synthetic BitLocker Baseline",
+              policyType: "settingsCatalog",
+              graphPolicyId: "client-pol-1",
+              status: "deployed" as const,
+              actionTaken: "updated",
+              origin: "overwritten" as const,
+              existingPolicyId: "client-pol-1",
+              originalSnapshot: SNAPSHOT,
+              assignments: ["group:grp-pilot", "original:1"],
+            },
+            {
+              policyKey: "win-firewall",
+              name: "Synthetic Firewall Baseline",
+              policyType: "settingsCatalog",
+              graphPolicyId: "created-1",
+              status: "deployed" as const,
+              actionTaken: "created",
+              origin: "created" as const,
+              assignments: ["group:grp-pilot"],
+            },
+          ],
+          beforeSnapshots: [],
+          afterSnapshots: [],
+          warnings: [],
+          executedAt: "2026-12-17T10:00:00.000Z",
+        })),
+        // A worker result that drops the provenance fields must not lose the snapshot.
+        advanceRing: vi.fn(async (tenantId, dep, nextStage, opts) => ({
+          success: true,
+          action: "advance" as const,
+          stage: nextStage,
+          tenantId,
+          actor: opts.actor,
+          deployedPolicies: (dep.deployedPolicies ?? []).map((p) => ({
+            policyKey: p.policyKey,
+            name: p.name,
+            policyType: p.policyType,
+            graphPolicyId: p.graphPolicyId,
+            status: "deployed" as const,
+            actionTaken: `assigned-${nextStage}`,
+          })),
+          beforeSnapshots: [],
+          afterSnapshots: [],
+          warnings: [],
+          executedAt: "2026-12-17T11:00:00.000Z",
+        })),
+        rollbackDeployment: vi.fn(async (tenantId, dep, opts) => ({
+          success: true,
+          action: "rollback" as const,
+          stage: dep.stage,
+          tenantId,
+          actor: opts.actor,
+          deployedPolicies: (dep.deployedPolicies ?? []).map((p) => {
+            const outcome = p.origin === "overwritten" && p.originalSnapshot ? "restored" : opts.deletePolicies ? "deleted" : "unassigned";
+            return { ...p, status: "rolled-back" as const, actionTaken: outcome, rollbackOutcome: outcome };
+          }),
+          beforeSnapshots: [],
+          afterSnapshots: [],
+          warnings: [],
+          executedAt: "2026-12-17T12:00:00.000Z",
+        })),
+        syncDrift: vi.fn(),
+      } as unknown as IntuneBaselinesLiveProvider;
+    }
+
+    it("creates alongside by default and refuses a blanket overwrite without a per-policy choice", async () => {
+      const repo = SqliteIntuneBaselinesRepository.open(":memory:");
+      try {
+        const liveProvider = makeProvider();
+        const routes = createIntuneBaselinesRoutes({ repo, liveProvider, resolveCaller: () => ADMIN_CALLER });
+        const packageId = await importPackage(routes);
+        const deploy = findRoute(routes, "POST", INTUNE_BASELINE_DEPLOYMENTS_PATH);
+
+        await expect(
+          deploy.handler(
+            makeCtx({
+              method: "POST",
+              params: { tenantId: "tenant-1" },
+              body: { packageId, pilotGroupId: "grp-pilot", executeLive: true, overwrite: true },
+            }),
+          ),
+        ).rejects.toMatchObject({ status: 400 });
+        await expect(
+          deploy.handler(
+            makeCtx({
+              method: "POST",
+              params: { tenantId: "tenant-1" },
+              body: { packageId, pilotGroupId: "grp-pilot", executeLive: true, overwritePolicyKeys: ["not-in-package"] },
+            }),
+          ),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(liveProvider.deployPilot).not.toHaveBeenCalled();
+
+        await deploy.handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-1" },
+            body: { packageId, pilotGroupId: "grp-pilot", executeLive: true },
+          }),
+        );
+        expect(liveProvider.deployPilot).toHaveBeenCalledWith(
+          "tenant-1",
+          expect.anything(),
+          expect.objectContaining({ overwritePolicyKeys: [] }),
+        );
+
+        // Offline preview reports a name match as create-alongside (info) unless overwrite is chosen for it.
+        const preview = findRoute(routes, "POST", INTUNE_BASELINE_PREVIEW_PATH);
+        const livePolicies = [{ id: "client-pol-1", name: "Synthetic BitLocker Baseline", assignments: [{}] }];
+        const byDefault = await preview.handler(
+          makeCtx({ method: "POST", params: { tenantId: "tenant-1" }, body: { packageId, livePolicies } }),
+        );
+        const defaultBody = byDefault.body as { canDeploy: boolean; conflicts: { severity: string; message: string }[] };
+        expect(defaultBody.canDeploy).toBe(true);
+        expect(defaultBody.conflicts[0]?.severity).toBe("info");
+        expect(defaultBody.conflicts[0]?.message).toMatch(/created alongside/);
+        const chosen = await preview.handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-1" },
+            body: { packageId, livePolicies, overwritePolicyKeys: ["win-bitlocker"] },
+          }),
+        );
+        const chosenBody = chosen.body as { conflicts: { severity: string; message: string }[] };
+        expect(chosenBody.conflicts[0]?.severity).toBe("warning");
+        expect(chosenBody.conflicts[0]?.message).toMatch(/OVERWRITTEN.*1 assignment/);
+      } finally {
+        repo.close();
+      }
+    });
+
+    it("keeps the pre-overwrite snapshot through advance and reports the per-policy rollback outcome", async () => {
+      const repo = SqliteIntuneBaselinesRepository.open(":memory:");
+      try {
+        const liveProvider = makeProvider();
+        const routes = createIntuneBaselinesRoutes({ repo, liveProvider, resolveCaller: () => ADMIN_CALLER });
+        const packageId = await importPackage(routes);
+
+        const depRes = await findRoute(routes, "POST", INTUNE_BASELINE_DEPLOYMENTS_PATH).handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-1" },
+            body: {
+              packageId,
+              pilotGroupId: "grp-pilot",
+              broadGroupId: "grp-broad",
+              executeLive: true,
+              overwritePolicyKeys: ["win-bitlocker"],
+            },
+          }),
+        );
+        const depId = (depRes.body as { id: string }).id;
+
+        await findRoute(routes, "POST", INTUNE_BASELINE_DEPLOYMENT_ADVANCE_PATH).handler(
+          makeCtx({ method: "POST", params: { tenantId: "tenant-1", deploymentId: depId }, body: {} }),
+        );
+        const afterAdvance = repo.getDeployment("tenant-1", depId);
+        const overwritten = afterAdvance?.deployedPolicies?.find((p) => p.policyKey === "win-bitlocker");
+        expect(overwritten?.origin).toBe("overwritten");
+        expect(overwritten?.originalSnapshot).toEqual(SNAPSHOT);
+
+        const rbRes = await findRoute(routes, "POST", INTUNE_BASELINE_DEPLOYMENT_ROLLBACK_PATH).handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-1", deploymentId: depId },
+            body: { reason: "Pilot regression", deletePolicies: true },
+          }),
+        );
+        const rolledBackDep = vi.mocked(liveProvider.rollbackDeployment).mock.calls[0]?.[1];
+        expect(rolledBackDep?.deployedPolicies?.find((p) => p.policyKey === "win-bitlocker")?.originalSnapshot).toEqual(
+          SNAPSHOT,
+        );
+        const body = rbRes.body as { state: string; deployedPolicies: { policyKey: string; rollbackOutcome: string }[] };
+        expect(body.state).toBe("rolled-back");
+        expect(body.deployedPolicies.find((p) => p.policyKey === "win-bitlocker")?.rollbackOutcome).toBe("restored");
+        expect(body.deployedPolicies.find((p) => p.policyKey === "win-firewall")?.rollbackOutcome).toBe("deleted");
+      } finally {
+        repo.close();
+      }
+    });
+
+    it("refuses to delete a package other tenants have deployed and keeps their deployment and drift history", async () => {
+      const repo = SqliteIntuneBaselinesRepository.open(":memory:");
+      try {
+        const routes = createIntuneBaselinesRoutes({ repo, resolveCaller: () => ADMIN_CALLER });
+        const usedId = await importPackage(routes, "Synthetic Used Baseline");
+        const unusedId = await importPackage(routes, "Synthetic Unused Baseline");
+
+        for (const tenantId of ["tenant-a", "tenant-b"]) {
+          await findRoute(routes, "POST", INTUNE_BASELINE_DEPLOYMENTS_PATH).handler(
+            makeCtx({ method: "POST", params: { tenantId }, body: { packageId: usedId, pilotGroupId: "grp-pilot" } }),
+          );
+        }
+        await findRoute(routes, "POST", INTUNE_BASELINE_DRIFT_PATH).handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-b" },
+            body: { packageId: usedId, livePolicies: [] },
+          }),
+        );
+
+        const del = findRoute(routes, "DELETE", INTUNE_BASELINE_PACKAGE_ITEM_PATH);
+        await expect(
+          del.handler(makeCtx({ method: "DELETE", params: { packageId: usedId } })),
+        ).rejects.toMatchObject({ status: 409, code: "intune_baselines.package_in_use" });
+
+        expect(repo.getPackage(usedId)).not.toBeNull();
+        expect(repo.listDeployments("tenant-a")).toHaveLength(1);
+        expect(repo.listDeployments("tenant-b")).toHaveLength(1);
+        expect(repo.listDriftRuns("tenant-b", usedId)).toHaveLength(1);
+
+        const ok = await del.handler(makeCtx({ method: "DELETE", params: { packageId: unusedId } }));
+        expect(ok.status).toBe(204);
+        await expect(
+          del.handler(makeCtx({ method: "DELETE", params: { packageId: unusedId } })),
+        ).rejects.toMatchObject({ status: 404 });
+      } finally {
+        repo.close();
+      }
+    });
+
+    it("applies a group-scoped exception only to devices in that group, not to tenant-wide drift", async () => {
+      const repo = SqliteIntuneBaselinesRepository.open(":memory:");
+      try {
+        const routes = createIntuneBaselinesRoutes({
+          repo,
+          resolveCaller: () => ADMIN_CALLER,
+          now: () => "2026-12-17T10:00:00.000Z",
+        });
+        const importRes = await findRoute(routes, "POST", INTUNE_BASELINE_PACKAGES_PATH).handler(
+          makeCtx({
+            method: "POST",
+            body: {
+              schemaVersion: "1.0.0",
+              name: "Synthetic Disk Baseline",
+              sourceKind: "custom",
+              benchmarkVersion: "1.0.0",
+              policies: [
+                {
+                  policyKey: "win-bitlocker",
+                  name: "Synthetic BitLocker Baseline",
+                  settings: [
+                    {
+                      settingKey: "device_vendor_msft_bitlocker_requiredeviceencryption",
+                      valueType: "choice",
+                      value: "1",
+                      checkId: "WIN-DISK-001",
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+        );
+        const packageId = (importRes.body as { id: string }).id;
+        const createExc = findRoute(routes, "POST", INTUNE_BASELINE_EXCEPTIONS_PATH);
+
+        // A group named only by display name cannot be matched to devices, so it is refused.
+        await expect(
+          createExc.handler(
+            makeCtx({
+              method: "POST",
+              params: { tenantId: "tenant-1" },
+              body: { packageId, checkId: "WIN-DISK-001", groupName: "Factory Kiosks", reason: "Kiosk TPM", expiresAt: "2027-03-01T00:00:00.000Z" },
+            }),
+          ),
+        ).rejects.toMatchObject({ status: 400 });
+
+        await createExc.handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-1" },
+            body: {
+              packageId,
+              checkId: "WIN-DISK-001",
+              groupId: "grp-kiosk",
+              groupName: "Factory Kiosks",
+              reason: "Kiosk TPM refresh",
+              expiresAt: "2027-03-01T00:00:00.000Z",
+            },
+          }),
+        );
+
+        const driftRes = await findRoute(routes, "POST", INTUNE_BASELINE_DRIFT_PATH).handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-1" },
+            body: {
+              packageId,
+              livePolicies: [
+                {
+                  id: "live-1",
+                  name: "Synthetic BitLocker Baseline",
+                  settings: [{ settingKey: "device_vendor_msft_bitlocker_requiredeviceencryption", valueType: "choice", value: "0" }],
+                },
+              ],
+            },
+          }),
+        );
+        const drift = driftRes.body as { summary: { waived: number; drifted: number } };
+        expect(drift.summary.waived).toBe(0);
+        expect(drift.summary.drifted).toBe(1);
+
+        const failing = [
+          {
+            policyKey: "win-bitlocker",
+            settingKey: "device_vendor_msft_bitlocker_requiredeviceencryption",
+            checkId: "WIN-DISK-001",
+            status: "fail",
+            currentValue: "0",
+            expectedValue: "1",
+            sourcePolicyName: "Synthetic BitLocker Baseline",
+          },
+        ];
+        const devRes = await findRoute(routes, "POST", INTUNE_BASELINE_DEVICES_PATH).handler(
+          makeCtx({
+            method: "POST",
+            params: { tenantId: "tenant-1" },
+            body: {
+              packageId,
+              devices: [
+                { deviceId: "dev-kiosk", deviceName: "KIOSK-01", groupIds: ["grp-kiosk"], settings: failing, failCount: 1, passRate: 0 },
+                { deviceId: "dev-office", deviceName: "OFFICE-01", groupIds: ["grp-office"], settings: failing, failCount: 1, passRate: 0 },
+              ],
+            },
+          }),
+        );
+        const items = (devRes.body as {
+          items: { deviceId: string; waivedCount: number; failCount: number; passRate: number }[];
+        }).items;
+        const kiosk = items.find((d) => d.deviceId === "dev-kiosk");
+        const office = items.find((d) => d.deviceId === "dev-office");
+        expect(kiosk).toMatchObject({ waivedCount: 1, failCount: 0, passRate: 100 });
+        expect(office).toMatchObject({ waivedCount: 0, failCount: 1, passRate: 0 });
+      } finally {
+        repo.close();
+      }
+    });
   });
 });

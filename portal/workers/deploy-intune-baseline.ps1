@@ -35,7 +35,7 @@ param(
     [string]$BroadGroupId = '',
 
     [Parameter(ParameterSetName = 'ByParams')]
-    [switch]$Overwrite,
+    [string[]]$OverwritePolicyKeys = @(),
 
     [Parameter(ParameterSetName = 'ByParams')]
     [switch]$DeletePolicies
@@ -65,7 +65,7 @@ try {
         $BroadGroupId        = $job['BroadGroupId']
         $policyKeys          = @($job['PolicyKeys'])
         $deployedPolicies    = @($job['DeployedPolicies'])
-        $Overwrite           = [bool]$job['Overwrite']
+        $OverwritePolicyKeys = @($job['OverwritePolicyKeys'])
         $DeletePolicies      = [bool]$job['DeletePolicies']
         $actor               = $job['Actor']
     }
@@ -79,7 +79,7 @@ try {
         -BroadGroupId $BroadGroupId `
         -PolicyKeys $policyKeys `
         -DeployedPolicies $deployedPolicies `
-        -Overwrite ([bool]$Overwrite) `
+        -OverwritePolicyKeys @($OverwritePolicyKeys | Where-Object { $_ }) `
         -DeletePolicies ([bool]$DeletePolicies) `
         -Actor $actor
 

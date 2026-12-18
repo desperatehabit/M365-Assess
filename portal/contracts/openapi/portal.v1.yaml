@@ -2998,7 +2998,7 @@ paths:
       tags:
         - Intune CIS Baselines
       operationId: deleteIntuneBaselinePackage
-      summary: Delete an imported Intune baseline package.
+      summary: Delete an imported Intune baseline package that no tenant has deployment, drift, device or exception history for.
       security:
         - bearerAuth: []
       parameters:
@@ -3008,6 +3008,9 @@ paths:
           description: Deleted.
         "404":
           description: Package not found.
+          content: *a7
+        "409":
+          description: Package has tenant history and is kept.
           content: *a7
       x-permission: Intune.Baselines.ReadWrite
   /intune-reusable-setting-templates:

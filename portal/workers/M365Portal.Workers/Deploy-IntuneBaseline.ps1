@@ -3,9 +3,17 @@
 # Supports four actions against Microsoft Graph Intune Settings Catalog, Compliance, and
 # Device Configuration endpoints:
 #   - preview  (read-only, reader cred): reads live tenant policies and detects name/setting conflicts
-#   - deploy   (operator cred): creates/updates baseline policies and assigns ONLY to pilotGroupId
+#   - deploy   (operator cred): creates baseline policies and assigns ONLY to pilotGroupId
 #   - advance  (operator cred): updates assignments to broad (pilot + broad group) or all (allDevices)
-#   - rollback (operator cred): unassigns deployed policies (and optionally deletes if deletePolicies=true)
+#   - rollback (operator cred): restores overwritten policies from their snapshot; unassigns the
+#                               policies the deploy created (and deletes them if deletePolicies=true)
+#
+# Existing policies (T-1000): a baseline policy whose name matches a live policy is created
+# ALONGSIDE it by default. It overwrites the live policy only when its policyKey is listed in
+# overwritePolicyKeys. Before an overwrite the worker snapshots the full live policy (body,
+# settings and assignments); the ring keeps the policy's original assignments and adds the
+# ring groups on top; rollback PUT/PATCHes the snapshot body back and re-assigns the original
+# assignments. A policy the deploy did not create is never unassigned or deleted.
 #
 # Captures before/after Graph snapshots so the BFF can archive immutable evidence into Evidence Locker.
 
@@ -53,7 +61,7 @@ function Read-DeployIntuneBaselineJob {
         BroadGroupId        = if ($json['broadGroupId']) { [string]$json['broadGroupId'] } else { '' }
         PolicyKeys          = @(if ($json['policyKeys']) { $json['policyKeys'] | ForEach-Object { [string]$_ } })
         DeployedPolicies    = @(if ($json['deployedPolicies']) { $json['deployedPolicies'] })
-        Overwrite           = [bool]($json['overwrite'] -eq $true)
+        OverwritePolicyKeys = @(if ($json['overwritePolicyKeys']) { $json['overwritePolicyKeys'] | ForEach-Object { [string]$_ } })
         DeletePolicies      = [bool]($json['deletePolicies'] -eq $true)
         Actor               = if ($json['actor']) { [string]$json['actor'] } else { 'system' }
     }
@@ -221,6 +229,230 @@ function Build-BaselineRingAssignments {
     return @($assignments)
 }
 
+# Keys a GET returns that a PUT/PATCH of the same policy must not send back.
+$script:BaselineRestoreStripKeys = @(
+    'id', 'createdDateTime', 'lastModifiedDateTime', 'version', 'assignments', 'settingCount',
+    'isAssigned', 'creationSource', 'priorityMetaData', 'supportsScopeTags', 'scheduledActionsForRule'
+)
+
+function ConvertTo-BaselineHashtable {
+    <#
+    .SYNOPSIS
+        Copies a dictionary or PSObject into an ordered hashtable (shallow).
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param($InputObject)
+
+    if ($null -eq $InputObject) { return $null }
+    $copy = [ordered]@{}
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        foreach ($k in $InputObject.Keys) { $copy[[string]$k] = $InputObject[$k] }
+    }
+    else {
+        foreach ($p in $InputObject.PSObject.Properties) { $copy[$p.Name] = $p.Value }
+    }
+    return $copy
+}
+
+function Get-BaselineGraphCollection {
+    <#
+    .SYNOPSIS
+        Reads every page of a Graph collection. Throws on failure (a snapshot must be complete).
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][string]$Uri)
+
+    $items = [System.Collections.Generic.List[object]]::new()
+    $nextUri = $Uri
+    $pageCount = 0
+    while ($nextUri -and $pageCount -lt 100) {
+        $pageCount++
+        $resp = Invoke-MgGraphRequest -Method GET -Uri $nextUri
+        if ($null -eq $resp) { break }
+        foreach ($v in @(Get-BaselineWriteValue -Object $resp -Name 'value')) {
+            if ($null -ne $v) { $items.Add($v) }
+        }
+        $nextLink = Get-BaselineWriteValue -Object $resp -Name '@odata.nextLink'
+        $nextUri = if ($nextLink) { [string]$nextLink } else { $null }
+    }
+    return @($items)
+}
+
+function Get-BaselineAssignmentKey {
+    <#
+    .SYNOPSIS
+        Identity of an assignment target (type + group) used to merge assignment lists.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param($Assignment)
+
+    $target = Get-BaselineWriteValue -Object $Assignment -Name 'target'
+    $type = [string](Get-BaselineWriteValue -Object $target -Name '@odata.type')
+    $group = [string](Get-BaselineWriteValue -Object $target -Name 'groupId')
+    return ('{0}|{1}' -f $type, $group).ToLowerInvariant()
+}
+
+function ConvertTo-BaselineAssignmentBody {
+    <#
+    .SYNOPSIS
+        Reduces Graph assignment objects (as read back) to the { target } shape the /assign action accepts.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([object[]]$Assignments = @())
+
+    $out = [System.Collections.Generic.List[object]]::new()
+    foreach ($a in @($Assignments)) {
+        if ($null -eq $a) { continue }
+        $target = Get-BaselineWriteValue -Object $a -Name 'target'
+        if ($null -eq $target) { continue }
+        $out.Add(@{ target = (ConvertTo-BaselineHashtable -InputObject $target) })
+    }
+    return @($out)
+}
+
+function Merge-BaselineAssignment {
+    <#
+    .SYNOPSIS
+        Keeps a policy's original assignments and adds the ring targets that are not already present.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [object[]]$Original = @(),
+        [object[]]$Ring = @()
+    )
+
+    $merged = [System.Collections.Generic.List[object]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($a in @(ConvertTo-BaselineAssignmentBody -Assignments $Original) + @($Ring)) {
+        if ($null -eq $a) { continue }
+        if ($seen.Add((Get-BaselineAssignmentKey -Assignment $a))) { $merged.Add($a) }
+    }
+    return @($merged)
+}
+
+function Get-BaselinePolicySnapshot {
+    <#
+    .SYNOPSIS
+        Captures the full pre-existing policy (body, settings and assignments) before an overwrite.
+    .DESCRIPTION
+        Throws when any read fails: an overwrite must not proceed without a complete snapshot,
+        because rollback restores exactly what is captured here.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Resource,
+        [Parameter(Mandatory)][string]$GraphPolicyId
+    )
+
+    $base = "$($Resource.Uri)/$([uri]::EscapeDataString($GraphPolicyId))"
+    $raw = Invoke-MgGraphRequest -Method GET -Uri $base
+    if ($null -eq $raw) { throw "Graph returned no body for policy '$GraphPolicyId'" }
+    $body = ConvertTo-BaselineHashtable -InputObject $raw
+    if ($Resource.Uri -like '*configurationPolicies*') {
+        $body['settings'] = @(Get-BaselineGraphCollection -Uri "$base/settings")
+    }
+    $assignments = @(Get-BaselineGraphCollection -Uri "$base/assignments")
+    return [pscustomobject]@{
+        graphPolicyId = $GraphPolicyId
+        capturedAt    = (Get-Date).ToUniversalTime().ToString('o')
+        body          = $body
+        assignments   = @($assignments)
+    }
+}
+
+function Build-BaselineRestorePayload {
+    <#
+    .SYNOPSIS
+        Turns a captured policy body back into a PUT (settings catalog) or PATCH payload.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Resource,
+        [Parameter(Mandatory)]$Body
+    )
+
+    $source = ConvertTo-BaselineHashtable -InputObject $Body
+    $payload = [ordered]@{}
+    foreach ($k in @($source.Keys)) {
+        $key = [string]$k
+        if ($script:BaselineRestoreStripKeys -contains $key) { continue }
+        if ($key -like '*@odata.context' -or $key -like '*@odata.nextLink' -or $key -like '*@odata.etag' -or $key -like '*@odata.count') { continue }
+        $payload[$key] = $source[$k]
+    }
+
+    if ($Resource.Uri -like '*configurationPolicies*') {
+        $payload['settings'] = @(foreach ($s in @(Get-BaselineWriteValue -Object $source -Name 'settings')) {
+            if ($null -eq $s) { continue }
+            @{
+                '@odata.type'   = '#microsoft.graph.deviceManagementConfigurationSetting'
+                settingInstance = (Get-BaselineWriteValue -Object $s -Name 'settingInstance')
+            }
+        })
+        $templateRef = Get-BaselineWriteValue -Object $source -Name 'templateReference'
+        $templateId = [string](Get-BaselineWriteValue -Object $templateRef -Name 'templateId')
+        if ($templateId) {
+            $payload['templateReference'] = @{ templateId = $templateId }
+        }
+        elseif ($payload.Contains('templateReference')) {
+            $payload.Remove('templateReference')
+        }
+    }
+    return $payload
+}
+
+function Restore-BaselinePolicySnapshot {
+    <#
+    .SYNOPSIS
+        Puts an overwritten policy back to its captured settings and assignments.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Resource,
+        [Parameter(Mandatory)][string]$GraphPolicyId,
+        [Parameter(Mandatory)]$Snapshot
+    )
+
+    $body = Get-BaselineWriteValue -Object $Snapshot -Name 'body'
+    if ($null -eq $body) { throw "snapshot for policy '$GraphPolicyId' has no body" }
+    $escapedId = [uri]::EscapeDataString($GraphPolicyId)
+    $payload = Build-BaselineRestorePayload -Resource $Resource -Body $body
+    $method = if ($Resource.Uri -like '*configurationPolicies*') { 'PUT' } else { 'PATCH' }
+    $null = Invoke-MgGraphRequest -Method $method -Uri "$($Resource.Uri)/$escapedId" -Body ($payload | ConvertTo-Json -Depth 64 -Compress)
+
+    $assignments = @(ConvertTo-BaselineAssignmentBody -Assignments @(Get-BaselineWriteValue -Object $Snapshot -Name 'assignments'))
+    $assignBody = @{ assignments = @($assignments) } | ConvertTo-Json -Depth 20 -Compress
+    $null = Invoke-MgGraphRequest -Method POST -Uri "$($Resource.Uri)/$escapedId/assign" -Body $assignBody
+    return @($assignments)
+}
+
+function Resolve-BaselineDeployedPolicyOrigin {
+    <#
+    .SYNOPSIS
+        Returns 'created', 'overwritten' or 'unknown' for a deployed policy reference.
+    .DESCRIPTION
+        Records written before T-1000 have no origin; their pilot-deploy actionTaken still says
+        'created' or 'updated', but a ring advance replaced it, so those resolve to 'unknown'.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param($DeployedPolicy)
+
+    $origin = [string](Get-BaselineWriteValue -Object $DeployedPolicy -Name 'origin')
+    if ($origin -eq 'created' -or $origin -eq 'overwritten') { return $origin }
+    $actionTaken = [string](Get-BaselineWriteValue -Object $DeployedPolicy -Name 'actionTaken')
+    if ($actionTaken -eq 'created' -or $actionTaken -eq 'created-alongside') { return 'created' }
+    if ($actionTaken -eq 'updated') { return 'overwritten' }
+    return 'unknown'
+}
+
 function Invoke-DeployIntuneBaseline {
     <#
     .SYNOPSIS
@@ -250,7 +482,9 @@ function Invoke-DeployIntuneBaseline {
 
         [object[]]$DeployedPolicies = @(),
 
-        [bool]$Overwrite = $false,
+        # Per-policy overwrite choice: only these policyKeys may overwrite a live policy of the
+        # same name. Every other match is created alongside the live policy (the default).
+        [string[]]$OverwritePolicyKeys = @(),
 
         [bool]$DeletePolicies = $false,
 
@@ -316,16 +550,17 @@ function Invoke-DeployIntuneBaseline {
                 $liveId = [string](Get-BaselineWriteValue -Object $existing -Name 'id')
                 $liveName = [string](Get-BaselineWriteValue -Object $existing -Name $resource.NameProperty)
                 $liveAssigns = @(Get-BaselineWriteValue -Object $existing -Name 'assignments')
+                $willOverwrite = $OverwritePolicyKeys -contains $policyKey
                 $conflicts.Add([pscustomobject]@{
                     policyKey          = $policyKey
                     settingKey         = $null
                     existingPolicyName = $liveName
-                    severity           = if ($Overwrite) { 'warning' } else { 'conflict' }
-                    message            = if ($Overwrite) {
-                        "Live policy '$liveName' ($liveId) already exists and will be updated (overwrite enabled)."
+                    severity           = if ($willOverwrite) { 'warning' } else { 'info' }
+                    message            = if ($willOverwrite) {
+                        "Live policy '$liveName' ($liveId) will be OVERWRITTEN. Its settings and $($liveAssigns.Count) assignment(s) are snapshotted first; it keeps its assignments during the rollout and rollback restores the snapshot."
                     }
                     else {
-                        "Live policy '$liveName' ($liveId) already exists. Enable overwrite or review structural diff before deploying."
+                        "Live policy '$liveName' ($liveId) already exists and is left unchanged. A new baseline policy with the same name will be created alongside it (choose overwrite for this policy to update it in place)."
                     }
                 })
                 $matchedLive.Add([pscustomobject]@{
@@ -402,35 +637,31 @@ function Invoke-DeployIntuneBaseline {
                 }
             }
 
-            if ($existing -and -not $Overwrite) {
-                $hasFailure = $true
-                $deployed.Add([pscustomobject]@{
+            $overwriteThis = [bool]($existing -and ($OverwritePolicyKeys -contains $policyKey))
+            $existingId = if ($existing) { [string](Get-BaselineWriteValue -Object $existing -Name 'id') } else { $null }
+            $payload = Build-BaselineGraphPayload -Policy $pol -Resource $resource
+
+            try {
+                $snapshot = $null
+                $ringAssignments = @($pilotAssignments)
+                if ($overwriteThis) {
+                    # Full snapshot first. If it cannot be read the policy is not touched.
+                    $snapshot = Get-BaselinePolicySnapshot -Resource $resource -GraphPolicyId $existingId
+                    $ringAssignments = @(Merge-BaselineAssignment -Original @($snapshot.assignments) -Ring @($pilotAssignments))
+                }
+                $beforeSnapshots.Add([pscustomobject]@{
                     policyKey     = $policyKey
                     name          = $policyName
                     policyType    = $policyType
-                    graphPolicyId = [string](Get-BaselineWriteValue -Object $existing -Name 'id')
-                    status        = 'conflict'
-                    actionTaken   = 'blocked'
-                    assignments   = @()
-                    error         = "Live policy '$policyName' already exists; enable overwrite to update it."
+                    graphPolicyId = $existingId
+                    origin        = if ($overwriteThis) { 'overwritten' } else { 'created' }
+                    before        = if ($overwriteThis) { $snapshot } else { $null }
                 })
-                continue
-            }
 
-            $payload = Build-BaselineGraphPayload -Policy $pol -Resource $resource
-            $beforeSnapshots.Add([pscustomobject]@{
-                policyKey  = $policyKey
-                name       = $policyName
-                policyType = $policyType
-                before     = $existing
-            })
-
-            try {
                 $bodyJson = $payload | ConvertTo-Json -Depth 25 -Compress
                 $graphId = $null
-                $actionTaken = 'created'
-                if ($existing) {
-                    $graphId = [string](Get-BaselineWriteValue -Object $existing -Name 'id')
+                if ($overwriteThis) {
+                    $graphId = $existingId
                     $method = if ($resource.Uri -like '*configurationPolicies*') { 'PUT' } else { 'PATCH' }
                     $null = Invoke-MgGraphRequest -Method $method -Uri "$($resource.Uri)/$([uri]::EscapeDataString($graphId))" -Body $bodyJson
                     $actionTaken = 'updated'
@@ -438,43 +669,60 @@ function Invoke-DeployIntuneBaseline {
                 else {
                     $created = Invoke-MgGraphRequest -Method POST -Uri $resource.Uri -Body $bodyJson
                     $graphId = [string](Get-BaselineWriteValue -Object $created -Name 'id')
+                    if (-not $graphId) { throw "Graph did not return an id for the created policy '$policyName'" }
+                    $actionTaken = if ($existing) { 'created-alongside' } else { 'created' }
                 }
 
-                $assignBody = @{ assignments = @($pilotAssignments) } | ConvertTo-Json -Depth 10 -Compress
+                $assignBody = @{ assignments = @($ringAssignments) } | ConvertTo-Json -Depth 20 -Compress
                 $null = Invoke-MgGraphRequest -Method POST -Uri "$($resource.Uri)/$([uri]::EscapeDataString($graphId))/assign" -Body $assignBody
 
+                $labels = @("group:$PilotGroupId")
+                if ($overwriteThis) { $labels += "original:$(@($snapshot.assignments).Count)" }
                 $afterSnapshots.Add([pscustomobject]@{
                     policyKey     = $policyKey
                     name          = $policyName
                     graphPolicyId = $graphId
                     stage         = 'pilot'
-                    assignments   = @($pilotAssignments)
+                    assignments   = @($ringAssignments)
                     payload       = $payload
                 })
                 $deployed.Add([pscustomobject]@{
-                    policyKey     = $policyKey
-                    name          = $policyName
-                    policyType    = $policyType
-                    graphPolicyId = $graphId
-                    status        = 'deployed'
-                    actionTaken   = $actionTaken
-                    assignments   = @("group:$PilotGroupId")
-                    error         = $null
+                    policyKey          = $policyKey
+                    name               = $policyName
+                    policyType         = $policyType
+                    graphPolicyId      = $graphId
+                    status             = 'deployed'
+                    actionTaken        = $actionTaken
+                    origin             = if ($overwriteThis) { 'overwritten' } else { 'created' }
+                    existingPolicyId   = $existingId
+                    originalSnapshot   = $snapshot
+                    rollbackOutcome    = $null
+                    assignments        = @($labels)
+                    error              = $null
                 })
             }
             catch {
                 $hasFailure = $true
                 $deployed.Add([pscustomobject]@{
-                    policyKey     = $policyKey
-                    name          = $policyName
-                    policyType    = $policyType
-                    graphPolicyId = $null
-                    status        = 'failed'
-                    actionTaken   = 'failed'
-                    assignments   = @()
-                    error         = $_.Exception.Message
+                    policyKey        = $policyKey
+                    name             = $policyName
+                    policyType       = $policyType
+                    graphPolicyId    = $null
+                    status           = 'failed'
+                    actionTaken      = 'failed'
+                    origin           = if ($overwriteThis) { 'overwritten' } else { 'created' }
+                    existingPolicyId = $existingId
+                    originalSnapshot = $null
+                    rollbackOutcome  = $null
+                    assignments      = @()
+                    error            = $_.Exception.Message
                 })
             }
+        }
+
+        $selectedKeys = @(foreach ($sp in $selectedPolicies) { [string](Get-BaselineWriteValue -Object $sp -Name 'policyKey') })
+        foreach ($k in @($OverwritePolicyKeys | Where-Object { $_ -and $selectedKeys -notcontains $_ })) {
+            $warnings.Add("overwritePolicyKeys entry '$k' is not one of the selected baseline policies and was ignored.")
         }
 
         return [pscustomobject]@{
@@ -511,6 +759,9 @@ function Invoke-DeployIntuneBaseline {
             $policyKey = [string](Get-BaselineWriteValue -Object $dp -Name 'policyKey')
             $name = [string](Get-BaselineWriteValue -Object $dp -Name 'name')
             $policyType = [string](Get-BaselineWriteValue -Object $dp -Name 'policyType')
+            $origin = Resolve-BaselineDeployedPolicyOrigin -DeployedPolicy $dp
+            $snapshot = Get-BaselineWriteValue -Object $dp -Name 'originalSnapshot'
+            $existingId = Get-BaselineWriteValue -Object $dp -Name 'existingPolicyId'
             if (-not $graphId) { continue }
             $resource = Resolve-BaselinePolicyResource -PolicyType $policyType -Format $policyType
             if (-not $resource) { continue }
@@ -520,32 +771,49 @@ function Invoke-DeployIntuneBaseline {
                 $before = Invoke-MgGraphRequest -Method GET -Uri "$($resource.Uri)/$escapedId/assignments"
                 $beforeSnapshots.Add([pscustomobject]@{ policyKey = $policyKey; graphPolicyId = $graphId; beforeAssignments = $before })
 
-                $assignBody = @{ assignments = @($targetAssignments) } | ConvertTo-Json -Depth 10 -Compress
+                # An overwritten policy keeps the client's original assignments at every ring.
+                $policyAssignments = @($targetAssignments)
+                $labels = @($targetLabels)
+                if ($origin -eq 'overwritten' -and $snapshot) {
+                    $original = @(Get-BaselineWriteValue -Object $snapshot -Name 'assignments')
+                    $policyAssignments = @(Merge-BaselineAssignment -Original $original -Ring @($targetAssignments))
+                    $labels += "original:$($original.Count)"
+                }
+
+                $assignBody = @{ assignments = @($policyAssignments) } | ConvertTo-Json -Depth 20 -Compress
                 $null = Invoke-MgGraphRequest -Method POST -Uri "$($resource.Uri)/$escapedId/assign" -Body $assignBody
 
-                $afterSnapshots.Add([pscustomobject]@{ policyKey = $policyKey; graphPolicyId = $graphId; stage = $Stage; assignments = @($targetAssignments) })
+                $afterSnapshots.Add([pscustomobject]@{ policyKey = $policyKey; graphPolicyId = $graphId; stage = $Stage; assignments = @($policyAssignments) })
                 $updated.Add([pscustomobject]@{
-                    policyKey     = $policyKey
-                    name          = $name
-                    policyType    = $policyType
-                    graphPolicyId = $graphId
-                    status        = 'deployed'
-                    actionTaken   = "assigned-$Stage"
-                    assignments   = @($targetLabels)
-                    error         = $null
+                    policyKey        = $policyKey
+                    name             = $name
+                    policyType       = $policyType
+                    graphPolicyId    = $graphId
+                    status           = 'deployed'
+                    actionTaken      = "assigned-$Stage"
+                    origin           = $origin
+                    existingPolicyId = $existingId
+                    originalSnapshot = $snapshot
+                    rollbackOutcome  = $null
+                    assignments      = @($labels)
+                    error            = $null
                 })
             }
             catch {
                 $hasFailure = $true
                 $updated.Add([pscustomobject]@{
-                    policyKey     = $policyKey
-                    name          = $name
-                    policyType    = $policyType
-                    graphPolicyId = $graphId
-                    status        = 'failed'
-                    actionTaken   = 'failed'
-                    assignments   = @()
-                    error         = $_.Exception.Message
+                    policyKey        = $policyKey
+                    name             = $name
+                    policyType       = $policyType
+                    graphPolicyId    = $graphId
+                    status           = 'failed'
+                    actionTaken      = 'failed'
+                    origin           = $origin
+                    existingPolicyId = $existingId
+                    originalSnapshot = $snapshot
+                    rollbackOutcome  = $null
+                    assignments      = @()
+                    error            = $_.Exception.Message
                 })
             }
         }
@@ -564,7 +832,11 @@ function Invoke-DeployIntuneBaseline {
         }
     }
 
-    # ---- ROLLBACK (safely unassign deployed policies; optional delete) ----
+    # ---- ROLLBACK ----
+    # created     -> unassign (and delete when deletePolicies=true)
+    # overwritten -> restore the pre-overwrite snapshot (settings + assignments); never unassign or delete
+    # overwritten without a snapshot -> left in place for manual review; never unassign or delete
+    # unknown (recorded before T-1000, origin lost) -> unassign only; never delete
     $rolledBack = [System.Collections.Generic.List[pscustomobject]]::new()
     $beforeSnapshots = [System.Collections.Generic.List[pscustomobject]]::new()
     $afterSnapshots = [System.Collections.Generic.List[pscustomobject]]::new()
@@ -575,6 +847,9 @@ function Invoke-DeployIntuneBaseline {
         $policyKey = [string](Get-BaselineWriteValue -Object $dp -Name 'policyKey')
         $name = [string](Get-BaselineWriteValue -Object $dp -Name 'name')
         $policyType = [string](Get-BaselineWriteValue -Object $dp -Name 'policyType')
+        $origin = Resolve-BaselineDeployedPolicyOrigin -DeployedPolicy $dp
+        $snapshot = Get-BaselineWriteValue -Object $dp -Name 'originalSnapshot'
+        $existingId = Get-BaselineWriteValue -Object $dp -Name 'existingPolicyId'
         if (-not $graphId) { continue }
         $resource = Resolve-BaselinePolicyResource -PolicyType $policyType -Format $policyType
         if (-not $resource) { continue }
@@ -582,40 +857,66 @@ function Invoke-DeployIntuneBaseline {
         try {
             $escapedId = [uri]::EscapeDataString($graphId)
             $before = Invoke-MgGraphRequest -Method GET -Uri "$($resource.Uri)/$escapedId/assignments"
-            $beforeSnapshots.Add([pscustomobject]@{ policyKey = $policyKey; graphPolicyId = $graphId; beforeAssignments = $before })
+            $beforeSnapshots.Add([pscustomobject]@{ policyKey = $policyKey; graphPolicyId = $graphId; origin = $origin; beforeAssignments = $before })
 
-            $emptyAssign = @{ assignments = @() } | ConvertTo-Json -Compress
-            $null = Invoke-MgGraphRequest -Method POST -Uri "$($resource.Uri)/$escapedId/assign" -Body $emptyAssign
-            $actionTaken = 'unassigned'
-
-            if ($DeletePolicies) {
-                $null = Invoke-MgGraphRequest -Method DELETE -Uri "$($resource.Uri)/$escapedId"
-                $actionTaken = 'deleted'
+            $finalAssignments = @()
+            $labels = @()
+            $note = $null
+            if ($origin -eq 'overwritten' -and $snapshot) {
+                $finalAssignments = @(Restore-BaselinePolicySnapshot -Resource $resource -GraphPolicyId $graphId -Snapshot $snapshot)
+                $outcome = 'restored'
+                $labels = @("original:$($finalAssignments.Count)")
+            }
+            elseif ($origin -eq 'overwritten') {
+                $outcome = 'left-in-place'
+                $note = "No pre-overwrite snapshot was recorded for '$name'; the policy was left unchanged for manual review."
+                $warnings.Add($note)
+            }
+            else {
+                $emptyAssign = @{ assignments = @() } | ConvertTo-Json -Compress
+                $null = Invoke-MgGraphRequest -Method POST -Uri "$($resource.Uri)/$escapedId/assign" -Body $emptyAssign
+                $outcome = 'unassigned'
+                if ($DeletePolicies -and $origin -eq 'created') {
+                    $null = Invoke-MgGraphRequest -Method DELETE -Uri "$($resource.Uri)/$escapedId"
+                    $outcome = 'deleted'
+                }
+                elseif ($DeletePolicies) {
+                    $note = "'$name' was recorded before origin tracking, so it was unassigned but not deleted."
+                    $warnings.Add($note)
+                }
             }
 
-            $afterSnapshots.Add([pscustomobject]@{ policyKey = $policyKey; graphPolicyId = $graphId; actionTaken = $actionTaken; assignments = @() })
+            $afterSnapshots.Add([pscustomobject]@{ policyKey = $policyKey; graphPolicyId = $graphId; origin = $origin; actionTaken = $outcome; assignments = @($finalAssignments) })
             $rolledBack.Add([pscustomobject]@{
-                policyKey     = $policyKey
-                name          = $name
-                policyType    = $policyType
-                graphPolicyId = $graphId
-                status        = 'rolled-back'
-                actionTaken   = $actionTaken
-                assignments   = @()
-                error         = $null
+                policyKey        = $policyKey
+                name             = $name
+                policyType       = $policyType
+                graphPolicyId    = $graphId
+                status           = 'rolled-back'
+                actionTaken      = $outcome
+                origin           = $origin
+                existingPolicyId = $existingId
+                originalSnapshot = $snapshot
+                rollbackOutcome  = $outcome
+                assignments      = @($labels)
+                error            = $note
             })
         }
         catch {
             $hasFailure = $true
             $rolledBack.Add([pscustomobject]@{
-                policyKey     = $policyKey
-                name          = $name
-                policyType    = $policyType
-                graphPolicyId = $graphId
-                status        = 'failed'
-                actionTaken   = 'failed'
-                assignments   = @()
-                error         = $_.Exception.Message
+                policyKey        = $policyKey
+                name             = $name
+                policyType       = $policyType
+                graphPolicyId    = $graphId
+                status           = 'failed'
+                actionTaken      = 'failed'
+                origin           = $origin
+                existingPolicyId = $existingId
+                originalSnapshot = $snapshot
+                rollbackOutcome  = 'failed'
+                assignments      = @()
+                error            = $_.Exception.Message
             })
         }
     }

@@ -186,3 +186,136 @@ describe("SqliteIntuneBaselinesRepository (migration 0146)", () => {
     }
   });
 });
+
+describe("baseline package delete guard (T-1000, migration 0157)", () => {
+  function importSyntheticPackage(repo: SqliteIntuneBaselinesRepository) {
+    return repo.importPackage({
+      name: "Synthetic Shared Baseline",
+      sourceKind: "custom",
+      benchmarkVersion: "1.0.0",
+      platform: "windows10",
+      level: null,
+      schemaVersion: "1.0.0",
+      sha256: "sha-shared",
+      sourceName: null,
+      warnings: [],
+      importedBy: "admin@contoso.example",
+      importedAt: "2026-12-17T00:00:00.000Z",
+      policies: [
+        {
+          policyKey: "win-defender",
+          name: "Synthetic Defender",
+          policyJson: {},
+          settings: [],
+        },
+      ],
+    });
+  }
+
+  it("deletes a package that no tenant has used", () => {
+    const repo = SqliteIntuneBaselinesRepository.open(":memory:");
+    try {
+      const pkg = importSyntheticPackage(repo);
+      expect(repo.deletePackage(pkg.id)).toEqual({ deleted: true });
+      expect(repo.getPackage(pkg.id)).toBeNull();
+      expect(repo.deletePackage(pkg.id)).toEqual({ deleted: false, reason: "not-found" });
+    } finally {
+      repo.close();
+    }
+  });
+
+  it("refuses to delete a package with other tenants' deployment and drift history, and keeps that history", () => {
+    const repo = SqliteIntuneBaselinesRepository.open(":memory:");
+    try {
+      const pkg = importSyntheticPackage(repo);
+      const depA = repo.createDeployment({
+        tenantId: "tenant-a",
+        packageId: pkg.id,
+        executionMode: "live",
+        pilotGroupId: "grp-pilot-a",
+        policyIds: ["win-defender"],
+        deployedPolicies: [
+          {
+            policyKey: "win-defender",
+            name: "Synthetic Defender",
+            policyType: "settingsCatalog",
+            graphPolicyId: "graph-a",
+            status: "deployed",
+            actionTaken: "updated",
+            origin: "overwritten",
+            originalSnapshot: { capturedAt: "2026-12-17T00:00:00.000Z", body: { name: "Client" }, assignments: [] },
+          },
+        ],
+        actor: "admin@contoso.example",
+      });
+      repo.createDeployment({
+        tenantId: "tenant-b",
+        packageId: pkg.id,
+        pilotGroupId: "grp-pilot-b",
+        policyIds: ["win-defender"],
+        actor: "admin@contoso.example",
+      });
+      repo.recordDriftRun({
+        tenantId: "tenant-b",
+        packageId: pkg.id,
+        deploymentId: null,
+        comparedAt: "2026-12-17T01:00:00.000Z",
+        matchBy: "Name",
+        summary: {
+          aligned: 0,
+          drifted: 0,
+          missing: 0,
+          extra: 0,
+          waived: 0,
+          policiesCompared: 0,
+          policiesMissing: 0,
+          livePoliciesUnmatched: 0,
+          identical: true,
+        },
+        policies: [],
+        findings: [],
+        controlFindings: [],
+        recordedBy: "admin@contoso.example",
+      });
+
+      const res = repo.deletePackage(pkg.id);
+      expect(res).toEqual({
+        deleted: false,
+        reason: "in-use",
+        usage: { deployments: 2, driftRuns: 1, deviceResults: 0, exceptions: 0 },
+      });
+      expect(repo.getPackage(pkg.id)).not.toBeNull();
+      expect(repo.listDeployments("tenant-a")).toHaveLength(1);
+      expect(repo.listDeployments("tenant-b")).toHaveLength(1);
+      expect(repo.listDriftRuns("tenant-b")).toHaveLength(1);
+      // The rollback snapshot survives the refused delete.
+      expect(repo.getDeployment("tenant-a", depA.id)?.deployedPolicies?.[0]?.originalSnapshot?.body).toEqual({
+        name: "Client",
+      });
+    } finally {
+      repo.close();
+    }
+  });
+
+  it("blocks a raw DELETE in SQLite too, so the ON DELETE CASCADE never fires", () => {
+    const repo = SqliteIntuneBaselinesRepository.open(":memory:");
+    try {
+      const pkg = importSyntheticPackage(repo);
+      repo.createException({
+        tenantId: "tenant-a",
+        packageId: pkg.id,
+        checkId: "WIN-DISK-001",
+        reason: "Hardware refresh",
+        expiresAt: "2027-06-01T00:00:00.000Z",
+        actor: "admin@contoso.example",
+      });
+      const db = (repo as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } }).db;
+      expect(() => db.prepare("DELETE FROM intune_baseline_packages WHERE id = ?").run(pkg.id)).toThrow(
+        /intune_baseline_package_in_use/,
+      );
+      expect(repo.listExceptions("tenant-a", { includeExpired: true })[0]?.packageId).toBe(pkg.id);
+    } finally {
+      repo.close();
+    }
+  });
+});

@@ -5,6 +5,7 @@ import Link from "next/link";
 import type {
   ImportIntuneBaselinePackageInput,
   IntuneBaselineConflictPreview,
+  IntuneBaselineDeployedPolicyRef,
   IntuneBaselineDeploymentRecord,
   IntuneBaselineDeviceResultRecord,
   IntuneBaselineDriftRunRecord,
@@ -116,6 +117,47 @@ const SOURCE_LABELS: Record<string, string> = {
 
 const RING_ORDER: readonly IntuneBaselineRingStage[] = ["pilot", "broad", "all"];
 
+/** How the deployment came to own a live policy (T-1000), in operator language. */
+export function describePolicyOrigin(p: IntuneBaselineDeployedPolicyRef): string {
+  if (p.origin === "overwritten" || p.actionTaken === "updated") {
+    return p.originalSnapshot
+      ? `Overwrote existing policy (original snapshotted ${p.originalSnapshot.capturedAt.slice(0, 16).replace("T", " ")} UTC)`
+      : "Overwrote existing policy (no snapshot recorded)";
+  }
+  if (p.actionTaken === "created-alongside") return "Created alongside an existing policy with the same name";
+  if (p.origin === "created" || p.actionTaken === "created") return "Created by this deployment";
+  return "Origin not recorded";
+}
+
+/** What rollback did, or will do, to one policy (T-1000). */
+export function describeRollbackOutcome(p: IntuneBaselineDeployedPolicyRef): string | null {
+  const snapshotAssignments = p.originalSnapshot?.assignments.length ?? 0;
+  switch (p.rollbackOutcome) {
+    case "restored":
+      return `Restored the original settings and ${snapshotAssignments} assignment(s)`;
+    case "unassigned":
+      return "Unassigned";
+    case "deleted":
+      return "Deleted (created by this deployment)";
+    case "left-in-place":
+      return "Left in place: no snapshot was recorded, review it manually";
+    case "failed":
+      return `Rollback failed${p.error ? `: ${p.error}` : ""}`;
+    default:
+      return null;
+  }
+}
+
+function plannedRollback(p: IntuneBaselineDeployedPolicyRef, deletePolicies: boolean): string {
+  if (p.origin === "overwritten" || p.actionTaken === "updated") {
+    return p.originalSnapshot ? "restore original settings and assignments" : "leave in place (no snapshot)";
+  }
+  if (p.origin === "created" || p.actionTaken === "created" || p.actionTaken === "created-alongside") {
+    return deletePolicies ? "unassign and delete" : "unassign";
+  }
+  return "unassign (never deleted: origin not recorded)";
+}
+
 export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesConsoleProps): ReactElement {
   const [tab, setTab] = useState<"packages" | "deployments" | "drift" | "exceptions">("packages");
   const [packages, setPackages] = useState<IntuneBaselinePackageSummary[]>([]);
@@ -140,7 +182,10 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
   const [broadGroupId, setBroadGroupId] = useState("");
   const [broadGroupName, setBroadGroupName] = useState("");
   const [executeLiveDeploy, setExecuteLiveDeploy] = useState(false);
-  const [overwriteLivePolicies, setOverwriteLivePolicies] = useState(false);
+  // Per-policy choice for baseline policies whose name matches a live policy (T-1000).
+  // Anything not listed here is created alongside the live policy.
+  const [overwritePolicyKeys, setOverwritePolicyKeys] = useState<readonly string[]>([]);
+  const [rollbackDeletePolicies, setRollbackDeletePolicies] = useState(false);
   const [conflictPreview, setConflictPreview] = useState<IntuneBaselineConflictPreview | null>(null);
   const [rollbackTargetId, setRollbackTargetId] = useState<string | null>(null);
   const [rollbackReason, setRollbackReason] = useState("");
@@ -154,6 +199,7 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
   const [excPackageId, setExcPackageId] = useState("");
   const [excCheckId, setExcCheckId] = useState("WIN-DISK-001");
   const [excSettingKey, setExcSettingKey] = useState("");
+  const [excGroupId, setExcGroupId] = useState("");
   const [excGroupName, setExcGroupName] = useState("");
   const [excReason, setExcReason] = useState("");
   const [excExpiresAt, setExcExpiresAt] = useState(() => {
@@ -242,7 +288,7 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
     try {
       const preview = await previewBaselineConflicts(
         tenantId,
-        { packageId: depPackageId, overwrite: overwriteLivePolicies },
+        { packageId: depPackageId, overwritePolicyKeys },
         fetcher,
       );
       setConflictPreview(preview);
@@ -271,7 +317,7 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
           broadGroupId: broadGroupId || undefined,
           broadGroupName: broadGroupName || undefined,
           executeLive: executeLiveDeploy,
-          overwrite: overwriteLivePolicies,
+          overwritePolicyKeys,
         },
         fetcher,
       );
@@ -280,9 +326,13 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
       setBroadGroupId("");
       setBroadGroupName("");
       setConflictPreview(null);
+      setOverwritePolicyKeys([]);
+      const live = created.deployedPolicies ?? [];
+      const overwrote = live.filter((p) => p.status === "deployed" && p.origin === "overwritten").length;
+      const alongside = live.filter((p) => p.actionTaken === "created-alongside").length;
       setNotice(
         created.executionMode === "live"
-          ? `Deployed ${created.deployedPolicies?.filter((p) => p.status === "deployed").length ?? 0} live Intune policies to pilot ring (${created.id}).`
+          ? `Deployed ${live.filter((p) => p.status === "deployed").length} live Intune policies to pilot ring (${created.id}): ${overwrote} overwritten (snapshot kept for rollback), ${alongside} created alongside an existing policy.`
           : `Started staged deployment ${created.id} in pilot ring.`,
       );
       await loadAll();
@@ -322,18 +372,21 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
     setError(null);
     setNotice(null);
     try {
-      await rollbackBaselineDeployment(
+      const rolledBack = await rollbackBaselineDeployment(
         tenantId,
         dep.id,
         rollbackReason,
         fetcher,
-        { executeLive: dep.executionMode === "live" },
+        { executeLive: dep.executionMode === "live", deletePolicies: rollbackDeletePolicies },
       );
       setRollbackTargetId(null);
       setRollbackReason("");
+      setRollbackDeletePolicies(false);
+      const outcomes = rolledBack.deployedPolicies ?? [];
+      const count = (o: string): number => outcomes.filter((p) => p.rollbackOutcome === o).length;
       setNotice(
         dep.executionMode === "live"
-          ? "Live Intune policy assignments removed and rollback recorded in stage history."
+          ? `Rollback recorded: ${count("restored")} restored to their original settings and assignments, ${count("unassigned")} unassigned, ${count("deleted")} deleted, ${count("left-in-place")} left in place for review.`
           : "Deployment rolled back and recorded in stage history.",
       );
       await loadAll();
@@ -397,6 +450,7 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
           packageId: excPackageId || undefined,
           checkId: excCheckId || undefined,
           settingKey: excSettingKey || undefined,
+          groupId: excGroupId.trim() || undefined,
           groupName: excGroupName || undefined,
           reason: excReason,
           expiresAt: expiresIso,
@@ -614,7 +668,11 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                   aria-label="Baseline Package"
                   style={inputStyle}
                   value={depPackageId}
-                  onChange={(e) => setDepPackageId(e.target.value)}
+                  onChange={(e) => {
+                    setDepPackageId(e.target.value);
+                    setOverwritePolicyKeys([]);
+                    setConflictPreview(null);
+                  }}
                   required
                 >
                   <option value="">Select package...</option>
@@ -676,14 +734,11 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                 />
                 Execute live in Microsoft Graph Intune (uses operator credential)
               </label>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={overwriteLivePolicies}
-                  onChange={(e) => setOverwriteLivePolicies(e.target.checked)}
-                />
-                Overwrite existing live policies with matching names
-              </label>
+              <span data-testid="overwrite-summary" style={{ color: "var(--text-soft)", fontSize: "12px" }}>
+                {overwritePolicyKeys.length === 0
+                  ? "Existing policies with matching names are left unchanged; the baseline is created alongside them. Preview conflicts to choose overwrite per policy."
+                  : `Overwrite chosen for ${overwritePolicyKeys.length} existing polic${overwritePolicyKeys.length === 1 ? "y" : "ies"} (snapshotted first; rollback restores them). Others are created alongside.`}
+              </span>
             </div>
             <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <button
@@ -744,6 +799,30 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                             : `+${pd.summary.added} added, -${pd.summary.removed} removed, ~${pd.summary.changed} changed`}
                         </span>
                       </div>
+                      <label style={{ display: "flex", gap: "8px", alignItems: "center", fontSize: "12px", marginTop: "6px", flexWrap: "wrap" }}>
+                        Existing policy &ldquo;{pd.livePolicyName}&rdquo;:
+                        <select
+                          aria-label={`Existing policy action for ${pd.baselineName}`}
+                          style={{ ...inputStyle, width: "auto" }}
+                          value={overwritePolicyKeys.includes(pd.policyKey) ? "overwrite" : "create-alongside"}
+                          onChange={(e) =>
+                            setOverwritePolicyKeys((prev) =>
+                              e.target.value === "overwrite"
+                                ? [...prev.filter((k) => k !== pd.policyKey), pd.policyKey]
+                                : prev.filter((k) => k !== pd.policyKey),
+                            )
+                          }
+                        >
+                          <option value="create-alongside">Leave it unchanged, create the baseline alongside (default)</option>
+                          <option value="overwrite">Overwrite it (snapshot first, rollback restores it)</option>
+                        </select>
+                      </label>
+                      {overwritePolicyKeys.includes(pd.policyKey) && (
+                        <div role="note" style={{ fontSize: "12px", color: "var(--warn-text, #b45309)", marginTop: "4px" }}>
+                          The client&rsquo;s policy takes the baseline settings now, keeps its current assignments, and gains
+                          the ring groups. Rollback puts its original settings and assignments back.
+                        </div>
+                      )}
                       <div style={{ fontSize: "11px", fontFamily: "monospace", color: "var(--text-soft)", marginTop: "4px" }}>
                         Compare refs: {pd.compareLeftRef} &harr; {pd.compareRightRef}
                       </div>
@@ -817,7 +896,50 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                           : ""}
                         {dep.rollbackReason ? ` | Rollback reason: ${dep.rollbackReason}` : ""}
                       </div>
+                      {(dep.deployedPolicies ?? []).length > 0 && (
+                        <ul data-testid={`deployment-policies-${dep.id}`} style={{ margin: "6px 0 0", paddingLeft: "18px", fontSize: "12px" }}>
+                          {(dep.deployedPolicies ?? []).map((p) => {
+                            const outcome = describeRollbackOutcome(p);
+                            return (
+                              <li key={`${p.policyKey}-${p.graphPolicyId ?? "none"}`}>
+                                <strong>{p.name}</strong>: {describePolicyOrigin(p)}
+                                {outcome ? (
+                                  <>
+                                    {" "}
+                                    <span style={pill(p.rollbackOutcome === "restored" || p.rollbackOutcome === "deleted" || p.rollbackOutcome === "unassigned" ? "pass" : "warn")}>
+                                      {outcome}
+                                    </span>
+                                  </>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
 
+                      {rollbackTargetId === dep.id && dep.executionMode === "live" && (dep.deployedPolicies ?? []).length > 0 && (
+                        <div data-testid="rollback-plan" style={{ marginTop: "10px", fontSize: "12px" }}>
+                          Rollback will:
+                          <ul style={{ margin: "4px 0 0", paddingLeft: "18px" }}>
+                            {(dep.deployedPolicies ?? [])
+                              .filter((p) => Boolean(p.graphPolicyId))
+                              .map((p) => (
+                                <li key={`plan-${p.policyKey}`}>
+                                  {p.name}: {plannedRollback(p, rollbackDeletePolicies)}
+                                </li>
+                              ))}
+                          </ul>
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", marginTop: "6px", cursor: "pointer" }}>
+                            <input
+                              type="checkbox"
+                              aria-label="Also delete policies this deployment created"
+                              checked={rollbackDeletePolicies}
+                              onChange={(e) => setRollbackDeletePolicies(e.target.checked)}
+                            />
+                            Also delete policies this deployment created (overwritten client policies are always restored, never deleted)
+                          </label>
+                        </div>
+                      )}
                       {rollbackTargetId === dep.id && (
                         <div style={{ marginTop: "10px", display: "flex", gap: "8px", alignItems: "center" }}>
                           <input
@@ -1058,7 +1180,17 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                 />
               </label>
               <label style={{ fontSize: "12px" }}>
-                Target Device Group
+                Target Device Group ID (Optional)
+                <input
+                  aria-label="Exception Group ID"
+                  style={inputStyle}
+                  value={excGroupId}
+                  onChange={(e) => setExcGroupId(e.target.value)}
+                  placeholder="Entra group GUID; blank = all devices"
+                />
+              </label>
+              <label style={{ fontSize: "12px" }}>
+                Target Device Group Name
                 <input
                   aria-label="Exception Group Name"
                   style={inputStyle}
@@ -1090,8 +1222,15 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                 required
               />
             </label>
+            <p style={{ margin: "8px 0 0", fontSize: "12px", color: "var(--text-soft)" }}>
+              A group-scoped exception waives results only for devices in that group. It never waives tenant-wide policy drift.
+            </p>
             <div style={{ marginTop: "12px" }}>
-              <button type="submit" style={primaryButtonStyle} disabled={busy || !excReason.trim() || !excExpiresAt}>
+              <button
+                type="submit"
+                style={primaryButtonStyle}
+                disabled={busy || !excReason.trim() || !excExpiresAt || (excGroupName.trim().length > 0 && !excGroupId.trim())}
+              >
                 Add Expiring Exception
               </button>
             </div>
@@ -1119,7 +1258,9 @@ export function IntuneBaselinesConsole({ tenantId, fetcher }: IntuneBaselinesCon
                       <td style={{ padding: "8px", fontFamily: "monospace", fontSize: "12px" }}>
                         {exc.checkId ?? exc.settingKey ?? exc.policyKey}
                       </td>
-                      <td style={{ padding: "8px" }}>{exc.groupName ?? exc.groupId ?? "All"}</td>
+                      <td style={{ padding: "8px" }}>
+                        {exc.groupId || exc.groupName ? `Only group ${exc.groupName ?? exc.groupId}` : "All devices"}
+                      </td>
                       <td style={{ padding: "8px" }}>{exc.reason}</td>
                       <td style={{ padding: "8px", fontSize: "12px" }}>{exc.expiresAt.slice(0, 10)}</td>
                       <td style={{ padding: "8px" }}>

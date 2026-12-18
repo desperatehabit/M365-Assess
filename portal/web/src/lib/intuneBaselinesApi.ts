@@ -85,7 +85,8 @@ export async function previewBaselineConflicts(
   tenantId: string,
   payload: {
     packageId: string;
-    overwrite?: boolean;
+    /** Policies to overwrite in place; every other name match is created alongside (T-1000). */
+    overwritePolicyKeys?: readonly string[];
     policyKeys?: readonly string[];
   },
   fetcher?: Fetcher,
@@ -107,7 +108,8 @@ export async function createBaselineDeployment(
     broadGroupName?: string;
     note?: string;
     executeLive?: boolean;
-    overwrite?: boolean;
+    /** Policies to overwrite in place; every other name match is created alongside (T-1000). */
+    overwritePolicyKeys?: readonly string[];
   },
   fetcher?: Fetcher,
 ): Promise<IntuneBaselineDeploymentRecord> {
