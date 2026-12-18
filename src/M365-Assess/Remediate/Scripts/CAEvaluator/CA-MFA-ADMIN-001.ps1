@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-MFA-ADMIN-001: Ensure multifactor authentication is enabled for all users in administrative roles
+    Remediates CA-MFA-ADMIN-001: MFA is required for every admin role
 .DESCRIPTION
     Creates a Conditional Access policy requiring MFA for every administrative directory role.
 

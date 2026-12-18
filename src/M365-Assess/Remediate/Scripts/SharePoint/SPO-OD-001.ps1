@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-OD-001: Ensure OneDrive content sharing is restricted
+    Remediates SPO-OD-001: OneDrive external sharing is limited
 .DESCRIPTION
     Limits OneDrive external sharing to existing guests. A stricter existing value (Disabled) is kept.
 

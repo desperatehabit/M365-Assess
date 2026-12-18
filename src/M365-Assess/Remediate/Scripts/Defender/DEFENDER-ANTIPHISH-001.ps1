@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-ANTIPHISH-001: Ensure that an anti-phishing policy has been created
+    Remediates DEFENDER-ANTIPHISH-001: Anti-phishing protection is configured through a policy
 .DESCRIPTION
     Applies the settings the anti-phishing check looks for to the default policy: phishing
     threshold 2 (aggressive) or higher, mailbox intelligence and its protection, spoof intelligence,

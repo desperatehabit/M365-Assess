@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-EXTACCESS-002: Ensure external Teams users cannot initiate conversations
+    Remediates TEAMS-EXTACCESS-002: External Teams users cannot start chats with staff
 .DESCRIPTION
     Updates the tenant federation configuration.
     Unmanaged Teams accounts can no longer start conversations with your users.

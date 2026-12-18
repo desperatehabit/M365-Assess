@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PASSWORD-002: Ensure custom banned passwords lists are used
+    Remediates ENTRA-PASSWORD-002: A tenant-specific banned password list is in use
 .DESCRIPTION
     Turns on the custom banned password list and adds your organization-specific terms.
 

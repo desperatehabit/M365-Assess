@@ -14,6 +14,9 @@ name: Sync CheckID on Release
 # to the M365 collectors listed in controls/sync-scope.json before committing —
 # out-of-scope checks stay in the upstream CheckID release (the canonical source)
 # and are never shipped in this module.
+#
+# Licensed text: after the merge step, scripts/Apply-LicensedTextOverlay.py replaces
+# licensed framework text (CIS, AICPA, PCI DSS) with project titles (T-1004).
 
 on:
   repository_dispatch:
@@ -152,6 +155,17 @@ jobs:
               print("All local extension checks already present in upstream registry")
           EOF
 
+      - name: Replace licensed framework text with project titles
+        # CheckID ships some licensed text verbatim (CIS M365 Benchmark recommendation
+        # titles and check names copied from them, AICPA/COSO SOC 2 headings, CIS
+        # Controls and PCI DSS requirement titles). M365-Assess is a public MIT module,
+        # so the overlay in controls/licensed-text-overlay.json replaces that text with
+        # the project's own titles, keyed by control ID, before anything is committed.
+        # SCF text (CC BY-ND 4.0) is left unmodified. A control ID with no project title
+        # gets a placeholder and a warning; tests/controls/licensed-text.Tests.ps1 then
+        # fails on the sync PR until a title is added. See THIRD-PARTY-LICENSES.md.
+        run: python3 scripts/Apply-LicensedTextOverlay.py
+
       - name: Check for changes
         id: diff
         run: |
@@ -175,7 +189,7 @@ jobs:
           if [ -z "$EXISTING_PR" ]; then
             gh pr create \
               --title "chore: sync CheckID registry to $TAG" \
-              --body "Automated PR triggered by CheckID $TAG release. Updates controls/registry.json and framework definitions from upstream CheckID. Review the diff and merge when ready." \
+              --body "Automated PR triggered by CheckID $TAG release. Updates controls/registry.json and framework definitions from upstream CheckID, with licensed framework text replaced by the project titles in controls/licensed-text-overlay.json. If CI reports a title pending paraphrase, add a title written in your own words to the overlay and re-run scripts/Apply-LicensedTextOverlay.py. Review the diff and merge when ready." \
               --base main \
               --head "$BRANCH"
           else

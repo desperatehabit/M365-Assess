@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-ORGSETTING-001: Ensure 'User owned apps and services' is restricted
+    Remediates ENTRA-ORGSETTING-001: Users cannot add apps and services they own
 .DESCRIPTION
     Restricts "user owned apps and services" by turning off user consent to applications.
 

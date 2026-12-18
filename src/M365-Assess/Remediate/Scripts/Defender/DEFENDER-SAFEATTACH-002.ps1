@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-SAFEATTACH-002: Ensure Safe Attachments for SharePoint OneDrive and Microsoft Teams is Enabled
+    Remediates DEFENDER-SAFEATTACH-002: Safe Attachments protects SharePoint, OneDrive and Teams
 .DESCRIPTION
     Turns on Safe Attachments for SharePoint, OneDrive, and Microsoft Teams.
 

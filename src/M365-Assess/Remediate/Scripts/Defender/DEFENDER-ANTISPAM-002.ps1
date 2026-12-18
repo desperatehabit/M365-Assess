@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-ANTISPAM-002: Ensure inbound anti-spam policies do not contain allowed domains
+    Remediates DEFENDER-ANTISPAM-002: No allowed sender domains in inbound anti-spam policies
 .DESCRIPTION
     Clears the allowed sender domains list on inbound anti-spam policies. Allowed domains skip
     spam filtering, which makes them a spoofing target.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-GROUP-002: Ensure a dynamic group for guest users is created
+    Remediates ENTRA-GROUP-002: A dynamic group collects all guest users
 .DESCRIPTION
     Creates a dynamic security group containing every guest user, for targeting guest policies
     and access reviews.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-SIGNIN-FREQ-001: Ensure Sign-in frequency is enabled and browser sessions are not persistent for Administrative users
+    Remediates CA-SIGNIN-FREQ-001: Admin sessions have sign-in frequency set and no persistent browser
 .DESCRIPTION
     Creates a Conditional Access policy that makes administrators re-authenticate every few hours
     and never keeps their browser sessions persistent.

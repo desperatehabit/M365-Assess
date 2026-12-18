@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-TRANSPORT-001: Ensure mail transport rules do not whitelist specific domains
+    Remediates EXO-TRANSPORT-001: Transport rules do not bypass filtering for specific domains
 .DESCRIPTION
     Deals with mail flow rules that set SCL -1 (bypass spam filtering) for named sender domains.
 

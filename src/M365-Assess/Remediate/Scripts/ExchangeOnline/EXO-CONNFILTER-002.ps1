@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-CONNFILTER-002: Ensure the connection filter safe list is off
+    Remediates EXO-CONNFILTER-002: The connection filter's Microsoft safe list is not used
 .DESCRIPTION
     Turns off the Microsoft-maintained connection filter safe list, so mail from those IPs
     is still spam-filtered.

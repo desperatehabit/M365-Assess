@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-005: Ensure external participants can't give or request control
+    Remediates TEAMS-MEETING-005: External meeting participants cannot share or request screen control
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     External participants can no longer give or request control.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-SYNC-001: Ensure OneDrive sync is restricted for unmanaged devices
+    Remediates SPO-SYNC-001: Unmanaged devices cannot sync OneDrive
 .DESCRIPTION
     Restricts the OneDrive sync app to computers joined to the domains you list.
 

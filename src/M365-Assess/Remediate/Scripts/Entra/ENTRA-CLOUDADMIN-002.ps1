@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-CLOUDADMIN-002: Ensure administrative accounts use licenses with a reduced application footprint
+    Remediates ENTRA-CLOUDADMIN-002: Admin accounts carry licenses with minimal app access
 .DESCRIPTION
     Removes productivity licenses (the SKUs you list, such as E3/E5) from Global Administrator
     accounts so admin accounts have a minimal application footprint.

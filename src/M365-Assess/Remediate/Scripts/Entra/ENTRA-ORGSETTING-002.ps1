@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-ORGSETTING-002: Ensure internal phishing protection for Forms is enabled
+    Remediates ENTRA-ORGSETTING-002: Forms internal phishing protection is switched on
 .DESCRIPTION
     Turns on internal phishing protection in Microsoft Forms.
 

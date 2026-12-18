@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-OWA-001: Ensure additional storage providers are restricted in Outlook on the web
+    Remediates EXO-OWA-001: Outlook on the web blocks extra storage providers
 .DESCRIPTION
     Turns off additional storage providers (Dropbox, Box, and similar) in every Outlook on the web
     mailbox policy that allows them.

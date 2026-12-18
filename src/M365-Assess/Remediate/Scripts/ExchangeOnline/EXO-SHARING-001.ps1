@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-SHARING-001: Ensure 'External sharing' of calendars is not available
+    Remediates EXO-SHARING-001: Calendars cannot be shared externally
 .DESCRIPTION
     Removes the wildcard (*) entry from sharing policies so calendars cannot be shared with
     any external domain. Other domain entries are kept; a policy left with no entries is disabled.

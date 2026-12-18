@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-AUTH-002: Ensure SMTP AUTH is disabled
+    Remediates EXO-AUTH-002: SMTP AUTH client submission is switched off
 .DESCRIPTION
     Turns off SMTP AUTH client submission for the whole organization, then re-enables it only for
     the mailboxes you list (devices or apps that still need it).

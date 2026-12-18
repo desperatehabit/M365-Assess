@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates POWERBI-GUEST-002: Ensure external user invitations are restricted in Power BI
+    Remediates POWERBI-GUEST-002: Power BI external invitations are limited
 .DESCRIPTION
     Updates the Fabric tenant setting 'ExternalSharingV2' ('Users can invite guest users to collaborate through item sharing and permissions') through the Fabric admin API.
     Users can no longer invite guest users through item sharing and permissions.

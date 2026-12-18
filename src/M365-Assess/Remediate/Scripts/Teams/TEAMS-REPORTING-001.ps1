@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-REPORTING-001: Ensure users can report security concerns in Teams
+    Remediates TEAMS-REPORTING-001: Staff can flag security concerns from Teams
 .DESCRIPTION
     Lets users report messages as security concerns from Teams (Global messaging policy).
 

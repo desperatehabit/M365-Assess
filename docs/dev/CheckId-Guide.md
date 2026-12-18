@@ -56,7 +56,7 @@ All CheckIds live in `controls/registry.json`. Each entry contains:
 ```json
 {
   "checkId": "ENTRA-ADMIN-001",
-  "name": "Ensure that between two and four global admins are designated",
+  "name": "Global Administrator count stays in the two-to-four range",
   "category": "ADMIN",
   "collector": "Entra",
   "hasAutomatedCheck": true,
@@ -64,7 +64,7 @@ All CheckIds live in `controls/registry.json`. Each entry contains:
   "frameworks": {
     "cis-m365-v6": {
       "controlId": "1.1.3",
-      "title": "Ensure that between two and four global admins are designated",
+      "title": "Global Administrator count stays in the two-to-four range",
       "profiles": ["E3-L1", "E5-L1"]
     },
     "nist-800-53": { "controlId": "AC-2;AC-6" },
@@ -171,7 +171,7 @@ When a manual check gets automated, the MANUAL entry is kept in the registry wit
 ```json
 {
   "checkId": "MANUAL-CIS-5-1-2-4",
-  "name": "Ensure access to the Entra admin center is restricted",
+  "name": "Non-admins are kept out of the Entra admin center",
   "hasAutomatedCheck": false,
   "supersededBy": "ENTRA-ADMIN-002",
   ...

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates POWERBI-SERVICEPRINCIPAL-001: Ensure service principals are restricted from creating Power BI workspaces, connections and deployment pipelines
+    Remediates POWERBI-SERVICEPRINCIPAL-001: Power BI service principals cannot create workspaces, connections or pipelines
 .DESCRIPTION
     Updates the Fabric tenant setting 'ServicePrincipalAccessGlobalAPIs' ('Service principals can create workspaces, connections, and deployment pipelines') through the Fabric admin API.
     Service principals can no longer create workspaces, connections, or deployment pipelines.

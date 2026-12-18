@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-USERRISK-001: Enable Identity Protection user risk policies
+    Remediates CA-USERRISK-001: A Conditional Access policy acts on user risk
 .DESCRIPTION
     Creates a Conditional Access policy requiring MFA and a secure password change when user risk is
     high (Identity Protection).

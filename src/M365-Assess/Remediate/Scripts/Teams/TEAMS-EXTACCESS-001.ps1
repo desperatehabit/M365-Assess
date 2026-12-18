@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-EXTACCESS-001: Ensure communication with unmanaged Teams users is disabled
+    Remediates TEAMS-EXTACCESS-001: Teams chat with unmanaged personal accounts is switched off
 .DESCRIPTION
     Updates the tenant federation configuration.
     Users can no longer communicate with unmanaged (personal) Teams accounts.

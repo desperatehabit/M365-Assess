@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-SHARING-006: Ensure reauthentication with verification code is restricted
+    Remediates SPO-SHARING-006: Verification-code reauthentication interval is limited
 .DESCRIPTION
     Requires people who use a verification code to re-authenticate after 15 days or fewer (CIS 7.2.10).
 

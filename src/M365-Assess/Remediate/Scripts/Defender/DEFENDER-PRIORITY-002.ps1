@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-PRIORITY-002: Ensure Priority accounts have 'Strict protection' presets applied
+    Remediates DEFENDER-PRIORITY-002: Priority accounts get the Strict preset security policy
 .DESCRIPTION
     Applies the Strict preset security policy to your priority accounts (executives, finance,
     IT admins) so they get the most aggressive filtering.

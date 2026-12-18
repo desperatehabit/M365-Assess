@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-BREAKGLASS-002: Ensure emergency access account activity is monitored (CIS 2.2.1)
+    Remediates ENTRA-BREAKGLASS-002: Break-glass account sign-ins raise alerts (CIS 2.2.1)
 .DESCRIPTION
     Creates or updates an enabled Microsoft Defender XDR custom detection rule via Microsoft Graph
     (/beta/security/rules/detectionRules) that monitors Entra ID sign-ins for every emergency access

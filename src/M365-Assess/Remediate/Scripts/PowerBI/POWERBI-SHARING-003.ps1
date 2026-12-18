@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates POWERBI-SHARING-003: Ensure shareable links are restricted in Power BI
+    Remediates POWERBI-SHARING-003: Power BI shareable links are limited
 .DESCRIPTION
     Updates the Fabric tenant setting 'ShareLinkToEntireOrg' ('Allow shareable links to grant access to everyone in your organization') through the Fabric admin API.
     Users can no longer create "people in your organization" links.

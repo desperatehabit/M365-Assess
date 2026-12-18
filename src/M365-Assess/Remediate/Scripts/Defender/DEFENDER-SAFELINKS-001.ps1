@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-SAFELINKS-001: Ensure Safe Links for Office Applications is Enabled
+    Remediates DEFENDER-SAFELINKS-001: Safe Links covers Office desktop and web apps
 .DESCRIPTION
     Creates (or updates) a Safe Links policy and rule covering every accepted domain, with URL
     scanning for email, Teams, and Office apps, click tracking, internal-sender coverage, and

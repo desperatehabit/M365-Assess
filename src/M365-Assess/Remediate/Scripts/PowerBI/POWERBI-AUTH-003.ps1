@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates POWERBI-AUTH-003: Ensure Service Principals cannot create and use profiles in Power BI
+    Remediates POWERBI-AUTH-003: Power BI profile creation by service principals is blocked
 .DESCRIPTION
     Updates the Fabric tenant setting 'AllowServicePrincipalsCreateAndUseProfiles' ('Allow service principals to create and use profiles') through the Fabric admin API.
     Service principals can no longer create and use profiles.

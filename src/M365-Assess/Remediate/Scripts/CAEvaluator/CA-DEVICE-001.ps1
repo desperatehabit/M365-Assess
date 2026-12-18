@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-DEVICE-001: Ensure a managed device is required for authentication
+    Remediates CA-DEVICE-001: Sign-in needs a compliant or managed device
 .DESCRIPTION
     Creates a Conditional Access policy requiring a compliant or hybrid-joined device for all users
     and apps.

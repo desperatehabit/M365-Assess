@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-003: Ensure only people in my org can bypass the lobby
+    Remediates TEAMS-MEETING-003: Only people in the organization skip the meeting lobby
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Only people in the organization (excluding guests) bypass the lobby. Stricter existing values are kept.

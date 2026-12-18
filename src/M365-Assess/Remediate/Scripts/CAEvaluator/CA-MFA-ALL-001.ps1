@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-MFA-ALL-001: Ensure multifactor authentication is enabled for all users
+    Remediates CA-MFA-ALL-001: MFA is required for every user
 .DESCRIPTION
     Creates a Conditional Access policy requiring MFA for all users on all cloud apps.
 

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-CONSENT-001: Ensure user consent to apps accessing company data on their behalf is not allowed
+    Remediates ENTRA-CONSENT-001: Users cannot grant apps consent to company data
 .DESCRIPTION
     Turns off user consent to applications, so only admins can grant apps access to company
     data.

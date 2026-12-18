@@ -108,9 +108,10 @@
   "groupLabel": "criteria",
   "groups": {
     "CC": "Common Criteria (Security)",
-    "A":  "Availability",
-    "C":  "Confidentiality",
-    "P":  "Privacy",
+    "A": "Availability",
+    "C": "Confidentiality",
+    "P": "Privacy",
     "PI": "Processing Integrity"
-  }
+  },
+  "attribution": "Trust Services Criteria IDs (for example CC6.1) are used for mapping only. Criterion titles are the project's own short paraphrases, not AICPA text. See THIRD-PARTY-LICENSES.md."
 }

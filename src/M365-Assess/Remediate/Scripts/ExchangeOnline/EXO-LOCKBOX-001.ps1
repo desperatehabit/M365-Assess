@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-LOCKBOX-001: Ensure the customer lockbox feature is enabled
+    Remediates EXO-LOCKBOX-001: Customer Lockbox is switched on
 .DESCRIPTION
     Turns on Customer Lockbox, so Microsoft engineers need your approval to access content.
 

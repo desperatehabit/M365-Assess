@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-DEVICE-002: Ensure the maximum number of devices per user is limited
+    Remediates ENTRA-DEVICE-002: Each user may register only a limited number of devices
 .DESCRIPTION
     Limits the number of devices each user can join or register.
 

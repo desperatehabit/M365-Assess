@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-CONNFILTER-001: Ensure the connection filter IP allow list is not used
+    Remediates EXO-CONNFILTER-001: No IP addresses are allow-listed in the connection filter
 .DESCRIPTION
     Empties the connection filter IP allow list. Allow-listed IPs skip spam filtering entirely.
 

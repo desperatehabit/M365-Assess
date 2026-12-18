@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-EXTTAG-001: Ensure email from external senders is identified
+    Remediates EXO-EXTTAG-001: Mail from outside the organization is tagged as external
 .DESCRIPTION
     Turns on the native "External" tag that Outlook shows on mail from outside the organization.
 

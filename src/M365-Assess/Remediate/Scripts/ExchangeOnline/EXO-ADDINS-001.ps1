@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-ADDINS-001: Ensure users installing Outlook add-ins is not allowed
+    Remediates EXO-ADDINS-001: Users cannot install Outlook add-ins themselves
 .DESCRIPTION
     Removes the My Marketplace Apps, My Custom Apps, and My ReadWriteMailbox Apps roles from role
     assignment policies, so users can no longer install Outlook add-ins themselves.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-DEVICE-003: Ensure the GA role is not added as a local administrator during Entra join
+    Remediates ENTRA-DEVICE-003: Global Administrators do not become local admins on Entra join
 .DESCRIPTION
     Stops Global Administrators being added to the local Administrators group on Entra-joined devices.
 

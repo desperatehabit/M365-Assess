@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-AUTHMETHOD-001: Ensure weak authentication methods are disabled
+    Remediates ENTRA-AUTHMETHOD-001: Weak sign-in methods such as SMS and voice are switched off
 .DESCRIPTION
     Turns off SMS and voice call as authentication methods (vulnerable to SIM swapping).
 

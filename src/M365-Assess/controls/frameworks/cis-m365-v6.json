@@ -75,5 +75,6 @@
     "7": "SharePoint & OneDrive",
     "8": "Teams",
     "9": "Fabric (Power BI)"
-  }
+  },
+  "attribution": "CIS Microsoft 365 Foundations Benchmark recommendation numbers (for example 5.2.2.1) are used for mapping only. Recommendation titles are the project's own short paraphrases, not CIS text. CIS Benchmarks is a trademark of the Center for Internet Security, Inc. See THIRD-PARTY-LICENSES.md."
 }

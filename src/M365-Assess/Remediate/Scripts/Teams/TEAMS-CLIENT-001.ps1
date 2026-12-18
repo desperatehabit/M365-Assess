@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-CLIENT-001: Ensure external file sharing in Teams is enabled for only approved cloud storage services
+    Remediates TEAMS-CLIENT-001: Teams file sharing allows only approved cloud storage
 .DESCRIPTION
     Turns off third-party cloud storage providers in the Global Teams client configuration,
     except any the organization has approved.

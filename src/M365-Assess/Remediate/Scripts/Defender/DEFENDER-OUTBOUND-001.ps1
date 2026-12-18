@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-OUTBOUND-001: Ensure outbound anti-spam message limits are in place
+    Remediates DEFENDER-OUTBOUND-001: Outbound anti-spam sending limits are set
 .DESCRIPTION
     Hardens the default outbound anti-spam policy: automatic forwarding off, and a copy of
     suspicious outbound mail plus outbound-spam notifications sent to the address you choose.

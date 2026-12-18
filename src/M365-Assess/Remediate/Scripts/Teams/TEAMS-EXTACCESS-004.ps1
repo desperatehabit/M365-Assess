@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-EXTACCESS-004: Ensure communication with Skype users is disabled
+    Remediates TEAMS-EXTACCESS-004: Teams chat with consumer Skype accounts is switched off
 .DESCRIPTION
     Updates the tenant federation configuration.
     Users can no longer communicate with accounts in trial Teams tenants (tenants with no purchased seats).

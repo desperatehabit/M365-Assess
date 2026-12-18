@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DNS-DKIM-001: Ensure that DKIM is enabled for all Exchange Online Domains
+    Remediates DNS-DKIM-001: Every Exchange Online domain signs mail with DKIM
 .DESCRIPTION
     Turns on DKIM signing for every authoritative accepted domain. Domains without a DKIM
     configuration get one created (disabled) and the two CNAME records to publish are written as

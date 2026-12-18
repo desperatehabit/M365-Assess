@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates PBI-PUBLISH-001: Ensure 'Publish to web' is restricted in Power BI
+    Remediates PBI-PUBLISH-001: Power BI Publish to web is limited
 .DESCRIPTION
     Updates the Fabric tenant setting 'PublishToWeb' ('Publish to web') through the Fabric admin API.
     Publish to web is turned off for the tenant.

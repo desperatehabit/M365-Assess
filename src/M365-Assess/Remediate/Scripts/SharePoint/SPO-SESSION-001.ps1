@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-SESSION-001: Ensure 'Idle session timeout' is set to '3 hours (or less)' for unmanaged devices
+    Remediates SPO-SESSION-001: Unmanaged-device sessions time out after at most 3 idle hours
 .DESCRIPTION
     Creates the organization-wide idle session timeout policy (the Microsoft 365 admin center
     "Idle session timeout" setting), signing users out of Microsoft 365 web apps after inactivity.

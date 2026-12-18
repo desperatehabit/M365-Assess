@@ -16,7 +16,7 @@ You ran:
 Invoke-M365Assessment -ProfileName <your-profile> -AutoBaseline
 ```
 
-The assessment took ~3 minutes and dropped artifacts into `M365-Assessment/Assessment_<timestamp>_<tenant>/`. You opened `_Assessment-Report_<tenant>.html` and the report's Posture section shows a Fail finding: **"Enable Conditional Access policies to block legacy authentication."**
+The assessment took ~3 minutes and dropped artifacts into `M365-Assessment/Assessment_<timestamp>_<tenant>/`. You opened `_Assessment-Report_<tenant>.html` and the report's Posture section shows a Fail finding: **"Conditional Access blocks legacy authentication protocols."**
 
 Your job: make it Pass.
 

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-AUDIT-003: Ensure mailbox audit actions are configured
+    Remediates EXO-AUDIT-003: Mailbox audit actions are configured for each logon type
 .DESCRIPTION
     Turns on mailbox auditing (AuditEnabled) for every user and shared mailbox that has it off.
 

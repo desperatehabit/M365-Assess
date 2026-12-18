@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-SHARING-008: Ensure external sharing is restricted by security group
+    Remediates SPO-SHARING-008: Only chosen security groups may share externally
 .DESCRIPTION
     Allows only members of the security groups you list to share SharePoint and OneDrive content
     externally.

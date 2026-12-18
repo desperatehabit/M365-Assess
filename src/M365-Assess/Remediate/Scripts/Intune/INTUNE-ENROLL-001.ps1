@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates INTUNE-ENROLL-001: Ensure device enrollment for personally owned devices is blocked by default
+    Remediates INTUNE-ENROLL-001: Personal devices cannot enroll by default
 .DESCRIPTION
     Blocks enrollment of personally owned devices in the default device platform restriction.
 

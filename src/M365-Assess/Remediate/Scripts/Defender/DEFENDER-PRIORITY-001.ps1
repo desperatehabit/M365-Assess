@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-PRIORITY-001: Ensure Priority account protection is enabled and configured
+    Remediates DEFENDER-PRIORITY-001: Priority account protection is switched on and set up
 .DESCRIPTION
     Applies the Standard preset security policy (EOP and, where licensed, Defender for Office 365)
     to all recipients in the domains you choose, as the org-wide protection baseline.

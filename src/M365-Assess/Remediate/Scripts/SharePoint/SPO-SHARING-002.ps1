@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-SHARING-002: Ensure that SharePoint guest users cannot share items they don't own
+    Remediates SPO-SHARING-002: SharePoint guests cannot reshare items owned by others
 .DESCRIPTION
     Stops guests from re-sharing items they do not own.
 

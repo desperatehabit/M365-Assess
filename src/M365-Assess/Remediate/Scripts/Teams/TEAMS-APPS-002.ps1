@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-APPS-002: Ensure app permission policies are configured
+    Remediates TEAMS-APPS-002: Teams app permission policies are set up
 .DESCRIPTION
     Sets the Global Teams app permission policy so third-party apps are blocked, or allowed
     only from an approved list. Microsoft and custom (org) apps are not changed.

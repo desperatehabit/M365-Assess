@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates PBI-SCRIPT-001: Ensure 'Interact with and share R and Python' visuals is 'Disabled' in Power BI
+    Remediates PBI-SCRIPT-001: Power BI R and Python visuals are switched off
 .DESCRIPTION
     Updates the Fabric tenant setting 'RScriptVisual' ('Interact with and share R and Python visuals') through the Fabric admin API.
     R and Python visuals can no longer be created or shared.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-TENANT-001: Ensure 'Restrict non-admin users from creating tenants' is set to 'Yes'
+    Remediates ENTRA-TENANT-001: Non-admin users are blocked from creating tenants
 .DESCRIPTION
     Stops non-admin users from creating new Entra tenants.
 
