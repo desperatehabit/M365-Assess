@@ -5,7 +5,8 @@
 //   - ConnectWise Automate (REST API /cwa/api/v1; endpoints + script dispatch; no network per EPIC-045 §11.7)
 //   - Auvik (REST API v1 Basic Auth; network devices + firmware + config backup freshness)
 //
-// Security invariant: credentials are ALWAYS resolved via `CredentialStore.readSecret(connection.secretRef)`.
+// Security invariant: credentials are ALWAYS resolved via `CredentialStore.readSecret(connection.secretRef)`,
+// and only when that reference is the connection's own `rmm/<connectionId>` entry (T-0996).
 // Secret material is never returned, logged, or placed in error messages.
 import type {
   DeviceKind,
@@ -22,6 +23,7 @@ import type {
   NetworkSourceAdapter,
   RmmVendorAdapter,
 } from "./adapters.js";
+import { isOwnRmmSecretRef, parseRmmBaseUrl } from "./rmm-secrets.js";
 
 export type HttpFetchFn = (
   input: string | URL,
@@ -36,33 +38,48 @@ export interface LiveAdapterOptions {
 }
 
 function normalizeBaseUrl(raw: string): string {
-  const parsed = new URL(raw);
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error("baseUrl must use https:// or http://");
-  }
-  return parsed.toString().replace(/\/+$/, "");
+  // https only, no embedded credentials (T-0996). The vendor host allow-list is
+  // enforced when the connection is saved, where the caller's permissions are known.
+  return parseRmmBaseUrl(raw).toString().replace(/\/+$/, "");
 }
 
+// Reads the connection's own credential. Only the server-minted `rmm/<connectionId>`
+// reference is honoured, and the stored value must be a JSON object: a raw string is
+// never forwarded as a bearer token (T-0996 / PLAN-C-01).
 async function resolveJsonSecret(
   store: CredentialStore,
-  secretRef: string,
+  connection: Pick<RmmConnectionRecord, "id" | "secretRef">,
 ): Promise<Record<string, unknown>> {
-  if (!secretRef.trim()) {
-    throw new Error("connection secretRef is empty");
+  if (!isOwnRmmSecretRef(connection)) {
+    throw new Error(
+      "connection credential reference is outside this connection's namespace; re-enter the credential to continue",
+    );
   }
-  const raw = await store.readSecret(secretRef);
+  const raw = await store.readSecret(connection.secretRef);
   if (!raw) {
-    throw new Error(`credential secret not found for reference '${secretRef}'`);
+    throw new Error("no credential is stored for this connection; enter the vendor credential first");
   }
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return { token: raw.trim() };
+    parsed = JSON.parse(raw) as unknown;
   } catch {
-    return { token: raw.trim() };
+    throw new Error("stored connection credential is not a JSON object; re-enter the credential");
   }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("stored connection credential is not a JSON object; re-enter the credential");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+// Cached vendor tokens are bound to the connection's own reference and host, so a
+// token is never replayed for another connection or after the base URL changes.
+function tokenCacheKey(connection: Pick<RmmConnectionRecord, "id" | "secretRef">, baseUrl: string): string {
+  if (!isOwnRmmSecretRef(connection)) {
+    throw new Error(
+      "connection credential reference is outside this connection's namespace; re-enter the credential to continue",
+    );
+  }
+  return `${connection.secretRef}|${baseUrl}`;
 }
 
 async function fetchJson<T>(
@@ -131,11 +148,12 @@ export function createNinjaOneAdapter(options: LiveAdapterOptions): RmmVendorAda
 
   async function getAccessToken(connection: RmmConnectionRecord): Promise<{ baseUrl: string; token: string }> {
     const baseUrl = normalizeBaseUrl(connection.baseUrl);
-    const cached = tokenCache.get(connection.secretRef);
+    const cacheKey = tokenCacheKey(connection, baseUrl);
+    const cached = tokenCache.get(cacheKey);
     if (cached && cached.expiresAtMs > Date.now() + 30_000) {
       return { baseUrl, token: cached.token };
     }
-    const secret = await resolveJsonSecret(options.credentialStore, connection.secretRef);
+    const secret = await resolveJsonSecret(options.credentialStore, connection);
     const directToken = typeof secret["accessToken"] === "string"
       ? secret["accessToken"]
       : typeof secret["token"] === "string"
@@ -171,7 +189,7 @@ export function createNinjaOneAdapter(options: LiveAdapterOptions): RmmVendorAda
       throw new Error("NinjaOne OAuth token response missing access_token");
     }
     const ttlSec = typeof tokenRes.expires_in === "number" ? tokenRes.expires_in : 3600;
-    tokenCache.set(connection.secretRef, {
+    tokenCache.set(cacheKey, {
       token: tokenRes.access_token,
       expiresAtMs: Date.now() + ttlSec * 1000,
     });
@@ -423,11 +441,12 @@ export function createAutomateAdapter(options: LiveAdapterOptions): RmmVendorAda
 
   async function getAuth(connection: RmmConnectionRecord): Promise<{ baseUrl: string; token: string; clientId: string }> {
     const baseUrl = normalizeBaseUrl(connection.baseUrl);
-    const cached = tokenCache.get(connection.secretRef);
+    const cacheKey = tokenCacheKey(connection, baseUrl);
+    const cached = tokenCache.get(cacheKey);
     if (cached && cached.expiresAtMs > Date.now() + 30_000) {
       return { baseUrl, token: cached.token, clientId: cached.clientId };
     }
-    const secret = await resolveJsonSecret(options.credentialStore, connection.secretRef);
+    const secret = await resolveJsonSecret(options.credentialStore, connection);
     const clientId = typeof secret["clientId"] === "string" ? secret["clientId"] : "";
     const directToken = typeof secret["token"] === "string"
       ? secret["token"]
@@ -460,7 +479,7 @@ export function createAutomateAdapter(options: LiveAdapterOptions): RmmVendorAda
       throw new Error("ConnectWise Automate token response missing AccessToken");
     }
     const expiresAtMs = res.ExpirationDate ? Date.parse(res.ExpirationDate) : Date.now() + 30 * 60 * 1000;
-    tokenCache.set(connection.secretRef, { token: res.AccessToken, clientId, expiresAtMs });
+    tokenCache.set(cacheKey, { token: res.AccessToken, clientId, expiresAtMs });
     return { baseUrl, token: res.AccessToken, clientId };
   }
 
@@ -687,7 +706,7 @@ export function createAuvikAdapter(options: LiveAdapterOptions): RmmVendorAdapte
 
   async function getAuth(connection: RmmConnectionRecord): Promise<{ baseUrl: string; authHeader: string }> {
     const baseUrl = normalizeBaseUrl(connection.baseUrl);
-    const secret = await resolveJsonSecret(options.credentialStore, connection.secretRef);
+    const secret = await resolveJsonSecret(options.credentialStore, connection);
     const username = typeof secret["username"] === "string" ? secret["username"] : "";
     const apiKey = typeof secret["apiKey"] === "string" ? secret["apiKey"] : "";
     if (!username || !apiKey) {

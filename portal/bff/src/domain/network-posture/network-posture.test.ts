@@ -10,7 +10,7 @@ import {
   compareFirmwareVersions,
   evaluateNetworkPosture,
 } from "./evaluate.js";
-import { probeConfirmedNetworkScope } from "./exposure-probe.js";
+import { isNonPublicAddress, probeConfirmedNetworkScope } from "./exposure-probe.js";
 
 function networkDevice(overrides: Partial<FleetDeviceView>): FleetDeviceView {
   return {
@@ -220,5 +220,51 @@ describe("network-posture domain (Phase 8 / EPIC-047)", () => {
     });
     expect(ok.scannedAddresses).toEqual(["198.51.100.10"]);
     expect(ok.openObservations.map((o) => o.port)).toEqual([443, 8443]);
+  });
+  // T-0996 / PLAN-C-15: confirmed scope is not enough for internal targets.
+  it("refuses private, loopback, link-local and reserved targets, including hostnames that resolve to them", async () => {
+    const entry = (address: string): NetworkScopeEntry => ({
+      id: `s-${address}`,
+      tenantId: "tenant-1",
+      address,
+      label: null,
+      confirmedBy: "admin@contoso.example",
+      confirmedAt: "2026-12-09T10:00:00.000Z",
+      createdAt: "2026-12-09T10:00:00.000Z",
+    });
+    const probed: string[] = [];
+    const tcpProbe = async (addr: string) => {
+      probed.push(addr);
+      return false;
+    };
+
+    for (const address of ["10.1.2.3", "192.168.0.10", "172.31.255.1", "127.0.0.1", "169.254.169.254", "0.0.0.0", "::1", "fe80::1", "fc00::5", "localhost"]) {
+      await expect(
+        probeConfirmedNetworkScope({ confirmedScope: [entry(address)], tcpProbe, resolveHost: async () => ["127.0.0.1"] }),
+      ).rejects.toMatchObject({ status: 403, code: "network.address_not_public" });
+    }
+
+    // A hostname is checked against every address it resolves to, then the checked address is probed.
+    await expect(
+      probeConfirmedNetworkScope({
+        confirmedScope: [entry("vpn.contoso.example")],
+        tcpProbe,
+        resolveHost: async () => ["198.51.100.20", "10.0.0.5"],
+      }),
+    ).rejects.toMatchObject({ code: "network.address_not_public" });
+    expect(probed).toEqual([]);
+
+    const ok = await probeConfirmedNetworkScope({
+      confirmedScope: [entry("vpn.contoso.example")],
+      ports: [{ port: 443, service: "HTTPS" }],
+      tcpProbe,
+      resolveHost: async () => ["198.51.100.20"],
+    });
+    expect(ok.scannedAddresses).toEqual(["vpn.contoso.example"]);
+    expect(probed).toEqual(["198.51.100.20"]);
+
+    expect(isNonPublicAddress("::ffff:7f00:1")).toBe(true);
+    expect(isNonPublicAddress("2001:db8::1")).toBe(false);
+    expect(isNonPublicAddress("203.0.113.55")).toBe(false);
   });
 });

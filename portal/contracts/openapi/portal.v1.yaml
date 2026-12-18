@@ -159,7 +159,7 @@ paths:
       tags:
         - Portal Agents
       operationId: putPortalAgentRelease
-      summary: Publish a signed agent release to a channel or promote pilot -> all.
+      summary: Publish a signed agent release to a channel or promote pilot -> all (admin-only permission).
       security:
         - bearerAuth: []
       responses:
@@ -171,7 +171,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-      x-permission: Endpoint.Agents.ReadWrite
+      x-permission: Endpoint.AgentReleases.Publish
   /agent/checkin:
     post:
       tags:
@@ -2705,7 +2705,7 @@ paths:
       tags:
         - Fleet & RMM
       operationId: createRmmConnection
-      summary: Register a new RMM or network monitoring connection with credentials stored by reference.
+      summary: Register a new RMM or network monitoring connection. The credential reference is minted by the server (rmm/<connectionId>); send credential material write-only in 'secret'.
       security:
         - bearerAuth: []
       responses:
@@ -2850,6 +2850,26 @@ paths:
           description: Updated script allow-list state.
         "404":
           description: Script not found.
+          content: *a4
+      x-permission: Integrations.Rmm.ReadWrite
+  /integrations/rmm/connections/{connectionId}/secret:
+    put:
+      tags:
+        - Fleet & RMM
+      operationId: putRmmConnectionSecret
+      summary: "Write (or rotate) the vendor credential for an RMM connection. Write-only: stored under the connection's own rmm/<connectionId> reference and never returned."
+      security:
+        - bearerAuth: []
+      parameters:
+        - *a6
+      responses:
+        "200":
+          description: Credential stored.
+        "400":
+          description: Invalid credential payload.
+          content: *a4
+        "404":
+          description: Connection not found.
           content: *a4
       x-permission: Integrations.Rmm.ReadWrite
   /integrations/rmm/connections/{connectionId}/sync:
@@ -8109,7 +8129,7 @@ paths:
         "403":
           description: Dispatch disabled, script unapproved, or missing permission.
           content: *a4
-      x-permission: Endpoint.RmmScriptDispatch.ReadWrite
+      x-permission: Endpoint.RmmScriptDispatch.Execute
   /tenants/{tenantId}/fleet-devices/{deviceId}/rmm-dispatches:
     get:
       tags:

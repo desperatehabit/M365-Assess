@@ -135,12 +135,18 @@ export async function fetchRmmConnections(
   return data.items;
 }
 
+/**
+ * Vendor credential fields sent write-only to the BFF (T-0996). The BFF stores them under the
+ * connection's own server-minted reference and never returns them; the UI never handles refs.
+ */
+export type RmmConnectionSecretInput = Readonly<Record<string, string>>;
+
 export async function createRmmConnection(
   input: {
     readonly vendor: RmmVendor;
     readonly displayName: string;
     readonly baseUrl: string;
-    readonly secretRef: string;
+    readonly secret?: RmmConnectionSecretInput;
     readonly dispatchEnabled?: boolean;
   },
   fetcher: Fetcher = fetch,
@@ -151,6 +157,19 @@ export async function createRmmConnection(
     body: JSON.stringify(input),
   });
   return parseJsonOrThrow(res, "Failed to create RMM connection");
+}
+
+export async function setRmmConnectionSecret(
+  connectionId: string,
+  secret: RmmConnectionSecretInput,
+  fetcher: Fetcher = fetch,
+): Promise<{ connectionId: string; credentialStored: boolean }> {
+  const res = await fetcher(`/v1/integrations/rmm/connections/${encodeURIComponent(connectionId)}/secret`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ secret }),
+  });
+  return parseJsonOrThrow(res, "Failed to store RMM connection credential");
 }
 
 export async function testRmmConnection(

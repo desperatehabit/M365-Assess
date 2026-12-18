@@ -238,6 +238,29 @@ export interface UpsertDeviceFromSourceInput {
   lastSeenAt?: string | null;
   actor: string;
   timestamp?: string;
+  /**
+   * When false, only an exact (tenantId, source, externalId) link match is
+   * considered; serial, MAC and hostname matching are skipped so a new device is
+   * created instead (T-0996: agent enrolment must not silently rebind devices).
+   * Defaults to true.
+   */
+  fuzzyMatch?: boolean;
+}
+
+export type DeviceMatchKey = "link" | "serial" | "mac" | "hostname";
+
+export interface DeviceMatchQuery {
+  tenantId: string;
+  source: string;
+  externalId: string;
+  hostname: string;
+  serial?: string | null;
+  macAddress?: string | null;
+}
+
+export interface DeviceMatchResult {
+  device: FleetDeviceDbRow;
+  matchedBy: DeviceMatchKey;
 }
 
 export interface RecordDeviceFactInput {
@@ -631,6 +654,65 @@ export class SqliteFleetDevicesRepository {
     return this.hydrateDevices([row])[0] ?? null;
   }
 
+  private findSourceLink(tenantId: string, source: string, externalId: string): Row | undefined {
+    return this.db
+      .prepare("SELECT * FROM device_source_links WHERE tenant_id = ? AND source = ? AND external_id = ?")
+      .get(tenantId, source, externalId) as Row | undefined;
+  }
+
+  private findDeviceMatchInternal(
+    query: DeviceMatchQuery,
+    existingLink: Row | undefined,
+    fuzzy: boolean,
+  ): DeviceMatchResult | null {
+    // 1. Existing source link match
+    if (existingLink) {
+      const devRow = this.db
+        .prepare("SELECT * FROM fleet_devices WHERE id = ? AND tenant_id = ?")
+        .get(String(existingLink["device_id"]), query.tenantId) as Row | undefined;
+      if (devRow) return { device: mapDeviceRow(devRow), matchedBy: "link" };
+    }
+    if (!fuzzy) return null;
+
+    const serial = normalizeOptional(query.serial);
+    const mac = normalizeMac(query.macAddress);
+    const hostname = query.hostname.trim();
+
+    // 2. Match by serial
+    if (serial) {
+      const devRow = this.db
+        .prepare("SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(serial) = lower(?) LIMIT 1")
+        .get(query.tenantId, serial) as Row | undefined;
+      if (devRow) return { device: mapDeviceRow(devRow), matchedBy: "serial" };
+    }
+
+    // 3. Match by MAC
+    if (mac) {
+      const devRow = this.db
+        .prepare("SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(mac_address) = lower(?) LIMIT 1")
+        .get(query.tenantId, mac) as Row | undefined;
+      if (devRow) return { device: mapDeviceRow(devRow), matchedBy: "mac" };
+    }
+
+    // 4. Match by hostname
+    if (hostname) {
+      const devRow = this.db
+        .prepare("SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(hostname) = lower(?) LIMIT 1")
+        .get(query.tenantId, hostname) as Row | undefined;
+      if (devRow) return { device: mapDeviceRow(devRow), matchedBy: "hostname" };
+    }
+    return null;
+  }
+
+  /**
+   * Read-only preview of the device `upsertDeviceFromSource` would bind to, and
+   * which key matched. Lets callers refuse risky rebinds before writing (T-0996).
+   */
+  findDeviceMatch(query: DeviceMatchQuery): DeviceMatchResult | null {
+    const existingLink = this.findSourceLink(query.tenantId, query.source, query.externalId);
+    return this.findDeviceMatchInternal(query, existingLink, true);
+  }
+
   /**
    * Matches an incoming device from any source (Intune, Entra, NinjaOne, Automate, Auvik, Agent, Manual)
    * against existing records in strict order:
@@ -654,50 +736,13 @@ export class SqliteFleetDevicesRepository {
     const lastSeenAt = normalizeOptional(input.lastSeenAt) ?? now;
 
     const tx = this.db.transaction((): string => {
-      // 1. Existing source link match
-      const existingLink = this.db
-        .prepare(
-          "SELECT * FROM device_source_links WHERE tenant_id = ? AND source = ? AND external_id = ?",
-        )
-        .get(input.tenantId, input.source, input.externalId) as Row | undefined;
-
-      let matchedDevice: FleetDeviceDbRow | null = null;
-      if (existingLink) {
-        const devRow = this.db
-          .prepare("SELECT * FROM fleet_devices WHERE id = ? AND tenant_id = ?")
-          .get(String(existingLink["device_id"]), input.tenantId) as Row | undefined;
-        if (devRow) matchedDevice = mapDeviceRow(devRow);
-      }
-
-      // 2. Match by serial
-      if (!matchedDevice && serial) {
-        const devRow = this.db
-          .prepare(
-            "SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(serial) = lower(?) LIMIT 1",
-          )
-          .get(input.tenantId, serial) as Row | undefined;
-        if (devRow) matchedDevice = mapDeviceRow(devRow);
-      }
-
-      // 3. Match by MAC
-      if (!matchedDevice && mac) {
-        const devRow = this.db
-          .prepare(
-            "SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(mac_address) = lower(?) LIMIT 1",
-          )
-          .get(input.tenantId, mac) as Row | undefined;
-        if (devRow) matchedDevice = mapDeviceRow(devRow);
-      }
-
-      // 4. Match by hostname
-      if (!matchedDevice) {
-        const devRow = this.db
-          .prepare(
-            "SELECT * FROM fleet_devices WHERE tenant_id = ? AND lower(hostname) = lower(?) LIMIT 1",
-          )
-          .get(input.tenantId, hostname) as Row | undefined;
-        if (devRow) matchedDevice = mapDeviceRow(devRow);
-      }
+      const existingLink = this.findSourceLink(input.tenantId, input.source, input.externalId);
+      const match = this.findDeviceMatchInternal(
+        { ...input, hostname, serial, macAddress: mac },
+        existingLink,
+        input.fuzzyMatch !== false,
+      );
+      const matchedDevice: FleetDeviceDbRow | null = match?.device ?? null;
 
       let deviceId: string;
       if (matchedDevice) {

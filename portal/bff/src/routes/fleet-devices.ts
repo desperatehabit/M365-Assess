@@ -23,6 +23,7 @@ import {
   type FleetDeviceView,
   type RmmClientMapRecord,
   type RmmConnectionRecord,
+  type RmmVendor,
   type TenantSourceAssignmentRecord,
 } from "@m365-assess/contracts/fleet-devices";
 import type { EvidenceLinkInput } from "@m365-assess/contracts/evidence";
@@ -41,12 +42,24 @@ import {
   verifyHashConstantTime,
 } from "../domain/fleet-devices/agent-auth.js";
 import { reconcileTenantDevices } from "../domain/fleet-devices/reconciliation.js";
+import {
+  RmmSecretError,
+  RmmUrlError,
+  isOwnRmmSecretRef,
+  isVendorAllowListedHost,
+  normalizeRmmSecret,
+  parseRmmBaseUrl,
+  rmmConnectionSecretRef,
+} from "../domain/fleet-devices/rmm-secrets.js";
+import { clampObservedAt } from "../domain/fleet-devices/rollup-bridge.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import { isTenantAllowed } from "../rbac/scope.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const RMM_CONNECTIONS_PATH = "/v1/integrations/rmm/connections";
 export const RMM_CONNECTION_ITEM_PATH = "/v1/integrations/rmm/connections/:connectionId";
+export const RMM_CONNECTION_SECRET_PATH = "/v1/integrations/rmm/connections/:connectionId/secret";
 export const RMM_CONNECTION_TEST_PATH = "/v1/integrations/rmm/connections/:connectionId/test";
 export const RMM_CONNECTION_SYNC_PATH = "/v1/integrations/rmm/connections/:connectionId/sync";
 export const RMM_CONNECTION_CLIENT_MAP_PATH = "/v1/integrations/rmm/connections/:connectionId/client-map";
@@ -72,14 +85,19 @@ export const AGENT_CHECKIN_PATH = "/v1/agent/checkin";
 export const AGENT_EVIDENCE_PATH = "/v1/agent/evidence";
 export const AGENT_RELEASES_PATH = "/v1/agent-releases";
 
+// T-0996 / PLAN-C-02: script dispatch, agent-release publishing and custom RMM hosts
+// deliberately sit outside the `*.Read` / `*.ReadWrite` pattern, so the built-in
+// editor role does not hold them; only admin/superadmin or a custom role does.
 export const FLEET_PERMISSIONS = {
   rmmRead: "Integrations.Rmm.Read",
   rmmWrite: "Integrations.Rmm.ReadWrite",
+  rmmCustomHost: "CIPP.Admin.RmmCustomHost",
   fleetRead: "Endpoint.Fleet.Read",
   fleetWrite: "Endpoint.Fleet.ReadWrite",
-  rmmDispatch: "Endpoint.RmmScriptDispatch.ReadWrite",
+  rmmDispatch: "Endpoint.RmmScriptDispatch.Execute",
   agentsRead: "Endpoint.Agents.Read",
   agentsWrite: "Endpoint.Agents.ReadWrite",
+  agentReleasesPublish: "Endpoint.AgentReleases.Publish",
 } as const;
 
 export const DEFAULT_CHECKIN_INTERVAL_SECONDS = 3600;
@@ -248,26 +266,122 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
 
   // ---- RMM & Network Connections ----
 
+  // T-0996 / PLAN-C-13: an RMM connection can serve many clients, so changing it is
+  // reserved for callers with global tenant scope; tenant-scoped callers only see
+  // connections mapped to one of their tenants, with sync errors redacted.
+  function requireGlobalScope(caller: Caller): void {
+    if (!caller.tenantScope.all) {
+      throw new AppError(
+        ErrorCodes.forbidden,
+        "RMM connections are shared across clients; changing them requires access to all tenants",
+        403,
+        [{ field: "tenantScope", reason: "global_scope_required" }],
+      );
+    }
+  }
+
+  function connectionVisibleTo(caller: Caller, connectionId: string): boolean {
+    if (caller.tenantScope.all) return true;
+    return options.repo
+      .listClientMaps(connectionId)
+      .some((m) => isTenantAllowed(caller.tenantScope, m.tenantId));
+  }
+
+  function presentConnection(caller: Caller, conn: RmmConnectionRecord): RmmConnectionRecord {
+    return caller.tenantScope.all ? conn : { ...conn, lastSyncError: null };
+  }
+
+  function requireVisibleConnection(caller: Caller, id: string): RmmConnectionRecord {
+    const conn = options.repo.getConnection(id) as RmmConnectionRecord | null;
+    if (!conn || !connectionVisibleTo(caller, id)) {
+      throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
+    }
+    return conn;
+  }
+
+  // https only, and hosts outside the vendor's own domains need the admin-only override.
+  async function validateConnectionBaseUrl(caller: Caller, vendor: RmmVendor, raw: string): Promise<URL> {
+    let parsed: URL;
+    try {
+      parsed = parseRmmBaseUrl(raw);
+    } catch (err) {
+      throw invalid("baseUrl", err instanceof RmmUrlError ? err.message : "baseUrl must be a valid https:// URL");
+    }
+    if (!isVendorAllowListedHost(vendor, parsed)) {
+      try {
+        await authorize(options, caller, FLEET_PERMISSIONS.rmmCustomHost);
+      } catch {
+        throw new AppError(
+          ErrorCodes.forbidden,
+          `baseUrl host '${parsed.hostname}' is not a known ${vendor} domain; a custom host requires ${FLEET_PERMISSIONS.rmmCustomHost}`,
+          403,
+          [{ field: "baseUrl", reason: "host_not_allow_listed" }],
+        );
+      }
+    }
+    return parsed;
+  }
+
+  function parseSecretInput(vendor: RmmVendor, raw: unknown): string {
+    try {
+      return normalizeRmmSecret(vendor, raw);
+    } catch (err) {
+      throw invalid("secret", err instanceof RmmSecretError ? err.message : "secret is invalid");
+    }
+  }
+
+  function requireCredentialStore(): CredentialStore {
+    if (!options.credentialStore) {
+      throw new AppError("rmm.credential_store_unavailable", "credential store is not configured on this server", 503);
+    }
+    return options.credentialStore;
+  }
+
+  function rejectForeignSecretRef(body: Record<string, unknown>, connectionId: string | null): void {
+    if (body["secretRef"] === undefined) return;
+    if (connectionId !== null && body["secretRef"] === rmmConnectionSecretRef(connectionId)) return;
+    throw new AppError(
+      ErrorCodes.validationFailed,
+      "secretRef is assigned by the server; send the vendor credential in 'secret' instead",
+      400,
+      [{ field: "secretRef", reason: "server_assigned" }],
+    );
+  }
+
   async function handleListConnections(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmRead);
-    const items = options.repo.listConnections() as unknown as RmmConnectionRecord[];
+    const items = (options.repo.listConnections() as unknown as RmmConnectionRecord[])
+      .filter((c) => connectionVisibleTo(caller, c.id))
+      .map((c) => presentConnection(caller, c));
     return { status: 200, body: { items } };
   }
 
   async function handleCreateConnection(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    requireGlobalScope(caller);
     const body = bodyRecord(ctx);
     const vendor = body["vendor"];
     if (!isRmmVendor(vendor)) {
       throw invalid("vendor", "vendor must be ninjaone, automate, or auvik");
     }
+    rejectForeignSecretRef(body, null);
     const displayName = requireString(body, "displayName", 200);
-    const baseUrl = requireString(body, "baseUrl", 500);
-    const secretRef = requireString(body, "secretRef", 500);
+    const baseUrl = (await validateConnectionBaseUrl(caller, vendor, requireString(body, "baseUrl", 500)))
+      .toString()
+      .replace(/\/+$/, "");
+    const secretValue = body["secret"] !== undefined ? parseSecretInput(vendor, body["secret"]) : null;
+    const store = secretValue !== null ? requireCredentialStore() : null;
 
+    // The reference is minted here and never accepted from the client (PLAN-C-01).
+    const id = randomUUID();
+    const secretRef = rmmConnectionSecretRef(id);
+    if (store && secretValue !== null) {
+      await store.writeSecret(secretRef, secretValue);
+    }
     const saved = options.repo.upsertConnection({
+      id,
       vendor,
       displayName,
       baseUrl,
@@ -284,14 +398,13 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmRead);
     const id = requireParam(ctx, "connectionId");
-    const conn = options.repo.getConnection(id);
-    if (!conn) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
-    return { status: 200, body: conn };
+    return { status: 200, body: presentConnection(caller, requireVisibleConnection(caller, id)) };
   }
 
   async function handleUpdateConnection(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    requireGlobalScope(caller);
     const id = requireParam(ctx, "connectionId");
     const existing = options.repo.getConnection(id);
     if (!existing) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
@@ -300,12 +413,40 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     if (!isRmmVendor(vendor)) {
       throw invalid("vendor", "vendor must be ninjaone, automate, or auvik");
     }
+    rejectForeignSecretRef(body, id);
+    const secretValue = body["secret"] !== undefined ? parseSecretInput(vendor, body["secret"]) : null;
+
+    let baseUrl = existing.baseUrl;
+    const baseUrlChanged =
+      body["baseUrl"] !== undefined &&
+      (typeof body["baseUrl"] !== "string" || body["baseUrl"].trim() !== existing.baseUrl);
+    if (baseUrlChanged || vendor !== existing.vendor) {
+      const requested = body["baseUrl"] !== undefined ? requireString(body, "baseUrl", 500) : existing.baseUrl;
+      const parsed = await validateConnectionBaseUrl(caller, vendor, requested);
+      baseUrl = parsed.toString().replace(/\/+$/, "");
+      let previousOrigin: string | null = null;
+      try {
+        previousOrigin = new URL(existing.baseUrl).origin;
+      } catch {
+        previousOrigin = null;
+      }
+      // A stored credential is never re-pointed at a different host or vendor without being re-entered.
+      if ((parsed.origin !== previousOrigin || vendor !== existing.vendor) && secretValue === null) {
+        throw invalid("secret", "changing the vendor or base URL host requires re-entering the credential in 'secret'");
+      }
+    }
+
+    // Legacy rows with a client-supplied reference are moved into the connection's own namespace.
+    const secretRef = rmmConnectionSecretRef(id);
+    if (secretValue !== null) {
+      await requireCredentialStore().writeSecret(secretRef, secretValue);
+    }
     const saved = options.repo.upsertConnection({
       id,
       vendor,
       displayName: body["displayName"] !== undefined ? requireString(body, "displayName", 200) : existing.displayName,
-      baseUrl: body["baseUrl"] !== undefined ? requireString(body, "baseUrl", 500) : existing.baseUrl,
-      secretRef: body["secretRef"] !== undefined ? requireString(body, "secretRef", 500) : existing.secretRef,
+      baseUrl,
+      secretRef,
       enabled: body["enabled"] !== undefined ? Boolean(body["enabled"]) : existing.enabled,
       dispatchEnabled:
         body["dispatchEnabled"] !== undefined ? Boolean(body["dispatchEnabled"]) : existing.dispatchEnabled,
@@ -315,18 +456,58 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     return { status: 200, body: saved };
   }
 
+  async function handlePutConnectionSecret(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    requireGlobalScope(caller);
+    const id = requireParam(ctx, "connectionId");
+    const existing = options.repo.getConnection(id) as RmmConnectionRecord | null;
+    if (!existing) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
+    const body = bodyRecord(ctx);
+    rejectForeignSecretRef(body, id);
+    if (body["secret"] === undefined) throw invalid("secret", "secret is required");
+    const secretValue = parseSecretInput(existing.vendor, body["secret"]);
+    const secretRef = rmmConnectionSecretRef(id);
+    await requireCredentialStore().writeSecret(secretRef, secretValue);
+    const saved = isOwnRmmSecretRef(existing)
+      ? existing
+      : options.repo.upsertConnection({
+          id,
+          vendor: existing.vendor,
+          displayName: existing.displayName,
+          baseUrl: existing.baseUrl,
+          secretRef,
+          enabled: existing.enabled,
+          dispatchEnabled: existing.dispatchEnabled,
+          actor: caller.userId ?? "system",
+          timestamp: now(),
+        });
+    return { status: 200, body: { connectionId: id, secretRef: saved.secretRef, credentialStored: true } };
+  }
+
   async function handleDeleteConnection(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    requireGlobalScope(caller);
     const id = requireParam(ctx, "connectionId");
+    const existing = options.repo.getConnection(id) as RmmConnectionRecord | null;
     const deleted = options.repo.deleteConnection(id, caller.userId ?? "system", now());
     if (!deleted) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
+    // Only ever delete the connection's own keystore entry, never a legacy foreign reference.
+    if (existing && isOwnRmmSecretRef(existing) && options.credentialStore) {
+      try {
+        await options.credentialStore.deleteSecret(existing.secretRef);
+      } catch {
+        // Best effort: the connection row is gone, so the orphaned entry is never read again.
+      }
+    }
     return { status: 204 };
   }
 
   async function handleTestConnection(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    requireGlobalScope(caller);
     const id = requireParam(ctx, "connectionId");
     const conn = options.repo.getConnection(id) as RmmConnectionRecord | null;
     if (!conn) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
@@ -341,6 +522,7 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
   async function handleSyncConnection(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    requireGlobalScope(caller);
     const id = requireParam(ctx, "connectionId");
     const conn = options.repo.getConnection(id) as RmmConnectionRecord | null;
     if (!conn) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
@@ -391,7 +573,7 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
               currentValue: f.currentValue ?? null,
               recommendedValue: f.recommendedValue ?? null,
               source: adapter.source,
-              observedAt: f.observedAt || timestamp,
+              observedAt: clampObservedAt(f.observedAt, timestamp),
               expiresAt: f.expiresAt ?? null,
               raw: f.raw ?? {},
             });
@@ -421,15 +603,18 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmRead);
     const id = requireParam(ctx, "connectionId");
-    const conn = options.repo.getConnection(id);
-    if (!conn) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
-    const items = options.repo.listClientMaps(id) as unknown as RmmClientMapRecord[];
+    requireVisibleConnection(caller, id);
+    const items = (options.repo.listClientMaps(id) as unknown as RmmClientMapRecord[]).filter((m) =>
+      isTenantAllowed(caller.tenantScope, m.tenantId),
+    );
     return { status: 200, body: { connectionId: id, items } };
   }
 
   async function handlePutClientMap(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    // Replacing the map rewrites every client's mapping on the connection.
+    requireGlobalScope(caller);
     const id = requireParam(ctx, "connectionId");
     const conn = options.repo.getConnection(id);
     if (!conn) throw new AppError("rmm.connection_not_found", `connection '${id}' not found`, 404);
@@ -610,7 +795,7 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
       currentValue: optionalString(body, "currentValue", 500),
       recommendedValue: optionalString(body, "recommendedValue", 500),
       source,
-      observedAt: optionalString(body, "observedAt", 64) ?? now(),
+      observedAt: clampObservedAt(optionalString(body, "observedAt", 64), now()),
       expiresAt: optionalString(body, "expiresAt", 64),
       raw:
         typeof body["raw"] === "object" && body["raw"] !== null && !Array.isArray(body["raw"])
@@ -783,7 +968,31 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
 
     const serial = optionalString(body, "serial", 200);
     const macAddress = optionalString(body, "macAddress", 64);
-    const externalId = serial ? `agent:${serial.toLowerCase()}` : `agent:${hostname.toLowerCase()}:${randomUUID().slice(0, 8)}`;
+    const preferredExternalId = serial ? `agent:${serial.toLowerCase()}` : null;
+
+    // T-0996 / PLAN-C-11: an enrolment never silently takes over an existing device.
+    // It may join a device matched by agent link, serial or MAC only when no active agent
+    // is bound to it (the operator approves a re-enrol by revoking the previous agent).
+    // A hostname-only match, or a device that already has an active agent, gets a new
+    // device record instead; the operator can reconcile or delete the duplicate.
+    const match = options.repo.findDeviceMatch({
+      tenantId: consumed.tenantId,
+      source: "agent",
+      externalId: preferredExternalId ?? `agent:${hostname.toLowerCase()}`,
+      hostname,
+      serial,
+      macAddress,
+    });
+    const matchHasActiveAgent =
+      match !== null &&
+      options.repo
+        .listAgents(consumed.tenantId)
+        .some((a) => a.deviceId === match.device.id && a.revokedAt === null && a.state !== "revoked");
+    const mayBind = match !== null && match.matchedBy !== "hostname" && !matchHasActiveAgent;
+    const externalId =
+      mayBind && preferredExternalId
+        ? preferredExternalId
+        : `agent:${hostname.toLowerCase()}:${randomUUID().slice(0, 8)}`;
 
     const device = options.repo.upsertDeviceFromSource({
       tenantId: consumed.tenantId,
@@ -802,6 +1011,7 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
       lastSeenAt: nowIso,
       actor: "portal-agent",
       timestamp: nowIso,
+      fuzzyMatch: mayBind,
     });
 
     const secret = generateAgentSecret();
@@ -888,7 +1098,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
           currentValue: optionalString(f, "currentValue", 500),
           recommendedValue: optionalString(f, "recommendedValue", 500),
           source: "agent",
-          observedAt: optionalString(f, "observedAt", 64) ?? nowIso,
+          // T-0996 / PLAN-C-11: never trust a future agent clock.
+          observedAt: clampObservedAt(optionalString(f, "observedAt", 64), nowIso),
           raw:
             typeof f["raw"] === "object" && f["raw"] !== null && !Array.isArray(f["raw"])
               ? (f["raw"] as Record<string, unknown>)
@@ -952,8 +1163,7 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmRead);
     const connectionId = requireParam(ctx, "connectionId");
-    const conn = options.repo.getConnection(connectionId);
-    if (!conn) throw new AppError("rmm.connection_not_found", `connection '${connectionId}' not found`, 404);
+    requireVisibleConnection(caller, connectionId);
     const approvedOnly = ctx.query?.get("approvedOnly") === "true";
     return { status: 200, body: { items: options.repo.listRmmScripts(connectionId, { approvedOnly }) } };
   }
@@ -961,6 +1171,7 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
   async function handleSyncConnectionScripts(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    requireGlobalScope(caller);
     const connectionId = requireParam(ctx, "connectionId");
     const conn = options.repo.getConnection(connectionId) as RmmConnectionRecord | null;
     if (!conn) throw new AppError("rmm.connection_not_found", `connection '${connectionId}' not found`, 404);
@@ -983,6 +1194,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
   async function handleSetScriptApproval(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FLEET_PERMISSIONS.rmmWrite);
+    // The allow-list applies to every client on the connection.
+    requireGlobalScope(caller);
     const connectionId = requireParam(ctx, "connectionId");
     const scriptId = requireParam(ctx, "scriptId");
     const body = bodyRecord(ctx);
@@ -1073,12 +1286,19 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
       );
     }
 
-    // Enforce tenant-to-connection isolation when explicit RMM source assignments exist for this tenant.
+    // Tenant-to-connection isolation fails closed (T-0996 / PLAN-C-02): the connection must be
+    // bound to this tenant by a client mapping or an explicit source assignment, and when
+    // explicit assignments exist for the vendor they must name this connection.
     const assignments = options.repo.listSourceAssignments(tenantId);
     const assignedConnectionIds = assignments
       .filter((a) => a.enabled && a.connectionId && a.source === conn.vendor)
       .map((a) => a.connectionId);
-    if (assignedConnectionIds.length > 0 && !assignedConnectionIds.includes(conn.id)) {
+    const mappedToTenant = options.repo
+      .listClientMapsForTenant(tenantId)
+      .some((m) => m.connectionId === conn.id);
+    const bound =
+      assignedConnectionIds.length > 0 ? assignedConnectionIds.includes(conn.id) : mappedToTenant;
+    if (!bound) {
       throw new AppError(
         ErrorCodes.forbidden,
         `RMM connection '${conn.displayName}' is not assigned for tenant '${tenantId}'`,
@@ -1324,7 +1544,8 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
 
   async function handlePutAgentRelease(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
-    await authorize(options, caller, FLEET_PERMISSIONS.agentsWrite);
+    // Publishing changes what every enrolled agent installs, across all clients (PLAN-C-02).
+    await authorize(options, caller, FLEET_PERMISSIONS.agentReleasesPublish);
     const body = bodyRecord(ctx);
     const actor = caller.userId ?? "system";
     const timestamp = now();
@@ -1401,6 +1622,7 @@ export function createFleetDevicesRoutes(options: FleetDevicesRouteOptions): Rou
     { method: "GET", path: RMM_CONNECTION_ITEM_PATH, handler: handleGetConnection },
     { method: "PUT", path: RMM_CONNECTION_ITEM_PATH, handler: handleUpdateConnection },
     { method: "DELETE", path: RMM_CONNECTION_ITEM_PATH, handler: handleDeleteConnection },
+    { method: "PUT", path: RMM_CONNECTION_SECRET_PATH, handler: handlePutConnectionSecret },
     { method: "POST", path: RMM_CONNECTION_TEST_PATH, handler: handleTestConnection },
     { method: "POST", path: RMM_CONNECTION_SYNC_PATH, handler: handleSyncConnection },
     { method: "GET", path: RMM_CONNECTION_CLIENT_MAP_PATH, handler: handleGetClientMap },
@@ -1460,7 +1682,7 @@ export const FLEET_DEVICES_OPENAPI = {
     post: {
       tags: ["Fleet & RMM"],
       operationId: "createRmmConnection",
-      summary: "Register a new RMM or network monitoring connection with credentials stored by reference.",
+      summary: "Register a new RMM or network monitoring connection. The credential reference is minted by the server (rmm/<connectionId>); send credential material write-only in 'secret'.",
       permission: FLEET_PERMISSIONS.rmmWrite,
       security: [{ bearerAuth: [] }],
       responses: {
@@ -1503,6 +1725,21 @@ export const FLEET_DEVICES_OPENAPI = {
       parameters: [connectionParam],
       responses: {
         "204": { description: "Deleted." },
+        "404": { description: "Connection not found.", ...errorResponse },
+      },
+    },
+  },
+  "/integrations/rmm/connections/{connectionId}/secret": {
+    put: {
+      tags: ["Fleet & RMM"],
+      operationId: "putRmmConnectionSecret",
+      summary: "Write (or rotate) the vendor credential for an RMM connection. Write-only: stored under the connection's own rmm/<connectionId> reference and never returned.",
+      permission: FLEET_PERMISSIONS.rmmWrite,
+      security: [{ bearerAuth: [] }],
+      parameters: [connectionParam],
+      responses: {
+        "200": { description: "Credential stored." },
+        "400": { description: "Invalid credential payload.", ...errorResponse },
         "404": { description: "Connection not found.", ...errorResponse },
       },
     },
@@ -1854,8 +2091,8 @@ export const FLEET_DEVICES_OPENAPI = {
     put: {
       tags: ["Portal Agents"],
       operationId: "putPortalAgentRelease",
-      summary: "Publish a signed agent release to a channel or promote pilot -> all.",
-      permission: FLEET_PERMISSIONS.agentsWrite,
+      summary: "Publish a signed agent release to a channel or promote pilot -> all (admin-only permission).",
+      permission: FLEET_PERMISSIONS.agentReleasesPublish,
       security: [{ bearerAuth: [] }],
       responses: {
         "200": { description: "Updated release channel." },

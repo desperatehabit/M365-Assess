@@ -37,7 +37,7 @@ function makeConn(vendor: RmmConnectionRecord["vendor"], baseUrl: string, secret
 describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)", () => {
   it("NinjaOne: fetches OAuth token via CredentialStore, lists orgs, endpoints + network devices, facts, and scripts", async () => {
     const store = createInMemoryCredentialStore({
-      "ref://rmm/ninja": JSON.stringify({ clientId: "ninja-cid", clientSecret: "ninja-csec" }),
+      "rmm/conn-ninjaone": JSON.stringify({ clientId: "ninja-cid", clientSecret: "ninja-csec" }),
     });
     const fetchMock: HttpFetchFn = vi.fn(async (input) => {
       const url = String(input);
@@ -75,7 +75,7 @@ describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)",
     });
 
     const adapter = createNinjaOneAdapter({ credentialStore: store, fetchFn: fetchMock, now: () => "2026-12-09T18:00:00.000Z" });
-    const conn = makeConn("ninjaone", "https://app.ninjarmm.example", "ref://rmm/ninja");
+    const conn = makeConn("ninjaone", "https://app.ninjarmm.example", "rmm/conn-ninjaone");
 
     const testRes = await adapter.test(conn);
     expect(testRes.ok).toBe(true);
@@ -107,7 +107,7 @@ describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)",
 
   it("ConnectWise Automate: authenticates via CredentialStore, syncs endpoints & facts, and dispatches scripts", async () => {
     const store = createInMemoryCredentialStore({
-      "ref://rmm/cwa": JSON.stringify({ clientId: "cwa-cid", username: "svc-api", password: "secret-password" }),
+      "rmm/conn-automate": JSON.stringify({ clientId: "cwa-cid", username: "svc-api", password: "secret-password" }),
     });
     const fetchMock: HttpFetchFn = vi.fn(async (input) => {
       const url = String(input);
@@ -134,7 +134,7 @@ describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)",
     });
 
     const adapter = createAutomateAdapter({ credentialStore: store, fetchFn: fetchMock, now: () => "2026-12-09T18:00:00.000Z" });
-    const conn = makeConn("automate", "https://automate.fabrikam.example", "ref://rmm/cwa");
+    const conn = makeConn("automate", "https://automate.fabrikam.example", "rmm/conn-automate");
 
     expect(adapter.supportsNetwork).toBe(false);
     expect((await adapter.test(conn)).ok).toBe(true);
@@ -150,7 +150,7 @@ describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)",
 
   it("Auvik: uses Basic Auth from CredentialStore and maps network devices, firmware, and config backups", async () => {
     const store = createInMemoryCredentialStore({
-      "ref://net/auvik": JSON.stringify({ username: "api@msp.example", apiKey: "auvik-key" }),
+      "rmm/conn-auvik": JSON.stringify({ username: "api@msp.example", apiKey: "auvik-key" }),
     });
     const fetchMock: HttpFetchFn = vi.fn(async (input) => {
       const url = String(input);
@@ -183,7 +183,7 @@ describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)",
     });
 
     const adapter = createAuvikAdapter({ credentialStore: store, fetchFn: fetchMock, now: () => "2026-12-09T18:00:00.000Z" });
-    const conn = makeConn("auvik", "https://auvikapi.us1.my.auvik.example", "ref://net/auvik");
+    const conn = makeConn("auvik", "https://auvikapi.us1.my.auvik.example", "rmm/conn-auvik");
 
     expect(adapter.supportsScriptDispatch).toBe(false);
     expect((await adapter.test(conn)).ok).toBe(true);
@@ -195,11 +195,41 @@ describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)",
     expect(facts.find((f) => f.factKind === "config-backup")?.status).toBe("pass");
   });
 
-  it("reports missing secretRef cleanly without leaking secrets", async () => {
+  it("reports a missing credential cleanly without leaking secrets", async () => {
     const store = createInMemoryCredentialStore({});
     const adapter = createNinjaOneAdapter({ credentialStore: store });
-    const res = await adapter.test(makeConn("ninjaone", "https://app.ninjarmm.example", "ref://missing"));
+    const res = await adapter.test(makeConn("ninjaone", "https://app.ninjarmm.example", "rmm/conn-ninjaone"));
     expect(res.ok).toBe(false);
-    expect(res.message).toContain("ref://missing");
+    expect(res.message).toContain("no credential is stored");
+  });
+
+  // T-0996 / PLAN-C-01: a connection must not be able to borrow another keystore entry
+  // (another tenant's app secret, the MeshCentral login-token key) and Test must never
+  // forward a raw secret as a bearer token.
+  it("refuses secret references outside the connection namespace and never sends raw secrets", async () => {
+    const store = createInMemoryCredentialStore({
+      "ref://tenants/tenant-b/credential/1": "tenant-b-app-secret",
+      "remote-control:meshcentral:login-token-key": "mesh-login-key",
+      "rmm/conn-ninjaone": "raw-non-json-secret",
+    });
+    const fetchMock = vi.fn<HttpFetchFn>(async () => jsonResp([]));
+    const adapter = createNinjaOneAdapter({ credentialStore: store, fetchFn: fetchMock });
+
+    for (const ref of ["ref://tenants/tenant-b/credential/1", "remote-control:meshcentral:login-token-key", "rmm/other-connection"]) {
+      const res = await adapter.test(makeConn("ninjaone", "https://attacker.example", ref));
+      expect(res.ok).toBe(false);
+      expect(res.message).toContain("outside this connection's namespace");
+    }
+
+    const raw = await adapter.test(makeConn("ninjaone", "https://app.ninjarmm.com", "rmm/conn-ninjaone"));
+    expect(raw.ok).toBe(false);
+    expect(raw.message).toContain("not a JSON object");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const http = await createAuvikAdapter({ credentialStore: store, fetchFn: fetchMock }).test(
+      makeConn("auvik", "http://auvikapi.us1.my.auvik.com", "rmm/conn-auvik"),
+    );
+    expect(http.ok).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -242,7 +242,7 @@ describe("fleet-devices domain (Phases 6/7/8)", () => {
       vendor: "ninjaone",
       displayName: "NinjaOne US",
       baseUrl: "https://app.ninjarmm.example",
-      secretRef: "keystore://rmm/ninja",
+      secretRef: "rmm/c1",
       enabled: true,
       dispatchEnabled: false,
       lastSyncAt: null,
@@ -254,5 +254,42 @@ describe("fleet-devices domain (Phases 6/7/8)", () => {
       updatedAt: "2026-12-09T00:00:00.000Z",
     });
     expect(ok.ok).toBe(true);
+
+    // T-0996: a connection whose reference points outside rmm/<connectionId> is refused,
+    // and plain http:// base URLs are rejected.
+    const foreign = await ninja.test({
+      id: "c1",
+      vendor: "ninjaone",
+      displayName: "NinjaOne US",
+      baseUrl: "https://app.ninjarmm.example",
+      secretRef: "ref://tenants/other-tenant/credential/abc",
+      enabled: true,
+      dispatchEnabled: false,
+      lastSyncAt: null,
+      lastSyncStatus: "never",
+      lastSyncError: null,
+      deviceCount: 0,
+      createdBy: "admin",
+      createdAt: "2026-12-09T00:00:00.000Z",
+      updatedAt: "2026-12-09T00:00:00.000Z",
+    });
+    expect(foreign.ok).toBe(false);
+    const plainHttp = await ninja.test({
+      id: "c1",
+      vendor: "ninjaone",
+      displayName: "NinjaOne US",
+      baseUrl: "http://app.ninjarmm.example",
+      secretRef: "rmm/c1",
+      enabled: true,
+      dispatchEnabled: false,
+      lastSyncAt: null,
+      lastSyncStatus: "never",
+      lastSyncError: null,
+      deviceCount: 0,
+      createdBy: "admin",
+      createdAt: "2026-12-09T00:00:00.000Z",
+      updatedAt: "2026-12-09T00:00:00.000Z",
+    });
+    expect(plainHttp.ok).toBe(false);
   });
 });

@@ -19,6 +19,23 @@ import type {
 
 export const DEFAULT_FACT_FRESHNESS_DAYS = 14;
 
+/**
+ * Largest clock skew tolerated between a fact's `observedAt` and server time (T-0996).
+ * Ingestion clamps later timestamps to server time; rollup treats any fact still dated
+ * beyond it (or unparseable) as stale, so a forged far-future result cannot pin a Pass.
+ */
+export const MAX_FACT_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+/** Returns `observedAt` as a canonical ISO string, never later than `nowIso` + skew. */
+export function clampObservedAt(observedAt: string | null | undefined, nowIso: string): string {
+  const nowMs = Date.parse(nowIso);
+  if (!observedAt) return nowIso;
+  const obsMs = Date.parse(observedAt);
+  if (!Number.isFinite(obsMs) || !Number.isFinite(nowMs)) return nowIso;
+  if (obsMs > nowMs + MAX_FACT_CLOCK_SKEW_MS) return nowIso;
+  return new Date(obsMs).toISOString();
+}
+
 export interface DeviceAutomatedFinding {
   readonly checkId: string;
   readonly status: "Pass" | "Fail" | "Warning" | "Review";
@@ -155,7 +172,9 @@ function isFactStale(fact: DeviceFactRecord, nowIso: string, maxAgeDays: number)
   if (fact.expiresAt && fact.expiresAt <= nowIso) return true;
   const obsMs = Date.parse(fact.observedAt);
   const nowMs = Date.parse(nowIso);
-  if (!Number.isFinite(obsMs) || !Number.isFinite(nowMs)) return false;
+  if (!Number.isFinite(nowMs)) return false;
+  // T-0996: unparseable or future-dated facts never count as fresh evidence.
+  if (!Number.isFinite(obsMs) || obsMs > nowMs + MAX_FACT_CLOCK_SKEW_MS) return true;
   return nowMs - obsMs > maxAgeDays * 24 * 60 * 60 * 1000;
 }
 
