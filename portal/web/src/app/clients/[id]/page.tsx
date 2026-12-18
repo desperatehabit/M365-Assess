@@ -14,6 +14,7 @@ import {
 } from "@m365-assess/contracts/clients";
 import type { AgentRecord, CreatedAgentEnrolmentToken } from "@m365-assess/contracts/fleet-devices";
 import { TenantEnvironmentProfilePanel } from "../../../components/TenantEnvironmentProfilePanel";
+import { CLIENT_SCOPE_FRAMEWORKS } from "../../../lib/complianceFrameworks";
 import { setCurrentClientId } from "../../../lib/client-preference";
 import {
   fetchClient,
@@ -37,15 +38,8 @@ interface RawTenantOption {
   readonly environment: string;
 }
 
-const COMMON_FRAMEWORKS = [
-  { id: "cis-controls-v8", label: "CIS Controls v8 (IG1/IG2)" },
-  { id: "cmmc", label: "CMMC 2.0 Level 2 (NIST 800-171)" },
-  { id: "cis-m365", label: "CIS Microsoft 365 Benchmark" },
-  { id: "hipaa", label: "HIPAA Security Rule" },
-  { id: "pci-dss", label: "PCI DSS v4" },
-  { id: "soc2", label: "SOC 2 Type II" },
-  { id: "iso-27001", label: "ISO 27001 / 27002" },
-] as const;
+// Real catalog framework IDs: the BFF resolves per-framework scopes by exact ID (T-0998).
+const COMMON_FRAMEWORKS = CLIENT_SCOPE_FRAMEWORKS;
 
 const pageStyle: CSSProperties = {
   padding: "32px",

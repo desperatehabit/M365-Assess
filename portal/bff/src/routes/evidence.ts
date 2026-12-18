@@ -30,7 +30,7 @@ import { enrichArtifactsWithFreshness, summarizeEvidenceLibrary } from "../domai
 import { EvidenceIntegrityError, type EvidenceBlobStore } from "../domain/evidence/storage.js";
 import type { LoadedFrameworkCatalog } from "../domain/frameworks/catalog.js";
 import { AppError, ErrorCodes } from "../errors.js";
-import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import { requireScopeAccess, type Caller, type ScopeAccessCheck } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const EVIDENCE_LIBRARY_PATH = "/v1/tenants/:tenantId/evidence";
@@ -91,6 +91,8 @@ export interface EvidenceStore extends EvidenceCaptureStore {
 }
 
 export interface EvidenceRouteOptions {
+  /** Client-aware scope guard (T-0998): accepts a Client ID the caller reaches via any of its tenants. */
+  readonly canAccessScope?: ScopeAccessCheck;
   readonly store: EvidenceStore;
   readonly blobs: EvidenceBlobStore;
   readonly runs: CisRunSource;
@@ -154,7 +156,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, EVIDENCE_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const frameworkId = ctx.query?.get("frameworkId")?.trim() || undefined;
     const controlId = ctx.query?.get("controlId")?.trim() || undefined;
@@ -191,7 +193,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, EVIDENCE_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     const filename = typeof body["filename"] === "string" ? body["filename"].trim() : "";
@@ -282,7 +284,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     await authorize(options, caller, EVIDENCE_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
     const artifactId = requireParam(ctx, "artifactId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const artifact = await options.store.getArtifact(tenantId, artifactId);
     if (!artifact) {
@@ -319,16 +321,16 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, EVIDENCE_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
-    const runs = (await options.runs.listRuns(tenantId)).slice(0, MAX_COLLECT_RUNS);
+    const runs = (await options.runs.listRuns(tenantId, caller)).slice(0, MAX_COLLECT_RUNS);
     const catalogs = options.catalogs();
     let createdCount = 0;
     let deduplicatedCount = 0;
     let linkedControlsCount = 0;
 
     for (const run of runs) {
-      const findings = await options.runs.listFindings(tenantId, run.id);
+      const findings = await options.runs.listFindings(tenantId, run.id, caller);
       if (findings.length === 0) continue;
       const summary = await captureRunEvidence({
         tenantId,
@@ -361,7 +363,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, EVIDENCE_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const policies = await options.store.listPolicies(tenantId);
     const tenantPolicy = policies.find((p) => p.frameworkId === "*" && p.controlId === "*");
@@ -379,7 +381,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, EVIDENCE_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     const frameworkId = typeof body["frameworkId"] === "string" && body["frameworkId"].trim() ? body["frameworkId"].trim() : "*";
@@ -427,7 +429,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, EVIDENCE_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     const frameworkId = typeof body["frameworkId"] === "string" ? body["frameworkId"].trim() : "";
@@ -486,7 +488,7 @@ export function createEvidenceRoutes(options: EvidenceRouteOptions): Route[] {
     await authorize(options, caller, EVIDENCE_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
     const exportId = requireParam(ctx, "exportId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const record = await options.store.getExport(tenantId, exportId);
     if (!record) {

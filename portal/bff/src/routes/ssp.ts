@@ -28,7 +28,7 @@ import { renderSspDocx } from "../domain/ssp/document-docx.js";
 import { renderSspHtml } from "../domain/ssp/document-html.js";
 import { baseCheckId, buildSspView, type SspFindingInput, type SspRunFindings } from "../domain/ssp/merge.js";
 import { AppError, ErrorCodes } from "../errors.js";
-import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import { requireScopeAccess, type Caller, type ScopeAccessCheck } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const SSP_PATH = "/v1/tenants/:tenantId/ssp";
@@ -42,6 +42,12 @@ export const SSP_DOCUMENT_PATH = "/v1/tenants/:tenantId/ssp/document";
 export const SSP_MAX_RUNS_READ = 20;
 const MAX_BULK_PRACTICES = 200;
 const MAX_BULK_OBJECTIVES = 320;
+
+/**
+ * Catalog framework ID the SSP rolls up (src/M365-Assess/controls/frameworks/cmmc.json).
+ * Client Hub per-framework tenant scopes are saved under the same ID (T-0998).
+ */
+export const SSP_FRAMEWORK_ID = "cmmc";
 
 export const SSP_PERMISSIONS = {
   read: "Compliance.Ssp.Read",
@@ -79,17 +85,19 @@ export interface SspStore {
 }
 
 export interface SspFindingsSource {
-  latestRunId(tenantId: string): Promise<string | null>;
-  listFindings(tenantId: string, runId: string): Promise<readonly SspFindingInput[]>;
+  latestRunId(tenantId: string, caller?: Caller): Promise<string | null>;
+  listFindings(tenantId: string, runId: string, caller?: Caller): Promise<readonly SspFindingInput[]>;
 }
 
 export interface SspRunSource {
-  /** Finished runs that hold results, newest first. */
-  listRuns(tenantId: string): Promise<readonly CisRunRef[]>;
-  listFindings(tenantId: string, runId: string): Promise<readonly SspFindingInput[]>;
+  /** Finished runs that hold results, newest first; `caller` limits a Client to the tenants they may see. */
+  listRuns(tenantId: string, caller?: Caller): Promise<readonly CisRunRef[]>;
+  listFindings(tenantId: string, runId: string, caller?: Caller): Promise<readonly SspFindingInput[]>;
 }
 
 export interface SspRouteOptions {
+  /** Client-aware scope guard (T-0998): accepts a Client ID the caller reaches via any of its tenants. */
+  readonly canAccessScope?: ScopeAccessCheck;
   readonly store: SspStore;
   readonly findings: SspFindingsSource;
   /** Optional multi-run source so partial section re-assessments do not blank other practices. */
@@ -190,11 +198,11 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, permission);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
     return { caller, tenantId };
   }
 
-  async function loadView(tenantId: string): Promise<SspDocumentView> {
+  async function loadView(tenantId: string, caller?: Caller): Promise<SspDocumentView> {
     const practiceChecks = options.practiceChecks();
     const [responses, objectiveResponses, profile, tenantName] = await Promise.all([
       options.store.listPracticeResponses(tenantId),
@@ -204,7 +212,7 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
     ]);
 
     if (options.runs) {
-      const runs = await options.runs.listRuns(tenantId);
+      const runs = await options.runs.listRuns(tenantId, caller);
       const waiting = new Set<string>();
       for (const checks of practiceChecks.values()) {
         for (const checkId of checks) waiting.add(checkId);
@@ -212,7 +220,7 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       const current: SspRunFindings[] = [];
       for (const run of runs.slice(0, SSP_MAX_RUNS_READ)) {
         if (waiting.size === 0) break;
-        const runFindings = await options.runs.listFindings(tenantId, run.id);
+        const runFindings = await options.runs.listFindings(tenantId, run.id, caller);
         current.push({ run, findings: runFindings });
         for (const finding of runFindings) waiting.delete(baseCheckId(finding.checkId));
       }
@@ -232,8 +240,8 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       });
     }
 
-    const runId = await options.findings.latestRunId(tenantId);
-    const findings = runId ? await options.findings.listFindings(tenantId, runId) : [];
+    const runId = await options.findings.latestRunId(tenantId, caller);
+    const findings = runId ? await options.findings.listFindings(tenantId, runId, caller) : [];
     return buildSspView({
       tenantId,
       tenantName,
@@ -274,8 +282,8 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       method: "GET",
       path: SSP_PATH,
       handler: async (ctx): Promise<RouteResponse> => {
-        const { tenantId } = await scopedTenant(ctx, SSP_PERMISSIONS.read);
-        return { status: 200, body: await loadView(tenantId), headers: { "Cache-Control": "no-store" } };
+        const { tenantId, caller } = await scopedTenant(ctx, SSP_PERMISSIONS.read);
+        return { status: 200, body: await loadView(tenantId, caller), headers: { "Cache-Control": "no-store" } };
       },
     },
     {
@@ -542,10 +550,10 @@ export function createSspRoutes(options: SspRouteOptions): Route[] {
       method: "GET",
       path: SSP_DOCUMENT_PATH,
       handler: async (ctx): Promise<RouteResponse> => {
-        const { tenantId } = await scopedTenant(ctx, SSP_PERMISSIONS.read);
+        const { tenantId, caller } = await scopedTenant(ctx, SSP_PERMISSIONS.read);
         const format = ctx.query.get("format") ?? "docx";
         if (format !== "docx" && format !== "html") throw invalid("format", "format must be docx or html");
-        const view = await loadView(tenantId);
+        const view = await loadView(tenantId, caller);
         const stamp = view.generatedAt.slice(0, 10);
         if (format === "html") {
           return {

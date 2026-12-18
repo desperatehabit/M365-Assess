@@ -31,6 +31,8 @@ import {
   type RemediationActionItem,
   type RemediationInputPicker,
 } from "../../lib/remediationApi";
+import { useScopeM365Tenant } from "../../lib/scopeTenants";
+import { M365TenantPicker } from "../compliance-worksheet/M365TenantPicker";
 import {
   clearSspObjective,
   clearSspPractice,
@@ -313,6 +315,8 @@ function Tile({ label, value, sub }: { readonly label: string; readonly value: s
 
 interface SspRemediationBridge {
   readonly enabled: boolean;
+  /** The real M365 tenant remediation targets (never the Client scope ID). */
+  readonly m365TenantId: string;
   readonly planId: string | null;
   readonly planStale: boolean;
   readonly planGenerating: boolean;
@@ -891,7 +895,7 @@ function PracticeCard({
 
           {remediation?.enabled && (
             <InlineRemediationPanel
-              tenantId={tenantId}
+              tenantId={remediation.m365TenantId}
               item={remediationItem}
               planId={remediation.planId}
               planStale={remediation.planStale}
@@ -1079,10 +1083,14 @@ export function SspQuestionnaire({
     void load();
   }, [load]);
 
-  const remediationEnabled = enableRemediation || canPlan || canApply || canCreateRun;
+  const remediationRequested = enableRemediation || canPlan || canApply || canCreateRun;
+  // `tenantId` is the SSP scope (often a Client ID); remediation plans and re-assess runs
+  // target a real M365 tenant of that scope, the CUI enclave first (T-0998).
+  const m365 = useScopeM365Tenant(tenantId, { frameworkId: "cmmc", fetcher });
+  const remediationEnabled = remediationRequested && Boolean(m365.tenantId);
 
   const rem = useWorksheetRemediation<SspDocumentView>({
-    tenantId,
+    tenantId: m365.tenantId,
     enabled: remediationEnabled,
     canPlan,
     canApply,
@@ -1166,6 +1174,7 @@ export function SspQuestionnaire({
 
   const remediationBridge: SspRemediationBridge = {
     enabled: rem.enabled,
+    m365TenantId: m365.tenantId,
     planId: rem.planId,
     planStale: rem.planStale,
     planGenerating: rem.planGenerating,
@@ -1331,6 +1340,7 @@ export function SspQuestionnaire({
           <a style={linkButtonStyle} href={sspDocumentHref(tenantId, "html")} target="_blank" rel="noreferrer">
             Open SSP (HTML)
           </a>
+          {remediationRequested && <M365TenantPicker state={m365} testIdPrefix="ssp" />}
         </div>
       </header>
 
@@ -1854,7 +1864,7 @@ export function SspQuestionnaire({
       {rem.applyModal && rem.planId && (
         <ApplyActionDialog
           planId={rem.planId}
-          tenantId={tenantId}
+          tenantId={m365.tenantId}
           actions={rem.applyModal.actions}
           initialDryRun={rem.applyModal.dryRun}
           fetcher={fetcher}

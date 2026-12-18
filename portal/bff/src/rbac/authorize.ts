@@ -50,6 +50,26 @@ export function requireTenantInScope(caller: Caller, tenantId: string): void {
   }
 }
 
+/**
+ * Decides whether a caller may reach a compliance scope ID, which is either an M365
+ * tenant ID or a Client ID (T-0998). The app wires the client-aware resolver in;
+ * without one the check is the plain tenant-scope match.
+ */
+export type ScopeAccessCheck = (caller: Caller, scopeId: string) => boolean;
+
+/** Tenant-scope guard for compliance routes keyed by a Client ID or a tenant ID. */
+export function requireScopeAccess(caller: Caller, scopeId: string, check?: ScopeAccessCheck): void {
+  if (!check) {
+    requireTenantInScope(caller, scopeId);
+    return;
+  }
+  if (!check(caller, scopeId)) {
+    throw new AppError(RbacErrorCodes.forbidden, "tenant is outside the caller scope", 403, [
+      { field: "tenantId", reason: "out_of_scope" },
+    ]);
+  }
+}
+
 export const RunActions = Object.freeze({
   read: RunPermissions.read,
   create: RunPermissions.create,

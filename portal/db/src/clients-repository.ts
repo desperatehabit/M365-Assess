@@ -111,6 +111,54 @@ export interface ClientsRepository {
   deleteFrameworkScope(clientId: string, frameworkId: string, actor: string, timestamp?: string): boolean;
   resolveInScopeTenantIds(clientId: string, frameworkId?: string): string[];
   getClientSummaryCounts(clientId: string): ClientSummaryCounts;
+  /** True when `clientId` names a live (not soft-deleted) client. Cheap: no hydration. */
+  clientExists(clientId: string): boolean;
+  /** The live client that owns an M365 tenant, if any. Cheap: no hydration. */
+  findOwningClientId(tenantId: string): string | undefined;
+  /** Moves a linked tenant's client-level compliance rows onto the client (see migration 0154). */
+  adoptTenantComplianceData(clientId: string, tenantId: string): ComplianceAdoptionResult;
+}
+
+/**
+ * Tables whose scope key is client-level once a tenant belongs to a client (migration 0154).
+ * Child tables keyed by a parent row ID follow their parent and are not listed.
+ */
+export const CLIENT_SCOPED_COMPLIANCE_TABLES: readonly { readonly table: string; readonly column: string }[] =
+  Object.freeze([
+    { table: "ssp_profiles", column: "tenantId" },
+    { table: "ssp_practice_responses", column: "tenantId" },
+    { table: "ssp_objective_responses", column: "tenantId" },
+    { table: "tenant_environment_profile", column: "tenantId" },
+    { table: "framework_control_decisions", column: "tenantId" },
+    { table: "tenant_framework_enrolments", column: "tenantId" },
+    { table: "evidence_artifacts", column: "tenantId" },
+    { table: "evidence_policies", column: "tenantId" },
+    { table: "evidence_exports", column: "tenantId" },
+    { table: "policy_documents", column: "tenantId" },
+    { table: "poam_items", column: "tenantId" },
+  ]);
+
+export interface ComplianceAdoptionResult {
+  /** Rows moved from the tenant key to the client key, per table. */
+  readonly moved: Readonly<Record<string, number>>;
+  /** Rows left under the tenant key because the client already held the same key. */
+  readonly retained: Readonly<Record<string, number>>;
+}
+
+/**
+ * Catalog framework IDs (src/M365-Assess/controls/frameworks/*.json) for IDs that earlier
+ * builds stored or looked up. Client Hub saved `cis-m365`; SSP looked up `cmmc-2.0-l2`.
+ */
+const FRAMEWORK_ID_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  "cis-m365": "cis-m365-v6",
+  "cmmc-2.0-l2": "cmmc",
+  "cmmc-l2": "cmmc",
+});
+
+/** Maps a legacy or aliased framework ID onto its catalog ID; other IDs pass through trimmed. */
+export function canonicalFrameworkId(frameworkId: string): string {
+  const trimmed = frameworkId.trim();
+  return FRAMEWORK_ID_ALIASES[trimmed.toLowerCase()] ?? trimmed;
 }
 
 function nowIso(): string {
@@ -608,6 +656,21 @@ export class SqliteClientsRepository implements ClientsRepository {
         );
 
       const saved = this.listClientTenants(input.clientId).find((l) => l.tenantId === input.tenantId)!;
+      // A newly linked tenant's compliance rows move to the client so they stay visible
+      // under the client scope (same rule as migration 0154).
+      const adoption = existingLink ? null : this.adoptTenantComplianceData(input.clientId, input.tenantId);
+      if (adoption && (Object.keys(adoption.moved).length > 0 || Object.keys(adoption.retained).length > 0)) {
+        this.writeAudit(
+          "client.tenant.adopt_compliance_data",
+          input.clientId,
+          input.actor,
+          "client_tenant",
+          input.tenantId,
+          null,
+          adoption,
+          timestamp,
+        );
+      }
       this.writeAudit(
         existingLink ? "client.tenant.update" : "client.tenant.link",
         input.clientId,
@@ -670,10 +733,11 @@ export class SqliteClientsRepository implements ClientsRepository {
 
   upsertFrameworkScope(input: ClientFrameworkScopeInput): ClientFrameworkScopeRecord {
     const timestamp = input.timestamp ?? nowIso();
+    const frameworkId = canonicalFrameworkId(input.frameworkId);
     const tx = this.db.transaction(() => {
       const before = this.db
         .prepare("SELECT * FROM client_framework_scopes WHERE client_id = ? AND framework_id = ?")
-        .get(input.clientId, input.frameworkId) as Row | undefined;
+        .get(input.clientId, frameworkId) as Row | undefined;
 
       const linkedSet = new Set(this.listClientTenants(input.clientId).map((t) => t.tenantId));
       const cleanIds = [...new Set(input.tenantIds.map((id) => id.trim()).filter((id) => linkedSet.has(id)))];
@@ -690,7 +754,7 @@ export class SqliteClientsRepository implements ClientsRepository {
         )
         .run(
           input.clientId,
-          input.frameworkId,
+          frameworkId,
           JSON.stringify(cleanIds),
           input.enclaveOnly ? 1 : 0,
           input.actor,
@@ -699,7 +763,7 @@ export class SqliteClientsRepository implements ClientsRepository {
 
       const afterRow = this.db
         .prepare("SELECT * FROM client_framework_scopes WHERE client_id = ? AND framework_id = ?")
-        .get(input.clientId, input.frameworkId) as Row;
+        .get(input.clientId, frameworkId) as Row;
       const after = this.mapFrameworkScope(afterRow);
 
       this.writeAudit(
@@ -707,7 +771,7 @@ export class SqliteClientsRepository implements ClientsRepository {
         input.clientId,
         input.actor,
         "client_framework_scope",
-        input.frameworkId,
+        frameworkId,
         before ? this.mapFrameworkScope(before) : null,
         after,
         timestamp,
@@ -717,7 +781,8 @@ export class SqliteClientsRepository implements ClientsRepository {
     return tx();
   }
 
-  deleteFrameworkScope(clientId: string, frameworkId: string, actor: string, timestamp = nowIso()): boolean {
+  deleteFrameworkScope(clientId: string, rawFrameworkId: string, actor: string, timestamp = nowIso()): boolean {
+    const frameworkId = canonicalFrameworkId(rawFrameworkId);
     const tx = this.db.transaction(() => {
       const beforeRow = this.db
         .prepare("SELECT * FROM client_framework_scopes WHERE client_id = ? AND framework_id = ?")
@@ -741,6 +806,47 @@ export class SqliteClientsRepository implements ClientsRepository {
     return tx();
   }
 
+  clientExists(clientId: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 AS found FROM clients WHERE id = ? AND deleted_at IS NULL")
+      .get(clientId) as { found?: number } | undefined;
+    return row?.found === 1;
+  }
+
+  findOwningClientId(tenantId: string): string | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT ct.client_id
+         FROM client_tenants ct
+         INNER JOIN clients c ON c.id = ct.client_id
+         WHERE ct.tenant_id = ? AND c.deleted_at IS NULL`,
+      )
+      .get(tenantId) as { client_id?: string } | undefined;
+    return row?.client_id ?? undefined;
+  }
+
+  adoptTenantComplianceData(clientId: string, tenantId: string): ComplianceAdoptionResult {
+    const moved: Record<string, number> = {};
+    const retained: Record<string, number> = {};
+    if (!clientId || !tenantId || clientId === tenantId) return { moved, retained };
+    const tx = this.db.transaction(() => {
+      for (const { table, column } of CLIENT_SCOPED_COMPLIANCE_TABLES) {
+        // UPDATE OR IGNORE leaves a row in place when the client already holds the same key,
+        // so nothing the client recorded is overwritten and nothing is deleted.
+        const result = this.db
+          .prepare(`UPDATE OR IGNORE ${table} SET ${column} = ? WHERE ${column} = ?`)
+          .run(clientId, tenantId);
+        if (result.changes > 0) moved[table] = result.changes;
+        const left = this.db
+          .prepare(`SELECT COUNT(*) AS cnt FROM ${table} WHERE ${column} = ?`)
+          .get(tenantId) as { cnt?: number } | undefined;
+        if (Number(left?.cnt ?? 0) > 0) retained[table] = Number(left?.cnt ?? 0);
+      }
+    });
+    tx();
+    return { moved, retained };
+  }
+
   /**
    * Resolves which M365 tenant IDs contribute automated M365/Intune findings for a
    * client (and optionally a specific compliance framework):
@@ -753,7 +859,8 @@ export class SqliteClientsRepository implements ClientsRepository {
    *        marked `isCuiBoundary`, automatically default to the CUI boundary tenants!
    *      - Otherwise, include all linked tenants marked `inComplianceScope`.
    */
-  resolveInScopeTenantIds(clientId: string, frameworkId?: string): string[] {
+  resolveInScopeTenantIds(clientId: string, rawFrameworkId?: string): string[] {
+    const frameworkId = rawFrameworkId ? canonicalFrameworkId(rawFrameworkId) : undefined;
     const links = this.listClientTenants(clientId);
     if (links.length === 0) return [];
     const linkedSet = new Set(links.map((l) => l.tenantId));

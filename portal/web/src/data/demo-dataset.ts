@@ -2883,6 +2883,44 @@ export function resolveDemoResponse(url: string, method = "GET"): DemoResolvedRe
   }
 
   // ─── Clients, Tenants, Groups, Variables, GDAP ─────────────────────────────
+  // Client scope -> M365 tenants (T-0998): the demo client is Commercial + GCC High enclave.
+  if (pathname.startsWith("/v1/scopes/") && pathname.endsWith("/m365-tenants")) {
+    const scopeId = safeDecode(pathname.slice("/v1/scopes/".length, -"/m365-tenants".length));
+    const demoTenants = DEMO_TENANTS.slice(0, 2);
+    if (!scopeId.startsWith("cli_")) {
+      return {
+        status: 200,
+        body: {
+          scopeId,
+          kind: "tenant",
+          clientId: null,
+          tenants: [
+            { tenantId: scopeId, label: "", displayName: null, defaultDomain: null, role: null, isPrimary: true, isCuiBoundary: false, inComplianceScope: true },
+          ],
+          defaultTenantId: scopeId,
+        },
+      };
+    }
+    return {
+      status: 200,
+      body: {
+        scopeId,
+        kind: "client",
+        clientId: scopeId,
+        tenants: demoTenants.map((t, idx) => ({
+          tenantId: t.id,
+          label: idx === 0 ? "Corporate M365" : "GCC High CUI Enclave",
+          displayName: t.displayName,
+          defaultDomain: t.defaultDomain,
+          role: idx === 0 ? "commercial" : "gcc-high",
+          isPrimary: idx === 0,
+          isCuiBoundary: idx === 1,
+          inComplianceScope: true,
+        })),
+        defaultTenantId: demoTenants[1]?.id ?? demoTenants[0]?.id ?? null,
+      },
+    };
+  }
   if (pathname === "/v1/clients" || pathname.startsWith("/v1/clients/")) {
     const primaryDemoTenants = DEMO_TENANTS.slice(0, 2);
     const demoClients = [
