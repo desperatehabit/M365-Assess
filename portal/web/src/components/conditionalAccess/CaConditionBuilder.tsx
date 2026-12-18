@@ -240,7 +240,7 @@ export const CaConditionBuilder: React.FC<CaConditionBuilderProps> = ({
                 onClick={onQuickAddBreakGlass}
                 data-testid="quick-add-breakglass-btn"
               >
-                + Add Break-Glass Exclusion
+                + Exclude Global Administrator role
               </button>
             ) : null}
           </div>

@@ -110,7 +110,12 @@ export interface AppApprovalViewProps {
 
 async function listConsentRequests(tenantId: string, fetcher: Fetcher): Promise<ConsentRequestItem[]> {
   const res = await fetcher(`/v1/tenants/${encodeURIComponent(tenantId)}/consent-requests`);
-  if (!res.ok) throw new Error(`Failed to load consent requests: ${res.statusText}`);
+  if (!res.ok) {
+    // 501 consent.not_connected: no consent-request source is wired, so there is no
+    // list to show; surface the server's reason instead of "no pending requests".
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(body?.message ?? `Failed to load consent requests: ${res.statusText}`);
+  }
   const body = (await res.json()) as { items?: ConsentRequestItem[] };
   return body.items ?? [];
 }

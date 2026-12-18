@@ -3,6 +3,16 @@
 // Accepts deploy-drawer options: group/user handling, policy state (report-only default),
 // overwrite switch, disable-security-defaults switch, create-groups toggle.
 // Returns a plan preview before apply; enforces T-0282 guardrails; audits each created policy.
+// T-1001: every break-glass exclusion must resolve to an existing user in the tenant
+// (by object ID) before the plan or the deploy reaches Graph, so an unresolved or
+// placeholder value can never satisfy the lockout guardrail.
+import {
+  CA_BREAK_GLASS_UNRESOLVED,
+  CA_BREAK_GLASS_UNVERIFIABLE,
+  cleanIds,
+  findUnresolvedExclusions,
+  type CaExclusionDirectory,
+} from "../domain/ca-exclusion-resolution.js";
 import {
   validateCaPolicy,
   type CaPolicyPayload,
@@ -80,6 +90,8 @@ export interface CaTemplateDeployRouteOptions {
   readonly provider: CaTemplateDeployProvider;
   readonly resolveCaller: (ctx: RequestContext) => CaDeployCaller | undefined;
   readonly authorize?: CaDeployAuthorizer;
+  /** Tenant directory used to verify break-glass accounts. Without it, exclusions are refused. */
+  readonly directory?: CaExclusionDirectory;
 }
 
 function unauthenticatedError(): AppError {
@@ -169,8 +181,31 @@ export function createCaTemplateDeployRoute(options: CaTemplateDeployRouteOption
           : "enabledForReportingButNotEnforced";
 
       const breakGlassExclusions = Array.isArray(body.breakGlassExclusions)
-        ? body.breakGlassExclusions.map((x) => String(x))
+        ? cleanIds(body.breakGlassExclusions)
         : [];
+
+      if (breakGlassExclusions.length > 0) {
+        if (!options.directory) {
+          throw new AppError(
+            CA_BREAK_GLASS_UNVERIFIABLE,
+            "Break-glass accounts cannot be verified against the tenant directory, so the deploy is refused.",
+            400,
+            [{ field: "breakGlassExclusions", reason: "unverifiable" }],
+          );
+        }
+        const unresolved = await findUnresolvedExclusions(options.directory, tenantId, {
+          users: breakGlassExclusions,
+        });
+        if (unresolved.users.length > 0) {
+          throw new AppError(
+            CA_BREAK_GLASS_UNRESOLVED,
+            `Break-glass account not found in the tenant: ${unresolved.users.join(", ")}. ` +
+              "Use the object ID of an existing user account.",
+            400,
+            unresolved.users.map(() => ({ field: "breakGlassExclusions", reason: "unresolved" })),
+          );
+        }
+      }
 
       // Validate template with T-0282 guardrails
       const policyPayload: CaPolicyPayload = {

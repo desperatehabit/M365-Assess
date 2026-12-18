@@ -108,7 +108,7 @@ export default function FleetDashboardPage(): ReactElement {
             Fleet Dashboard
           </h1>
           <p style={{ margin: "6px 0 0 0", fontSize: "14px", color: "var(--muted)" }}>
-            At-a-glance security posture, compliance rates, and open alerts across all tenants in scope.
+            Microsoft Secure Score, assessment pass rates, and failed checks across all tenants in scope.
           </p>
         </div>
 

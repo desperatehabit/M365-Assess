@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import { CustomDashboard, type DashboardLayout } from "./CustomDashboard";
+import { CustomDashboard, renderCanvasWidget, type CustomDashboardPayload, type DashboardLayout } from "./CustomDashboard";
+import CustomDashboardPage from "../../app/dashboard/custom/page";
+import { setCurrentTenantId } from "../../lib/tenant-preference";
 import { WidgetPicker, type StockWidgetDefinition } from "./WidgetPicker";
 
 const SAMPLE_WIDGETS: StockWidgetDefinition[] = [
@@ -54,6 +56,7 @@ const SAMPLE_INITIAL_LAYOUT: DashboardLayout = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 afterEach(() => {
@@ -386,6 +389,103 @@ describe("Custom Dashboard Canvas and Editing (T-0068)", () => {
         expect(code, `${file} contains rgb color literal`).not.toMatch(/\brgba?\s*\(/i);
         expect(code, `${file} contains hsl color literal`).not.toMatch(/\bhsla?\s*\(/i);
       }
+    });
+  });
+});
+
+const CANVAS_PAYLOAD: CustomDashboardPayload = {
+  tenantInfo: null,
+  metrics: null,
+  assessment: null,
+  alerts: null,
+  score: { current: 40, max: 80, percentage: 50, measuredAt: "2026-09-26T12:00:00.000Z" },
+  authMethods: null,
+  mfa: null,
+  licenses: null,
+};
+
+function mockCanvasFetch(layoutTenantId: string | null) {
+  return vi.spyOn(global, "fetch").mockImplementation(async (url) => {
+    const u = String(url);
+    if (u.startsWith("/v1/dashboard/widgets")) {
+      return { ok: true, json: async () => ({ widgets: SAMPLE_WIDGETS }) } as Response;
+    }
+    if (u.startsWith("/v1/dashboard/layout")) {
+      return {
+        ok: true,
+        json: async () => ({ layout: { ...SAMPLE_INITIAL_LAYOUT, tenantId: layoutTenantId } }),
+      } as Response;
+    }
+    if (u.startsWith("/v1/dashboard/")) {
+      return { ok: true, json: async () => CANVAS_PAYLOAD } as Response;
+    }
+    return { ok: false, json: async () => ({}) } as Response;
+  });
+}
+
+describe("Custom dashboard widgets show real data or No data (T-1001)", () => {
+  it("renders No data, not placeholder content, when no tenant is selected", async () => {
+    mockCanvasFetch(null);
+    render(<CustomDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("widget-no-tenant-SecureScoreCard")).toBeDefined();
+    });
+    expect(screen.getByTestId("widget-no-tenant-SecureScoreCard").textContent).toContain("No data");
+    expect(screen.queryByText(/Secure Score Content/)).toBeNull();
+    expect(screen.queryByText(/Tenant Overview Content/)).toBeNull();
+  });
+
+  it("loads the selected tenant's dashboard payload and renders the real card", async () => {
+    const fetchSpy = mockCanvasFetch("tenant-a");
+    render(<CustomDashboard tenantId="tenant-a" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("secure-score-percentage").textContent).toBe("50%");
+    });
+    expect(fetchSpy).toHaveBeenCalledWith("/v1/dashboard/tenant-a");
+  });
+
+  it("shows No data with the reason when the tenant payload fails to load", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.startsWith("/v1/dashboard/widgets")) {
+        return { ok: true, json: async () => ({ widgets: SAMPLE_WIDGETS }) } as Response;
+      }
+      if (u.startsWith("/v1/dashboard/layout")) {
+        return { ok: true, json: async () => ({ layout: SAMPLE_INITIAL_LAYOUT }) } as Response;
+      }
+      return { ok: false, status: 500, json: async () => ({}) } as Response;
+    });
+    render(<CustomDashboard tenantId="tenant-a" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("widget-load-error-SecureScoreCard")).toBeDefined();
+    });
+    expect(screen.queryByTestId("secure-score-percentage")).toBeNull();
+  });
+
+  it("renderCanvasWidget never fabricates a value for an unknown or empty widget", () => {
+    render(<div>{renderCanvasWidget("UnknownWidget", "tenant-a", CANVAS_PAYLOAD, null)}</div>);
+    expect(screen.getByTestId("widget-unknown-UnknownWidget").textContent).toContain("No data");
+    cleanup();
+
+    render(<div>{renderCanvasWidget("MFACard", "tenant-a", CANVAS_PAYLOAD, null)}</div>);
+    expect(screen.getByTestId("widget-card-no-data").textContent).toBe("No data");
+  });
+
+  it("the custom dashboard page follows the tenant chosen in the shell selector (RUN-12)", async () => {
+    setCurrentTenantId("tenant-selected");
+    const fetchSpy = mockCanvasFetch("tenant-selected");
+
+    render(<CustomDashboardPage />);
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith("/v1/dashboard/layout?tenantId=tenant-selected");
+    });
+    expect(screen.getByTestId("custom-back-link").getAttribute("href")).toBe("/dashboard/tenant-selected");
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith("/v1/dashboard/tenant-selected");
     });
   });
 });

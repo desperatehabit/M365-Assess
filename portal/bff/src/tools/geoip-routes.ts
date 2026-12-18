@@ -1,5 +1,7 @@
 // GeoIP & domain-check routes (EPIC-040 SPEC §3.5, §6; T-0787).
-// GET /v1/geoip/{ip} looks an IP up in the offline GeoIP database. The domain
+// GET /v1/geoip/{ip} looks an IP up in the configured GeoIP source. With no source
+// configured it answers 501 geoip.not_configured (T-1001) instead of inventing a
+// result from a built-in table. The domain
 // check is a seam over the shared EPIC-034 domain-check service: until that
 // service is wired, the route answers 501 with a structured "not yet
 // available" error rather than a second DNS resolver.
@@ -9,7 +11,6 @@ import { UNAUTHENTICATED, type RequestContext, type Route, type RouteResponse } 
 import {
   GeoIpInvalidAddressError,
   GeoIpNotFoundError,
-  createGeoIpService,
   type GeoIpService,
 } from "./geoip-service.js";
 
@@ -20,6 +21,7 @@ export const TOOLS_READ_PERMISSION = "tools.read";
 
 export const GEOIP_INVALID_ADDRESS = "geoip.invalid_address";
 export const GEOIP_NOT_FOUND = "geoip.not_found";
+export const GEOIP_NOT_CONFIGURED = "geoip.not_configured";
 export const DOMAIN_CHECK_UNAVAILABLE = "domain_check.unavailable";
 
 export interface DomainCheckProvider {
@@ -27,6 +29,7 @@ export interface DomainCheckProvider {
 }
 
 export interface GeoipRouteOptions {
+  /** The configured GeoIP source; absent means the lookup answers 501. */
   readonly service?: GeoIpService;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
   readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
@@ -79,12 +82,20 @@ function requireParam(ctx: RequestContext, name: string): string {
 }
 
 export function createGeoipRoutes(options: GeoipRouteOptions): Route[] {
-  const service = options.service ?? createGeoIpService();
+  const service = options.service;
 
   const handler = async (ctx: RequestContext): Promise<RouteResponse> => {
     const caller = requireCaller(options.resolveCaller, ctx);
     await checkPermission(options.authorize, caller, TOOLS_READ_PERMISSION);
     const ip = requireParam(ctx, "ip");
+
+    if (service === undefined) {
+      throw new AppError(
+        GEOIP_NOT_CONFIGURED,
+        "No GeoIP database is configured for this portal, so IP lookups are unavailable.",
+        501,
+      );
+    }
 
     try {
       const result = await service.lookup(ip);
@@ -161,7 +172,8 @@ export const GEOIP_OPENAPI = {
           "400": { description: "The address is not a valid IP." },
           "401": { description: "Authentication is required." },
           "403": { description: "The caller lacks tools.read." },
-          "404": { description: "The address is valid but absent from the offline database." },
+          "404": { description: "The address is valid but absent from the configured GeoIP database." },
+          "501": { description: "No GeoIP database is configured (geoip.not_configured)." },
         },
       },
     },

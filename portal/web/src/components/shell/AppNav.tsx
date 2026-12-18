@@ -825,16 +825,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
           label: "Domain check",
           description: "Check DNS and mail records for a domain.",
         },
-        {
-          href: "/tools/ip-database",
-          label: "IP database",
-          description: "Look up service IP ranges and ownership.",
-        },
-        {
-          href: "/tools/app-approval",
-          label: "App approval",
-          description: "Review and approve app consent requests.",
-        },
       ],
     },
   ]),
@@ -859,6 +849,23 @@ export const PARKED_NAV_ITEMS: readonly NavItem[] = [
     href: "/integrations",
     label: "Integrations",
     description: "Connectors that exchange data with external systems.",
+  },
+];
+
+// T-1001: tools with no real data source in this build stay out of the nav. The IP
+// database has no GeoIP source configured (GET /v1/geoip answers 501), and App
+// approval reads no tenant consent requests (its routes answer 501). Move an entry
+// back into NAV_GROUPS once its source is wired.
+export const NOT_CONNECTED_NAV_ITEMS: readonly NavItem[] = [
+  {
+    href: "/tools/ip-database",
+    label: "IP database",
+    description: "GeoIP lookup for an IP address; needs a configured GeoIP source.",
+  },
+  {
+    href: "/tools/app-approval",
+    label: "App approval",
+    description: "Review and approve app consent requests; needs a consent-request source.",
   },
 ];
 

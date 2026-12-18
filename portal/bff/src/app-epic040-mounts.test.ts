@@ -195,12 +195,12 @@ describe("EPIC-040 Graph Explorer & Admin Tools routes are mounted (T-0870)", ()
     expect(body.code).toBe("breach.integration_not_configured");
   });
 
-  it("serves a GeoIP record and an individual domain check", async () => {
+  it("reports GeoIP as not configured (no built-in table, T-1001) and serves an individual domain check", async () => {
     const base = await serve();
 
     const geoip = await fetch(`${base}/v1/geoip/8.8.8.8`);
-    expect(geoip.status).toBe(200);
-    expect(await geoip.json()).toEqual(expect.objectContaining({ ip: "8.8.8.8", country: "US" }));
+    expect(geoip.status).toBe(501);
+    expect(await geoip.json()).toEqual(expect.objectContaining({ code: "geoip.not_configured" }));
 
     const check = await fetch(`${base}/v1/domain-check?domain=contoso.com`);
     expect(check.status).toBe(200);

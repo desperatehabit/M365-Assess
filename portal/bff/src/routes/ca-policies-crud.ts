@@ -3,7 +3,16 @@
 // Routes through plan preview (JSON diff), explicit confirmation, before/after capture, and audit.
 // Validates guardrails: hard-block on 'All users' + 'Block' without break-glass exclusion;
 // warns on 'All users' with no admin exclusion.
+// T-1001: when the hard-block guardrail applies, the user/group exclusions that satisfy it
+// must resolve to existing objects in the tenant (checked when a directory is wired).
 import {
+  CA_BREAK_GLASS_UNRESOLVED,
+  findUnresolvedExclusions,
+  type CaExclusionDirectory,
+} from "../domain/ca-exclusion-resolution.js";
+import {
+  isBlockControl,
+  targetsAllUsers,
   validateCaPolicy,
   type CaPolicyPayload,
   type ValidationIssue,
@@ -94,6 +103,8 @@ export interface CaPoliciesCrudRoutesOptions {
   readonly provider: CaPolicyCrudProvider;
   readonly resolveCaller: (ctx: RequestContext) => CaCrudCaller | undefined;
   readonly authorize?: CaCrudAuthorizer;
+  /** Tenant directory used to verify lockout-guardrail exclusions (T-1001). */
+  readonly directory?: CaExclusionDirectory;
 }
 
 function unauthenticatedError(): AppError {
@@ -160,6 +171,35 @@ async function authorizeWrite(
   }
 }
 
+/**
+ * For an "All users" + Block policy the exclusions are the only thing between the
+ * tenant and a lockout: every user/group exclusion must resolve in the directory.
+ */
+async function requireResolvedLockoutExclusions(
+  directory: CaExclusionDirectory | undefined,
+  tenantId: string,
+  policy: CaPolicyPayload,
+): Promise<void> {
+  if (!directory) return;
+  const users = policy.conditions?.users;
+  if (!targetsAllUsers(users) || !isBlockControl(policy.grantControls)) return;
+  const unresolved = await findUnresolvedExclusions(directory, tenantId, {
+    users: users?.excludeUsers ?? [],
+    groups: users?.excludeGroups ?? [],
+    allowUserTokens: true,
+  });
+  const missing = [...unresolved.users, ...unresolved.groups];
+  if (missing.length > 0) {
+    throw new AppError(
+      CA_BREAK_GLASS_UNRESOLVED,
+      `Exclusion not found in the tenant: ${missing.join(", ")}. ` +
+        "An 'All users' block policy needs exclusions that resolve to existing users or groups (by object ID).",
+      400,
+      [{ field: "conditions.users.excludeUsers", reason: "unresolved" }],
+    );
+  }
+}
+
 export function createCaPoliciesCrudRoutes(options: CaPoliciesCrudRoutesOptions): Route[] {
   return [
     // POST /v1/tenants/:tenantId/ca/policies - Create policy or preview plan
@@ -190,6 +230,7 @@ export function createCaPoliciesCrudRoutes(options: CaPoliciesCrudRoutesOptions)
             { field: firstErr.field ?? "policy", reason: firstErr.code },
           ]);
         }
+        await requireResolvedLockoutExclusions(options.directory, tenantId, policyPayload);
 
         const input: CaPolicyCreateInput = {
           ...policyPayload,
@@ -235,6 +276,7 @@ export function createCaPoliciesCrudRoutes(options: CaPoliciesCrudRoutesOptions)
             { field: firstErr.field ?? "policy", reason: firstErr.code },
           ]);
         }
+        await requireResolvedLockoutExclusions(options.directory, tenantId, policyPayload);
 
         const input: CaPolicyEditInput = {
           ...policyPayload,

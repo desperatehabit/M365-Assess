@@ -318,4 +318,59 @@ describe("frameworks routes", () => {
     expect(sshGap!.activeSources).toContain("agent");
     expect(sshGap!.manualTenantNames).toContain("Bravo Clinic");
   });
+
+  describe("run-scoped hub (RUN-11, T-1001)", () => {
+    const cisV8 = loadAllFrameworkCatalogs().find((c) => c.meta.frameworkId === "cis-controls-v8")!;
+    const checkIds = [...new Set(cisV8.controls.flatMap((c) => c.checks.map((ck) => ck.checkId)))];
+    const runOld = { id: "run-old", finishedAt: "2026-12-01T10:00:00.000Z", sections: ["Identity"] };
+    const runNew = { id: "run-new", finishedAt: "2026-12-08T10:00:00.000Z", sections: ["Identity"] };
+    const findingsFor = (status: string) =>
+      checkIds.map((checkId) => ({ checkId: `${checkId}.1`, status, controlName: checkId, currentValue: null }));
+    const findingsByRun: Record<string, ReturnType<typeof findingsFor>> = {
+      "run-old": findingsFor("Fail"),
+      "run-new": findingsFor("Pass"),
+    };
+
+    function hubRoutes(listed: (typeof runOld)[]) {
+      return createFrameworksRoutes({
+        store: memoryDecisions(),
+        runs: {
+          listRuns: async () => listed,
+          listFindings: async (_tenantId, runId) => findingsByRun[runId] ?? [],
+        },
+        getEnvironmentProfile: async (tenantId) => defaultTenantEnvironmentProfile(tenantId),
+        catalogs: () => loadAllFrameworkCatalogs(),
+        tenantName: async () => "Acme Corp",
+        resolveCaller: () => caller,
+        now: () => "2026-12-08T19:00:00.000Z",
+      });
+    }
+
+    function hubCtx(runId?: string): RequestContext {
+      const query = new URLSearchParams();
+      if (runId !== undefined) query.set("runId", runId);
+      return { ...ctx({ tenantId: "t-1" }), query } as RequestContext;
+    }
+
+    it("scores ?runId= through the same hub path as a tenant whose only run is that run", async () => {
+      const scoped = await findHandler(hubRoutes([runNew, runOld]), "GET", FRAMEWORKS_HUB_PATH)(hubCtx("run-old"));
+      const onlyOld = await findHandler(hubRoutes([runOld]), "GET", FRAMEWORKS_HUB_PATH)(hubCtx());
+      expect(scoped.status).toBe(200);
+      const scopedHub = scoped.body as FrameworkHubView;
+      expect(scopedHub.latestRun?.id).toBe("run-old");
+      expect(scopedHub.frameworks).toEqual((onlyOld.body as FrameworkHubView).frameworks);
+
+      // The default hub (no runId) reads the newest run, so its CIS v8 score differs here.
+      const merged = await findHandler(hubRoutes([runNew, runOld]), "GET", FRAMEWORKS_HUB_PATH)(hubCtx());
+      const cis = (view: FrameworkHubView) => view.frameworks.find((f) => f.framework.frameworkId === "cis-controls-v8")!;
+      expect(cis(merged.body as FrameworkHubView).summary.failed).toBe(0);
+      expect(cis(scopedHub).summary.failed).toBeGreaterThan(0);
+    });
+
+    it("answers 404 when runId is not a finished run of the tenant", async () => {
+      await expect(
+        findHandler(hubRoutes([runNew]), "GET", FRAMEWORKS_HUB_PATH)(hubCtx("run-missing")),
+      ).rejects.toMatchObject({ status: 404, code: "cis.run_not_found" });
+    });
+  });
 });

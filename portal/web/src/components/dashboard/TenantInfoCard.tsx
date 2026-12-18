@@ -48,20 +48,27 @@ export function TenantInfoCard(props: TenantInfoCardProps): ReactElement {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: "12px",
     padding: "8px 0",
     borderBottom: "1px solid var(--border)",
     fontSize: "13px",
+    minWidth: 0,
   };
 
   const labelStyle: CSSProperties = {
     color: "var(--muted)",
     fontWeight: 500,
+    flexShrink: 0,
   };
 
+  // Values wrap inside the card instead of pushing it wider than its grid track (RUN-12).
   const valueStyle: CSSProperties = {
     color: "var(--text)",
     fontWeight: 600,
     fontFamily: "var(--font-mono, monospace)",
+    minWidth: 0,
+    textAlign: "right",
+    overflowWrap: "anywhere",
   };
 
   return (

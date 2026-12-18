@@ -29,11 +29,11 @@ export interface TenantMetricsGridProps {
 }
 
 const DEFAULT_METRICS: readonly TenantMetricItem[] = [
-  { id: "score", label: "Security Score", value: "—", status: "neutral" },
+  { id: "score", label: "Assessment pass rate", value: "—", status: "neutral" },
   { id: "evaluated", label: "Evaluated Checks", value: "—", status: "neutral" },
   { id: "passed", label: "Passed Checks", value: "—", status: "pass" },
   { id: "failed", label: "Failed Checks", value: "—", status: "fail" },
-  { id: "critical-high", label: "Critical/High Alerts", value: "—", status: "fail" },
+  { id: "critical-high", label: "Critical/High Failed Checks", value: "—", status: "fail" },
   { id: "warnings", label: "Warnings & Review", value: "—", status: "warn" },
 ];
 
@@ -44,7 +44,7 @@ export function TenantMetricsGrid(props: TenantMetricsGridProps): ReactElement {
 
   const gridStyle: CSSProperties = {
     display: "grid",
-    gridTemplateColumns: "repeat(3, 1fr)",
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
     gridTemplateRows: "repeat(2, auto)",
     gap: "10px",
   };

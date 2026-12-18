@@ -1,10 +1,15 @@
 // Application approval — consent request decisions (EPIC-040 SPEC.md §3.3, §4.2,
 // §5, §6, §8; T-0786). Mounted by T-0870.
 //
-// Pending consent requests are read from the tenant; approve/deny is a tenant
+// Pending consent requests come from an injected request source; approve/deny is a tenant
 // write that routes through the EPIC-006 write boundary (an injected port),
 // persists a ConsentDecision through the injected SQLite-backed store, and
 // records an AuditEvent with before/after state. Deny requires a reason.
+//
+// T-1001: no consent-request source is wired in this build (the tenant's
+// appConsentRequests are never read). A service created without `requests` reports
+// `connected: false`, and the routes answer 501 instead of an empty list that would
+// read as "no pending requests".
 import type { ConsentDecisionRecord } from "@m365-assess/db";
 
 export const CONSENT_DECISION_APPROVE = "approve" as const;
@@ -12,6 +17,7 @@ export const CONSENT_DECISION_DENY = "deny" as const;
 export const CONSENT_REQUEST_NOT_FOUND = "consent.request_not_found";
 export const CONSENT_DECISION_INVALID = "consent.decision_invalid";
 export const CONSENT_REASON_REQUIRED = "consent.reason_required";
+export const CONSENT_NOT_CONNECTED = "consent.not_connected";
 
 export type ConsentDecisionValue = typeof CONSENT_DECISION_APPROVE | typeof CONSENT_DECISION_DENY;
 
@@ -98,10 +104,13 @@ export interface AppApprovalServiceOptions {
   readonly auditPort: ConsentAuditPort;
   readonly decisions: ConsentDecisionStore;
   readonly now?: () => Date;
+  /** The consent-request source. Absent means the service is not connected to a tenant store. */
   readonly requests?: readonly ConsentRequest[];
 }
 
 export interface AppApprovalService {
+  /** False when no consent-request source backs the service; routes then answer 501. */
+  readonly connected: boolean;
   list(tenantId: string): Promise<ConsentRequest[]>;
   decide(input: ConsentDecisionInput): Promise<ConsentDecisionResult>;
   listDecisions(tenantId: string): Promise<ConsentDecision[]>;
@@ -207,5 +216,5 @@ export function createAppApprovalService(options: AppApprovalServiceOptions): Ap
     return options.decisions.listConsentDecisions(tenantId);
   }
 
-  return { list, decide, listDecisions };
+  return { connected: options.requests !== undefined, list, decide, listDecisions };
 }

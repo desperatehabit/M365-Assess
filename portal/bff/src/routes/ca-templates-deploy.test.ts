@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
+import {
+  CA_BREAK_GLASS_UNRESOLVED,
+  CA_BREAK_GLASS_UNVERIFIABLE,
+  type CaExclusionDirectory,
+} from "../domain/ca-exclusion-resolution.js";
 import { AppError } from "../errors.js";
+import type { ResolvedDirectoryObject } from "./directory-resolve.js";
 import { tenantScope } from "../rbac/scope.js";
 import type { CaTemplate, CaTemplateRepository } from "../repository/ca-templates.js";
 import {
@@ -107,6 +113,35 @@ class FakeProvider implements CaTemplateDeployProvider {
   }
 }
 
+const BREAK_GLASS_USER_ID = "00000000-0000-4000-8000-0000000000b1";
+const GROUP_ID = "00000000-0000-4000-8000-0000000000c1";
+const UNKNOWN_ID = "00000000-0000-4000-8000-0000000000ff";
+
+/** Directory stub: one user and one group exist in the tenant. */
+class FakeDirectory implements CaExclusionDirectory {
+  readonly calls: Array<{ tenantId: string; ids: readonly string[] }> = [];
+
+  async resolveIds(tenantId: string, request: { ids: readonly string[] }) {
+    this.calls.push({ tenantId, ids: [...request.ids] });
+    const known: Record<string, ResolvedDirectoryObject> = {
+      [BREAK_GLASS_USER_ID]: { id: BREAK_GLASS_USER_ID, type: "user", displayName: "Emergency access", subtitle: null },
+      [GROUP_ID]: { id: GROUP_ID, type: "group", displayName: "Some group", subtitle: null },
+    };
+    return { tenantId, items: request.ids.flatMap((id) => (known[id] ? [known[id]!] : [])) };
+  }
+}
+
+function deployCtx(templateId: string, breakGlassExclusions: readonly string[], preview = true) {
+  return {
+    path: `/v1/ca-templates/${templateId}/deploy`,
+    method: "POST",
+    headers: {},
+    params: { id: templateId },
+    query: new URLSearchParams(),
+    body: { tenantId: TENANT, breakGlassExclusions, preview },
+  };
+}
+
 function makeOptions(
   repo: FakeRepo,
   provider: FakeProvider,
@@ -204,27 +239,71 @@ describe("CA Template Deploy Route (T-0286)", () => {
     ).rejects.toThrow(AppError);
   });
 
-  it("admits deploy on dangerous template when breakGlassExclusions provided", async () => {
+  it("admits deploy on dangerous template when the break-glass account resolves to a tenant user", async () => {
     const repo = new FakeRepo();
     const provider = new FakeProvider();
-    const route = createCaTemplateDeployRoute(makeOptions(repo, provider));
+    const directory = new FakeDirectory();
+    const route = createCaTemplateDeployRoute({ ...makeOptions(repo, provider), directory });
 
-    const response = await route.handler({
-      path: `/v1/ca-templates/${DANGEROUS_TEMPLATE.id}/deploy`,
-      method: "POST",
-      headers: {},
-      params: { id: DANGEROUS_TEMPLATE.id },
-      query: new URLSearchParams(),
-      body: {
-        tenantId: TENANT,
-        breakGlassExclusions: ["breakglass@contoso.com"],
-        preview: true,
-      },
-    });
+    const response = await route.handler(deployCtx(DANGEROUS_TEMPLATE.id, [BREAK_GLASS_USER_ID]));
 
     expect(response.status).toBe(200);
     expect(provider.planCalls).toHaveLength(1);
-    expect(provider.planCalls[0]!.options.breakGlassExclusions).toContain("breakglass@contoso.com");
+    expect(provider.planCalls[0]!.options.breakGlassExclusions).toEqual([BREAK_GLASS_USER_ID]);
+    expect(directory.calls).toEqual([{ tenantId: TENANT, ids: [BREAK_GLASS_USER_ID] }]);
+  });
+
+  describe("break-glass resolution (T-1001, MOCK-05)", () => {
+    it.each([
+      ["a UPN-style value that is not an object ID", "break-glass-placeholder@example.invalid"],
+      ["an object ID that does not exist in the tenant", UNKNOWN_ID],
+      ["an object ID that is a group, not a user", GROUP_ID],
+    ])("rejects %s before anything reaches the provider", async (_label, value) => {
+      const repo = new FakeRepo();
+      const provider = new FakeProvider();
+      const route = createCaTemplateDeployRoute({ ...makeOptions(repo, provider), directory: new FakeDirectory() });
+
+      for (const preview of [true, false]) {
+        const error = await route.handler(deployCtx(DANGEROUS_TEMPLATE.id, [value], preview)).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(AppError);
+        expect((error as AppError).status).toBe(400);
+        expect((error as AppError).code).toBe(CA_BREAK_GLASS_UNRESOLVED);
+      }
+      expect(provider.planCalls).toHaveLength(0);
+      expect(provider.execCalls).toHaveLength(0);
+    });
+
+    it("does not let an unresolved value satisfy the lockout guardrail even alongside a real one", async () => {
+      const repo = new FakeRepo();
+      const provider = new FakeProvider();
+      const route = createCaTemplateDeployRoute({ ...makeOptions(repo, provider), directory: new FakeDirectory() });
+
+      await expect(
+        route.handler(deployCtx(DANGEROUS_TEMPLATE.id, [BREAK_GLASS_USER_ID, UNKNOWN_ID], false)),
+      ).rejects.toMatchObject({ code: CA_BREAK_GLASS_UNRESOLVED, status: 400 });
+      expect(provider.execCalls).toHaveLength(0);
+    });
+
+    it("refuses break-glass exclusions when no directory is available to verify them", async () => {
+      const repo = new FakeRepo();
+      const provider = new FakeProvider();
+      const route = createCaTemplateDeployRoute(makeOptions(repo, provider));
+
+      await expect(route.handler(deployCtx(DANGEROUS_TEMPLATE.id, [BREAK_GLASS_USER_ID]))).rejects.toMatchObject({
+        code: CA_BREAK_GLASS_UNVERIFIABLE,
+        status: 400,
+      });
+      expect(provider.planCalls).toHaveLength(0);
+    });
+
+    it("ignores blank entries and still hard-blocks when nothing real is excluded", async () => {
+      const repo = new FakeRepo();
+      const provider = new FakeProvider();
+      const route = createCaTemplateDeployRoute({ ...makeOptions(repo, provider), directory: new FakeDirectory() });
+
+      await expect(route.handler(deployCtx(DANGEROUS_TEMPLATE.id, ["", "   "]))).rejects.toMatchObject({ status: 400 });
+      expect(provider.planCalls).toHaveLength(0);
+    });
   });
 
   it("returns 200 with plan preview when preview flag is true", async () => {

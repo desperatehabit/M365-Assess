@@ -12,7 +12,9 @@ export const GROUPS_USAGE_UNAUTHENTICATED = "request.unauthenticated";
 export interface GroupUsageSummary {
   readonly totalGroups: number;
   readonly ownerlessGroupsCount: number;
-  readonly inactiveGroupsCount: number;
+  /** Null when no activity source was readable: the worker never derives
+   *  inactivity from creation or renewal dates (T-1001). */
+  readonly inactiveGroupsCount: number | null;
   readonly totalGuestsCount: number;
   readonly totalMembersCount: number;
 }
@@ -57,7 +59,11 @@ export interface GroupUsageReport {
   readonly generatedAt: string;
   readonly inactiveDaysThreshold: number;
   readonly summary: GroupUsageSummary;
+  /** Stored membership history. Empty until the portal persists snapshots;
+   *  never synthesised (T-1001). */
   readonly membershipGrowth: readonly GroupMembershipGrowthPoint[];
+  /** Where last-activity dates came from, or "unavailable". */
+  readonly activitySource?: string;
   readonly ownerlessGroups: readonly OwnerlessGroupItem[];
   readonly inactiveGroups: readonly InactiveGroupItem[];
   readonly guestMetrics: GroupGuestMetrics;

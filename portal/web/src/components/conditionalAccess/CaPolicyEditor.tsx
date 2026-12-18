@@ -11,6 +11,20 @@ import type {
   CaPlan,
 } from "../../lib/caApi";
 import { CaConditionBuilder } from "./CaConditionBuilder";
+import { isGuid } from "../../lib/directoryApi";
+
+/** CA user tokens Graph accepts in excludeUsers that are not directory objects. */
+const EXCLUDE_USER_TOKENS = new Set(["guestsorexternalusers"]);
+
+/**
+ * Only object IDs (and Graph's user tokens) can exclude anyone; free text such as a
+ * typed UPN never counts toward the lockout guardrail (T-1001). The BFF then checks
+ * that each ID exists in the tenant before the policy is sent to Graph.
+ */
+export function countsAsExclusion(value: string): boolean {
+  const trimmed = value.trim();
+  return isGuid(trimmed) || EXCLUDE_USER_TOKENS.has(trimmed.toLowerCase());
+}
 
 export interface CaPolicyEditorProps {
   readonly tenantId?: string;
@@ -196,30 +210,29 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
   // Guardrail 1: All users + Block without break-glass exclusion is hard-blocked (SPEC §11.2)
   const isAllUsersTargeted = (users.includeUsers || []).includes("All");
   const hasExclusion =
-    (users.excludeUsers || []).length > 0 ||
-    (users.excludeGroups || []).length > 0 ||
-    (users.excludeRoles || []).length > 0;
+    (users.excludeUsers || []).some(countsAsExclusion) ||
+    (users.excludeGroups || []).some(countsAsExclusion) ||
+    (users.excludeRoles || []).some(countsAsExclusion);
   const isHardBlocked = isAllUsersTargeted && isBlock && !hasExclusion;
 
   // Guardrail 2: All users without admin exclusion warns (SPEC §4.3, §9)
   const hasAdminRoleExclusion = (users.excludeRoles || []).includes(GLOBAL_ADMIN_ROLE_ID);
   const showAdminExclusionWarning = isAllUsersTargeted && !hasAdminRoleExclusion && !isHardBlocked;
 
+  // Adds the Global Administrator role exclusion (a real, well-known role template ID).
+  // It never invents a break-glass user: pick the tenant's emergency-access account in
+  // "Excluded Users", which stores its object ID.
   const handleQuickAddBreakGlass = () => {
     const existingUsers = users.excludeUsers || [];
     const existingRoles = users.excludeRoles || [];
-    const nextUsers = existingUsers.includes("breakglass@contoso.com")
-      ? existingUsers
-      : [...existingUsers, "breakglass@contoso.com"];
     const nextRoles = existingRoles.includes(GLOBAL_ADMIN_ROLE_ID)
       ? existingRoles
       : [...existingRoles, GLOBAL_ADMIN_ROLE_ID];
 
     setUsers({
       ...users,
-      excludeUsers: nextUsers,
       excludeRoles: nextRoles,
-      summary: `All users (excludes ${nextUsers.length + nextRoles.length})`,
+      summary: `All users (excludes ${existingUsers.length + nextRoles.length})`,
     });
   };
 
@@ -342,7 +355,8 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
           <strong style={{ fontSize: "14px" }}>Hard-Block: Lockout Prevention</strong>
           <span>
             Cannot target <strong>All users</strong> with a <strong>Block</strong> control without
-            an explicit break-glass exclusion. Add a break-glass exclusion to proceed.
+            an explicit exclusion. Pick your break-glass user in Excluded Users (only accounts that resolve
+            in the tenant count), or exclude the Global Administrator role.
           </span>
           <div style={{ marginTop: "8px" }}>
             <button
@@ -357,7 +371,7 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
               onClick={handleQuickAddBreakGlass}
               data-testid="hardblock-quick-add-btn"
             >
-              + Add Break-Glass Exclusion
+              + Exclude Global Administrator role
             </button>
           </div>
         </div>
@@ -389,7 +403,7 @@ export const CaPolicyEditor: React.FC<CaPolicyEditorProps> = ({
             onClick={handleQuickAddBreakGlass}
             data-testid="warning-quick-add-btn"
           >
-            Exclude Break-Glass / Admins
+            Exclude Global Administrator role
           </button>
         </div>
       ) : null}

@@ -5,7 +5,14 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NAV_GROUPS, NAV_OPEN_GROUPS_KEY, PARKED_NAV_ITEMS, activeHref, groupForHref } from "./AppNav";
+import {
+  NAV_GROUPS,
+  NAV_OPEN_GROUPS_KEY,
+  NOT_CONNECTED_NAV_ITEMS,
+  PARKED_NAV_ITEMS,
+  activeHref,
+  groupForHref,
+} from "./AppNav";
 
 const { pathname } = vi.hoisted(() => ({ pathname: { current: "/dashboard" } }));
 
@@ -147,8 +154,6 @@ const LEGACY_NAV_HREFS = [
   "/tools/graph-explorer",
   "/tools/tenant-lookup",
   "/tools/domain-check",
-  "/tools/ip-database",
-  "/tools/app-approval",
 ] as const;
 
 beforeEach(() => {
@@ -180,7 +185,29 @@ describe("AppNav parked pages (T-0912)", () => {
 
   it("keeps the rest of Platform admin in place", () => {
     const platform = NAV_GROUPS.find((group) => group.label === "Platform admin");
-    expect(platform?.items.at(-1)?.href).toBe("/tools/app-approval");
+    expect(platform?.items.at(-1)?.href).toBe("/tools/domain-check");
+  });
+});
+
+describe("AppNav hides tools without a real source (T-1001)", () => {
+  it("lists the IP database and App approval as not connected", () => {
+    expect(NOT_CONNECTED_NAV_ITEMS.map((item) => item.href)).toEqual([
+      "/tools/ip-database",
+      "/tools/app-approval",
+    ]);
+  });
+
+  it("keeps not-connected tools out of the nav", () => {
+    for (const { href } of NOT_CONNECTED_NAV_ITEMS) {
+      expect(navHrefs).not.toContain(href);
+    }
+  });
+
+  it("does not render the hidden tools as links", () => {
+    render(<AppNav />);
+    for (const { href } of NOT_CONNECTED_NAV_ITEMS) {
+      expect(document.querySelector(`a[href="${href}"]`)).toBeNull();
+    }
   });
 });
 

@@ -18,6 +18,7 @@ import React, {
 import { useRunEvents } from "../lib/useRunEvents";
 import { getRunStatusLabel } from "./RunsTable";
 import type { ProgressEvent } from "@m365-assess/contracts/events";
+import type { FrameworkHubCard, FrameworkHubView } from "@m365-assess/contracts/frameworks";
 import { ApplyActionDialog } from "./remediation/ApplyActionDialog";
 import { FindingRemediationPanel } from "./remediation/FindingRemediationPanel";
 import {
@@ -1023,29 +1024,63 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
     drawerAction?.mode === "manual" ||
     drawerAction?.classification === "manual";
 
-  // Framework rollups calculated from evaluated findings only (excludes Info, NotApplicable,
-  // NotLicensed, Skipped, Unknown, and Review — matching calculateComplianceScore).
-  const frameworkRollup = useMemo(() => {
-    const map = new Map<string, { total: number; pass: number }>();
-    for (const f of findings) {
-      const status = f.status.toLowerCase();
-      if (status !== "pass" && status !== "fail" && status !== "warning") continue;
-      const frameworks = f.frameworkRefs && f.frameworkRefs.length > 0 ? f.frameworkRefs : ["Default Baseline"];
-      const isPass = status === "pass";
-      for (const fw of frameworks) {
-        const curr = map.get(fw) || { total: 0, pass: 0 };
-        curr.total += 1;
-        if (isPass) curr.pass += 1;
-        map.set(fw, curr);
-      }
+  // RUN-11 (T-1001): framework scores come from the same server path as the Frameworks
+  // page (GET /v1/tenants/:tenantId/frameworks?runId=), never a local pass-rate formula.
+  // A parent run with a single child is scored on that child, which holds the findings.
+  const frameworkRunId = run.children && run.children.length === 1 ? run.children[0]!.id : run.id;
+  const runFinished = run.status !== "queued" && run.status !== "running";
+  const [frameworkScores, setFrameworkScores] = useState<{
+    readonly state: "idle" | "loading" | "ready" | "unavailable";
+    readonly cards: readonly FrameworkHubCard[];
+    readonly message: string | null;
+  }>({ state: "idle", cards: [], message: null });
+
+  useEffect(() => {
+    if (!runFinished || !run.tenantId) {
+      setFrameworkScores({ state: "idle", cards: [], message: null });
+      return;
     }
-    return Array.from(map.entries()).map(([framework, stat]) => ({
-      framework,
-      total: stat.total,
-      pass: stat.pass,
-      percentage: stat.total > 0 ? Math.round((stat.pass / stat.total) * 100) : 0,
-    }));
-  }, [findings]);
+    let cancelled = false;
+    setFrameworkScores({ state: "loading", cards: [], message: null });
+    const send = fetcher ?? fetch;
+    void (async () => {
+      try {
+        const response = await send(
+          `/v1/tenants/${encodeURIComponent(run.tenantId)}/frameworks?runId=${encodeURIComponent(frameworkRunId)}`,
+        );
+        if (!response.ok) {
+          let detail = response.status === 404 ? "this run has no stored results to score" : response.statusText;
+          try {
+            const body = (await response.json()) as { message?: string };
+            if (response.status !== 404 && body?.message) detail = body.message;
+          } catch {
+            // Non-JSON error body; keep the default detail.
+          }
+          if (!cancelled) setFrameworkScores({ state: "unavailable", cards: [], message: detail });
+          return;
+        }
+        const view = (await response.json()) as FrameworkHubView;
+        // Only frameworks this run produced evidence for; the rest stay on the Frameworks page.
+        const cards = (view.frameworks ?? []).filter(
+          (card) =>
+            card.summary.applicableTotal > 0 &&
+            card.summary.inPlace + card.summary.failed + card.summary.partial > 0,
+        );
+        if (!cancelled) setFrameworkScores({ state: "ready", cards, message: null });
+      } catch (error) {
+        if (!cancelled) {
+          setFrameworkScores({
+            state: "unavailable",
+            cards: [],
+            message: error instanceof Error ? error.message : "request failed",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [run.tenantId, frameworkRunId, runFinished, fetcher]);
 
   return (
     <div
@@ -1456,15 +1491,33 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
               padding: "20px",
             }}
           >
-            <h3 style={{ margin: "0 0 16px 0", fontSize: "16px", fontWeight: 600 }}>Framework Rollup</h3>
-            {frameworkRollup.length === 0 ? (
-              <div style={{ color: "var(--muted)", fontSize: "13px" }}>
-                No framework compliance data available for this run.
+            <h3 style={{ margin: "0 0 4px 0", fontSize: "16px", fontWeight: 600 }}>Framework readiness</h3>
+            <div style={{ margin: "0 0 16px 0", fontSize: "12px", color: "var(--muted)" }}>
+              Controls in place from this run&apos;s findings, scored the same way as the Frameworks page.
+            </div>
+            {frameworkScores.state === "loading" || frameworkScores.state === "idle" ? (
+              <div style={{ color: "var(--muted)", fontSize: "13px" }} data-testid="framework-rollup-loading">
+                {frameworkScores.state === "idle" ? "No data until the run finishes." : "Loading framework scores…"}
+              </div>
+            ) : frameworkScores.state === "unavailable" ? (
+              <div style={{ color: "var(--muted)", fontSize: "13px" }} data-testid="framework-rollup-no-data">
+                No data: framework scores are unavailable ({frameworkScores.message}).
+              </div>
+            ) : frameworkScores.cards.length === 0 ? (
+              <div style={{ color: "var(--muted)", fontSize: "13px" }} data-testid="framework-rollup-no-data">
+                No data: this run produced no findings mapped to a compliance framework.
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                {frameworkRollup.map((fw) => (
-                  <div key={fw.framework}>
+                {frameworkScores.cards.map((card) => {
+                  const fw = {
+                    framework: card.framework.label,
+                    inPlace: card.summary.inPlace,
+                    applicable: card.summary.applicableTotal,
+                    percentage: Math.min(100, Math.max(0, card.summary.readinessPercent)),
+                  };
+                  return (
+                  <div key={card.framework.frameworkId} data-testid={`framework-rollup-${card.framework.frameworkId}`}>
                     <div
                       style={{
                         display: "flex",
@@ -1476,7 +1529,7 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                     >
                       <span>{fw.framework}</span>
                       <span>
-                        {fw.pass} / {fw.total} passed ({fw.percentage}%)
+                        {fw.inPlace} / {fw.applicable} controls in place ({fw.percentage}%)
                       </span>
                     </div>
                     <div
@@ -1497,7 +1550,8 @@ export function RunDetailTabs(props: RunDetailTabsProps): ReactElement {
                       />
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

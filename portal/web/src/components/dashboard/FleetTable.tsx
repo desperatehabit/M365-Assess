@@ -14,11 +14,13 @@ export interface FleetFindingCounts {
   readonly total: number;
 }
 
+/** Failed assessment checks by severity (not Defender alerts). */
 export interface AlertsOverviewWidget {
   readonly critical: number;
   readonly high: number;
   readonly medium: number;
   readonly low: number;
+  readonly unrated?: number;
   readonly total: number;
 }
 
@@ -28,7 +30,9 @@ export interface FleetTenantItem {
   readonly defaultDomain: string | null;
   readonly status: string;
   readonly hasCompletedRun: boolean;
+  /** Latest Microsoft Secure Score percentage; null when no snapshot is stored. */
   readonly score: number | null;
+  /** Latest run's assessment pass rate. */
   readonly complianceRate: number | null;
   readonly lastRunAt: string | null;
   readonly lastRunId: string | null;
@@ -195,7 +199,7 @@ export function FleetTable(props: FleetTableProps): ReactElement {
               { id: "all", label: `All (${items.length})` },
               { id: "completed", label: `Assessed (${items.filter((i) => i.hasCompletedRun).length})` },
               { id: "unassessed", label: `Unassessed (${items.filter((i) => !i.hasCompletedRun).length})` },
-              { id: "alerts", label: `With Alerts (${items.filter((i) => (i.openAlerts?.total ?? 0) > 0).length})` },
+              { id: "alerts", label: `With Failed Checks (${items.filter((i) => (i.openAlerts?.total ?? 0) > 0).length})` },
             ] as const
           ).map((filter) => {
             const isActive = filterMode === filter.id;
@@ -280,14 +284,14 @@ export function FleetTable(props: FleetTableProps): ReactElement {
                 onClick={() => handleSort("compliance")}
                 style={{ padding: "12px 16px", cursor: "pointer" }}
               >
-                Compliance {sortCol === "compliance" && (sortDir === "asc" ? "▲" : "▼")}
+                Pass Rate {sortCol === "compliance" && (sortDir === "asc" ? "▲" : "▼")}
               </th>
               <th
                 data-testid="sort-alerts"
                 onClick={() => handleSort("alerts")}
                 style={{ padding: "12px 16px", cursor: "pointer" }}
               >
-                Open Alerts {sortCol === "alerts" && (sortDir === "asc" ? "▲" : "▼")}
+                Failed Checks {sortCol === "alerts" && (sortDir === "asc" ? "▲" : "▼")}
               </th>
               <th
                 data-testid="sort-lastRun"
@@ -394,10 +398,16 @@ export function FleetTable(props: FleetTableProps): ReactElement {
                             color: "var(--accent-text)",
                           }}
                         >
-                          {item.score}%
+                          {Math.round(item.score)}%
                         </span>
                       ) : (
-                        <span style={{ color: "var(--muted)" }}>—</span>
+                        <span
+                          data-testid={`score-no-data-${item.tenantId}`}
+                          title="No Microsoft Secure Score snapshot is stored for this tenant."
+                          style={{ color: "var(--muted)", fontSize: "12px" }}
+                        >
+                          No data
+                        </span>
                       )}
                     </td>
 
@@ -459,10 +469,12 @@ export function FleetTable(props: FleetTableProps): ReactElement {
                             {totalAlerts} total
                           </span>
                         </div>
-                      ) : (
+                      ) : item.hasCompletedRun ? (
                         <span style={{ fontSize: "12px", color: "var(--success-text)" }}>
                           ✓ None
                         </span>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: "12px" }}>No data</span>
                       )}
                     </td>
 

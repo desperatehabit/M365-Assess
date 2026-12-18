@@ -1,7 +1,9 @@
 // GeoIP lookup service (EPIC-040 SPEC §3.5, §6; T-0787).
-// Offline v1: answers from a small embedded IP-range database, so the portal
-// needs no external paid GeoIP API. Lookups are cached in memory; the service
-// is read-only and has no tenant write path.
+// Answers from an injected IP-range database. The portal ships no GeoIP data
+// (T-1001 removed a hard-coded table of ~30 well-known networks that read like a
+// real database): until a licensed source is configured, the route answers 501
+// and the tool stays out of the nav. Lookups are cached in memory; the service is
+// read-only and has no tenant write path.
 
 export interface GeoIpRecord {
   readonly network: string;
@@ -54,7 +56,8 @@ export interface GeoIpService {
 }
 
 export interface GeoIpServiceOptions {
-  readonly database?: readonly GeoIpRecord[];
+  /** The configured GeoIP source. Required: there is no built-in fallback table. */
+  readonly database: readonly GeoIpRecord[];
 }
 
 interface ParsedIp {
@@ -66,63 +69,6 @@ interface ParsedNetwork {
   readonly value: bigint;
   readonly prefixBits: number;
 }
-
-const PRIVATE_NETWORK: Omit<GeoIpRecord, "network"> = {
-  country: "ZZ",
-  countryName: "Private Network",
-  region: "",
-  city: "",
-  latitude: 0,
-  longitude: 0,
-  isp: "Private network (RFC 1918)",
-  organization: "Private network",
-};
-
-const RESERVED_NETWORK: Omit<GeoIpRecord, "network"> = {
-  country: "ZZ",
-  countryName: "Reserved",
-  region: "",
-  city: "",
-  latitude: 0,
-  longitude: 0,
-  isp: "Reserved range",
-  organization: "Reserved range",
-};
-
-// Embedded offline database: well-known public DNS anycast ranges, RFC 5737
-// documentation ranges, RFC 1918 private space, and other reserved blocks.
-// Replace with a full offline database dump when one is licensed.
-const GEOIP_DATABASE: readonly GeoIpRecord[] = Object.freeze([
-  { network: "8.8.8.0/24", country: "US", countryName: "United States", region: "CA", city: "Mountain View", latitude: 37.422, longitude: -122.0841, isp: "Google LLC", organization: "Google Public DNS" },
-  { network: "8.8.4.0/24", country: "US", countryName: "United States", region: "CA", city: "Mountain View", latitude: 37.422, longitude: -122.0841, isp: "Google LLC", organization: "Google Public DNS" },
-  { network: "1.1.1.0/24", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "Cloudflare, Inc.", organization: "Cloudflare DNS" },
-  { network: "1.0.0.0/24", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "Cloudflare, Inc.", organization: "Cloudflare DNS" },
-  { network: "208.67.222.0/24", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "Cisco Systems, Inc.", organization: "OpenDNS" },
-  { network: "208.67.220.0/24", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "Cisco Systems, Inc.", organization: "OpenDNS" },
-  { network: "9.9.9.0/24", country: "US", countryName: "United States", region: "CA", city: "Berkeley", latitude: 37.8716, longitude: -122.2727, isp: "Quad9 Foundation", organization: "Quad9 DNS" },
-  { network: "149.112.112.0/24", country: "US", countryName: "United States", region: "CA", city: "Berkeley", latitude: 37.8716, longitude: -122.2727, isp: "Quad9 Foundation", organization: "Quad9 DNS" },
-  { network: "185.228.168.0/24", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "CleanBrowsing", organization: "CleanBrowsing" },
-  { network: "94.140.14.0/24", country: "CY", countryName: "Cyprus", region: "", city: "Nicosia", latitude: 35.1856, longitude: 33.3823, isp: "AdGuard Software Limited", organization: "AdGuard DNS" },
-  { network: "76.76.2.0/24", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "Alternate DNS", organization: "Alternate DNS" },
-  { network: "76.76.19.0/24", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "Alternate DNS", organization: "Alternate DNS" },
-  { network: "192.0.2.0/24", country: "ZZ", countryName: "Reserved (documentation)", region: "", city: "", latitude: 0, longitude: 0, isp: "RFC 5737 TEST-NET-1", organization: "Reserved (documentation)" },
-  { network: "198.51.100.0/24", country: "ZZ", countryName: "Reserved (documentation)", region: "", city: "", latitude: 0, longitude: 0, isp: "RFC 5737 TEST-NET-2", organization: "Reserved (documentation)" },
-  { network: "203.0.113.0/24", country: "ZZ", countryName: "Reserved (documentation)", region: "", city: "", latitude: 0, longitude: 0, isp: "RFC 5737 TEST-NET-3", organization: "Reserved (documentation)" },
-  { network: "10.0.0.0/8", ...PRIVATE_NETWORK },
-  { network: "172.16.0.0/12", ...PRIVATE_NETWORK },
-  { network: "192.168.0.0/16", ...PRIVATE_NETWORK },
-  { network: "127.0.0.0/8", country: "ZZ", countryName: "Loopback", region: "", city: "", latitude: 0, longitude: 0, isp: "Loopback", organization: "Loopback" },
-  { network: "169.254.0.0/16", country: "ZZ", countryName: "Link-Local", region: "", city: "", latitude: 0, longitude: 0, isp: "Link-local (APIPA)", organization: "Link-local" },
-  { network: "224.0.0.0/4", country: "ZZ", countryName: "Multicast", region: "", city: "", latitude: 0, longitude: 0, isp: "Multicast", organization: "Multicast" },
-  { network: "240.0.0.0/4", ...RESERVED_NETWORK },
-  { network: "::1/128", country: "ZZ", countryName: "Loopback", region: "", city: "", latitude: 0, longitude: 0, isp: "Loopback", organization: "Loopback" },
-  { network: "2001:4860:4860::/48", country: "US", countryName: "United States", region: "CA", city: "Mountain View", latitude: 37.422, longitude: -122.0841, isp: "Google LLC", organization: "Google Public DNS" },
-  { network: "2606:4700:4700::/48", country: "US", countryName: "United States", region: "CA", city: "San Francisco", latitude: 37.7749, longitude: -122.4194, isp: "Cloudflare, Inc.", organization: "Cloudflare DNS" },
-  { network: "2001:db8::/32", country: "ZZ", countryName: "Reserved (documentation)", region: "", city: "", latitude: 0, longitude: 0, isp: "RFC 3849 documentation", organization: "Reserved (documentation)" },
-  { network: "fc00::/7", ...PRIVATE_NETWORK },
-  { network: "fe80::/10", country: "ZZ", countryName: "Link-Local", region: "", city: "", latitude: 0, longitude: 0, isp: "Link-local", organization: "Link-local" },
-  { network: "ff00::/8", country: "ZZ", countryName: "Multicast", region: "", city: "", latitude: 0, longitude: 0, isp: "Multicast", organization: "Multicast" },
-]);
 
 export function parseIpAddress(input: string): ParsedIp | null {
   const trimmed = input.trim();
@@ -220,8 +166,8 @@ function networkContains(record: GeoIpRecord, parsed: ParsedIp): boolean {
   return parsed.value >> shift === network.value >> shift;
 }
 
-export function createGeoIpService(options: GeoIpServiceOptions = {}): GeoIpService {
-  const database = options.database ?? GEOIP_DATABASE;
+export function createGeoIpService(options: GeoIpServiceOptions): GeoIpService {
+  const database = options.database;
   const cache = new Map<string, GeoIpLookupResult>();
 
   return {
@@ -239,7 +185,7 @@ export function createGeoIpService(options: GeoIpServiceOptions = {}): GeoIpServ
 
       const record = database.find((entry) => networkContains(entry, parsed));
       if (record === undefined) {
-        throw new GeoIpNotFoundError(`no GeoIP record for ${key} in the offline database`);
+        throw new GeoIpNotFoundError(`no GeoIP record for ${key} in the configured database`);
       }
 
       const result: GeoIpLookupResult = {

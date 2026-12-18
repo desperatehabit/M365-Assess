@@ -33,7 +33,7 @@ const mockReport: GroupUsageReportData = {
     {
       id: "grp-orphan-1",
       displayName: "Legacy Project",
-      mail: "legacy@contoso.com",
+      mail: "legacy@example.invalid",
       groupType: "m365",
       membersCount: 4,
       lastActivityDate: "2026-08-01T00:00:00Z",
@@ -50,7 +50,7 @@ const mockReport: GroupUsageReportData = {
     {
       id: "grp-inactive-1",
       displayName: "Old Archive",
-      mail: "archive@contoso.com",
+      mail: "archive@example.invalid",
       groupType: "distribution",
       membersCount: 25,
       ownersCount: 2,
@@ -138,5 +138,29 @@ describe("GroupUsageReport (T-0270)", () => {
     expect(screen.queryByText(/delete/i)).toBeNull();
     expect(screen.queryByText(/cleanup/i)).toBeNull();
     expect(screen.queryByText(/remove group/i)).toBeNull();
+  });
+});
+
+describe("GroupUsageReport without invented data (T-1001)", () => {
+  it("shows No data instead of a growth table when no membership history is stored", () => {
+    render(<GroupUsageReport report={{ ...mockReport, membershipGrowth: [] }} />);
+    expect(screen.getByTestId("membership-growth-no-data").textContent).toContain("No data");
+    expect(screen.queryByTestId("table-membership-growth")).toBeNull();
+  });
+
+  it("shows No data for inactive groups when no activity source was readable", () => {
+    render(
+      <GroupUsageReport
+        report={{
+          ...mockReport,
+          activitySource: "unavailable",
+          summary: { ...mockReport.summary, inactiveGroupsCount: null },
+          inactiveGroups: [],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("kpi-inactive-no-data").textContent).toBe("No data");
+    expect(screen.getByTestId("inactive-groups-no-data")).toBeTruthy();
+    expect(screen.queryByText(/No inactive groups detected/)).toBeNull();
   });
 });

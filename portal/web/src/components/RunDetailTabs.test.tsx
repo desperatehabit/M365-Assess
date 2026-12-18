@@ -946,3 +946,71 @@ describe("RunDetailTabs", () => {
     });
   });
 });
+
+describe("RunDetailTabs framework readiness (RUN-11, T-1001)", () => {
+  function hubCard(frameworkId: string, label: string, summary: Record<string, number>) {
+    return {
+      framework: { frameworkId, label },
+      enrolled: false,
+      enrolment: null,
+      summary: { inPlace: 0, failed: 0, partial: 0, applicableTotal: 0, readinessPercent: 0, ...summary },
+      surfaceBreakdown: [],
+    };
+  }
+
+  it("shows the Frameworks page's scores for this run instead of a local pass rate", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (String(url).includes("/frameworks?runId=")) {
+        return jsonResponse({
+          tenantId: "tenant-contoso",
+          frameworks: [
+            hubCard("cis-controls-v8", "CIS Controls v8", { inPlace: 3, failed: 2, applicableTotal: 10, readinessPercent: 30 }),
+            hubCard("iso-27001", "ISO 27001", { applicableTotal: 40 }),
+          ],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(
+      <RunDetailTabs
+        run={SAMPLE_RUN_SUCCESS}
+        findings={SAMPLE_FINDINGS}
+        streamEvents={false}
+        fetcher={fetcher as unknown as typeof fetch}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("framework-rollup-cis-controls-v8")).toBeDefined();
+    });
+    expect(fetcher.mock.calls.some(([url]) => url === "/v1/tenants/tenant-contoso/frameworks?runId=run-success-001")).toBe(true);
+    expect(screen.getByTestId("framework-rollup-cis-controls-v8").textContent).toContain("3 / 10 controls in place (30%)");
+    // A framework this run produced no evidence for is not shown with an invented score.
+    expect(screen.queryByTestId("framework-rollup-iso-27001")).toBeNull();
+    expect(screen.getByTestId("framework-rollup").textContent).not.toContain("Default Baseline");
+  });
+
+  it("shows No data when the hub cannot score the run", async () => {
+    const fetcher = vi.fn(async () => jsonResponse({ message: "not found" }, 404));
+    render(
+      <RunDetailTabs
+        run={SAMPLE_RUN_SUCCESS}
+        findings={SAMPLE_FINDINGS}
+        streamEvents={false}
+        fetcher={fetcher as unknown as typeof fetch}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("framework-rollup-no-data").textContent).toContain("No data");
+    });
+  });
+
+  it("does not request framework scores for a run that is still running", () => {
+    const fetcher = vi.fn(async (_url: string) => jsonResponse({}));
+    render(
+      <RunDetailTabs run={SAMPLE_RUN_RUNNING} streamEvents={false} fetcher={fetcher as unknown as typeof fetch} />,
+    );
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes("/frameworks"))).toBe(false);
+  });
+});

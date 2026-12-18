@@ -1,8 +1,8 @@
 "use client";
 
 // AlertsOverviewCard widget (EPIC-004 SPEC.md §3.1, T-0064).
-// Full-width card displaying open security alerts by severity (Critical, High, Medium, Low).
-// Supports drill-down into findings by severity.
+// Full-width card displaying failed assessment checks by severity (Critical, High, Medium,
+// Low, unrated). These are check results, not Defender alerts. Supports drill-down by severity.
 // Strictly uses report theme tokens with zero colour literals.
 
 import React, { type CSSProperties, type ReactElement } from "react";
@@ -13,6 +13,7 @@ export interface AlertsOverviewWidget {
   readonly high: number;
   readonly medium: number;
   readonly low: number;
+  readonly unrated?: number;
   readonly total: number;
 }
 
@@ -32,7 +33,8 @@ export function AlertsOverviewCard(props: AlertsOverviewCardProps): ReactElement
   const high = alerts?.high ?? 0;
   const medium = alerts?.medium ?? 0;
   const low = alerts?.low ?? 0;
-  const total = alerts?.total ?? (critical + high + medium + low);
+  const unrated = alerts?.unrated ?? 0;
+  const total = alerts?.total ?? (critical + high + medium + low + unrated);
 
   const getPercentage = (count: number): number => {
     return total > 0 ? (count / total) * 100 : 0;
@@ -53,13 +55,13 @@ export function AlertsOverviewCard(props: AlertsOverviewCardProps): ReactElement
 
   return (
     <WidgetCard
-      title="Alerts Overview"
-      subtitle={`${total} open security alert${total === 1 ? "" : "s"} requiring attention`}
+      title="Failed Checks by Severity"
+      subtitle={`${total} failed assessment check${total === 1 ? "" : "s"} in the latest run (not Defender alerts)`}
       isEmpty={isEmpty || !alerts}
-      emptyMessage="No open security alerts or assessment data for this tenant."
+      emptyMessage="No assessment results for this tenant. Run an assessment to populate this card."
       onRunAssessment={onRunAssessment}
-      onDrillDown={() => onDrillDown?.()}
-      drillDownLabel="All alerts →"
+      onDrillDown={onDrillDown ? () => onDrillDown() : undefined}
+      drillDownLabel="All failed checks →"
       colSpan={12}
       testId="widget-alerts-overview"
       className={className}
@@ -171,6 +173,18 @@ export function AlertsOverviewCard(props: AlertsOverviewCardProps): ReactElement
             <div style={{ fontSize: "28px", fontWeight: 800, color: "var(--muted)" }}>{low}</div>
             <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--muted)" }}>Low</div>
           </div>
+
+          {/* Unrated: failed checks with no severity (never counted as High) */}
+          {unrated > 0 && (
+            <div
+              data-testid="alert-count-unrated"
+              onClick={() => onDrillDown?.("unrated")}
+              style={severityCardStyle("var(--surface)", "var(--border)", "var(--muted)")}
+            >
+              <div style={{ fontSize: "28px", fontWeight: 800, color: "var(--muted)" }}>{unrated}</div>
+              <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--muted)" }}>Unrated</div>
+            </div>
+          )}
         </div>
       </div>
     </WidgetCard>

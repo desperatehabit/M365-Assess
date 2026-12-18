@@ -8,7 +8,9 @@ import React, { type CSSProperties, type ReactElement } from "react";
 export interface GroupUsageSummary {
   readonly totalGroups: number;
   readonly ownerlessGroupsCount: number;
-  readonly inactiveGroupsCount: number;
+  /** Null when no activity source was readable: the worker never derives
+   *  inactivity from creation or renewal dates (T-1001). */
+  readonly inactiveGroupsCount: number | null;
   readonly totalGuestsCount: number;
   readonly totalMembersCount: number;
 }
@@ -53,7 +55,11 @@ export interface GroupUsageReportData {
   readonly generatedAt: string;
   readonly inactiveDaysThreshold: number;
   readonly summary: GroupUsageSummary;
+  /** Stored membership history. Empty until the portal persists snapshots;
+   *  never synthesised (T-1001). */
   readonly membershipGrowth: readonly GroupMembershipGrowthPoint[];
+  /** Where last-activity dates came from, or "unavailable". */
+  readonly activitySource?: string;
   readonly ownerlessGroups: readonly OwnerlessGroupItem[];
   readonly inactiveGroups: readonly InactiveGroupItem[];
   readonly guestMetrics: GroupGuestMetrics;
@@ -153,6 +159,8 @@ export function GroupUsageReport({
   }
 
   const { summary, membershipGrowth, ownerlessGroups, inactiveGroups, guestMetrics } = report;
+  // T-1001: inactivity is only claimed when a real activity source was read.
+  const activityKnown = summary.inactiveGroupsCount !== null && report.activitySource !== "unavailable";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "24px" }} data-testid="group-usage-report">
@@ -225,31 +233,43 @@ export function GroupUsageReport({
         </div>
         <div style={cardStyle} data-testid="kpi-inactive-groups">
           <div style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 500 }}>Inactive Groups ({report.inactiveDaysThreshold}d)</div>
-          <div style={{ fontSize: "24px", fontWeight: 700, color: summary.inactiveGroupsCount > 0 ? "var(--warn-text)" : "var(--success-text)" }}>
-            {summary.inactiveGroupsCount}
-          </div>
+          {activityKnown ? (
+            <div style={{ fontSize: "24px", fontWeight: 700, color: (summary.inactiveGroupsCount ?? 0) > 0 ? "var(--warn-text)" : "var(--success-text)" }}>
+              {summary.inactiveGroupsCount}
+            </div>
+          ) : (
+            <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--muted)" }} data-testid="kpi-inactive-no-data">
+              No data
+            </div>
+          )}
         </div>
       </div>
 
       {/* Membership Growth Trend */}
       <div style={sectionStyle} data-testid="section-membership-growth">
         <h2 style={{ fontSize: "16px", fontWeight: 700, margin: 0 }}>Membership Growth & Activity</h2>
-        <table style={tableStyle} data-testid="table-membership-growth">
-          <thead>
-            <tr>
-              <th style={thStyle}>Period</th>
-              <th style={thStyle}>Total Member Count</th>
-            </tr>
-          </thead>
-          <tbody>
-            {membershipGrowth.map((point) => (
-              <tr key={point.period} data-testid={`growth-row-${point.period}`}>
-                <td style={tdStyle}>{point.period}</td>
-                <td style={tdStyle}>{point.memberCount}</td>
+        {membershipGrowth.length === 0 ? (
+          <div style={{ fontSize: "13px", color: "var(--text-muted, #6b7280)" }} data-testid="membership-growth-no-data">
+            No data: no membership history is stored for this tenant yet.
+          </div>
+        ) : (
+          <table style={tableStyle} data-testid="table-membership-growth">
+            <thead>
+              <tr>
+                <th style={thStyle}>Period</th>
+                <th style={thStyle}>Total Member Count</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {membershipGrowth.map((point) => (
+                <tr key={point.period} data-testid={`growth-row-${point.period}`}>
+                  <td style={tdStyle}>{point.period}</td>
+                  <td style={tdStyle}>{point.memberCount}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* Ownerless Groups */}
@@ -313,7 +333,12 @@ export function GroupUsageReport({
           </div>
         </div>
 
-        {inactiveGroups.length === 0 ? (
+        {!activityKnown ? (
+          <div style={{ fontSize: "13px", color: "var(--text-muted, #6b7280)" }} data-testid="inactive-groups-no-data">
+            No data: the Microsoft 365 groups activity report could not be read (it needs the
+            Reports.Read.All permission), so inactivity is not reported.
+          </div>
+        ) : inactiveGroups.length === 0 ? (
           <div style={{ fontSize: "13px", color: "var(--success-text)" }}>
             No inactive groups detected within this threshold.
           </div>

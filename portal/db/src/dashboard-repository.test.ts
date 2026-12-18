@@ -48,6 +48,14 @@ function seedTenantsAndRuns(
       severity?: string;
       category?: string;
     }[];
+    secureScores?: readonly {
+      id: string;
+      tenantId: string;
+      at: string;
+      current: number;
+      max: number;
+      percentage: number;
+    }[];
   }
 ): void {
   const raw = new Database(dbFile);
@@ -96,9 +104,43 @@ function seedTenantsAndRuns(
         NOW
       );
     }
+
+    const insertScore = raw.prepare(
+      `INSERT OR IGNORE INTO secure_score_snapshots (id, tenantId, at, current, max, percentage, categories, createdAt)
+       VALUES (?, ?, ?, ?, ?, ?, '{}', ?)`
+    );
+    for (const sc of data.secureScores || []) {
+      insertScore.run(sc.id, sc.tenantId, sc.at, sc.current, sc.max, sc.percentage, NOW);
+    }
   } finally {
     raw.close();
   }
+}
+
+const MFA_REPORT_HEADER =
+  '"UserPrincipalName","UserDisplayName","IsMfaRegistered","IsMfaCapable","IsPasswordlessCapable","IsSsprRegistered","IsSsprCapable","MethodsRegistered","DefaultMfaMethod","MfaStrength","IsAdmin"';
+
+/** One 03-MFA-Report.csv row. Placeholder identities only (no real-looking addresses). */
+function mfaRow(n: number, registered: boolean, strength: string, isAdmin = false): string {
+  const flag = (b: boolean) => (b ? "True" : "False");
+  return [
+    `"user${n}@example.invalid"`,
+    `"User ${n}"`,
+    `"${flag(registered)}"`,
+    `"${flag(registered)}"`,
+    '"False"',
+    '"False"',
+    '"False"',
+    '""',
+    '""',
+    `"${strength}"`,
+    `"${flag(isAdmin)}"`,
+  ].join(",");
+}
+
+function writeMfaReport(dir: string, rows: readonly string[]): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "03-MFA-Report.csv"), [MFA_REPORT_HEADER, ...rows].join("\n"), "utf8");
 }
 
 describe("DashboardRepository", () => {
@@ -164,10 +206,9 @@ describe("DashboardRepository", () => {
     expect(payload.isEmpty).toBe(false);
     expect(payload.emptyState).toBeNull();
 
-    // Score: 18 pass / (18 + 2 + 1 evaluated) = 85.7% -> 86%
-    expect(payload.score).not.toBeNull();
-    expect(payload.score?.percentage).toBe(86);
-    expect(payload.score?.max).toBe(100);
+    // T-1001: no Secure Score snapshot is stored, so the Secure Score widget is empty.
+    // The pass rate is NOT presented as a Secure Score.
+    expect(payload.score).toBeNull();
 
     // Assessment card
     expect(payload.assessment?.runId).toBe("run-contoso-001");
@@ -175,15 +216,26 @@ describe("DashboardRepository", () => {
     expect(payload.assessment?.summaryCounts.pass).toBe(18);
     expect(payload.assessment?.summaryCounts.fail).toBe(2);
 
-    // Alerts: 1 critical, 1 high, 1 medium
+    // Failed checks by severity: the two Fail findings (the Warning is not a failure).
     expect(payload.alerts).not.toBeNull();
     expect(payload.alerts?.critical).toBe(1);
     expect(payload.alerts?.high).toBe(1);
-    expect(payload.alerts?.medium).toBe(1);
-    expect(payload.alerts?.total).toBe(3);
+    expect(payload.alerts?.medium).toBe(0);
+    expect(payload.alerts?.unrated).toBe(0);
+    expect(payload.alerts?.total).toBe(2);
 
-    // Metrics grid has 6 metrics
+    // Metrics grid has 6 metrics, labelled as what they are.
     expect(payload.metrics?.metrics.length).toBe(6);
+    const labels = payload.metrics?.metrics.map((m) => m.label) ?? [];
+    expect(labels).toContain("Assessment pass rate");
+    expect(labels.some((l) => /secure score/i.test(l))).toBe(false);
+    expect(labels.some((l) => /alert/i.test(l))).toBe(false);
+
+    // No MFA report artifact: identity widgets are null, devices have no source.
+    expect(payload.mfa).toBeNull();
+    expect(payload.authMethods).toBeNull();
+    expect(payload.identity).toBeNull();
+    expect(payload.devices).toBeNull();
 
     repo.close();
   });
@@ -311,7 +363,9 @@ describe("DashboardRepository", () => {
 
     const activeItem = fleet.items.find((i) => i.tenantId === "tenant-active")!;
     expect(activeItem.hasCompletedRun).toBe(true);
-    expect(activeItem.score).toBe(75);
+    // T-1001: no Secure Score snapshot -> no score; the pass rate is reported separately.
+    expect(activeItem.score).toBeNull();
+    expect(activeItem.complianceRate).toBe(75);
     expect(activeItem.findingCounts?.pass).toBe(15);
     expect(activeItem.findingCounts?.fail).toBe(5);
 
@@ -378,27 +432,30 @@ describe("DashboardRepository", () => {
       const fleet = await repo.getFleetDashboard();
       const contoso = fleet.items.find((i) => i.tenantId === "tenant-contoso")!;
       expect(contoso.lastRunId).toBe("000-child-contoso");
-      expect(contoso.score).toBe(38);
+      expect(contoso.complianceRate).toBe(38);
       expect(contoso.openAlerts.critical).toBe(1);
       expect(contoso.openAlerts.high).toBe(1);
-      expect(contoso.openAlerts.total).toBe(2);
+      // 38 failed checks in the run, 2 with finding rows: the rest are counted as unrated.
+      expect(contoso.openAlerts.unrated).toBe(36);
+      expect(contoso.openAlerts.total).toBe(38);
 
       const fabrikam = fleet.items.find((i) => i.tenantId === "tenant-fabrikam")!;
       expect(fabrikam.lastRunId).toBe("111-child-fabrikam");
-      expect(fabrikam.score).toBe(74);
+      expect(fabrikam.complianceRate).toBe(74);
       expect(fabrikam.openAlerts.high).toBe(1);
-      expect(fabrikam.openAlerts.total).toBe(1);
+      expect(fabrikam.openAlerts.total).toBe(43);
 
       const contosoDash = await repo.getTenantDashboard("tenant-contoso");
       expect(contosoDash.assessment?.runId).toBe("000-child-contoso");
-      expect(contosoDash.score?.percentage).toBe(38);
-      expect(contosoDash.alerts?.total).toBe(2);
+      expect(contosoDash.assessment?.headlineScore).toBe(38);
+      expect(contosoDash.score).toBeNull();
+      expect(contosoDash.alerts?.total).toBe(38);
     } finally {
       repo.close();
     }
   });
 
-  it("loads distinct per-tenant license and user telemetry from run artifacts instead of hardcoded placeholders", async () => {
+  it("loads distinct per-tenant license and MFA registration telemetry from run artifacts instead of hardcoded placeholders", async () => {
     const dbFile = tempDbPath();
     const artifactRoot = mkdtempSync(join(tmpdir(), "m365-dashboard-artifacts-"));
     tempDirs.push(artifactRoot);
@@ -416,15 +473,12 @@ describe("DashboardRepository", () => {
       "utf8"
     );
     const aLatestDir = join(artifactRoot, "runs", "tenant-a", "run-a-latest", "Assessment_a2");
-    mkdirSync(aLatestDir, { recursive: true });
-    writeFileSync(
-      join(aLatestDir, "02-User-Summary.csv"),
-      [
-        '"TotalUsers","Licensed","GuestUsers","DisabledUsers","SyncedFromOnPrem","CloudOnly","WithMFA","NeverSignedIn","StaleMember"',
-        '"273","42","199","1","60","213","135","138","36"',
-      ].join("\n"),
-      "utf8"
-    );
+    writeMfaReport(aLatestDir, [
+      mfaRow(1, true, "Phishing-Resistant", true),
+      mfaRow(2, true, "Standard"),
+      mfaRow(3, false, "None"),
+      mfaRow(4, false, "None"),
+    ]);
 
     // Tenant B: different licenses and user counts
     const bDir = join(artifactRoot, "runs", "tenant-b", "run-b-1", "Assessment_b");
@@ -438,11 +492,12 @@ describe("DashboardRepository", () => {
       ].join("\n"),
       "utf8"
     );
+    // A User Summary alone is not an MFA registration source (its WithMFA column is not registration).
     writeFileSync(
       join(bDir, "02-User-Summary.csv"),
       [
         '"TotalUsers","Licensed","GuestUsers","DisabledUsers","SyncedFromOnPrem","CloudOnly","WithMFA","NeverSignedIn","StaleMember"',
-        '"7","3","0","1","0","7","0","",""',
+        '"7","3","0","1","0","7","5","",""',
       ].join("\n"),
       "utf8"
     );
@@ -494,15 +549,16 @@ describe("DashboardRepository", () => {
       expect(dashA.licenses?.totalAssigned).toBe(40);
       expect(dashA.licenses?.totalPurchased).toBe(45);
       expect(dashA.licenses?.topSkus[0]).toEqual({ name: "Microsoft 365 Business Premium", assigned: 30, total: 31 });
-      expect(dashA.mfa?.totalUsers).toBe(273);
-      expect(dashA.mfa?.registeredCount).toBe(135);
+      expect(dashA.mfa?.totalUsers).toBe(4);
+      expect(dashA.mfa?.registeredCount).toBe(2);
+      expect(dashA.mfa?.enforcedPercentage).toBe(50);
 
       const dashB = await repo.getTenantDashboard("tenant-b");
       expect(dashB.licenses?.totalAssigned).toBe(3);
       expect(dashB.licenses?.totalPurchased).toBe(3);
       expect(dashB.licenses?.topSkus[0]).toEqual({ name: "Exchange Online (Plan 1)", assigned: 2, total: 2 });
-      expect(dashB.mfa?.totalUsers).toBe(7);
-      expect(dashB.mfa?.registeredCount).toBe(0);
+      expect(dashB.mfa).toBeNull();
+      expect(dashB.authMethods).toBeNull();
 
       // Tenant C has no license artifact -> null (never fabricated placeholder data)
       const dashC = await repo.getTenantDashboard("tenant-c");
@@ -510,5 +566,166 @@ describe("DashboardRepository", () => {
     } finally {
       repo.close();
     }
+  });
+
+  describe("figures come only from their real source (T-1001)", () => {
+    async function openWithArtifacts(): Promise<{ dbFile: string; artifactRoot: string }> {
+      const dbFile = tempDbPath();
+      const artifactRoot = mkdtempSync(join(tmpdir(), "m365-dashboard-src-"));
+      tempDirs.push(artifactRoot);
+      return { dbFile, artifactRoot };
+    }
+
+    it("derives MFA, auth-method and identity figures from MFA registration rows", async () => {
+      const { dbFile, artifactRoot } = await openWithArtifacts();
+      writeMfaReport(join(artifactRoot, "runs", "tenant-m", "run-m", "Assessment_m"), [
+        mfaRow(1, true, "Phishing-Resistant", true),
+        mfaRow(2, true, "Standard", true),
+        mfaRow(3, true, "Weak"),
+        mfaRow(4, true, "Standard"),
+        mfaRow(5, false, "None", true),
+        mfaRow(6, false, "Unknown"),
+      ]);
+      const repo = await openSqliteDashboardRepository({ filename: dbFile, artifactRoot });
+      seedTenantsAndRuns(dbFile, {
+        tenants: [{ id: "tenant-m" }],
+        runs: [{ id: "run-m", tenantId: "tenant-m", status: "succeeded", artifactPath: "runs/tenant-m/run-m", summaryCounts: { pass: 1, fail: 0, total: 1 } }],
+      });
+      try {
+        const dash = await repo.getTenantDashboard("tenant-m");
+        expect(dash.mfa).toEqual({
+          enforcedPercentage: 67,
+          registeredCount: 4,
+          totalUsers: 6,
+          adminMfaPercentage: 67,
+          adminCount: 3,
+        });
+        expect(dash.authMethods).toEqual({
+          phishingResistant: 1,
+          authenticatorApp: 2,
+          smsOrVoice: 1,
+          passwordOnly: 1,
+          unclassified: 1,
+          totalUsers: 6,
+        });
+        expect(dash.identity?.totalUsers).toBe(6);
+        expect(dash.identity?.mfaEnforcedCount).toBe(4);
+        expect(dash.identity?.adminCount).toBe(3);
+        expect(dash.identity?.riskyUserCount).toBeNull();
+      } finally {
+        repo.close();
+      }
+    });
+
+    it("returns null MFA figures when no registration rows exist, however many checks passed", async () => {
+      const { dbFile, artifactRoot } = await openWithArtifacts();
+      // An MFA report with a header but no user rows is not data.
+      writeMfaReport(join(artifactRoot, "runs", "tenant-n", "run-n", "Assessment_n"), []);
+      const repo = await openSqliteDashboardRepository({ filename: dbFile, artifactRoot });
+      seedTenantsAndRuns(dbFile, {
+        tenants: [{ id: "tenant-n" }],
+        runs: [{ id: "run-n", tenantId: "tenant-n", status: "succeeded", artifactPath: "runs/tenant-n/run-n", summaryCounts: { pass: 90, fail: 10, total: 100 } }],
+        findings: Array.from({ length: 12 }, (_, i) => ({
+          id: `fn-${i}`,
+          runId: "run-n",
+          tenantId: "tenant-n",
+          checkId: `ENTRA-MFA-${i}`,
+          status: "Pass",
+          severity: "High",
+          category: "Identity",
+        })),
+      });
+      try {
+        const dash = await repo.getTenantDashboard("tenant-n");
+        expect(dash.isEmpty).toBe(false);
+        expect(dash.mfa).toBeNull();
+        expect(dash.authMethods).toBeNull();
+        expect(dash.identity).toBeNull();
+      } finally {
+        repo.close();
+      }
+    });
+
+    it("never derives MFA percentages from check counts or the pass rate", async () => {
+      const { dbFile, artifactRoot } = await openWithArtifacts();
+      // Pass rate is 99%; registration rows say 1 of 4 users is registered.
+      writeMfaReport(join(artifactRoot, "runs", "tenant-p", "run-p", "Assessment_p"), [
+        mfaRow(1, true, "Standard"),
+        mfaRow(2, false, "None"),
+        mfaRow(3, false, "None"),
+        mfaRow(4, false, "None"),
+      ]);
+      const repo = await openSqliteDashboardRepository({ filename: dbFile, artifactRoot });
+      seedTenantsAndRuns(dbFile, {
+        tenants: [{ id: "tenant-p" }],
+        runs: [{ id: "run-p", tenantId: "tenant-p", status: "succeeded", artifactPath: "runs/tenant-p/run-p", summaryCounts: { pass: 99, fail: 1, total: 100 } }],
+      });
+      try {
+        const dash = await repo.getTenantDashboard("tenant-p");
+        expect(dash.assessment?.headlineScore).toBe(99);
+        expect(dash.mfa?.enforcedPercentage).toBe(25);
+        expect(dash.mfa?.registeredCount).toBe(1);
+        // No admin rows -> no admin MFA figure (never score + 10).
+        expect(dash.mfa?.adminMfaPercentage).toBeUndefined();
+        expect(dash.mfa?.adminCount).toBeUndefined();
+        expect(dash.score).toBeNull();
+      } finally {
+        repo.close();
+      }
+    });
+
+    it("reads the Secure Score card and fleet score from the latest stored snapshot", async () => {
+      const dbFile = tempDbPath();
+      const repo = await openSqliteDashboardRepository({ filename: dbFile });
+      seedTenantsAndRuns(dbFile, {
+        tenants: [{ id: "tenant-s" }, { id: "tenant-s-norun" }],
+        runs: [{ id: "run-s", tenantId: "tenant-s", status: "succeeded", summaryCounts: { pass: 9, fail: 1, total: 10 } }],
+        secureScores: [
+          { id: "ss-old", tenantId: "tenant-s", at: "2026-09-01T00:00:00.000Z", current: 10, max: 100, percentage: 10 },
+          { id: "ss-new", tenantId: "tenant-s", at: "2026-09-20T00:00:00.000Z", current: 42.5, max: 85, percentage: 50 },
+          { id: "ss-norun", tenantId: "tenant-s-norun", at: "2026-09-20T00:00:00.000Z", current: 30, max: 60, percentage: 50 },
+        ],
+      });
+      try {
+        const dash = await repo.getTenantDashboard("tenant-s");
+        expect(dash.score).toEqual({ current: 42.5, max: 85, percentage: 50, measuredAt: "2026-09-20T00:00:00.000Z" });
+        // The pass rate stays on the assessment card, separately labelled.
+        expect(dash.assessment?.headlineScore).toBe(90);
+
+        const fleet = await repo.getFleetDashboard();
+        const s = fleet.items.find((i) => i.tenantId === "tenant-s")!;
+        expect(s.score).toBe(50);
+        expect(s.complianceRate).toBe(90);
+        const noRun = fleet.items.find((i) => i.tenantId === "tenant-s-norun")!;
+        expect(noRun.hasCompletedRun).toBe(false);
+        expect(noRun.score).toBe(50);
+        expect(noRun.complianceRate).toBeNull();
+      } finally {
+        repo.close();
+      }
+    });
+
+    it("puts failed checks without a known severity in the unrated bucket instead of guessing", async () => {
+      const dbFile = tempDbPath();
+      const repo = await openSqliteDashboardRepository({ filename: dbFile });
+      seedTenantsAndRuns(dbFile, {
+        tenants: [{ id: "tenant-u" }],
+        runs: [{ id: "run-u", tenantId: "tenant-u", status: "succeeded", summaryCounts: { pass: 1, fail: 3, total: 4 } }],
+        findings: [
+          { id: "fu-1", runId: "run-u", tenantId: "tenant-u", checkId: "X-1", status: "Fail", severity: "High" },
+          { id: "fu-2", runId: "run-u", tenantId: "tenant-u", checkId: "X-2", status: "Fail", severity: "Unrated" },
+        ],
+      });
+      try {
+        const dash = await repo.getTenantDashboard("tenant-u");
+        expect(dash.alerts?.high).toBe(1);
+        expect(dash.alerts?.critical).toBe(0);
+        // One unknown severity + one failed check with no finding row.
+        expect(dash.alerts?.unrated).toBe(2);
+        expect(dash.alerts?.total).toBe(3);
+      } finally {
+        repo.close();
+      }
+    });
   });
 });

@@ -23,11 +23,12 @@ export interface TenantInfoWidget {
   readonly lastRunAt: string | null;
 }
 
+/** Latest Microsoft Secure Score snapshot; null on the payload when none is stored. */
 export interface SecureScoreWidget {
   readonly current: number;
   readonly max: number;
   readonly percentage: number;
-  readonly evaluatedCount: number;
+  readonly measuredAt: string;
 }
 
 export interface AssessmentSummaryCounts {
@@ -59,27 +60,33 @@ export interface TenantMetricsGridWidget {
   readonly metrics: readonly TenantMetricItem[];
 }
 
+/** Failed assessment checks by severity (not Defender alerts). */
 export interface AlertsOverviewWidget {
   readonly critical: number;
   readonly high: number;
   readonly medium: number;
   readonly low: number;
+  readonly unrated: number;
   readonly total: number;
 }
 
+/** Users by strongest registered method, from the MFA report's per-user rows. */
 export interface AuthMethodWidget {
   readonly phishingResistant: number;
   readonly authenticatorApp: number;
   readonly smsOrVoice: number;
   readonly passwordOnly: number;
+  readonly unclassified: number;
   readonly totalUsers: number;
 }
 
+/** MFA registration coverage from the MFA report's per-user rows. */
 export interface MFAWidget {
   readonly enforcedPercentage: number;
   readonly registeredCount: number;
   readonly totalUsers: number;
   readonly adminMfaPercentage?: number;
+  readonly adminCount?: number;
 }
 
 export interface LicenseSkuItem {
@@ -97,7 +104,7 @@ export interface LicenseWidget {
 export interface IdentityWidgetData {
   readonly mfaEnforcedCount: number;
   readonly adminCount: number;
-  readonly riskyUserCount: number;
+  readonly riskyUserCount: number | null;
   readonly totalUsers: number;
 }
 
@@ -138,7 +145,9 @@ export interface FleetTenantItem {
   readonly defaultDomain: string | null;
   readonly status: string;
   readonly hasCompletedRun: boolean;
+  /** Latest Microsoft Secure Score percentage, or null when no snapshot exists. */
   readonly score: number | null;
+  /** Assessment pass rate of the latest run. */
   readonly complianceRate: number | null;
   readonly lastRunAt: string | null;
   readonly lastRunId: string | null;

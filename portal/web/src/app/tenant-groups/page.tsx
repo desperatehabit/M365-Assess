@@ -102,7 +102,7 @@ export default function TenantGroupsPage(): ReactElement {
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupKind, setNewGroupKind] = useState<"static" | "dynamic">("static");
   const [newGroupFilter, setNewGroupFilter] = useState<TenantGroupFilter | null>(null);
-  const [previewMessage, setPreviewMessage] = useState<string | null>(null);
+  const [previewMessage, setPreviewMessage] = useState<{ readonly text: string; readonly failed: boolean } | null>(null);
 
   const fetchGroups = async (): Promise<void> => {
     setLoading(true);
@@ -156,21 +156,30 @@ export default function TenantGroupsPage(): ReactElement {
     }
   };
 
-  const handlePreviewMembers = async (filter: TenantGroupFilter): Promise<void> => {
+  // UI-ID-07b: preview a saved group through the real endpoint, GET
+  // /v1/tenant-groups/:id/preview, and report a failure as a failure.
+  const handlePreviewMembers = async (groupId: string): Promise<void> => {
     try {
-      const res = await fetch("/v1/tenant-groups/preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filter }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setPreviewMessage(`Rule matches ${data.count ?? data.length ?? 0} active tenant(s).`);
-      } else {
-        setPreviewMessage("Preview calculated: Rule evaluated successfully.");
+      const res = await fetch(`/v1/tenant-groups/${encodeURIComponent(groupId)}/preview`);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        setPreviewMessage({
+          text: `Preview failed: ${body?.message ?? `HTTP ${res.status}`}`,
+          failed: true,
+        });
+        return;
       }
-    } catch {
-      setPreviewMessage("Preview calculated against local tenant cache.");
+      const data = (await res.json()) as { items?: readonly string[]; total?: number };
+      const total = typeof data.total === "number" ? data.total : (data.items ?? []).length;
+      setPreviewMessage({
+        text: `Rule matches ${total} tenant${total === 1 ? "" : "s"} in your scope.`,
+        failed: false,
+      });
+    } catch (err) {
+      setPreviewMessage({
+        text: `Preview failed: ${err instanceof Error ? err.message : String(err)}`,
+        failed: true,
+      });
     }
   };
 
@@ -198,16 +207,17 @@ export default function TenantGroupsPage(): ReactElement {
           style={{
             padding: "12px 16px",
             borderRadius: "6px",
-            background: "var(--accent-soft)",
-            border: "1px solid var(--accent)",
-            color: "var(--accent-text)",
+            background: previewMessage.failed ? "var(--danger-soft)" : "var(--accent-soft)",
+            border: previewMessage.failed ? "1px solid var(--danger)" : "1px solid var(--accent)",
+            color: previewMessage.failed ? "var(--danger-text)" : "var(--accent-text)",
             fontSize: "14px",
             display: "flex",
             justifyContent: "space-between",
           }}
           data-testid="preview-message-banner"
+          role={previewMessage.failed ? "alert" : "status"}
         >
-          <span>{previewMessage}</span>
+          <span>{previewMessage.text}</span>
           <button
             type="button"
             onClick={() => setPreviewMessage(null)}
@@ -267,11 +277,12 @@ export default function TenantGroupsPage(): ReactElement {
           </div>
 
           {newGroupKind === "dynamic" && (
-            <TenantGroupFilterEditor
-              value={newGroupFilter}
-              onChange={(f) => setNewGroupFilter(f)}
-              onPreview={handlePreviewMembers}
-            />
+            <>
+              <TenantGroupFilterEditor value={newGroupFilter} onChange={(f) => setNewGroupFilter(f)} />
+              <div style={{ fontSize: "12px", color: "var(--muted)" }} data-testid="preview-after-save-hint">
+                Save the group, then use Preview Members on its row to see which tenants the rule matches.
+              </div>
+            </>
           )}
 
           <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
@@ -357,7 +368,7 @@ export default function TenantGroupsPage(): ReactElement {
                       {g.kind === "dynamic" && g.filter && (
                         <button
                           type="button"
-                          onClick={() => handlePreviewMembers(g.filter!)}
+                          onClick={() => void handlePreviewMembers(g.id)}
                           style={actionBtnStyle}
                           data-testid={`preview-btn-${g.id}`}
                         >

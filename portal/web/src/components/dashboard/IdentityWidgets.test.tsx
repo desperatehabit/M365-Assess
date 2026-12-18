@@ -23,7 +23,7 @@ const SAMPLE_SECURE_SCORE: SecureScoreWidget = {
   current: 287,
   max: 350,
   percentage: 82,
-  evaluatedCount: 42,
+  measuredAt: "2026-09-26T12:00:00.000Z",
 };
 
 const SAMPLE_MFA: MFAWidget = {
@@ -53,13 +53,14 @@ const SAMPLE_LICENSES: LicenseWidget = {
 
 describe("Identity and Device Widgets (T-0065)", () => {
   describe("SecureScoreCard", () => {
-    it("renders secure score percentage, points ratio, and evaluated controls count", () => {
+    it("renders secure score percentage, points ratio, and the snapshot date", () => {
       const handleDrill = vi.fn();
       render(<SecureScoreCard score={SAMPLE_SECURE_SCORE} onDrillDown={handleDrill} />);
 
       expect(screen.getByTestId("secure-score-percentage").textContent).toBe("82%");
       expect(screen.getByTestId("secure-score-points").textContent).toBe("287 / 350 pts");
-      expect(screen.getByTestId("secure-score-evaluated").textContent).toContain("42 controls evaluated");
+      expect(screen.getByTestId("secure-score-measured").textContent).toContain("Measured");
+      expect(screen.queryByText(/controls evaluated/)).toBeNull();
       expect(screen.getByTestId("secure-score-progress-bar")).toBeDefined();
 
       const drillBtn = screen.getByTestId("drill-down-secure-score");
@@ -72,7 +73,8 @@ describe("Identity and Device Widgets (T-0065)", () => {
       render(<SecureScoreCard isEmpty={true} onRunAssessment={handleRun} />);
 
       expect(screen.getByTestId("widget-card-empty-state")).toBeDefined();
-      expect(screen.getByText(/No Secure Score data available/i)).toBeDefined();
+      expect(screen.getByTestId("widget-card-no-data").textContent).toBe("No data");
+      expect(screen.getByText(/No Microsoft Secure Score snapshot is stored/i)).toBeDefined();
       expect(screen.queryByTestId("secure-score-percentage")).toBeNull();
 
       const runBtn = screen.getByTestId("widget-run-assessment-button");
@@ -101,7 +103,8 @@ describe("Identity and Device Widgets (T-0065)", () => {
       render(<MFACard mfa={null} isEmpty={true} onRunAssessment={handleRun} />);
 
       expect(screen.getByTestId("widget-card-empty-state")).toBeDefined();
-      expect(screen.getByText(/No MFA telemetry available/i)).toBeDefined();
+      expect(screen.getByTestId("widget-card-no-data").textContent).toBe("No data");
+      expect(screen.getByText(/No MFA registration data/i)).toBeDefined();
       expect(screen.queryByTestId("mfa-enforced-percentage")).toBeNull();
 
       const runBtn = screen.getByTestId("widget-run-assessment-button");
@@ -141,7 +144,8 @@ describe("Identity and Device Widgets (T-0065)", () => {
       render(<AuthMethodCard authMethods={null} onRunAssessment={handleRun} />);
 
       expect(screen.getByTestId("widget-card-empty-state")).toBeDefined();
-      expect(screen.getByText(/No auth method distribution data available/i)).toBeDefined();
+      expect(screen.getByTestId("widget-card-no-data").textContent).toBe("No data");
+      expect(screen.getByText(/No authentication method data/i)).toBeDefined();
       expect(screen.queryByTestId("auth-method-total-users")).toBeNull();
     });
   });

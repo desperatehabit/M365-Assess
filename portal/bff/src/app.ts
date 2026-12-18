@@ -2714,11 +2714,18 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
 
     // EPIC-015 Conditional Access (T-0819).
     createCaPoliciesRoute({ provider: ca.policies, ...caller }),
-    ...createCaPoliciesCrudRoutes({ provider: ca.crud, ...caller }).map(audited),
+    ...createCaPoliciesCrudRoutes({ provider: ca.crud, directory: directoryResolve, ...caller }).map(audited),
     ...createCaCoverageRoutes({ provider: ca.coverage, ...caller }),
     ...createCaReportOnlyRoutes({ provider: ca.reportOnly, ...caller }),
     ...createCaNamedLocationsRoutes({ provider: ca.namedLocations, ...caller }).map(audited),
-    audited(createCaTemplateDeployRoute({ repository: caTemplates, provider: ca.templateDeploy, ...caller })),
+    audited(
+      createCaTemplateDeployRoute({
+        repository: caTemplates,
+        provider: ca.templateDeploy,
+        directory: directoryResolve,
+        ...caller,
+      }),
+    ),
 
     // EPIC-018 devices (T-0820). These modules check permissions but not tenant scope,
     // and the history route checks neither, so each is guarded here.
