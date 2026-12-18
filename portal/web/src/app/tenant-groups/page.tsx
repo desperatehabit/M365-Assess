@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { readWriteResult } from "../../lib/apiWrite";
 import {
   TenantGroupFilterEditor,
   type TenantGroupFilter,
@@ -131,12 +132,14 @@ export default function TenantGroupsPage(): ReactElement {
         kind: newGroupKind,
         filter: newGroupKind === "dynamic" ? newGroupFilter : null,
       };
-      const res = await fetch("/v1/tenant-groups", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error("Failed to create tenant group");
+      await readWriteResult(
+        await fetch("/v1/tenant-groups", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+        "Failed to create tenant group",
+      );
       setShowCreateModal(false);
       setNewGroupName("");
       setNewGroupFilter(null);
@@ -149,7 +152,7 @@ export default function TenantGroupsPage(): ReactElement {
   const handleDeleteGroup = async (id: string, name: string): Promise<void> => {
     if (!confirm(`Delete tenant group "${name}"?`)) return;
     try {
-      await fetch(`/v1/tenant-groups/${id}`, { method: "DELETE" });
+      await readWriteResult(await fetch(`/v1/tenant-groups/${id}`, { method: "DELETE" }), "Failed to delete tenant group");
       await fetchGroups();
     } catch (err) {
       alert(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -163,14 +166,11 @@ export default function TenantGroupsPage(): ReactElement {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filter }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setPreviewMessage(`Rule matches ${data.count ?? data.length ?? 0} active tenant(s).`);
-      } else {
-        setPreviewMessage("Preview calculated: Rule evaluated successfully.");
-      }
-    } catch {
-      setPreviewMessage("Preview calculated against local tenant cache.");
+      const data = await readWriteResult<{ count?: number; length?: number } | undefined>(res, "Preview failed");
+      setPreviewMessage(`Rule matches ${data?.count ?? data?.length ?? 0} active tenant(s).`);
+    } catch (err) {
+      // Never report a preview the server did not compute (T-1003).
+      setPreviewMessage(`Preview failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 

@@ -279,20 +279,7 @@ export function createNinjaOneAdapter(options: LiveAdapterOptions): RmmVendorAda
           { headers },
           timeoutMs,
         );
-        if (Array.isArray(patches)) {
-          const pendingCritical = patches.filter(
-            (p) => (p.status ?? "").toUpperCase() !== "INSTALLED" && ["CRITICAL", "IMPORTANT"].includes((p.severity ?? "").toUpperCase()),
-          ).length;
-          facts.push({
-            factKind: "os-patch",
-            status: pendingCritical > 0 ? "fail" : "pass",
-            summary: pendingCritical > 0 ? `${pendingCritical} critical/important OS patch(es) pending` : "All critical OS patches installed",
-            currentValue: `${pendingCritical} pending critical`,
-            recommendedValue: "0 pending critical OS patches",
-            observedAt,
-            raw: { totalPatches: patches.length, pendingCritical },
-          });
-        }
+        facts.push(evaluateNinjaOnePatches(patches, observedAt));
       } catch {
         // Optional per-device endpoint
       }
@@ -586,16 +573,7 @@ export function createAutomateAdapter(options: LiveAdapterOptions): RmmVendorAda
           { headers },
           timeoutMs,
         );
-        const missing = (summary.MissingCriticalPatches ?? 0) + (summary.MissingSecurityPatches ?? 0);
-        facts.push({
-          factKind: "os-patch",
-          status: missing > 0 ? "fail" : "pass",
-          summary: missing > 0 ? `${missing} security/critical patch(es) missing` : "Patched (0 missing critical/security patches)",
-          currentValue: `${missing} missing`,
-          recommendedValue: "0 missing critical/security patches",
-          observedAt,
-          raw: summary as Record<string, unknown>,
-        });
+        facts.push(evaluateAutomatePatchSummary(summary, observedAt));
         if (typeof summary.AntivirusActive === "boolean") {
           facts.push({
             factKind: "av-edr",
@@ -827,21 +805,8 @@ export function createAuvikAdapter(options: LiveAdapterOptions): RmmVendorAdapte
         { headers },
         timeoutMs,
       );
-      const newest = (configs.data ?? [])
-        .map((c) => c.attributes?.backupTime)
-        .filter((t): t is string => Boolean(t))
-        .sort()
-        .at(-1);
-      if (newest) {
-        facts.push({
-          factKind: "config-backup",
-          status: "pass",
-          summary: `Latest configuration backup captured ${newest}`,
-          currentValue: newest,
-          recommendedValue: "Configuration backup within 30 days",
-          observedAt: newest,
-        });
-      }
+      const backupFact = evaluateAuvikConfigBackup(configs, observedAt);
+      if (backupFact) facts.push(backupFact);
     } catch {
       // Optional config backup lookup
     }
@@ -880,5 +845,134 @@ export function createAuvikAdapter(options: LiveAdapterOptions): RmmVendorAdapte
     listNetworkDevices: listNetworkDevicesImpl,
     getDeviceFacts: getNetworkFactsImpl,
     getNetworkFacts: getNetworkFactsImpl,
+  };
+}
+
+// ─── Patch & config-backup evaluation (T-1003: fail closed on missing data) ──
+//
+// An RMM response that does not carry the data a status needs is never a Pass.
+// Missing counts, an empty patch list or an absent backup timestamp evaluate to
+// Review ("could not verify"), so a device rollup or framework control is not
+// credited with patch or backup compliance that was never observed.
+
+/** Configuration backups older than this are stale (matches network-posture CONFIG_BACKUP_MAX_AGE_DAYS). */
+export const AUVIK_CONFIG_BACKUP_MAX_AGE_DAYS = 30;
+
+function finiteCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** NinjaOne `/v2/device/{id}/os-patches`: Pass only when patch rows were returned and none critical/important is pending. */
+export function evaluateNinjaOnePatches(patches: unknown, observedAt: string): ExternalDeviceFactPayload {
+  if (!Array.isArray(patches) || patches.length === 0) {
+    return {
+      factKind: "os-patch",
+      status: "review",
+      summary: "OS patch status unknown: NinjaOne returned no patch data for this device",
+      currentValue: "Unknown (no patch data)",
+      recommendedValue: "0 pending critical OS patches",
+      observedAt,
+      raw: { totalPatches: Array.isArray(patches) ? 0 : null },
+    };
+  }
+  const rows = patches as Array<{ status?: string; severity?: string } | null>;
+  const pendingCritical = rows.filter(
+    (p) =>
+      (p?.status ?? "").toUpperCase() !== "INSTALLED" &&
+      ["CRITICAL", "IMPORTANT"].includes((p?.severity ?? "").toUpperCase()),
+  ).length;
+  return {
+    factKind: "os-patch",
+    status: pendingCritical > 0 ? "fail" : "pass",
+    summary: pendingCritical > 0 ? `${pendingCritical} critical/important OS patch(es) pending` : "All critical OS patches installed",
+    currentValue: `${pendingCritical} pending critical`,
+    recommendedValue: "0 pending critical OS patches",
+    observedAt,
+    raw: { totalPatches: rows.length, pendingCritical },
+  };
+}
+
+/**
+ * ConnectWise Automate `/computers/{id}/patchsummary`: Pass only when both
+ * MissingCriticalPatches and MissingSecurityPatches are reported as 0. A count
+ * above 0 is a Fail even when the other is missing; otherwise missing counts are Review.
+ */
+export function evaluateAutomatePatchSummary(summary: unknown, observedAt: string): ExternalDeviceFactPayload {
+  const record = summary && typeof summary === "object" && !Array.isArray(summary) ? (summary as Record<string, unknown>) : {};
+  const critical = finiteCount(record["MissingCriticalPatches"]);
+  const security = finiteCount(record["MissingSecurityPatches"]);
+  const known = (critical ?? 0) + (security ?? 0);
+  const base = {
+    factKind: "os-patch" as const,
+    recommendedValue: "0 missing critical/security patches",
+    observedAt,
+    raw: record,
+  };
+  if (known > 0) {
+    return {
+      ...base,
+      status: "fail",
+      summary: `${known} security/critical patch(es) missing`,
+      currentValue: critical === null || security === null ? `${known}+ missing (partial data)` : `${known} missing`,
+    };
+  }
+  if (critical === null || security === null) {
+    return {
+      ...base,
+      status: "review",
+      summary: "Patch status unknown: Automate did not report missing critical/security patch counts",
+      currentValue: "Unknown (patch counts not reported)",
+    };
+  }
+  return {
+    ...base,
+    status: "pass",
+    summary: "Patched (0 missing critical/security patches)",
+    currentValue: "0 missing",
+  };
+}
+
+/**
+ * Auvik `/v1/inventory/configuration`: Pass only for a backup captured within
+ * AUVIK_CONFIG_BACKUP_MAX_AGE_DAYS of `nowIso`; an older backup is a Fail; a backup
+ * whose time cannot be read is Review. No backups at all returns no fact, which
+ * network posture reports as "unknown".
+ */
+export function evaluateAuvikConfigBackup(
+  configs: { data?: Array<{ attributes?: { backupTime?: string } } | null> } | null | undefined,
+  nowIso: string,
+): ExternalDeviceFactPayload | null {
+  const times = (Array.isArray(configs?.data) ? configs!.data : [])
+    .map((c) => c?.attributes?.backupTime)
+    .filter((t): t is string => typeof t === "string" && t.trim() !== "");
+  if (times.length === 0) return null;
+  const recommendedValue = `Configuration backup within ${AUVIK_CONFIG_BACKUP_MAX_AGE_DAYS} days`;
+  const nowMs = Date.parse(nowIso);
+  const parsed = times
+    .map((t) => ({ t, ms: Date.parse(t) }))
+    .filter((x) => Number.isFinite(x.ms))
+    .sort((a, b) => a.ms - b.ms);
+  const newest = parsed.at(-1);
+  if (!newest || !Number.isFinite(nowMs) || newest.ms > nowMs + 5 * 60_000) {
+    return {
+      factKind: "config-backup",
+      status: "review",
+      summary: "Configuration backup time could not be verified",
+      currentValue: times[times.length - 1] ?? null,
+      recommendedValue,
+      observedAt: nowIso,
+    };
+  }
+  const ageDays = (nowMs - newest.ms) / 86_400_000;
+  const fresh = ageDays <= AUVIK_CONFIG_BACKUP_MAX_AGE_DAYS;
+  return {
+    factKind: "config-backup",
+    status: fresh ? "pass" : "fail",
+    summary: fresh
+      ? `Latest configuration backup captured ${newest.t}`
+      : `Latest configuration backup is ${Math.floor(ageDays)} days old (captured ${newest.t})`,
+    currentValue: newest.t,
+    recommendedValue,
+    observedAt: newest.t,
   };
 }

@@ -4,6 +4,8 @@
 // source cmdlet/API, timestamp, raw snapshot — never a bare pass/fail) into the
 // content-addressed EvidenceBlobStore and links each artifact to every matching
 // (frameworkId, controlId) across all 15 shipped compliance frameworks.
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { EvidenceArtifactRecord, EvidenceLinkInput, EvidenceSource } from "@m365-assess/contracts/evidence";
 import type { JobEnvelope, ResultEnvelope } from "@m365-assess/contracts";
 import type { RunWorkerFn } from "../../jobs/queue.js";
@@ -254,7 +256,64 @@ export interface EvidenceCaptureMiddlewareOptions {
   readonly catalogs: () => readonly LoadedFrameworkCatalog[];
   readonly store: EvidenceCaptureStore;
   readonly blobs: EvidenceBlobStore;
+  /**
+   * Root of the job artifact folders. A remediation apply job writes its per-action
+   * results to `<storageRoot>/<payload.outputRef>/remediation-apply.json`; without a
+   * root, before/after evidence cannot be read and remediation capture is skipped.
+   */
+  readonly storageRoot?: string;
   readonly onError?: (err: unknown, envelope: JobEnvelope) => void;
+}
+
+/** The file apply-remediation.ps1 writes into the apply job's output folder. */
+export const REMEDIATION_APPLY_RESULTS_FILE = "remediation-apply.json";
+
+function optionalString(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * Maps the `Results[]` of a `remediation-apply.json` (the shape Invoke-RemediationApply
+ * writes: actionId, checkId, state, command, before, after, intendedChange, error) to
+ * evidence steps. Only actions that really changed tenant state (`state: "applied"`,
+ * not a dry run) produce before/after evidence; failed, skipped and dry-run rows do not.
+ */
+export function remediationStepsFromApplyOutput(output: unknown): RemediationEvidenceStep[] {
+  if (!output || typeof output !== "object" || Array.isArray(output)) return [];
+  const results = (output as Record<string, unknown>)["Results"];
+  if (!Array.isArray(results)) return [];
+  const steps: RemediationEvidenceStep[] = [];
+  for (const item of results) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const r = item as Record<string, unknown>;
+    if (r["dryRun"] === true) continue;
+    if (r["state"] !== "applied") continue;
+    const checkId = optionalString(r["checkId"]) ?? optionalString(r["check"]);
+    if (!checkId) continue;
+    steps.push({
+      checkId,
+      target: optionalString(r["target"]) ?? optionalString(r["actionId"]),
+      status: "applied",
+      desired: r["intendedChange"] ?? null,
+      before: r["before"] ?? null,
+      after: r["after"] ?? null,
+      message: optionalString(r["command"]),
+    });
+  }
+  return steps;
+}
+
+async function readApplyOutput(storageRoot: string, envelope: JobEnvelope): Promise<unknown | undefined> {
+  const file = path.resolve(storageRoot, envelope.payload.outputRef, REMEDIATION_APPLY_RESULTS_FILE);
+  let raw: string;
+  try {
+    raw = await readFile(file, "utf8");
+  } catch (err) {
+    // A worker that failed before writing its results applied nothing to capture.
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+  return JSON.parse(raw.replace(/^﻿/, "")) as unknown;
 }
 
 /**
@@ -267,10 +326,10 @@ export function withEvidenceCapture(
 ): RunWorkerFn {
   return async (envelope: JobEnvelope, signal: AbortSignal): Promise<ResultEnvelope> => {
     const result = await runWorker(envelope, signal);
-    if (result.status !== "succeeded") return result;
 
     try {
       if (envelope.jobType === "assessment") {
+        if (result.status !== "succeeded") return result;
         const findings = await options.listRunFindings(envelope.tenantId, envelope.runId);
         if (findings.length > 0) {
           await captureRunEvidence({
@@ -284,29 +343,23 @@ export function withEvidenceCapture(
           });
         }
       } else if (envelope.jobType === "remediation") {
+        // buildRemediationEnvelope (routes/remediation.ts) sets `payload.operation`;
+        // the same field withRemediationApplyIngestion reads.
         const payload = envelope.payload as unknown as Record<string, unknown>;
-        const dryRun = Boolean(payload?.["dryRun"]);
-        const isApply = payload?.["action"] === "apply" || payload?.["mode"] === "apply" || payload?.["kind"] === "apply";
-        if (isApply && !dryRun) {
-          const data = (result as unknown as { data?: Record<string, unknown> }).data;
-          const rawSteps = Array.isArray(data?.["steps"]) ? (data?.["steps"] as Record<string, unknown>[]) : [];
-          const steps: RemediationEvidenceStep[] = rawSteps
-            .filter((s) => typeof s["checkId"] === "string" || typeof s["CheckId"] === "string")
-            .map((s) => ({
-              checkId: String(s["checkId"] ?? s["CheckId"]),
-              target: s["target"] !== undefined ? String(s["target"]) : s["Target"] !== undefined ? String(s["Target"]) : null,
-              status: s["status"] !== undefined ? String(s["status"]) : s["Status"] !== undefined ? String(s["Status"]) : null,
-              desired: s["desired"] ?? s["Desired"] ?? null,
-              before: s["before"] ?? s["Before"] ?? null,
-              after: s["after"] ?? s["After"] ?? null,
-              message: s["message"] !== undefined ? String(s["message"]) : s["Message"] !== undefined ? String(s["Message"]) : null,
-            }));
+        const isApply = payload["operation"] === "apply";
+        const dryRun = payload["dryRun"] !== false;
+        // The apply worker reports `failed` when any action failed, but the actions that
+        // were applied before it still changed the tenant, so both outcomes are captured.
+        const finished = result.status === "succeeded" || result.status === "failed";
+        if (isApply && !dryRun && finished && options.storageRoot) {
+          const output = await readApplyOutput(options.storageRoot, envelope);
+          const steps = remediationStepsFromApplyOutput(output);
           if (steps.length > 0) {
             await captureRemediationEvidence({
               tenantId: envelope.tenantId,
-              planId: String(payload?.["planId"] ?? envelope.runId),
+              planId: String(payload["planId"] ?? envelope.runId),
               jobId: envelope.jobId,
-              actor: "system:remediation-apply",
+              actor: optionalString(payload["actor"]) ?? "system:remediation-apply",
               collectedAt: result.finishedAt ?? new Date().toISOString(),
               steps,
               catalogs: options.catalogs(),

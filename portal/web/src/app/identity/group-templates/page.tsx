@@ -15,6 +15,7 @@ export default function GroupTemplatesPage(): React.ReactElement {
   const [templates, setTemplates] = useState<GroupTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const fetchTemplates = async () => {
     try {
@@ -33,20 +34,28 @@ export default function GroupTemplatesPage(): React.ReactElement {
     fetchTemplates();
   }, []);
 
+  // Create and update failures propagate to the template form, which shows them
+  // and stays open. Delete has no form, so its failure is shown here (T-1003).
   const handleCreate = async (data: Partial<GroupTemplate>) => {
     await createGroupTemplate(data);
+    setActionError(null);
     await fetchTemplates();
   };
 
   const handleUpdate = async (id: string, data: Partial<GroupTemplate>) => {
     await updateGroupTemplate(id, data);
+    setActionError(null);
     await fetchTemplates();
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this template?")) {
+    if (!confirm("Are you sure you want to delete this template?")) return;
+    try {
       await deleteGroupTemplate(id);
+      setActionError(null);
       await fetchTemplates();
+    } catch (err: unknown) {
+      setActionError(`Failed to delete template: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -58,6 +67,22 @@ export default function GroupTemplatesPage(): React.ReactElement {
         </div>
         <h1 style={{ fontSize: "24px", fontWeight: 700, margin: 0 }}>Group Templates</h1>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          style={{
+            padding: "8px 12px",
+            background: "var(--danger-soft)",
+            border: "1px solid var(--danger-border)",
+            borderRadius: "6px",
+            color: "var(--danger-text)",
+            fontSize: "13px",
+          }}
+        >
+          {actionError}
+        </div>
+      )}
 
       <GroupTemplateTable
         templates={templates}

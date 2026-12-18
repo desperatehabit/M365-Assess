@@ -8,6 +8,8 @@ import {
   applyDestructiveDeviceAction,
   applyDeviceAction,
   fetchDevices,
+  isPendingApproval,
+  type DeviceActionResult,
   type DeviceItem,
 } from "../../../lib/deviceApi";
 import { DeviceFilters } from "../../../components/devices/DeviceFilters";
@@ -40,7 +42,9 @@ function DevicesView({ tenantId }: { readonly tenantId: string }): React.ReactEl
   const [encrypted, setEncrypted] = useState("");
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<{ device: DeviceItem; action: DeviceActionDialogType } | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{ kind: "applied" | "pending" | "failed"; text: string } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,17 +99,29 @@ function DevicesView({ tenantId }: { readonly tenantId: string }): React.ReactEl
   ): Promise<void> {
     if (!dialog) return;
     const device = dialog.device;
-    if (action === "wipe" || action === "fresh-start") {
-      await applyDestructiveDeviceAction(tenantId, device.id, action, {
-        deviceName: device.deviceName,
-        reason,
-        typedConfirmation,
-      });
-    } else {
-      await applyDeviceAction(tenantId, device.id, action, reason);
+    let result: DeviceActionResult;
+    try {
+      result =
+        action === "wipe" || action === "fresh-start"
+          ? await applyDestructiveDeviceAction(tenantId, device.id, action, {
+              deviceName: device.deviceName,
+              reason,
+              typedConfirmation,
+            })
+          : await applyDeviceAction(tenantId, device.id, action, reason);
+    } catch (err: unknown) {
+      // The server refused the action or the provider reported a failure (T-1003):
+      // say so on the page, and rethrow so the dialog shows the reason too.
+      const why = err instanceof Error ? err.message : String(err);
+      setStatusMessage({ kind: "failed", text: `${action} failed on ${device.deviceName}: ${why}` });
+      throw err;
     }
     setDialog(null);
-    setStatusMessage(`${action} applied to ${device.deviceName}.`);
+    setStatusMessage(
+      isPendingApproval(result)
+        ? { kind: "pending", text: `${action} on ${device.deviceName} is pending a second approval.` }
+        : { kind: "applied", text: `${action} applied to ${device.deviceName}.` },
+    );
     void load();
   }
 
@@ -113,8 +129,16 @@ function DevicesView({ tenantId }: { readonly tenantId: string }): React.ReactEl
     <main style={{ padding: "24px", maxWidth: "1280px", margin: "0 auto" }}>
       <h1 style={{ fontSize: "24px", fontWeight: 700, marginBottom: "16px" }}>Devices</h1>
       {statusMessage && (
-        <div role="status" style={{ marginBottom: "12px", fontSize: "13px" }}>
-          {statusMessage}
+        <div
+          role={statusMessage.kind === "failed" ? "alert" : "status"}
+          data-state={statusMessage.kind}
+          style={{
+            marginBottom: "12px",
+            fontSize: "13px",
+            ...(statusMessage.kind === "failed" ? { color: "var(--danger-text)" } : {}),
+          }}
+        >
+          {statusMessage.text}
         </div>
       )}
       <DeviceFilters

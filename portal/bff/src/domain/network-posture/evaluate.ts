@@ -175,6 +175,9 @@ function evaluateConfigBackup(
   if (newest.status === "fail" || (age !== null && age > CONFIG_BACKUP_MAX_AGE_DAYS)) {
     return { status: "stale", lastAt: newest.observedAt };
   }
+  // Only a backup the source positively reported as good is fresh (T-1003): a
+  // review/unknown fact means the backup could not be verified.
+  if (newest.status !== "pass") return { status: "unknown", lastAt: newest.observedAt };
   return { status: "fresh", lastAt: newest.observedAt };
 }
 

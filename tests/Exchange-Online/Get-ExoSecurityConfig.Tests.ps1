@@ -264,6 +264,56 @@ Describe 'Get-ExoSecurityConfig' {
         $check.Status | Should -Be 'Pass'
     }
 
+    Context 'Shared Mailbox Sign-In Blocked (EXO-SHAREDMBX-001)' {
+        BeforeEach {
+            # The Get-Mailbox stub above declares no parameters, so a ParameterFilter on
+            # RecipientTypeDetails never matches; override the default mock instead.
+            Mock Get-Mailbox {
+                return @(
+                    [PSCustomObject]@{ UserPrincipalName = 'shared1@contoso.com' }
+                    [PSCustomObject]@{ UserPrincipalName = 'shared2@contoso.com' }
+                )
+            }
+        }
+
+        It 'passes only when every shared mailbox account is read as disabled' {
+            Mock Invoke-MgGraphRequest { return @{ accountEnabled = $false } }
+            $result = & "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-ExoSecurityConfig.ps1"
+            $check = $result | Where-Object { $_.Setting -eq 'Shared Mailbox Sign-In Blocked' }
+            $check | Should -Not -BeNullOrEmpty
+            $check.Status | Should -Be 'Pass'
+            $check.CurrentValue | Should -Be 'All 2 shared mailbox accounts disabled'
+        }
+
+        It 'reports Review, not Pass, when the account lookups fail' {
+            Mock Invoke-MgGraphRequest { throw 'Insufficient privileges to complete the operation.' }
+            $result = & "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-ExoSecurityConfig.ps1"
+            $check = $result | Where-Object { $_.Setting -eq 'Shared Mailbox Sign-In Blocked' }
+            $check | Should -Not -BeNullOrEmpty
+            $check.Status | Should -Be 'Review'
+            $check.CurrentValue | Should -Match '2 of 2 shared mailbox accounts could not be verified'
+        }
+
+        It 'reports Review when a lookup returns no accountEnabled value' {
+            Mock Invoke-MgGraphRequest { return $null }
+            Mock Invoke-MgGraphRequest -ParameterFilter { "$Uri" -like '*shared1*' } { return @{ accountEnabled = $false } }
+            $result = & "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-ExoSecurityConfig.ps1"
+            $check = $result | Where-Object { $_.Setting -eq 'Shared Mailbox Sign-In Blocked' }
+            $check.Status | Should -Be 'Review'
+            $check.CurrentValue | Should -Match '1 of 2'
+        }
+
+        It 'fails when an account is enabled even if another lookup failed' {
+            Mock Invoke-MgGraphRequest { throw 'Too many requests' }
+            Mock Invoke-MgGraphRequest -ParameterFilter { "$Uri" -like '*shared1*' } { return @{ accountEnabled = $true } }
+            $result = & "$PSScriptRoot/../../src/M365-Assess/Exchange-Online/Get-ExoSecurityConfig.ps1"
+            $check = $result | Where-Object { $_.Setting -eq 'Shared Mailbox Sign-In Blocked' }
+            $check.Status | Should -Be 'Fail'
+            $check.CurrentValue | Should -Match '1/2 enabled'
+            $check.CurrentValue | Should -Match '1 could not be verified'
+        }
+    }
+
     It 'Produces settings across multiple categories' {
         $categories = $settings | Select-Object -ExpandProperty Category -Unique
         $categories.Count | Should -BeGreaterOrEqual 3

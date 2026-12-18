@@ -1392,6 +1392,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         catalogs: () => loadAllFrameworkCatalogs(),
         store: evidenceStoreAdapter,
         blobs: evidenceBlobs,
+        storageRoot: config.artifactPath,
       },
     ),
     onProgress: publish,
