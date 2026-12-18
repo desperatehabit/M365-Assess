@@ -100,6 +100,11 @@ export interface CredentialStoreRow {
   /** Removes one purpose's row. The Entra app and its grants stay in place. */
   deleteCredential(tenantId: string, purpose: CredentialPurpose): Promise<boolean>;
   appendAuditEvent(input: CredentialAuditInput): Promise<unknown>;
+  /**
+   * The tenant's stored initial (*.onmicrosoft.*) domain, carried in worker credential
+   * blocks (T-0964). Optional: stores without it leave workers to resolve the domain.
+   */
+  getInitialDomain?(tenantId: string): Promise<string | null | undefined>;
 }
 
 export interface CredentialCaller extends Caller {

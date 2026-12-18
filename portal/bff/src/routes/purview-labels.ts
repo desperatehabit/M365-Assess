@@ -18,6 +18,7 @@
 // assigns the policy.
 import { randomUUID } from "node:crypto";
 import type { JobEnvelope } from "@m365-assess/contracts";
+import { submitPurviewChange } from "../domain/compliance/purview-write.js";
 import { AppError, ErrorCodes } from "../errors.js";
 import { parsePagination } from "../pagination.js";
 import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
@@ -178,6 +179,7 @@ export interface EditSitInput {
 }
 
 export interface PurviewLabelChangePlan {
+  readonly planId?: string;
   readonly action: PurviewLabelChangeAction;
   readonly labelId: string;
   readonly labelName: string;
@@ -193,7 +195,8 @@ export interface PurviewLabelChangePlan {
 }
 
 export interface PurviewLabelChangeResult {
-  readonly success: boolean;
+  /** Always `pending` on 202: the write worker has not run yet (T-0999). */
+  readonly status: "pending";
   readonly plan: PurviewLabelChangePlan;
   readonly jobId: string;
   readonly changeId: string;
@@ -201,6 +204,7 @@ export interface PurviewLabelChangeResult {
 }
 
 export interface PurviewSitChangePlan {
+  readonly planId?: string;
   readonly action: PurviewSitChangeAction;
   readonly sitId: string;
   readonly sitName: string;
@@ -213,7 +217,8 @@ export interface PurviewSitChangePlan {
 }
 
 export interface PurviewSitChangeResult {
-  readonly success: boolean;
+  /** Always `pending` on 202: the write worker has not run yet (T-0999). */
+  readonly status: "pending";
   readonly plan: PurviewSitChangePlan;
   readonly jobId: string;
   readonly changeId: string;
@@ -523,35 +528,6 @@ function buildSitChangePlan(
   };
 }
 
-function buildRemediationEnvelope(
-  ctx: RequestContext,
-  tenantId: string,
-  jobId: string,
-  requestId: string,
-  createdAt: string,
-  extraPayload: Record<string, unknown>,
-): JobEnvelope {
-  return {
-    schemaVersion: "v1",
-    jobId,
-    jobType: "remediation",
-    tenantId,
-    runId: "",
-    requestId,
-    correlationId: ctx.correlationId,
-    createdAt,
-    payload: {
-      contextRef: `remediation/${tenantId}/${jobId}/job.json`,
-      outputRef: `remediation/${tenantId}/${jobId}`,
-      credentialRef: `tenants/${tenantId}/credential`,
-      sectionRefs: [],
-      artifactRefs: [],
-      operation: "apply",
-      ...extraPayload,
-    },
-  };
-}
-
 function auditActionFor(area: "label" | "sit", action: string): string {
   return `${area}.policy.${action}`;
 }
@@ -560,42 +536,81 @@ function actorOf(caller: PurviewLabelsCaller): string {
   return caller.userId ?? "unknown";
 }
 
-async function recordChange(
+function dryRunFlag(body: Record<string, unknown>): boolean {
+  return optionalBoolean(body["dryRun"], "dryRun") ?? false;
+}
+
+const LABEL_PAYLOAD_KEYS = new Set(["area", "action", "policyId", "policyName", "actor"]);
+
+/**
+ * Records the change as `pending` and queues the Purview write job (T-0999), then writes
+ * the audit event. The job's outcome moves the history row to applied, failed or dry_run.
+ */
+async function submitChange(
   options: PurviewLabelsRouteOptions,
   ctx: RequestContext,
   input: {
-    tenantId: string;
-    area: "label" | "sit";
-    policyId: string;
-    actor: string;
-    createdAt: string;
-    before: Record<string, unknown> | null;
-    after: Record<string, unknown> | null;
-    action: string;
+    jobId: string;
+    requestId: string;
+    dryRun: boolean;
+    payload: Record<string, unknown>;
+    record: {
+      tenantId: string;
+      area: "label" | "sit";
+      policyId: string;
+      actor: string;
+      createdAt: string;
+      before: Record<string, unknown> | null;
+      after: Record<string, unknown> | null;
+      action: string;
+    };
   },
-): Promise<CompliancePolicyChange> {
-  const change = await options.repository.recordPolicyChange({
-    tenantId: input.tenantId,
-    area: input.area,
-    policyId: input.policyId,
-    at: input.createdAt,
-    by: input.actor,
-    before: input.before,
-    after: input.after,
-  });
+): Promise<CompliancePolicyChange & { planId: string; dryRun: boolean }> {
+  const idGenerator = options.idGenerator ?? (() => randomUUID());
+  const planId = idGenerator();
+  const changeId = idGenerator();
+  const { record, payload } = input;
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (!LABEL_PAYLOAD_KEYS.has(key)) extra[key] = value;
+  }
+  const change = await submitPurviewChange(
+    options,
+    {
+      tenantId: record.tenantId,
+      area: record.area,
+      action: record.action,
+      policyId: record.policyId,
+      policyName: String(payload["policyName"] ?? ""),
+      before: record.before,
+      after: record.after,
+      dryRun: input.dryRun,
+      actor: record.actor,
+      extra,
+    },
+    {
+      jobId: input.jobId,
+      requestId: input.requestId,
+      changeId,
+      planId,
+      correlationId: ctx.correlationId,
+      createdAt: record.createdAt,
+    },
+  );
   if (options.recordAudit) {
     await options.recordAudit({
-      action: auditActionFor(input.area, input.action),
-      tenantId: input.tenantId,
-      actorUserId: input.actor,
-      targetId: input.policyId,
+      action: auditActionFor(record.area, record.action),
+      tenantId: record.tenantId,
+      actorUserId: record.actor,
+      targetId: change.policyId,
       correlationId: ctx.correlationId,
-      timestamp: input.createdAt,
-      before: input.before,
-      after: input.after,
+      timestamp: record.createdAt,
+      before: record.before,
+      after: record.after,
+      status: "pending",
     });
   }
-  return change;
+  return { ...change, planId, dryRun: input.dryRun };
 }
 
 export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Route[] {
@@ -687,30 +702,32 @@ export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Ro
     const jobId = idGenerator();
     const requestId = idGenerator();
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "label",
+          action: "create",
+          policyName: name.trim(),
+          ...(review.approval !== null ? { encryptionApproval: review.approval } : {}),
+          actor,
+      },
+      record: {
+        tenantId,
         area: "label",
-        action: "create",
-        policyName: name.trim(),
-        ...(review.approval !== null ? { encryptionApproval: review.approval } : {}),
+        policyId: "",
         actor,
-      }),
-    );
-
-    const change = await recordChange(options, ctx, {
-      tenantId,
-      area: "label",
-      policyId: "",
-      actor,
-      createdAt,
-      before: recorded.before,
-      after: recorded.after,
-      action: "create",
+        createdAt,
+        before: recorded.before,
+        after: recorded.after,
+        action: "create",
+      },
     });
 
     const result: PurviewLabelChangeResult = {
-      success: true,
-      plan,
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
       jobId,
       changeId: change.id,
     };
@@ -777,31 +794,33 @@ export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Ro
     const jobId = idGenerator();
     const requestId = idGenerator();
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "label",
+          action: "edit",
+          policyId: labelId,
+          policyName: existing.name,
+          ...(review.approval !== null ? { encryptionApproval: review.approval } : {}),
+          actor,
+      },
+      record: {
+        tenantId,
         area: "label",
-        action: "edit",
         policyId: labelId,
-        policyName: existing.name,
-        ...(review.approval !== null ? { encryptionApproval: review.approval } : {}),
         actor,
-      }),
-    );
-
-    const change = await recordChange(options, ctx, {
-      tenantId,
-      area: "label",
-      policyId: labelId,
-      actor,
-      createdAt,
-      before: recorded.before,
-      after: recorded.after,
-      action: "edit",
+        createdAt,
+        before: recorded.before,
+        after: recorded.after,
+        action: "edit",
+      },
     });
 
     const result: PurviewLabelChangeResult = {
-      success: true,
-      plan,
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
       jobId,
       changeId: change.id,
     };
@@ -839,31 +858,33 @@ export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Ro
     const jobId = idGenerator();
     const requestId = idGenerator();
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "label",
+          action: "delete",
+          policyId: labelId,
+          policyName: existing.name,
+          ...(review.approval !== null ? { encryptionApproval: review.approval } : {}),
+          actor,
+      },
+      record: {
+        tenantId,
         area: "label",
-        action: "delete",
         policyId: labelId,
-        policyName: existing.name,
-        ...(review.approval !== null ? { encryptionApproval: review.approval } : {}),
         actor,
-      }),
-    );
-
-    const change = await recordChange(options, ctx, {
-      tenantId,
-      area: "label",
-      policyId: labelId,
-      actor,
-      createdAt,
-      before: recorded.before,
-      after: recorded.after,
-      action: "delete",
+        createdAt,
+        before: recorded.before,
+        after: recorded.after,
+        action: "delete",
+      },
     });
 
     const result: PurviewLabelChangeResult = {
-      success: true,
-      plan,
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
       jobId,
       changeId: change.id,
     };
@@ -915,32 +936,34 @@ export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Ro
     const jobId = idGenerator();
     const requestId = idGenerator();
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "label",
+          action: "publish",
+          policyId: labelId,
+          policyName: existing.name,
+          publishingPolicyId: policyId ?? "",
+          publishingPolicyName: policyName ?? "",
+          actor,
+      },
+      record: {
+        tenantId,
         area: "label",
-        action: "publish",
         policyId: labelId,
-        policyName: existing.name,
-        publishingPolicyId: policyId ?? "",
-        publishingPolicyName: policyName ?? "",
         actor,
-      }),
-    );
-
-    const change = await recordChange(options, ctx, {
-      tenantId,
-      area: "label",
-      policyId: labelId,
-      actor,
-      createdAt,
-      before,
-      after,
-      action: "publish",
+        createdAt,
+        before,
+        after,
+        action: "publish",
+      },
     });
 
     const result: PurviewLabelChangeResult = {
-      success: true,
-      plan,
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
       jobId,
       changeId: change.id,
     };
@@ -1022,27 +1045,34 @@ export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Ro
     const jobId = idGenerator();
     const requestId = idGenerator();
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "sit",
+          action: "create",
+          policyName: name.trim(),
+          actor,
+      },
+      record: {
+        tenantId,
         area: "sit",
-        action: "create",
-        policyName: name.trim(),
+        policyId: "",
         actor,
-      }),
-    );
-
-    const change = await recordChange(options, ctx, {
-      tenantId,
-      area: "sit",
-      policyId: "",
-      actor,
-      createdAt,
-      before: null,
-      after,
-      action: "create",
+        createdAt,
+        before: null,
+        after,
+        action: "create",
+      },
     });
 
-    const result: PurviewSitChangeResult = { success: true, plan, jobId, changeId: change.id };
+    const result: PurviewSitChangeResult = {
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
+      jobId,
+      changeId: change.id,
+    };
     return { status: 202, headers: { "content-type": "application/json" }, body: result };
   }
 
@@ -1090,28 +1120,35 @@ export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Ro
     const jobId = idGenerator();
     const requestId = idGenerator();
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "sit",
+          action: "edit",
+          policyId: sitId,
+          policyName: existing.name,
+          actor,
+      },
+      record: {
+        tenantId,
         area: "sit",
-        action: "edit",
         policyId: sitId,
-        policyName: existing.name,
         actor,
-      }),
-    );
-
-    const change = await recordChange(options, ctx, {
-      tenantId,
-      area: "sit",
-      policyId: sitId,
-      actor,
-      createdAt,
-      before,
-      after,
-      action: "edit",
+        createdAt,
+        before,
+        after,
+        action: "edit",
+      },
     });
 
-    const result: PurviewSitChangeResult = { success: true, plan, jobId, changeId: change.id };
+    const result: PurviewSitChangeResult = {
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
+      jobId,
+      changeId: change.id,
+    };
     return { status: 202, headers: { "content-type": "application/json" }, body: result };
   }
 
@@ -1144,28 +1181,35 @@ export function createPurviewLabelRoutes(options: PurviewLabelsRouteOptions): Ro
     const jobId = idGenerator();
     const requestId = idGenerator();
 
-    await options.queue.enqueue(
-      buildRemediationEnvelope(ctx, tenantId, jobId, requestId, createdAt, {
+    const change = await submitChange(options, ctx, {
+      jobId,
+      requestId,
+      dryRun: dryRunFlag(body),
+      payload: {
+          area: "sit",
+          action: "delete",
+          policyId: sitId,
+          policyName: existing.name,
+          actor,
+      },
+      record: {
+        tenantId,
         area: "sit",
-        action: "delete",
         policyId: sitId,
-        policyName: existing.name,
         actor,
-      }),
-    );
-
-    const change = await recordChange(options, ctx, {
-      tenantId,
-      area: "sit",
-      policyId: sitId,
-      actor,
-      createdAt,
-      before,
-      after: null,
-      action: "delete",
+        createdAt,
+        before,
+        after: null,
+        action: "delete",
+      },
     });
 
-    const result: PurviewSitChangeResult = { success: true, plan, jobId, changeId: change.id };
+    const result: PurviewSitChangeResult = {
+      status: "pending",
+      plan: { ...plan, planId: change.planId, dryRun: change.dryRun },
+      jobId,
+      changeId: change.id,
+    };
     return { status: 202, headers: { "content-type": "application/json" }, body: result };
   }
 

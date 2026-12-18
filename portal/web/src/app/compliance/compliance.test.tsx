@@ -96,14 +96,28 @@ const SAFELINKS_PREVIEW = {
   requiresConfirmation: true,
 };
 
-function makeFetcher(listBody: unknown, previewPlan: unknown = SAFELINKS_PREVIEW) {
+// A Purview change route answers 202 pending with the job and change ids (T-0999).
+const QUEUED_CHANGE = { status: "pending", plan: { dryRun: false }, jobId: "job-77", changeId: "change-77" };
+
+function makeFetcher(
+  listBody: unknown,
+  previewPlan: unknown = SAFELINKS_PREVIEW,
+  changeStatuses: Array<{ status: string; statusDetail?: string | null }> = [{ status: "pending" }],
+) {
   const calls: Call[] = [];
+  let statusReads = 0;
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const body = String(init?.body ?? "");
     calls.push({ url: String(url), method, body, headers: record(init) });
+    if (method === "GET" && String(url).includes("/purview/changes/")) {
+      const next = changeStatuses[Math.min(statusReads, changeStatuses.length - 1)]!;
+      statusReads += 1;
+      return jsonResponse({ tenantId: "tenant-1", change: { id: "change-77", jobId: "job-77", statusDetail: null, ...next } });
+    }
     if (method === "GET") return jsonResponse(listBody);
     if (body.includes('"preview":true')) return jsonResponse(previewPlan);
+    if (String(url).includes("/purview/")) return jsonResponse(QUEUED_CHANGE, 202);
     return jsonResponse({ success: true });
   });
   return { fetcher, calls };
@@ -168,7 +182,12 @@ describe("DLP page", () => {
     expect(screen.getByTestId("dlp-plan-diff").textContent).toContain("Rename DLP policy");
 
     fireEvent.click(screen.getByTestId("dlp-editor-confirm"));
-    await waitFor(() => expect(screen.getByTestId("compliance-dlp-notice")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("compliance-dlp-change")).toBeTruthy());
+    // Queued, not applied: the 202 is shown as pending with its job id.
+    const banner = screen.getByTestId("compliance-dlp-change");
+    expect(banner.getAttribute("data-status")).toBe("pending");
+    expect(banner.textContent).toContain("queued (job job-77)");
+    expect(banner.textContent).not.toContain("applied");
 
     const apply = calls.find((call) => call.method === "PATCH");
     expect(apply?.body).toContain('"name":"Renamed DLP"');
@@ -188,12 +207,48 @@ describe("DLP page", () => {
     expect(screen.getByTestId("dlp-plan-after").textContent).toContain('"enabled": false');
 
     fireEvent.click(screen.getByTestId("dlp-action-confirm"));
-    await waitFor(() => expect(screen.getByTestId("compliance-dlp-notice")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("compliance-dlp-change")).toBeTruthy());
+    expect(screen.getByTestId("compliance-dlp-change").getAttribute("data-status")).toBe("pending");
 
     const apply = calls.find((call) => call.method === "PATCH");
     expect(apply?.body).toContain('"enabled":false');
     expect(apply?.body).toContain('"confirm":true');
     expect(apply?.headers["Idempotency-Key"]).toBeTruthy();
+  });
+});
+
+describe("Purview change status (T-0999)", () => {
+  async function disableDlp(changeStatuses: Array<{ status: string; statusDetail?: string | null }>) {
+    const { fetcher, calls } = makeFetcher(SAMPLE_DLP, SAFELINKS_PREVIEW, changeStatuses);
+    render(<DlpView tenantId="tenant-1" changePollMs={5} fetcher={fetcher as unknown as typeof fetch} />);
+    await waitFor(() => expect(screen.getByTestId("dlp-row-dlp-1")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("dlp-toggle-dlp-1"));
+    await waitFor(() => expect(screen.getByTestId("dlp-action-confirm")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("dlp-action-confirm"));
+    await waitFor(() => expect(screen.getByTestId("compliance-dlp-change")).toBeTruthy());
+    return calls;
+  }
+
+  it("moves a queued change from pending to applied when the worker reports", async () => {
+    const calls = await disableDlp([{ status: "pending" }, { status: "applied" }]);
+    await waitFor(() => expect(screen.getByTestId("compliance-dlp-change").getAttribute("data-status")).toBe("applied"));
+    expect(screen.getByTestId("compliance-dlp-change").textContent).toContain("Disable for “Sensitive data” applied.");
+    expect(calls.some((call) => call.url.endsWith("/v1/tenants/tenant-1/purview/changes/change-77"))).toBe(true);
+  });
+
+  it("shows a failed change with the worker's reason, never as applied", async () => {
+    await disableDlp([{ status: "failed", statusDetail: "Set-DlpCompliancePolicy failed: access denied" }]);
+    await waitFor(() => expect(screen.getByTestId("compliance-dlp-change").getAttribute("data-status")).toBe("failed"));
+    const banner = screen.getByTestId("compliance-dlp-change");
+    expect(banner.getAttribute("role")).toBe("alert");
+    expect(banner.textContent).toContain("failed: Set-DlpCompliancePolicy failed: access denied");
+    expect(banner.textContent).not.toContain("applied");
+  });
+
+  it("shows a dry run as no change made", async () => {
+    await disableDlp([{ status: "dry_run" }]);
+    await waitFor(() => expect(screen.getByTestId("compliance-dlp-change").getAttribute("data-status")).toBe("dry_run"));
+    expect(screen.getByTestId("compliance-dlp-change").textContent).toContain("dry run only, no change was made");
   });
 });
 
@@ -225,7 +280,9 @@ describe("Retention page", () => {
     expect(screen.getByTestId("retention-compliance-warning").textContent).toContain("records-retention");
 
     fireEvent.click(screen.getByTestId("retention-action-confirm"));
-    await waitFor(() => expect(screen.getByTestId("compliance-retention-notice")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("compliance-retention-change")).toBeTruthy());
+    expect(screen.getByTestId("compliance-retention-change").getAttribute("data-status")).toBe("pending");
+    expect(screen.getByTestId("compliance-retention-change").textContent).toContain("Disable");
 
     const apply = calls.find((call) => call.method === "PATCH");
     expect(apply?.body).toContain('"enabled":false');

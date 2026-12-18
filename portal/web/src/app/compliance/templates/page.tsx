@@ -11,10 +11,11 @@
 // per-target partial failures reported. Reads of tenant policy state stay live
 // in Purview; this page only stores and deploys templates.
 
-import React, { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import React, { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { useSearchParams } from "next/navigation";
 import { RequireTenant } from "../../../components/shell/RequireTenant";
 import { resolveTenantId, useCurrentTenantId } from "../../../lib/useCurrentTenant";
+import { getPurviewChangeStatus, type PurviewChangeStatus } from "../change-status";
 
 export type Fetcher = typeof fetch;
 
@@ -43,9 +44,13 @@ export interface ComplianceTemplateItem {
 
 export interface DeployTargetResult {
   readonly tenantId: string;
+  /** True when the deploy job was queued; the job's outcome is in `state`. */
   readonly success: boolean;
+  /** pending (queued, worker not reported) | applied | dry_run | failed (T-0999). */
   readonly state?: string;
   readonly error?: string | null;
+  readonly jobId?: string;
+  readonly changeId?: string;
 }
 
 export interface DeployResponse {
@@ -70,6 +75,8 @@ export function normalizeDeployResults(response: DeployResponse): DeployTargetRe
       success: result.success === true,
       ...(result.state !== undefined ? { state: result.state } : {}),
       error: result.error ?? null,
+      ...(result.jobId !== undefined ? { jobId: result.jobId } : {}),
+      ...(result.changeId !== undefined ? { changeId: result.changeId } : {}),
     }));
   }
   if (Array.isArray(response.deployments)) {
@@ -81,6 +88,40 @@ export function normalizeDeployResults(response: DeployResponse): DeployTargetRe
     }));
   }
   return [];
+}
+
+/** A target's deploy job outcome once its write worker reported (T-0999). */
+export function withDeployOutcome(
+  result: DeployTargetResult,
+  outcome: { status: PurviewChangeStatus; detail: string | null },
+): DeployTargetResult {
+  if (outcome.status === "failed") {
+    return { ...result, success: false, state: "failed", error: outcome.detail ?? "the write job failed" };
+  }
+  return { ...result, state: outcome.status };
+}
+
+/** The per-target line the deploy drawer shows. Queued is never shown as applied. */
+export function describeDeployTarget(result: DeployTargetResult): string {
+  if (!result.success) return `failed${result.error ? ` — ${result.error}` : ""}`;
+  switch (result.state) {
+    case "applied":
+      return "applied";
+    case "dry_run":
+      return "dry run only, no change was made";
+    case "unverified":
+      return "queued, outcome not recorded";
+    default:
+      return `queued${result.jobId ? ` (job ${result.jobId})` : ""}, pending until the write worker reports`;
+  }
+}
+
+/** The deploy summary: applied, pending and failed target counts. */
+export function summarizeDeployResults(results: readonly DeployTargetResult[]): string {
+  const failed = results.filter((result) => !result.success).length;
+  const applied = results.filter((result) => result.success && (result.state === "applied" || result.state === "dry_run")).length;
+  const pending = results.length - failed - applied;
+  return `${applied} applied, ${pending} pending, ${failed} failed of ${results.length} target${results.length === 1 ? "" : "s"}.`;
 }
 
 function basePath(): string {
@@ -302,15 +343,54 @@ export interface DeployDrawerProps {
   readonly template: ComplianceTemplateItem;
   readonly onClose: () => void;
   readonly fetcher: Fetcher;
+  /** How often queued targets' status is polled (T-0999); tests shorten it. */
+  readonly changePollMs?: number;
 }
 
-export function TemplateDeployDrawer({ template, onClose, fetcher }: DeployDrawerProps): ReactElement {
+const DEPLOY_POLL_TIMEOUT_MS = 180_000;
+
+export function TemplateDeployDrawer({ template, onClose, fetcher, changePollMs }: DeployDrawerProps): ReactElement {
   const [targetsInput, setTargetsInput] = useState("");
   const [variables, setVariables] = useState<Record<string, string>>(() => variableDefaults(template));
   const [preview, setPreview] = useState<DeployTargetResult[] | null>(null);
   const [results, setResults] = useState<DeployTargetResult[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pollDeadline = useRef(0);
+
+  // Each queued target is pending until its write job reports (T-0999): poll the
+  // change status per target and move it to applied / failed / dry run.
+  useEffect(() => {
+    if (!results) return;
+    const waiting = results.filter((result) => result.success && result.state === "pending" && result.changeId);
+    if (waiting.length === 0 || Date.now() > pollDeadline.current) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void Promise.all(
+        waiting.map(async (result) => {
+          try {
+            return { tenantId: result.tenantId, outcome: await getPurviewChangeStatus(result.tenantId, result.changeId!, fetcher) };
+          } catch {
+            return null;
+          }
+        }),
+      ).then((updates) => {
+        if (cancelled) return;
+        setResults((current) =>
+          current
+            ? current.map((result) => {
+                const update = updates.find((item) => item?.tenantId === result.tenantId);
+                return update && update.outcome.status !== "pending" ? withDeployOutcome(result, update.outcome) : result;
+              })
+            : current,
+        );
+      });
+    }, changePollMs ?? 3000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [results, fetcher, changePollMs]);
 
   const keys = variableKeys(template);
 
@@ -337,7 +417,10 @@ export function TemplateDeployDrawer({ template, onClose, fetcher }: DeployDrawe
       );
       const normalized = normalizeDeployResults(response);
       if (isPreview) setPreview(normalized);
-      else setResults(normalized);
+      else {
+        pollDeadline.current = Date.now() + DEPLOY_POLL_TIMEOUT_MS;
+        setResults(normalized);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -392,7 +475,7 @@ export function TemplateDeployDrawer({ template, onClose, fetcher }: DeployDrawe
         {results && (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }} data-testid="template-deploy-results">
             <div style={{ fontSize: "14px", fontWeight: 600 }} data-testid="template-deploy-summary">
-              {results.filter((result) => result.success).length} of {results.length} targets succeeded.
+              {summarizeDeployResults(results)}
             </div>
             {results.map((result) => (
               <div
@@ -401,14 +484,22 @@ export function TemplateDeployDrawer({ template, onClose, fetcher }: DeployDrawe
                   padding: "10px 12px",
                   border: "1px solid var(--border)",
                   borderRadius: "6px",
-                  background: result.success ? "var(--success-soft)" : "var(--danger-soft)",
-                  color: result.success ? "var(--success-text)" : "var(--danger-text)",
+                  background: !result.success
+                    ? "var(--danger-soft)"
+                    : result.state === "applied" || result.state === "dry_run"
+                      ? "var(--success-soft)"
+                      : "var(--info-soft)",
+                  color: !result.success
+                    ? "var(--danger-text)"
+                    : result.state === "applied" || result.state === "dry_run"
+                      ? "var(--success-text)"
+                      : "var(--info-text)",
                   fontSize: "13px",
                 }}
                 data-testid={`template-deploy-result-${result.tenantId}`}
+                data-state={result.success ? (result.state ?? "pending") : "failed"}
               >
-                <strong>{result.tenantId}</strong>: {result.success ? "succeeded" : "failed"}
-                {!result.success && result.error ? ` — ${result.error}` : ""}
+                <strong>{result.tenantId}</strong>: {describeDeployTarget(result)}
               </div>
             ))}
           </div>

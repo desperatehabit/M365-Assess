@@ -47,12 +47,48 @@ function Read-WorkerCredentialBlock {
     if (-not $purpose -and $credential.record.purpose) {
         $purpose = [string]$credential.record.purpose
     }
+    # T-0964: the BFF carries the tenant's stored initial (*.onmicrosoft.*) domain in the
+    # credential block. Exchange Online and Purview app-only sign-in need it as
+    # -Organization; without it Connect-Service has to look it up through Graph.
+    # Anything that is not shaped like a domain (a GUID, an empty string) is ignored.
+    $initialDomain = ''
+    $candidates = @(
+        $(if ($credential.PSObject.Properties['initialDomain']) { $credential.initialDomain }),
+        $(if ($job.PSObject.Properties['initialDomain']) { $job.initialDomain })
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-WorkerDomainValue -Value ([string]$candidate)) {
+            $initialDomain = ([string]$candidate).Trim()
+            break
+        }
+    }
     return @{
         TenantId      = $tenantId
         CredentialRef = [string]$credential.credentialRef
         Record        = $credential.record
         Purpose       = $purpose
+        InitialDomain = $initialDomain
     }
+}
+
+function Test-WorkerDomainValue {
+    <#
+    .SYNOPSIS
+        Returns $true when a value is shaped like a DNS domain name (never a tenant GUID).
+    .PARAMETER Value
+        The value to test.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()]
+        [AllowEmptyString()]
+        [AllowNull()]
+        [string]$Value
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+    return $Value.Trim() -match '^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$'
 }
 
 function Connect-WorkerTeamsSession {
@@ -287,7 +323,10 @@ function Connect-WorkerTenant {
         -ContinueOnError the failure is recorded on the session's Errors table instead
         and the remaining services are still connected.
     .PARAMETER JobFile
-        Path to the job envelope JSON (tenantId plus credential { credentialRef, record }).
+        Path to the job envelope JSON (tenantId plus credential { credentialRef, record,
+        initialDomain }). When the block carries the tenant's initial domain, Exchange
+        Online and Purview use it as -Organization (T-0964); otherwise Connect-Service
+        resolves it through the Graph session.
     .PARAMETER Service
         Services to connect: Graph (default), ExchangeOnline, Purview
         (Security & Compliance), PowerBI, Teams (MicrosoftTeams module) and/or
@@ -354,9 +393,10 @@ function Connect-WorkerTenant {
     }
 
     $session = [pscustomobject]@{
-        TenantId = $block.TenantId
-        Services = [System.Collections.Generic.List[string]]::new()
-        Errors   = @{}
+        TenantId      = $block.TenantId
+        InitialDomain = $block.InitialDomain
+        Services      = [System.Collections.Generic.List[string]]::new()
+        Errors        = @{}
     }
     $isPooled = ((Get-Variable -Name 'M365WorkerHostMode' -Scope Global -ValueOnly -ErrorAction SilentlyContinue) -eq $true)
     $pool = $null
@@ -412,6 +452,13 @@ function Connect-WorkerTenant {
         }
 
         $connectParams = @{ Service = $svc; TenantId = $block.TenantId }
+        # Exchange Online and Purview take the tenant's initial domain as -Organization.
+        # Connect-Service uses -TenantId as-is when it already is that domain, so pass the
+        # stored one (T-0964). Without it, Connect-Service still resolves it through the
+        # Graph session connected above.
+        if ($block.InitialDomain -and $svc -in @('ExchangeOnline', 'Purview')) {
+            $connectParams['TenantId'] = $block.InitialDomain
+        }
         foreach ($key in @('ClientId', 'CertificateThumbprint', 'Certificate', 'CertificatePath', 'CertificatePassword', 'ClientSecret', 'M365Environment')) {
             if ($null -ne $auth[$key] -and [string]$auth[$key] -ne '') { $connectParams[$key] = $auth[$key] }
         }

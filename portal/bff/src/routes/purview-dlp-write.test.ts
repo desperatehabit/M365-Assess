@@ -58,8 +58,10 @@ class FakeDlpWriteProvider implements PurviewDlpWriteProvider {
 
 class FakeQueue {
   readonly enqueued: JobEnvelope[] = [];
+  failWith: Error | null = null;
 
   async enqueue(envelope: JobEnvelope): Promise<string> {
+    if (this.failWith) throw this.failWith;
     this.enqueued.push(envelope);
     return envelope.jobId;
   }
@@ -100,8 +102,14 @@ class FakeComplianceRepository implements PurviewComplianceRepository {
     by: string;
     before?: Record<string, unknown> | string | null;
     after?: Record<string, unknown> | string | null;
+    status?: CompliancePolicyChange["status"];
+    jobId?: string | null;
   }): Promise<CompliancePolicyChange> {
     const change: CompliancePolicyChange = {
+      status: input.status ?? "pending",
+      jobId: input.jobId ?? null,
+      statusDetail: null,
+      statusAt: null,
       id: input.id ?? `change-${this.changes.length + 1}`,
       tenantId: input.tenantId,
       area: input.area,
@@ -113,6 +121,19 @@ class FakeComplianceRepository implements PurviewComplianceRepository {
     };
     this.changes.push(change);
     return change;
+  }
+
+  async recordPolicyChangeOutcome(
+    tenantId: string,
+    id: string,
+    outcome: { status: "applied" | "failed" | "dry_run"; detail?: string | null },
+  ): Promise<CompliancePolicyChange | undefined> {
+    const index = this.changes.findIndex((row) => row.tenantId === tenantId && row.id === id);
+    const row = this.changes[index];
+    if (!row || row.status !== "pending") return undefined;
+    const next = { ...row, status: outcome.status, statusDetail: outcome.detail ?? null, statusAt: "now" };
+    this.changes[index] = next;
+    return next;
   }
 
   async getPolicyChange(): Promise<never> {
@@ -279,8 +300,12 @@ describe("Purview DLP change routes (T-0583)", () => {
 
     expect(response.status).toBe(202);
     const result = response.body as PurviewDlpChangeResult;
-    expect(result.success).toBe(true);
+    // T-0999: nothing has been applied yet, so the answer is pending, never success.
+    expect(result.status).toBe("pending");
+    expect(result).not.toHaveProperty("success");
     expect(result.plan.action).toBe("create");
+    expect(result.plan.dryRun).toBe(false);
+    expect(result.plan.planId).toEqual(expect.any(String));
     expect(result.plan.complianceImpacting).toBe(false);
     expect(result.plan.diff).toContain("Create DLP policy 'New DLP'");
 
@@ -292,11 +317,28 @@ describe("Purview DLP change routes (T-0583)", () => {
       action: "create",
       policyName: "New DLP",
       operation: "apply",
+      writeKind: "purview",
+      purpose: "operator",
       idempotencyKey: "idem-1",
+      // The job carries the policy settings, plan id and dry-run flag (T-0999).
+      settings: { name: "New DLP", enabled: true, locations: ["Exchange"] },
+      before: null,
+      dryRun: false,
+      planId: result.plan.planId,
+      changeId: result.changeId,
     });
+    expect(queue.enqueued[0]?.runId).toBe(result.plan.planId);
 
     expect(repository.changes).toHaveLength(1);
-    expect(repository.changes[0]).toMatchObject({ tenantId: TENANT, area: "dlp", by: "user-1" });
+    expect(repository.changes[0]).toMatchObject({
+      tenantId: TENANT,
+      area: "dlp",
+      by: "user-1",
+      // A create has no id yet; the history row is keyed on the name it creates.
+      policyId: "New DLP",
+      status: "pending",
+      jobId: result.jobId,
+    });
     expect(repository.changes[0]?.before).toBeNull();
     expect(repository.changes[0]?.after).toMatchObject({ name: "New DLP", enabled: true });
 
@@ -491,6 +533,61 @@ describe("Purview DLP change routes (T-0583)", () => {
     expect(repository.changes[0]?.after).toBeNull();
 
     expect(audited[0]).toMatchObject({ action: "dlp.policy.delete", targetId: POLICY.id });
+  });
+
+  it("carries a dry run and an explicit mode to the worker (T-0999)", async () => {
+    const queue = new FakeQueue();
+    const repository = new FakeComplianceRepository();
+    const routes = makeRoutes({ queue, repository });
+
+    const response = await routeByPath(routes, "POST", PURVIEW_DLP_PATH).handler(
+      ctx(`/v1/tenants/${TENANT}/purview/dlp`, {
+        params: { tenantId: TENANT },
+        body: { name: "Test mode DLP", locations: ["Exchange"], mode: "testwithoutnotifications", dryRun: true },
+      }),
+    );
+
+    const result = response.body as PurviewDlpChangeResult;
+    expect(response.status).toBe(202);
+    expect(result.status).toBe("pending");
+    expect(result.plan.dryRun).toBe(true);
+    expect(queue.enqueued[0]?.payload).toMatchObject({
+      dryRun: true,
+      settings: { name: "Test mode DLP", mode: "TestWithoutNotifications" },
+    });
+    // A dry run is still pending until the worker reports; it is never recorded applied.
+    expect(repository.changes[0]?.status).toBe("pending");
+  });
+
+  it("rejects a mode the cmdlet does not accept", async () => {
+    const routes = makeRoutes();
+    await expect(
+      routeByPath(routes, "POST", PURVIEW_DLP_PATH).handler(
+        ctx(`/v1/tenants/${TENANT}/purview/dlp`, {
+          params: { tenantId: TENANT },
+          body: { name: "Bad", mode: "Audit" },
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("records the change as failed and surfaces the error when the job cannot be queued", async () => {
+    const queue = new FakeQueue();
+    queue.failWith = Object.assign(new Error("tenant has no operator credential"), { status: 409 });
+    const repository = new FakeComplianceRepository();
+    const routes = makeRoutes({ queue, repository });
+
+    await expect(
+      routeByPath(routes, "POST", PURVIEW_DLP_PATH).handler(
+        ctx(`/v1/tenants/${TENANT}/purview/dlp`, {
+          params: { tenantId: TENANT },
+          body: { name: "New DLP" },
+        }),
+      ),
+    ).rejects.toThrow(/operator credential/);
+    expect(repository.changes).toHaveLength(1);
+    expect(repository.changes[0]).toMatchObject({ status: "failed" });
+    expect(repository.changes[0]?.statusDetail).toMatch(/could not be queued/);
   });
 
   it("returns 404 when the policy does not exist", async () => {

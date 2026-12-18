@@ -47,6 +47,7 @@ import type { CustomTestDispatcher, CustomTestWorkerOutput } from "../custom-tes
 import type { TickSchedule, TickScheduleStore } from "../scheduler/tick.js";
 import type { SystemTimerStateStore } from "../scheduler/maintenance.js";
 import type { TenantStore } from "../routes/tenants.js";
+import { isPurviewWriteJob, PURVIEW_WRITE_ENTRYPOINTS, type PurviewWriteArea } from "../domain/compliance/purview-write.js";
 import {
   NO_CREDENTIAL,
   NO_OPERATOR_CREDENTIAL,
@@ -237,9 +238,10 @@ async function prepareApplyJob(
     );
   }
   const extra: Record<string, unknown> = { planOutputRef, purpose: "operator" };
+  const initialDomain = credentials.getInitialDomain ? await credentials.getInitialDomain(envelope.tenantId) : null;
   return {
     envelope: { ...envelope, payload: { ...envelope.payload, ...extra } },
-    credential: toCredentialBlock(credential, "operator"),
+    credential: toCredentialBlock(credential, "operator", initialDomain),
   };
 }
 
@@ -326,6 +328,18 @@ export function createRemediationWorkerRunner(options: RemediationWorkerOptions)
   const { workersDir, ...supervise } = options;
   return async (envelope, signal) => {
     const operation = operationOf(envelope);
+    // Purview changes (T-0999) are apply jobs with their own write worker; the job file
+    // was written by the Purview write queue. The entrypoint comes from the area, never
+    // from the payload.
+    if (operation === "apply" && isPurviewWriteJob(envelope)) {
+      const area = (envelope.payload as unknown as Record<string, unknown>)["area"] as PurviewWriteArea;
+      return superviseJob(envelope, {
+        ...supervise,
+        workerScriptPath: path.join(workersDir, PURVIEW_WRITE_ENTRYPOINTS[area]),
+        buildArgs: buildVerifyWorkerArgs,
+        signal,
+      });
+    }
     if (operation === "plan") {
       return superviseJob(envelope, {
         ...supervise,
@@ -493,6 +507,10 @@ export function withRemediationApplyIngestion(runWorker: RunWorkerFn, options: R
   return async (envelope, signal) => {
     const result = await runWorker(envelope, signal);
     if (envelope.jobType !== "remediation" || operationOf(envelope) !== "apply") {
+      return result;
+    }
+    // Purview writes have no remediation actions; withPurviewWriteIngestion records them.
+    if (isPurviewWriteJob(envelope)) {
       return result;
     }
     if (result.status !== "succeeded" && result.status !== "failed") {

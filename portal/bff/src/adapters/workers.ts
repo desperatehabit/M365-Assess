@@ -44,6 +44,12 @@ export interface CredentialBlock {
     CredentialRecord,
     "tenantId" | "authMethod" | "clientId" | "secretRef" | "thumbprint" | "environment"
   > & { readonly purpose?: CredentialPurpose };
+  /**
+   * The tenant's stored initial (*.onmicrosoft.*) domain (T-0964). Exchange Online and
+   * Purview app-only sign-in need it as -Organization; Connect-WorkerTenant uses it when
+   * present and otherwise resolves it through Graph.
+   */
+  readonly initialDomain?: string;
 }
 
 export function credentialRefForPurpose(
@@ -58,10 +64,13 @@ export function credentialRefForPurpose(
 export function toCredentialBlock(
   credential: CredentialRecord,
   purpose: CredentialPurpose = credential.purpose ?? "reader",
+  initialDomain?: string | null,
 ): CredentialBlock {
+  const domain = typeof initialDomain === "string" ? initialDomain.trim() : "";
   return {
     credentialRef: credentialRefForPurpose(credential.tenantId, purpose),
     purpose,
+    ...(domain.length > 0 ? { initialDomain: domain } : {}),
     record: {
       tenantId: credential.tenantId,
       authMethod: credential.authMethod,
@@ -91,7 +100,8 @@ export async function credentialBlock(
     }
     throw new AppError(NO_CREDENTIAL, `tenant '${tenantId}' has no credential; set one before running tenant work`, 409);
   }
-  return toCredentialBlock(row, purpose);
+  const initialDomain = credentials.getInitialDomain ? await credentials.getInitialDomain(tenantId) : null;
+  return toCredentialBlock(row, purpose, initialDomain);
 }
 
 /** The app an assessment may use to read the SharePoint admin site (T-0988). */

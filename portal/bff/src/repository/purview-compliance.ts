@@ -35,6 +35,15 @@ export interface ComplianceTemplateRecord extends ComplianceTemplate {
   deletedAt: string | null;
 }
 
+// T-0999: a queued Purview change is `pending` until its write job reports; the job
+// then records `applied`, `failed` or `dry_run` exactly once. Rows recorded before
+// migration 0156 were never confirmed by a worker and read as `unverified`.
+export const POLICY_CHANGE_STATUSES = ["pending", "applied", "failed", "dry_run", "unverified"] as const;
+
+export type PolicyChangeStatus = (typeof POLICY_CHANGE_STATUSES)[number];
+
+export type PolicyChangeOutcome = Exclude<PolicyChangeStatus, "pending" | "unverified">;
+
 export interface CompliancePolicyChange {
   id: string;
   tenantId: string;
@@ -44,6 +53,16 @@ export interface CompliancePolicyChange {
   by: string;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
+  status: PolicyChangeStatus;
+  jobId: string | null;
+  statusDetail: string | null;
+  statusAt: string | null;
+}
+
+export interface CompliancePolicyChangeOutcomeInput {
+  status: PolicyChangeOutcome;
+  detail?: string | null;
+  at?: string;
 }
 
 export interface ComplianceTemplateInput {
@@ -79,6 +98,9 @@ export interface CompliancePolicyChangeInput {
   before?: Record<string, unknown> | string | null;
   after?: Record<string, unknown> | string | null;
   createdAt?: string;
+  /** Defaults to `pending`: a change is applied only when something confirms it. */
+  status?: PolicyChangeStatus;
+  jobId?: string | null;
 }
 
 export interface CompliancePolicyChangeListOptions {
@@ -117,6 +139,15 @@ export interface PurviewComplianceRepository {
   softDeleteTemplate(id: string, options?: { now?: string }): Promise<boolean>;
 
   recordPolicyChange(input: CompliancePolicyChangeInput): Promise<CompliancePolicyChange>;
+  /**
+   * Records the outcome of a pending change, once. Returns undefined when the change does
+   * not exist or already has an outcome (history is append-only otherwise).
+   */
+  recordPolicyChangeOutcome(
+    tenantId: string,
+    id: string,
+    outcome: CompliancePolicyChangeOutcomeInput,
+  ): Promise<CompliancePolicyChange | undefined>;
   getPolicyChange(tenantId: string, id: string): Promise<CompliancePolicyChange | undefined>;
   listPolicyChanges(
     tenantId: string,
@@ -159,6 +190,10 @@ function invalid(field: string, reason: string): AppError {
 
 function isPurviewArea(value: unknown): value is PurviewArea {
   return typeof value === "string" && (PURVIEW_AREAS as readonly string[]).includes(value);
+}
+
+function isPolicyChangeStatus(value: unknown): value is PolicyChangeStatus {
+  return typeof value === "string" && (POLICY_CHANGE_STATUSES as readonly string[]).includes(value);
 }
 
 function isTemplateSource(value: unknown): value is ComplianceTemplateSource {
@@ -261,6 +296,10 @@ export class SqlitePurviewComplianceRepository implements PurviewComplianceRepos
       by: asString(row["by"]),
       before: parseJsonObject(row["before"]),
       after: parseJsonObject(row["after"]),
+      status: isPolicyChangeStatus(row["status"]) ? row["status"] : "unverified",
+      jobId: asNullableString(row["jobId"]),
+      statusDetail: asNullableString(row["statusDetail"]),
+      statusAt: asNullableString(row["statusAt"]),
     };
   }
 
@@ -372,11 +411,16 @@ export class SqlitePurviewComplianceRepository implements PurviewComplianceRepos
     const before = optionalJsonObject(input.before, "before");
     const after = optionalJsonObject(input.after, "after");
     const createdAt = input.createdAt ?? nowIso();
+    const status = input.status ?? "pending";
+    if (!isPolicyChangeStatus(status)) {
+      throw invalid("status", `must be one of ${POLICY_CHANGE_STATUSES.join(", ")}`);
+    }
+    const jobId = input.jobId ?? null;
     this.db
       .prepare(
         `INSERT INTO compliance_policy_changes
-           (id, tenantId, area, policyId, at, "by", "before", "after", createdAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, tenantId, area, policyId, at, "by", "before", "after", createdAt, status, jobId, statusAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -388,10 +432,34 @@ export class SqlitePurviewComplianceRepository implements PurviewComplianceRepos
         before === null ? null : stringifyJson(before),
         after === null ? null : stringifyJson(after),
         createdAt,
+        status,
+        jobId,
+        status === "pending" ? null : createdAt,
       );
     const saved = this.selectChange(tenantId, id);
     if (!saved) throw new Error(`compliance policy change ${id} was not persisted`);
     return saved;
+  }
+
+  async recordPolicyChangeOutcome(
+    tenantId: string,
+    id: string,
+    outcome: CompliancePolicyChangeOutcomeInput,
+  ): Promise<CompliancePolicyChange | undefined> {
+    if (outcome.status !== "applied" && outcome.status !== "failed" && outcome.status !== "dry_run") {
+      throw invalid("status", "must be applied, failed or dry_run");
+    }
+    const at = requireInstant(outcome.at ?? nowIso(), "at");
+    const detail = outcome.detail === undefined || outcome.detail === null ? null : String(outcome.detail).slice(0, 4000);
+    const result = this.db
+      .prepare(
+        `UPDATE compliance_policy_changes
+            SET status = ?, statusDetail = ?, statusAt = ?
+          WHERE tenantId = ? AND id = ? AND status = 'pending'`,
+      )
+      .run(outcome.status, detail, at, tenantId, id);
+    if (result.changes === 0) return undefined;
+    return this.selectChange(tenantId, id);
   }
 
   async getPolicyChange(

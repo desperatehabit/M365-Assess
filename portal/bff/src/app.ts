@@ -98,6 +98,7 @@ import {
 } from "./adapters/baselines.js";
 import { createCaProviders } from "./adapters/conditional-access.js";
 import { createPurviewProviders } from "./adapters/purview.js";
+import { createPurviewWriteQueue, withPurviewWriteIngestion } from "./adapters/purview-writes.js";
 import { createSharePointProviders } from "./adapters/sharepoint.js";
 import {
   createDriftDeletionPort,
@@ -401,6 +402,7 @@ import { createPurviewDlpRoutes } from "./routes/purview-dlp.js";
 import { createPurviewDlpWriteRoutes } from "./routes/purview-dlp-write.js";
 import { createPurviewLabelRoutes } from "./routes/purview-labels.js";
 import { createPurviewRetentionRoutes } from "./routes/purview-retention.js";
+import { createPurviewChangesRoutes } from "./routes/purview-changes.js";
 import { createSafeLinksRoutes } from "./routes/safelinks.js";
 import { createCredentialRoutes } from "./routes/credentials.js";
 import { createDashboardLayoutRoutes } from "./routes/dashboard-layout.js";
@@ -1361,6 +1363,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       },
     }),
   };
+  // EPIC-030 change history (T-0999): declared before the run queue so Purview write
+  // jobs can record their outcome on the history row.
+  const purviewCompliance = new SqlitePurviewComplianceRepository(db, schemaVersion);
   const runJobs = new JobQueue({
     persistence: createJobPersistence(repo),
     poolSize: config.workerPoolSize,
@@ -1372,7 +1377,10 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
               withDriftIngestion(
                 withStandardsIngestion(
                   withFindingsIngestion(
-                    options.runWorker ?? createJobDispatcher(workerRunners),
+                    withPurviewWriteIngestion(options.runWorker ?? createJobDispatcher(workerRunners), {
+                      repository: purviewCompliance,
+                      storageRoot: config.artifactPath,
+                    }),
                     { repo, storageRoot: config.artifactPath },
                   ),
                   { standards: standardsRepo, storageRoot: config.artifactPath },
@@ -1395,6 +1403,13 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       },
     ),
     onProgress: publish,
+  });
+  // T-0999: Purview writes get their own queue (as spam/quarantine does) that writes the
+  // operator job file and routes each area to its write worker through the run queue.
+  const purviewWrites = createPurviewWriteQueue({
+    jobs: runJobs,
+    credentials: credentialRows,
+    storageRoot: config.artifactPath,
   });
   const runQueue = createRunQueue({
     queue: runJobs,
@@ -1440,10 +1455,8 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
 
   // EPIC-030 Purview DLP, labels/SITs, retention, Safe Links, and compliance
   // templates (T-0860). Reads run the workers through the Purview adapter; writes
-  // enqueue EPIC-006 gated remediation apply jobs on the run queue and record the
-  // append-only CompliancePolicyChange rows plus audit events.
+  // go through the Purview write queue (T-0999, declared above with the run queue).
   const purview = createPurviewProviders(run, credentialRows);
-  const purviewCompliance = new SqlitePurviewComplianceRepository(db, schemaVersion);
 
   // EPIC-019 Defender & Vulnerabilities (T-0849). Reads run the Defender/TVM/MDE
   // workers for the tenant; CVE exceptions and deployment templates are portal-local
@@ -2757,7 +2770,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     ...createPurviewDlpRoutes({ provider: purview.dlp, resolveCaller, authorize: authorizeCaller }),
     ...createPurviewDlpWriteRoutes({
       provider: purview.dlpWrite,
-      queue: runJobs,
+      queue: purviewWrites,
       repository: purviewCompliance,
       resolveCaller,
       authorize: authorizeCaller,
@@ -2765,7 +2778,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     }),
     ...createPurviewLabelRoutes({
       provider: purview.labels,
-      queue: runJobs,
+      queue: purviewWrites,
       repository: purviewCompliance,
       resolveCaller,
       authorize: authorizeCaller,
@@ -2773,22 +2786,24 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     }),
     ...createPurviewRetentionRoutes({
       provider: purview.retention,
-      queue: runJobs,
+      queue: purviewWrites,
       repository: purviewCompliance,
       resolveCaller,
       authorize: authorizeCaller,
       recordAudit: routeAudit,
     }),
+    ...createPurviewChangesRoutes({ repository: purviewCompliance, resolveCaller, authorize: authorizeCaller }),
     ...createSafeLinksRoutes({
       provider: purview.safelinks,
       resolveCaller,
       authorize: authorizeCaller,
       recordAudit: routeAudit,
-      recordPolicyChange: (input) => purviewCompliance.recordPolicyChange(input),
+      // Safe Links changes are applied before the row is recorded, so they are applied.
+      recordPolicyChange: (input) => purviewCompliance.recordPolicyChange({ ...input, status: "applied" }),
     }),
     ...createComplianceTemplatesRoutes({
       repository: purviewCompliance,
-      queue: runJobs,
+      queue: purviewWrites,
       resolveCaller,
       authorize: authorizeCaller,
       recordAudit: routeAudit,

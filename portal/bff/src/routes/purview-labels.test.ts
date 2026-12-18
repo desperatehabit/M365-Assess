@@ -169,8 +169,14 @@ class FakeComplianceRepository implements PurviewComplianceRepository {
     by: string;
     before?: Record<string, unknown> | string | null;
     after?: Record<string, unknown> | string | null;
+    status?: CompliancePolicyChange["status"];
+    jobId?: string | null;
   }): Promise<CompliancePolicyChange> {
     const change: CompliancePolicyChange = {
+      status: input.status ?? "pending",
+      jobId: input.jobId ?? null,
+      statusDetail: null,
+      statusAt: null,
       id: input.id ?? `change-${this.changes.length + 1}`,
       tenantId: input.tenantId,
       area: input.area,
@@ -182,6 +188,19 @@ class FakeComplianceRepository implements PurviewComplianceRepository {
     };
     this.changes.push(change);
     return change;
+  }
+
+  async recordPolicyChangeOutcome(
+    tenantId: string,
+    id: string,
+    outcome: { status: "applied" | "failed" | "dry_run"; detail?: string | null },
+  ): Promise<CompliancePolicyChange | undefined> {
+    const index = this.changes.findIndex((row) => row.tenantId === tenantId && row.id === id);
+    const row = this.changes[index];
+    if (!row || row.status !== "pending") return undefined;
+    const next = { ...row, status: outcome.status, statusDetail: outcome.detail ?? null, statusAt: "now" };
+    this.changes[index] = next;
+    return next;
   }
 
   async getPolicyChange(): Promise<never> {
@@ -433,7 +452,7 @@ describe("Purview labels + SITs read + change routes (T-0587)", () => {
     );
     expect(response.status).toBe(202);
     const result = response.body as PurviewLabelChangeResult;
-    expect(result.success).toBe(true);
+    expect(result.status).toBe("pending");
     expect(result.plan.action).toBe("create");
     expect(result.plan.encryptionChanged).toBe(false);
     expect(result.plan.requiresSecondReview).toBe(false);

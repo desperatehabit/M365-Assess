@@ -117,6 +117,41 @@ Describe 'Connect-WorkerTenant (T-0826)' {
             @($session.Services) | Should -Be @('Graph', 'Purview')
         }
 
+        It 'uses the stored initial domain for Purview and Exchange Online, and the tenant id for Graph (T-0964)' {
+            $job = @{
+                tenantId   = 'tenant-a'
+                credential = @{
+                    credentialRef = 'tenants/tenant-a/operator-credential'
+                    purpose       = 'operator'
+                    initialDomain = 'tenanta.onmicrosoft.com'
+                    record        = @{ tenantId = 'tenant-a'; authMethod = 'certificate'; clientId = 'op-1'; thumbprint = 'OP1'; environment = 'commercial'; purpose = 'operator' }
+                }
+            }
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $job) -Service ExchangeOnline, Purview -ConnectScript $script:connectScript
+            $session.InitialDomain | Should -Be 'tenanta.onmicrosoft.com'
+            @($global:ConnectCalls | ForEach-Object { $_.Service }) | Should -Be @('Graph', 'ExchangeOnline', 'Purview')
+            @($global:ConnectCalls | Where-Object { $_.Service -eq 'Graph' })[0].TenantId | Should -Be 'tenant-a'
+            @($global:ConnectCalls | Where-Object { $_.Service -eq 'ExchangeOnline' })[0].TenantId | Should -Be 'tenanta.onmicrosoft.com'
+            @($global:ConnectCalls | Where-Object { $_.Service -eq 'Purview' })[0].TenantId | Should -Be 'tenanta.onmicrosoft.com'
+        }
+
+        It 'falls back to the tenant id, for Connect-Service to resolve, when no initial domain is stored (T-0964)' {
+            $session = Connect-WorkerTenant -JobFile (New-JobFile -Job $script:thumbprintJob) -Service Purview -ConnectScript $script:connectScript
+            $session.InitialDomain | Should -BeNullOrEmpty
+            @($global:ConnectCalls | Where-Object { $_.Service -eq 'Purview' })[0].TenantId | Should -Be 'tenant-a'
+        }
+
+        It 'reads a top-level initialDomain and ignores a value that is not a domain (T-0964)' {
+            $topLevel = @{ tenantId = 'tenant-a'; initialDomain = 'tenanta.onmicrosoft.com'; credential = $script:thumbprintJob.credential }
+            Connect-WorkerTenant -JobFile (New-JobFile -Job $topLevel) -Service Purview -ConnectScript $script:connectScript | Out-Null
+            @($global:ConnectCalls | Where-Object { $_.Service -eq 'Purview' })[0].TenantId | Should -Be 'tenanta.onmicrosoft.com'
+
+            $global:ConnectCalls.Clear()
+            $notDomain = @{ tenantId = 'tenant-a'; initialDomain = '11111111-2222-3333-4444-555555555555'; credential = $script:thumbprintJob.credential }
+            Connect-WorkerTenant -JobFile (New-JobFile -Job $notDomain) -Service Purview -ConnectScript $script:connectScript | Out-Null
+            @($global:ConnectCalls | Where-Object { $_.Service -eq 'Purview' })[0].TenantId | Should -Be 'tenant-a'
+        }
+
         It 'opens a MicrosoftTeams session with the resolved app-only certificate (T-0941)' {
             $global:TeamsParams = $null
             $teams = { param($p) $global:TeamsParams = $p; return $true }
@@ -351,6 +386,41 @@ Describe 'Connect-WorkerTenant (T-0826)' {
     }
 
     Context 'entrypoint convention' {
+        It 'Purview read workers sign in and out through Connect-WorkerTenant, never on their own (T-0964)' {
+            $expected = @{
+                'Get-PurviewDlp'       = 'Purview'
+                'Get-PurviewLabels'    = 'Purview'
+                'Get-PurviewRetention' = 'Purview'
+                'Get-AuditCoverage'    = 'ExchangeOnline'
+            }
+            foreach ($worker in $expected.Keys) {
+                $source = Get-Content -LiteralPath (Join-Path $script:workersDir "M365Portal.Workers/$worker.ps1") -Raw
+                $source | Should -Match ("Service\s*=\s*@\('{0}'\)" -f $expected[$worker]) -Because $worker
+                $source | Should -Match 'Connect-WorkerTenant @connectParams' -Because $worker
+                $source | Should -Match 'Disconnect-WorkerTenant -Session' -Because $worker
+                # A worker that connected or disconnected on its own broke the pooled host's
+                # session bookkeeping (a Disconnect-MgGraph the pool did not see).
+                $ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
+                $direct = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) |
+                    ForEach-Object { $_.GetCommandName() } |
+                    Where-Object { $_ -in @('Connect-MgGraph', 'Disconnect-MgGraph', 'Connect-IPPSSession', 'Connect-ExchangeOnline', 'Disconnect-ExchangeOnline') })
+                $direct | Should -BeNullOrEmpty -Because $worker
+            }
+        }
+
+        It 'Connect-WorkerPurview hands the job to Connect-WorkerTenant -Service Purview (T-0964)' {
+            . (Join-Path $script:workersDir 'M365Portal.Workers/Get-PurviewDlp.ps1')
+            Mock -CommandName Connect-WorkerTenant -MockWith { [pscustomobject]@{ TenantId = 'tenant-a'; Services = @('Graph', 'Purview') } }
+            Mock -CommandName Disconnect-WorkerTenant -MockWith { }
+            $session = Connect-WorkerPurview -JobFile 'job.json' -ConnectScript 'stub.ps1'
+            $session.Services | Should -Be @('Graph', 'Purview')
+            Should -Invoke -CommandName Connect-WorkerTenant -Times 1 -Exactly -ParameterFilter {
+                $JobFile -eq 'job.json' -and @($Service) -join ',' -eq 'Purview' -and $ConnectScript -eq 'stub.ps1'
+            }
+            Disconnect-WorkerPurview -Session $session
+            Should -Invoke -CommandName Disconnect-WorkerTenant -Times 1 -Exactly
+        }
+
         It 'every Graph- or Exchange-calling entrypoint connects and disconnects its tenant' {
             $offenders = foreach ($entry in Get-ChildItem -LiteralPath $script:workersDir -Filter '*.ps1') {
                 # test-tenant-connection.ps1 directly tests and disconnects each service itself.

@@ -129,8 +129,21 @@ class FakeRepository implements PurviewComplianceRepository {
   }
 
   async recordPolicyChange(input: Record<string, unknown>): Promise<unknown> {
-    this.changes.push(input);
-    return { id: input["id"], ...input };
+    const row = { ...input, status: input["status"] ?? "pending", statusDetail: null };
+    this.changes.push(row);
+    return { ...row };
+  }
+
+  async recordPolicyChangeOutcome(
+    tenantId: string,
+    id: string,
+    outcome: { status: string; detail?: string | null },
+  ): Promise<unknown> {
+    const row = this.changes.find((change) => change["tenantId"] === tenantId && change["id"] === id);
+    if (!row || row["status"] !== "pending") return undefined;
+    row["status"] = outcome.status;
+    row["statusDetail"] = outcome.detail ?? null;
+    return { ...row };
   }
 
   async getPolicyChange(): Promise<undefined> {
@@ -542,31 +555,43 @@ describe("compliance templates routes (T-0860)", () => {
     const body = response.body as {
       templateId: string;
       success: boolean;
-      results: Array<{ tenantId: string; success: boolean; state?: string }>;
+      results: Array<{ tenantId: string; success: boolean; state?: string; jobId?: string; changeId?: string }>;
     };
     expect(body.success).toBe(true);
-    expect(body.results).toEqual([{ tenantId: TENANT, success: true, state: "queued" }]);
+    // T-0999: a queued deploy is pending until the write worker reports back.
+    expect(body.results).toHaveLength(1);
+    expect(body.results[0]).toMatchObject({ tenantId: TENANT, success: true, state: "pending" });
+    expect(typeof body.results[0]!.jobId).toBe("string");
+    expect(typeof body.results[0]!.changeId).toBe("string");
 
     expect(queue.enqueued).toHaveLength(1);
     const envelope = queue.enqueued[0]!;
     expect(envelope.jobType).toBe("remediation");
     expect(envelope.tenantId).toBe(TENANT);
+    expect(envelope.jobId).toBe(body.results[0]!.jobId);
     expect(envelope.payload).toMatchObject({
       operation: "apply",
+      writeKind: "purview",
       area: "dlp",
       action: "deploy",
+      dryRun: false,
+      policyName: "Block mail",
+      settings: { name: "Block mail", locations: ["Exchange"] },
       templateId: created.body.id,
       templateName: "Block partner mail",
-      payload: CREATE_BODY.payload,
-      variables: { partnerDomain: "partner.example" },
+      changeId: body.results[0]!.changeId,
     });
 
     expect(repository.changes).toHaveLength(1);
     expect(repository.changes[0]).toMatchObject({
+      id: body.results[0]!.changeId,
       tenantId: TENANT,
       area: "dlp",
-      policyId: created.body.id,
+      policyId: "Block mail",
       by: "user-1",
+      status: "pending",
+      jobId: body.results[0]!.jobId,
+      after: { templateId: created.body.id, payload: CREATE_BODY.payload },
     });
 
     expect(audited).toHaveLength(1);
@@ -615,9 +640,19 @@ describe("compliance templates routes (T-0860)", () => {
       results: Array<{ tenantId: string; success: boolean; error?: string | null }>;
     };
     expect(body.success).toBe(true);
-    expect(body.results).toEqual([
-      { tenantId: TENANT, success: true, state: "queued" },
-      { tenantId: OTHER_TENANT, success: false, error: "worker unavailable" },
-    ]);
+    expect(body.results).toHaveLength(2);
+    expect(body.results[0]).toMatchObject({ tenantId: TENANT, success: true, state: "pending" });
+    expect(body.results[1]).toEqual({
+      tenantId: OTHER_TENANT,
+      success: false,
+      state: "failed",
+      error: "worker unavailable",
+    });
+    // The failed tenant's history row is closed as failed, never left pending.
+    const failedRow = (repository.changes as Array<Record<string, unknown>>).find(
+      (row) => row["tenantId"] === OTHER_TENANT,
+    );
+    expect(failedRow).toMatchObject({ status: "failed" });
+    expect(String(failedRow?.["statusDetail"])).toContain("worker unavailable");
   });
 });

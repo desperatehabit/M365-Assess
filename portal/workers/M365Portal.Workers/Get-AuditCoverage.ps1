@@ -136,14 +136,17 @@ function Get-AuditCoverage {
 function Connect-WorkerPurview {
     <#
     .SYNOPSIS
-        Signs a feature worker in to its tenant's Purview (Security & Compliance) endpoint.
+        Signs a feature worker in to its tenant for Exchange Online (audit log configuration).
     .DESCRIPTION
-        The T-0582 Purview session seam: resolves the job file's credential block in this
-        child process, connects app-only to Purview through the module's Connect-Service,
-        and returns a session that Disconnect-WorkerPurview closes. Purview and Exchange
-        Online share the ExchangeOnlineManagement module and are mutually exclusive
-        per-tenant (EPIC-001 T-0006), so this connects Purview alone. Errors are coded
-        (worker.credential_*, worker.connect_failed) and scrubbed of secret material.
+        Delegates to Connect-WorkerTenant -Service ExchangeOnline (T-0964). That connects
+        Microsoft Graph first and passes the tenant's initial (*.onmicrosoft.*) domain as
+        -Organization: the stored domain from the job's credential block when the BFF sent
+        one, otherwise the one Connect-Service resolves through that Graph session.
+
+        This used to connect ExchangeOnline on its own with the tenant GUID, so the initial
+        domain could only be resolved when the host already held a Graph session from an
+        earlier job, and its Disconnect-MgGraph in a pooled host dropped the session the
+        pool still counted as connected. Connect-WorkerTenant tracks both in the pool.
     .PARAMETER JobFile
         Path to the job envelope JSON (tenantId plus credential { credentialRef, record }).
     .PARAMETER CredentialStore
@@ -166,65 +169,19 @@ function Connect-WorkerPurview {
         [string]$ConnectScript = ''
     )
 
-    $block = Read-WorkerCredentialBlock -JobFile $JobFile
-    $resolveParams = @{
-        TenantId         = $block.TenantId
-        CredentialRef    = $block.CredentialRef
-        CredentialRecord = $block.Record
-        Sections         = @('Security')
-    }
-    if ($CredentialStore) { $resolveParams['CredentialStore'] = $CredentialStore }
-    $auth = Resolve-TenantCredential @resolveParams
-
-    $customConnectScript = $PSBoundParameters.ContainsKey('ConnectScript') -and -not [string]::IsNullOrWhiteSpace($ConnectScript)
-    if (-not $ConnectScript) { $ConnectScript = Get-DefaultConnectServiceScript }
-    if (-not (Test-Path -LiteralPath $ConnectScript -PathType Leaf)) {
-        throw "Connect-Service script not found at '$ConnectScript' (code: worker.connect_failed)"
-    }
-
-    $connectedServices = [System.Collections.Generic.List[string]]::new()
-    $baseConnectParams = @{ TenantId = $block.TenantId }
-    foreach ($key in @('ClientId', 'CertificateThumbprint', 'Certificate', 'CertificatePath', 'CertificatePassword', 'M365Environment')) {
-        if ($null -ne $auth[$key] -and [string]$auth[$key] -ne '') { $baseConnectParams[$key] = $auth[$key] }
-    }
-
-    # Get-AdminAuditLogConfig always returns UnifiedAuditLogIngestionEnabled = False on
-    # Security & Compliance PowerShell (Connect-IPPSSession), so query it via Exchange Online.
-    # Resolve the tenant's initial (*.onmicrosoft.*) domain through Graph when TenantId is a GUID.
-    $needsGraphForDomain = (-not $customConnectScript) -and ($block.TenantId -notmatch '\.')
-    try {
-        if ($needsGraphForDomain) {
-            $graphParams = $baseConnectParams.Clone()
-            $graphParams['Service'] = 'Graph'
-            $graphConnected = & $ConnectScript @graphParams
-            if ($graphConnected -eq $false) { throw 'Connect-Service (Graph) returned false' }
-            $connectedServices.Add('Graph')
-        }
-
-        $connectParams = $baseConnectParams.Clone()
-        $connectParams['Service'] = 'ExchangeOnline'
-        $connected = & $ConnectScript @connectParams
-        if ($connected -eq $false) { throw "Connect-Service returned false" }
-        $connectedServices.Add('ExchangeOnline')
-    }
-    catch {
-        if ($connectedServices.Contains('Graph') -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
-            try { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } catch { Write-Verbose "Disconnect of Graph failed: $($_.Exception.Message)" }
-        }
-        $message = Protect-WorkerSecret -Message $_.Exception.Message -Secrets @($auth.ClientSecret, $auth.CertificatePassword)
-        throw "Failed to connect Exchange Online for audit coverage on tenant '$($block.TenantId)' (code: worker.connect_failed): $message"
-    }
-
-    return [pscustomobject]@{
-        TenantId = $block.TenantId
-        Services = $connectedServices
-    }
+    $connectParams = @{ JobFile = $JobFile; Service = @('ExchangeOnline') }
+    if ($CredentialStore) { $connectParams['CredentialStore'] = $CredentialStore }
+    if ($ConnectScript) { $connectParams['ConnectScript'] = $ConnectScript }
+    return Connect-WorkerTenant @connectParams
 }
 
 function Disconnect-WorkerPurview {
     <#
     .SYNOPSIS
         Closes the session Connect-WorkerPurview opened. Safe to call with $null.
+    .DESCRIPTION
+        Delegates to Disconnect-WorkerTenant, which leaves a pooled host's sessions in
+        place for the next job and closes them in a one-shot worker.
     .PARAMETER Session
         The session Connect-WorkerPurview returned, or $null when no connection was made.
     #>
@@ -234,20 +191,5 @@ function Disconnect-WorkerPurview {
         [object]$Session
     )
 
-    if ($null -eq $Session) { return }
-    try {
-        if (Get-Command -Name 'Disconnect-ExchangeOnline' -ErrorAction SilentlyContinue) {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
-        }
-        elseif (Get-Command -Name 'Disconnect-IPPSSession' -ErrorAction SilentlyContinue) {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue
-        }
-    }
-    catch {
-        Write-Verbose "Disconnect of Exchange Online / Purview failed: $($_.Exception.Message)"
-    }
-    if ($Session.Services -and $Session.Services.Contains('Graph') -and (Get-Command -Name 'Disconnect-MgGraph' -ErrorAction SilentlyContinue)) {
-        try { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } catch { Write-Verbose "Disconnect of Graph failed: $($_.Exception.Message)" }
-    }
-    $Session.Services.Clear()
+    Disconnect-WorkerTenant -Session $Session
 }
