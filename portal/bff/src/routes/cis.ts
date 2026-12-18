@@ -60,9 +60,13 @@ export interface CisStore {
 }
 
 export interface CisRunSource {
-  /** The tenant's finished runs that hold results, newest first. */
-  listRuns(tenantId: string): Promise<readonly CisRunRef[]>;
-  listFindings(tenantId: string, runId: string): Promise<readonly CisFindingInput[]>;
+  /**
+   * The tenant's finished runs that hold results, newest first. Client-aware sources
+   * (compliance routes keyed by a Client ID) use `caller` to read only the linked
+   * tenants the caller may see (T-0998); tenant-only sources ignore it.
+   */
+  listRuns(tenantId: string, caller?: Caller): Promise<readonly CisRunRef[]>;
+  listFindings(tenantId: string, runId: string, caller?: Caller): Promise<readonly CisFindingInput[]>;
 }
 
 export interface CisRouteOptions {

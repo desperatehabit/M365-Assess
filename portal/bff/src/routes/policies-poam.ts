@@ -54,7 +54,7 @@ import { stripTemplateBody } from "../domain/policies/templates.js";
 import { renderBlocksDocx } from "../domain/ssp/document-docx.js";
 import { renderBlocksHtml } from "../domain/ssp/document-html.js";
 import { AppError, ErrorCodes } from "../errors.js";
-import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import { requireScopeAccess, type Caller, type ScopeAccessCheck } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const POLICY_TEMPLATES_PATH = "/v1/policy-templates";
@@ -159,6 +159,8 @@ export interface PoliciesPoamStore {
 }
 
 export interface PoliciesPoamRouteOptions {
+  /** Client-aware scope guard (T-0998): accepts a Client ID the caller reaches via any of its tenants. */
+  readonly canAccessScope?: ScopeAccessCheck;
   readonly store: PoliciesPoamStore;
   readonly templates: () => readonly PolicyTemplateDetail[];
   readonly catalogs: () => readonly LoadedFrameworkCatalog[];
@@ -243,13 +245,17 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     return { displayName: null, defaultDomain: null };
   }
 
-  async function computePassingControlKeys(tenantId: string, frameworkIds: readonly string[]): Promise<Set<string>> {
+  async function computePassingControlKeys(
+    tenantId: string,
+    frameworkIds: readonly string[],
+    caller?: Caller,
+  ): Promise<Set<string>> {
     const passing = new Set<string>();
     if (frameworkIds.length === 0) return passing;
 
     const [profile, listedRuns, allDecisions, allPolicies, tenantInfo] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
-      options.runs.listRuns(tenantId),
+      options.runs.listRuns(tenantId, caller),
       options.decisions.listDecisions(tenantId),
       options.store.listPolicies(tenantId),
       resolveTenantInfo(tenantId),
@@ -257,7 +263,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const recentRuns = await Promise.all(
       listedRuns.slice(0, 10).map(async (run) => ({
         run,
-        findings: await options.runs.listFindings(tenantId, run.id),
+        findings: await options.runs.listFindings(tenantId, run.id, caller),
       })),
     );
     const policyFindings = publishedPolicyFindings(allPolicies, now());
@@ -296,7 +302,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, POLICIES_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const [docs, versionCounts, tenantInfo] = await Promise.all([
       options.store.listPolicies(tenantId),
@@ -317,7 +323,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, POLICIES_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     const templateId = typeof body["templateId"] === "string" && body["templateId"].trim() ? body["templateId"].trim() : null;
@@ -391,7 +397,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, POLICIES_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = ctx.body ? bodyRecord(ctx) : {};
     const securityOfficer =
@@ -455,7 +461,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     await authorize(options, caller, POLICIES_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
     const docId = requireParam(ctx, "docId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const doc = await options.store.getPolicy(tenantId, docId);
     if (!doc) throw new AppError(POLICY_NOT_FOUND, `policy '${docId}' not found`, 404);
@@ -470,7 +476,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     await authorize(options, caller, POLICIES_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
     const docId = requireParam(ctx, "docId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     let state: PolicyState | undefined;
@@ -517,7 +523,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     await authorize(options, caller, POLICIES_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
     const docId = requireParam(ctx, "docId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const existing = await options.store.getPolicy(tenantId, docId);
     if (!existing) throw new AppError(POLICY_NOT_FOUND, `policy '${docId}' not found`, 404);
@@ -649,7 +655,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     await authorize(options, caller, POLICIES_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
     const docId = requireParam(ctx, "docId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const doc = await options.store.getPolicy(tenantId, docId);
     if (!doc) throw new AppError(POLICY_NOT_FOUND, `policy '${docId}' not found`, 404);
@@ -694,13 +700,13 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
 
   // --- POA&M ---
 
-  async function buildPoamView(tenantId: string): Promise<PoamLibraryView> {
+  async function buildPoamView(tenantId: string, caller?: Caller): Promise<PoamLibraryView> {
     const [items, tenantInfo] = await Promise.all([
       options.store.listPoamItems(tenantId),
       resolveTenantInfo(tenantId),
     ]);
     const activeFrameworks = items.filter((i) => i.state !== "closed").map((i) => i.frameworkId);
-    const passingKeys = await computePassingControlKeys(tenantId, activeFrameworks);
+    const passingKeys = await computePassingControlKeys(tenantId, activeFrameworks, caller);
     const { views, summary } = enrichPoamViews(items, passingKeys, now());
     return {
       tenantId,
@@ -714,15 +720,15 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, POLICIES_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
-    return { status: 200, body: await buildPoamView(tenantId) };
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
+    return { status: 200, body: await buildPoamView(tenantId, caller) };
   }
 
   async function handleCreatePoam(ctx: RequestContext): Promise<RouteResponse> {
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, POLICIES_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     const frameworkId = typeof body["frameworkId"] === "string" ? body["frameworkId"].trim() : "";
@@ -767,7 +773,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, POLICIES_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     const frameworkId = typeof body["frameworkId"] === "string" ? body["frameworkId"].trim() : "cis-controls-v8";
@@ -782,7 +788,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
 
     const [profile, listedRuns, decisions, existingPoam, policies, tenantInfo] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
-      options.runs.listRuns(tenantId),
+      options.runs.listRuns(tenantId, caller),
       options.decisions.listDecisions(tenantId, frameworkId),
       options.store.listPoamItems(tenantId),
       options.store.listPolicies(tenantId),
@@ -791,7 +797,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const recentRuns = await Promise.all(
       listedRuns.slice(0, 10).map(async (run) => ({
         run,
-        findings: await options.runs.listFindings(tenantId, run.id),
+        findings: await options.runs.listFindings(tenantId, run.id, caller),
       })),
     );
     const ws = buildFrameworkWorksheet({
@@ -832,7 +838,7 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     await authorize(options, caller, POLICIES_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
     const itemId = requireParam(ctx, "itemId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
     let state: PoamState | undefined;
@@ -891,9 +897,9 @@ export function createPoliciesPoamRoutes(options: PoliciesPoamRouteOptions): Rou
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, POLICIES_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
-    const view = await buildPoamView(tenantId);
+    const view = await buildPoamView(tenantId, caller);
     const format = (ctx.query?.get("format") ?? "docx").toLowerCase();
     const slug = safeSlug(`${view.tenantName ?? tenantId}-poam`);
 

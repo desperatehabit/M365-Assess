@@ -19,7 +19,7 @@ import {
   type TenantEnvironmentProfile,
 } from "@m365-assess/contracts/environment-profile";
 import { AppError, ErrorCodes } from "../errors.js";
-import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import { requireScopeAccess, type Caller, type ScopeAccessCheck } from "../rbac/authorize.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
 export const ENVIRONMENT_PROFILE_PATH = "/v1/tenants/:tenantId/environment-profile";
@@ -70,6 +70,8 @@ export interface EnvironmentProfileStore {
 }
 
 export interface EnvironmentProfileRouteOptions {
+  /** Client-aware scope guard (T-0998): accepts a Client ID the caller reaches via any of its tenants. */
+  readonly canAccessScope?: ScopeAccessCheck;
   readonly store: EnvironmentProfileStore;
   readonly resolveCaller: (ctx: RequestContext) => Caller | undefined;
   readonly authorize?: (caller: Caller, permission: string) => void | Promise<void>;
@@ -159,7 +161,7 @@ export function createEnvironmentProfileRoutes(options: EnvironmentProfileRouteO
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, ENVIRONMENT_PROFILE_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const record = await options.store.getProfile(tenantId);
     return { status: 200, body: hydrateEnvironmentProfile(tenantId, record) };
@@ -169,7 +171,7 @@ export function createEnvironmentProfileRoutes(options: EnvironmentProfileRouteO
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, ENVIRONMENT_PROFILE_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const body = bodyRecord(ctx);
 

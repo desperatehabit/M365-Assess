@@ -28,9 +28,11 @@ import {
   saveFrameworkControlDecision,
 } from "../../lib/frameworksApi";
 import { registryCheckOf, type Fetcher, type RemediationActionItem } from "../../lib/remediationApi";
+import { dedicatedRouteHref, useScopeM365Tenant } from "../../lib/scopeTenants";
 import { EnvironmentProfileChip } from "../EnvironmentProfileChip";
 import { FindingDetailDrawer } from "../compliance-worksheet/FindingDetailDrawer";
 import { InlineRemediationPanel } from "../compliance-worksheet/InlineRemediationPanel";
+import { M365TenantPicker } from "../compliance-worksheet/M365TenantPicker";
 import { PendingReassessBanner } from "../compliance-worksheet/PendingReassessBanner";
 import type { WorksheetFinding, WorksheetRemediationItem } from "../compliance-worksheet/types";
 import { useWorksheetRemediation } from "../compliance-worksheet/useWorksheetRemediation";
@@ -286,6 +288,10 @@ export function FrameworkWorksheet({
   } | null>(null);
 
   const metaField = useMemo(() => frameworkMetaFieldConfig(frameworkId), [frameworkId]);
+  // `tenantId` is the compliance scope (often a Client ID). Remediation plans, re-assess
+  // runs and tenant-only links need a real M365 tenant of that scope (T-0998).
+  const m365 = useScopeM365Tenant(tenantId, { frameworkId, fetcher });
+  const m365TenantId = m365.tenantId;
 
   const loadWorksheet = useCallback(async (): Promise<FrameworkWorksheetView | null> => {
     setError(null);
@@ -313,8 +319,8 @@ export function FrameworkWorksheet({
   }, [loadWorksheet]);
 
   const remediation = useWorksheetRemediation<FrameworkWorksheetView>({
-    tenantId,
-    enabled: enableRemediation && Boolean(view),
+    tenantId: m365TenantId,
+    enabled: enableRemediation && Boolean(view) && Boolean(m365TenantId),
     canPlan,
     canApply,
     canCreateRun,
@@ -608,7 +614,7 @@ export function FrameworkWorksheet({
           </button>
           {framework.dedicatedRoute && (
             <Link
-              href={`${framework.dedicatedRoute}?tenantId=${encodeURIComponent(tenantId)}`}
+              href={dedicatedRouteHref(framework.dedicatedRoute, tenantId, m365TenantId)}
               style={{
                 padding: "6px 12px",
                 borderRadius: "6px",
@@ -628,6 +634,7 @@ export function FrameworkWorksheet({
 
       <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <EnvironmentProfileChip profile={view.environmentProfile} />
+        {enableRemediation && <M365TenantPicker state={m365} testIdPrefix="framework" />}
         {view.corroborationMode === "regulated-strictest-fails" && (
           <span
             data-testid="dual-source-corroboration-banner"
@@ -1390,7 +1397,7 @@ export function FrameworkWorksheet({
                   {/* Inline Guided Remediation for M365 / Intune Automated Checks */}
                   {enableRemediation && hasAutomatedChecks && (
                     <InlineRemediationPanel
-                      tenantId={tenantId}
+                      tenantId={m365TenantId}
                       item={remItem}
                       planId={remediation.planId}
                       planStale={remediation.planStale}
@@ -1715,7 +1722,7 @@ export function FrameworkWorksheet({
       {/* Apply Remediation Modal */}
       {remediation.applyModal && remediation.planId && (
         <ApplyActionDialog
-          tenantId={tenantId}
+          tenantId={m365TenantId}
           planId={remediation.planId}
           actions={remediation.applyModal.actions}
           initialDryRun={remediation.applyModal.dryRun}

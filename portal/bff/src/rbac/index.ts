@@ -23,7 +23,9 @@ export {
   isAdmin,
   requirePermission,
   requireRunAccess,
+  requireScopeAccess,
   requireTenantInScope,
   type Caller,
+  type ScopeAccessCheck,
   type RunAction,
 } from "./authorize.js";

@@ -10,6 +10,7 @@ import {
   unenrolTenantFramework,
 } from "../../lib/frameworksApi";
 import type { Fetcher } from "../../lib/remediationApi";
+import { dedicatedRouteHref, useScopeM365Tenant } from "../../lib/scopeTenants";
 import { EnvironmentProfileChip } from "../EnvironmentProfileChip";
 
 export interface FrameworksHubProps {
@@ -75,6 +76,8 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
   const [filterMode, setFilterMode] = useState<"all" | "enrolled" | "msp-core" | "gaps">("all");
   const [enrolBusyId, setEnrolBusyId] = useState<string | null>(null);
   const [enrolError, setEnrolError] = useState<string | null>(null);
+  // `/cis-benchmark` is tenant-only: a Client scope opens it on its CIS-scoped M365 tenant (T-0998).
+  const cisTenant = useScopeM365Tenant(tenantId, { frameworkId: "cis-m365-v6", fetcher });
 
   const reloadHub = async (): Promise<void> => {
     const data = await fetchFrameworksHub(tenantId, fetcher);
@@ -519,7 +522,7 @@ export function FrameworksHub({ tenantId, fetcher }: FrameworksHubProps): ReactE
                 )}
                 {framework.dedicatedRoute && (
                   <Link
-                    href={`${framework.dedicatedRoute}?tenantId=${encodeURIComponent(tenantId)}`}
+                    href={dedicatedRouteHref(framework.dedicatedRoute, tenantId, cisTenant.tenantId)}
                     style={{
                       padding: "7px 12px",
                       borderRadius: "6px",

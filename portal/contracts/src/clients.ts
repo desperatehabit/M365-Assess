@@ -124,3 +124,56 @@ export interface ClientDetailView extends ClientRecord {
   readonly frameworkScopes: readonly ClientFrameworkScopeRecord[];
   readonly counts: ClientSummaryCounts;
 }
+
+/**
+ * Prefix of every Client ID (`cli_<uuid>`, or `cli_<tenantId>` for the 0153 backfill).
+ * Compliance pages key their records on a scope ID that is either a Client ID or, for a
+ * tenant that belongs to no client, the M365 tenant ID itself.
+ */
+export const CLIENT_ID_PREFIX = "cli_";
+
+export function isClientScopeId(scopeId: string | null | undefined): boolean {
+  return typeof scopeId === "string" && scopeId.startsWith(CLIENT_ID_PREFIX);
+}
+
+/** One M365 tenant a compliance scope resolves to, as returned by `GET /v1/scopes/:scopeId/m365-tenants`. */
+export interface ScopeM365TenantOption {
+  readonly tenantId: string;
+  readonly label: string;
+  readonly displayName: string | null;
+  readonly defaultDomain: string | null;
+  readonly role: ClientTenantRole | null;
+  readonly isPrimary: boolean;
+  readonly isCuiBoundary: boolean;
+  readonly inComplianceScope: boolean;
+}
+
+/**
+ * The M365 tenants behind a compliance scope that the caller may act on. Tenant-only
+ * APIs (remediation plans, re-assess runs, `/cis-benchmark`) must receive one of these
+ * tenant IDs, never the Client ID.
+ */
+export interface ScopeM365TenantsView {
+  readonly scopeId: string;
+  readonly kind: "client" | "tenant";
+  readonly clientId: string | null;
+  readonly tenants: readonly ScopeM365TenantOption[];
+  /** CUI enclave first, then the primary tenant, then the first in-scope tenant; null when none. */
+  readonly defaultTenantId: string | null;
+}
+
+/**
+ * Picks the default M365 tenant for a Client: an in-scope CUI enclave first, then the
+ * primary tenant, then the first in-scope tenant, then the first tenant.
+ */
+export function pickDefaultM365TenantId(
+  tenants: readonly Pick<ScopeM365TenantOption, "tenantId" | "isPrimary" | "isCuiBoundary" | "inComplianceScope">[],
+): string | null {
+  return (
+    tenants.find((t) => t.isCuiBoundary && t.inComplianceScope)?.tenantId ??
+    tenants.find((t) => t.isPrimary)?.tenantId ??
+    tenants.find((t) => t.inComplianceScope)?.tenantId ??
+    tenants[0]?.tenantId ??
+    null
+  );
+}

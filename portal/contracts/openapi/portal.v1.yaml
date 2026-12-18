@@ -4253,6 +4253,33 @@ paths:
       x-permission: CIPP.Scheduler.ReadWrite
       security:
         - bearerAuth: []
+  /scopes/{scopeId}/m365-tenants:
+    get:
+      tags:
+        - Compliance Frameworks
+      operationId: getScopeM365Tenants
+      summary: M365 tenants behind a compliance scope (Client or tenant ID) that the caller may remediate or re-assess, with the default tenant (CUI enclave, then primary).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: scopeId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: frameworkId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional framework whose per-client tenant scope picks the default tenant.
+      responses:
+        "200":
+          description: Scope M365 tenants.
+        "403":
+          description: Missing permission or scope out of caller scope.
+          content: *a5
+      x-permission: Compliance.Frameworks.Read
   /scripts:
     get:
       operationId: getScripts

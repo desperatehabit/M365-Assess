@@ -14,6 +14,7 @@ import {
   type FrameworkEnrolmentRecord,
   type FrameworkHubView,
 } from "@m365-assess/contracts/frameworks";
+import type { ScopeM365TenantsView } from "@m365-assess/contracts/clients";
 import { CIS_MAX_RUNS_READ, type CisRunSource } from "./cis.js";
 import type { CisRunFindings } from "../domain/cis-benchmark/merge.js";
 import type { LoadedFrameworkCatalog } from "../domain/frameworks/catalog.js";
@@ -26,7 +27,7 @@ import {
 import type { PublishedPolicyFinding } from "../domain/policies/rollup-bridge.js";
 import type { DeviceAutomatedFinding } from "../domain/fleet-devices/rollup-bridge.js";
 import { AppError, ErrorCodes } from "../errors.js";
-import { requireTenantInScope, type Caller } from "../rbac/authorize.js";
+import { requireScopeAccess, type Caller, type ScopeAccessCheck } from "../rbac/authorize.js";
 import { isTenantAllowed } from "../rbac/scope.js";
 import type { RequestContext, Route, RouteResponse } from "../server.js";
 
@@ -38,6 +39,18 @@ export const FRAMEWORK_ENROLMENT_ITEM_PATH = "/v1/tenants/:tenantId/frameworks/e
 export const FRAMEWORK_WORKSHEET_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId";
 export const FRAMEWORK_CONTROLS_BULK_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId/controls";
 export const FRAMEWORK_CONTROL_PATH = "/v1/tenants/:tenantId/frameworks/:frameworkId/controls/:controlId";
+export const SCOPE_M365_TENANTS_PATH = "/v1/scopes/:scopeId/m365-tenants";
+
+/**
+ * Any compliance read permission may resolve a scope to its M365 tenants: the SSP,
+ * Evidence and Policies pages need the picker as much as the framework worksheets.
+ */
+export const SCOPE_M365_TENANTS_PERMISSIONS = [
+  "Compliance.Frameworks.Read",
+  "Compliance.Ssp.Read",
+  "Compliance.Evidence.Read",
+  "Compliance.Policies.Read",
+] as const;
 
 export const FRAMEWORKS_PERMISSIONS = {
   read: "Compliance.Frameworks.Read",
@@ -82,13 +95,28 @@ export interface FleetTenantSummary {
 }
 
 export interface FrameworksRouteOptions {
+  /** Client-aware scope guard (T-0998): accepts a Client ID the caller reaches via any of its tenants. */
+  readonly canAccessScope?: ScopeAccessCheck;
   readonly store: FrameworkDecisionsStore;
   readonly enrolments?: FrameworkEnrolmentsStore;
   readonly listTenants?: () => Promise<readonly FleetTenantSummary[]>;
   readonly getPolicyFindings?: (tenantId: string) => Promise<readonly PublishedPolicyFinding[]>;
-  readonly getDeviceFindings?: (tenantId: string, frameworkId?: string) => Promise<readonly DeviceAutomatedFinding[]>;
-  /** Resolves in-scope M365 tenant IDs for a Client (1 Client -> 0..N M365 Tenants) and optional frameworkId. */
-  readonly resolveFrameworkTenantIds?: (scopeId: string, frameworkId?: string) => string[] | Promise<string[]>;
+  readonly getDeviceFindings?: (
+    tenantId: string,
+    frameworkId?: string,
+    caller?: Caller,
+  ) => Promise<readonly DeviceAutomatedFinding[]>;
+  /**
+   * Resolves in-scope M365 tenant IDs for a Client (1 Client -> 0..N M365 Tenants) and optional
+   * frameworkId, limited to the tenants `caller` may see (T-0998).
+   */
+  readonly resolveFrameworkTenantIds?: (
+    scopeId: string,
+    frameworkId?: string,
+    caller?: Caller,
+  ) => string[] | Promise<string[]>;
+  /** The M365 tenants behind a scope that the caller may act on (remediation / re-assess picker). */
+  readonly scopeM365Tenants?: (scopeId: string, caller: Caller, frameworkId?: string) => ScopeM365TenantsView;
   readonly runs: CisRunSource;
   readonly getEnvironmentProfile: (tenantId: string) => Promise<TenantEnvironmentProfile>;
   readonly catalogs: () => readonly LoadedFrameworkCatalog[];
@@ -233,12 +261,12 @@ function findingSeverityRank(status: string): number {
   return 0;
 }
 
-async function loadTenantRuns(runs: CisRunSource, tenantId: string): Promise<CisRunFindings[]> {
-  const listed = (await runs.listRuns(tenantId)).slice(0, CIS_MAX_RUNS_READ);
+async function loadTenantRuns(runs: CisRunSource, tenantId: string, caller?: Caller): Promise<CisRunFindings[]> {
+  const listed = (await runs.listRuns(tenantId, caller)).slice(0, CIS_MAX_RUNS_READ);
   return Promise.all(
     listed.map(async (run) => ({
       run,
-      findings: await runs.listFindings(tenantId, run.id),
+      findings: await runs.listFindings(tenantId, run.id, caller),
     })),
   );
 }
@@ -253,11 +281,12 @@ async function loadScopedRuns(
   options: FrameworksRouteOptions,
   scopeId: string,
   frameworkId?: string,
+  caller?: Caller,
 ): Promise<CisRunFindings[]> {
   if (!options.resolveFrameworkTenantIds) {
-    return loadTenantRuns(options.runs, scopeId);
+    return loadTenantRuns(options.runs, scopeId, caller);
   }
-  const targetIds = await options.resolveFrameworkTenantIds(scopeId, frameworkId);
+  const targetIds = await options.resolveFrameworkTenantIds(scopeId, frameworkId, caller);
   if (targetIds.length === 0) return [];
   if (targetIds.length === 1) {
     return loadTenantRuns(options.runs, targetIds[0]!);
@@ -310,32 +339,33 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const [environmentProfile, defaultRunEntries, allDecisions, enrolments, policyFindings, defaultDeviceFindings, tenantName] =
       await Promise.all([
         options.getEnvironmentProfile(tenantId),
-        loadScopedRuns(options, tenantId),
+        loadScopedRuns(options, tenantId, undefined, caller),
         options.store.listDecisions(tenantId),
         options.enrolments ? options.enrolments.listEnrolments(tenantId) : Promise.resolve([]),
         options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
-        options.getDeviceFindings ? options.getDeviceFindings(tenantId) : Promise.resolve([]),
+        options.getDeviceFindings ? options.getDeviceFindings(tenantId, undefined, caller) : Promise.resolve([]),
         options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
       ]);
 
     const catalogs = options.catalogs();
     let frameworks;
     if (options.resolveFrameworkTenantIds) {
-      const defaultTargets = (await options.resolveFrameworkTenantIds(tenantId)).join(",");
+      const defaultTargets = (await options.resolveFrameworkTenantIds(tenantId, undefined, caller)).join(",");
       const perCatalogCards = await Promise.all(
         catalogs.map(async (catalog) => {
           const fwId = catalog.meta.frameworkId;
-          const fwTargets = (await options.resolveFrameworkTenantIds!(tenantId, fwId)).join(",");
-          const fwRuns = fwTargets === defaultTargets ? defaultRunEntries : await loadScopedRuns(options, tenantId, fwId);
+          const fwTargets = (await options.resolveFrameworkTenantIds!(tenantId, fwId, caller)).join(",");
+          const fwRuns =
+            fwTargets === defaultTargets ? defaultRunEntries : await loadScopedRuns(options, tenantId, fwId, caller);
           const fwDevices =
             fwTargets === defaultTargets || !options.getDeviceFindings
               ? defaultDeviceFindings
-              : await options.getDeviceFindings(tenantId, fwId);
+              : await options.getDeviceFindings(tenantId, fwId, caller);
           return buildFrameworkHubCards({
             catalogs: [catalog],
             tenantId,
@@ -381,15 +411,15 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
     const frameworkId = requireParam(ctx, "frameworkId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const catalog = findCatalog(frameworkId);
     const [environmentProfile, runEntries, decisions, policyFindings, deviceFindings, tenantName] = await Promise.all([
       options.getEnvironmentProfile(tenantId),
-      loadScopedRuns(options, tenantId, frameworkId),
+      loadScopedRuns(options, tenantId, frameworkId, caller),
       options.store.listDecisions(tenantId, frameworkId),
       options.getPolicyFindings ? options.getPolicyFindings(tenantId) : Promise.resolve([]),
-      options.getDeviceFindings ? options.getDeviceFindings(tenantId, frameworkId) : Promise.resolve([]),
+      options.getDeviceFindings ? options.getDeviceFindings(tenantId, frameworkId, caller) : Promise.resolve([]),
       options.tenantName ? options.tenantName(tenantId) : Promise.resolve(null),
     ]);
 
@@ -414,7 +444,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const tenantId = requireParam(ctx, "tenantId");
     const frameworkId = requireParam(ctx, "frameworkId");
     const controlId = requireParam(ctx, "controlId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const catalog = findCatalog(frameworkId);
     if (!catalog.controls.some((c) => c.id === controlId)) {
@@ -439,7 +469,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const tenantId = requireParam(ctx, "tenantId");
     const frameworkId = requireParam(ctx, "frameworkId");
     const controlId = requireParam(ctx, "controlId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     findCatalog(frameworkId);
     const deleted = await options.store.deleteDecision(tenantId, frameworkId, controlId, caller.userId ?? "system");
@@ -454,7 +484,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
     const frameworkId = requireParam(ctx, "frameworkId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const catalog = findCatalog(frameworkId);
     const known = new Set(catalog.controls.map((c) => c.id));
@@ -513,7 +543,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, FRAMEWORKS_PERMISSIONS.read);
     const tenantId = requireParam(ctx, "tenantId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const items = options.enrolments ? await options.enrolments.listEnrolments(tenantId) : [];
     return { status: 200, body: { items } };
@@ -524,7 +554,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
     const frameworkId = requireParam(ctx, "frameworkId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     const catalog = findCatalog(frameworkId);
     const body = bodyRecord(ctx);
@@ -566,7 +596,7 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     await authorize(options, caller, FRAMEWORKS_PERMISSIONS.write);
     const tenantId = requireParam(ctx, "tenantId");
     const frameworkId = requireParam(ctx, "frameworkId");
-    requireTenantInScope(caller, tenantId);
+    requireScopeAccess(caller, tenantId, options.canAccessScope);
 
     findCatalog(frameworkId);
     if (!options.enrolments) {
@@ -585,7 +615,10 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
 
     const allTenants = options.listTenants ? await options.listTenants() : [];
     const allowedTenants = allTenants.filter(
-      (t) => !t.deletedAt && !t.excluded && isTenantAllowed(caller.tenantScope, t.id),
+      (t) =>
+        !t.deletedAt &&
+        !t.excluded &&
+        (options.canAccessScope ? options.canAccessScope(caller, t.id) : isTenantAllowed(caller.tenantScope, t.id)),
     );
 
     const allCatalogs = options.catalogs();
@@ -614,10 +647,10 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       allowedTenants.map(async (t) => {
         const [environmentProfile, runs, decisions, policyFindings, deviceFindings] = await Promise.all([
           options.getEnvironmentProfile(t.id),
-          loadScopedRuns(options, t.id),
+          loadScopedRuns(options, t.id, undefined, caller),
           options.store.listDecisions(t.id),
           options.getPolicyFindings ? options.getPolicyFindings(t.id) : Promise.resolve([]),
-          options.getDeviceFindings ? options.getDeviceFindings(t.id) : Promise.resolve([]),
+          options.getDeviceFindings ? options.getDeviceFindings(t.id, undefined, caller) : Promise.resolve([]),
         ]);
         return {
           tenantId: t.id,
@@ -647,7 +680,10 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
 
     const allTenants = options.listTenants ? await options.listTenants() : [];
     const allowedTenants = allTenants.filter(
-      (t) => !t.deletedAt && !t.excluded && isTenantAllowed(caller.tenantScope, t.id),
+      (t) =>
+        !t.deletedAt &&
+        !t.excluded &&
+        (options.canAccessScope ? options.canAccessScope(caller, t.id) : isTenantAllowed(caller.tenantScope, t.id)),
     );
 
     const allCatalogs = options.catalogs();
@@ -671,10 +707,12 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
       allowedTenants.map(async (t) => {
         const [environmentProfile, runs, decisions, policyFindings, deviceFindings] = await Promise.all([
           options.getEnvironmentProfile(t.id),
-          loadScopedRuns(options, t.id, catalog.meta.frameworkId),
+          loadScopedRuns(options, t.id, catalog.meta.frameworkId, caller),
           options.store.listDecisions(t.id, catalog.meta.frameworkId),
           options.getPolicyFindings ? options.getPolicyFindings(t.id) : Promise.resolve([]),
-          options.getDeviceFindings ? options.getDeviceFindings(t.id, catalog.meta.frameworkId) : Promise.resolve([]),
+          options.getDeviceFindings
+            ? options.getDeviceFindings(t.id, catalog.meta.frameworkId, caller)
+            : Promise.resolve([]),
         ]);
         return {
           tenantId: t.id,
@@ -699,7 +737,49 @@ export function createFrameworksRoutes(options: FrameworksRouteOptions): Route[]
     return { status: 200, body: view };
   }
 
+  async function handleScopeM365Tenants(ctx: RequestContext): Promise<RouteResponse> {
+    const caller = requireCaller(options, ctx);
+    let lastError: unknown;
+    let allowed = false;
+    for (const permission of SCOPE_M365_TENANTS_PERMISSIONS) {
+      try {
+        await authorize(options, caller, permission);
+        allowed = true;
+        break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    if (!allowed) throw lastError;
+    const scopeId = requireParam(ctx, "scopeId");
+    requireScopeAccess(caller, scopeId, options.canAccessScope);
+    const frameworkId = ctx.query?.get("frameworkId")?.trim() || undefined;
+
+    const body: ScopeM365TenantsView = options.scopeM365Tenants
+      ? options.scopeM365Tenants(scopeId, caller, frameworkId)
+      : {
+          scopeId,
+          kind: "tenant",
+          clientId: null,
+          tenants: [
+            {
+              tenantId: scopeId,
+              label: "",
+              displayName: null,
+              defaultDomain: null,
+              role: null,
+              isPrimary: true,
+              isCuiBoundary: false,
+              inComplianceScope: true,
+            },
+          ],
+          defaultTenantId: scopeId,
+        };
+    return { status: 200, body };
+  }
+
   return [
+    { method: "GET", path: SCOPE_M365_TENANTS_PATH, handler: handleScopeM365Tenants },
     { method: "GET", path: FRAMEWORKS_FLEET_PATH, handler: handleFleet },
     { method: "GET", path: FRAMEWORKS_COVERAGE_GAPS_PATH, handler: handleCoverageGaps },
     { method: "GET", path: FRAMEWORKS_HUB_PATH, handler: handleHub },
@@ -720,6 +800,30 @@ const controlParam = { name: "controlId", in: "path", required: true, schema: { 
 
 /** OpenAPI fragment; permission registry derives route permissions from it. */
 export const FRAMEWORKS_OPENAPI = {
+  "/scopes/{scopeId}/m365-tenants": {
+    get: {
+      tags: ["Compliance Frameworks"],
+      operationId: "getScopeM365Tenants",
+      summary:
+        "M365 tenants behind a compliance scope (Client or tenant ID) that the caller may remediate or re-assess, with the default tenant (CUI enclave, then primary).",
+      permission: FRAMEWORKS_PERMISSIONS.read,
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        { name: "scopeId", in: "path", required: true, schema: { type: "string" } },
+        {
+          name: "frameworkId",
+          in: "query",
+          required: false,
+          schema: { type: "string" },
+          description: "Optional framework whose per-client tenant scope picks the default tenant.",
+        },
+      ],
+      responses: {
+        "200": { description: "Scope M365 tenants." },
+        "403": { description: "Missing permission or scope out of caller scope.", ...errorResponse },
+      },
+    },
+  },
   "/frameworks/fleet": {
     get: {
       tags: ["Compliance Frameworks"],

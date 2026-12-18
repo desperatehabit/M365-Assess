@@ -460,7 +460,7 @@ import { createRunsEventsRoute } from "./routes/runs-events.js";
 import { createRunsListRoute } from "./routes/runs-list.js";
 import { CUSTOM_SCRIPT_COMMAND, createScheduleRoutes } from "./routes/schedules.js";
 import { createScriptRoutes, type ScriptAuditPort } from "./routes/scripts.js";
-import { createSspRoutes } from "./routes/ssp.js";
+import { createSspRoutes, SSP_FRAMEWORK_ID } from "./routes/ssp.js";
 import { createCisRoutes } from "./routes/cis.js";
 import { createEnvironmentProfileRoutes, hydrateEnvironmentProfile } from "./routes/environment-profile.js";
 import { createFrameworksRoutes } from "./routes/frameworks.js";
@@ -487,6 +487,7 @@ import type {
   FleetDeviceView,
 } from "@m365-assess/contracts/fleet-devices";
 import { withEvidenceCapture } from "./domain/evidence/capture.js";
+import { createClientScopeResolver } from "./domain/clients/scope-resolver.js";
 import { createFsEvidenceBlobStore } from "./domain/evidence/storage.js";
 import { loadAllFrameworkCatalogs } from "./domain/frameworks/catalog.js";
 import { loadPolicyTemplates } from "./domain/policies/templates.js";
@@ -888,12 +889,21 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const frameworkDecisionsRepo = new SqliteFrameworkDecisionsRepository(db, schemaVersion);
   // Per-client framework enrolments (MASTER_PLAN Phase 4B).
   const frameworkEnrolmentsRepo = new SqliteFrameworkEnrolmentsRepository(db, schemaVersion);
+  // First-class MSP Clients (#115). Compliance records are keyed by a scope ID: the owning
+  // client for a linked tenant, else the tenant itself (T-0998). `scopeKey` maps every
+  // read and write of the client-level compliance stores below onto that one key, so data
+  // written under an M365 tenant ID (auto-captured evidence, tenant pages, old links)
+  // lands in the client's records. Migration 0154 moved the rows written before.
+  const clientsRepo = new SqliteClientsRepository(db, schemaVersion);
+  const clientScopes = createClientScopeResolver(clientsRepo);
+  const scopeKey = (scopeId: string): string => clientScopes.canonicalScopeId(scopeId);
+  const scoped = <T extends { tenantId: string }>(input: T): T => ({ ...input, tenantId: scopeKey(input.tenantId) });
   // Immutable Evidence Locker (MASTER_PLAN Phase 5, EPIC-043).
   const evidenceRepo = new SqliteEvidenceRepository(db, schemaVersion);
   const evidenceBlobs = createFsEvidenceBlobStore(config.artifactPath);
   const evidenceStoreAdapter = {
     createArtifact: async (input: Parameters<typeof evidenceRepo.createArtifact>[0]) => {
-      const row = await evidenceRepo.createArtifact(input);
+      const row = await evidenceRepo.createArtifact(scoped(input));
       return { ...row, source: row.source as EvidenceSource };
     },
     addLinks: async (
@@ -901,11 +911,11 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       artifactId: string,
       links: Parameters<typeof evidenceRepo.addLinks>[2],
     ) => {
-      const row = await evidenceRepo.addLinks(tenantId, artifactId, links);
+      const row = await evidenceRepo.addLinks(scopeKey(tenantId), artifactId, links);
       return row ? { ...row, source: row.source as EvidenceSource } : undefined;
     },
     getArtifact: async (tenantId: string, artifactId: string) => {
-      const row = await evidenceRepo.getArtifact(tenantId, artifactId);
+      const row = await evidenceRepo.getArtifact(scopeKey(tenantId), artifactId);
       return row ? { ...row, source: row.source as EvidenceSource } : undefined;
     },
     findArtifactByHashAndSource: async (
@@ -914,19 +924,19 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       source: string,
       sourceRef: string | null,
     ) => {
-      const row = await evidenceRepo.findArtifactByHashAndSource(tenantId, sha256, source, sourceRef);
+      const row = await evidenceRepo.findArtifactByHashAndSource(scopeKey(tenantId), sha256, source, sourceRef);
       return row ? { ...row, source: row.source as EvidenceSource } : undefined;
     },
     listArtifacts: async (tenantId: string, filter?: { frameworkId?: string; controlId?: string; source?: string }) =>
-      (await evidenceRepo.listArtifacts(tenantId, filter)).map((row) => ({
+      (await evidenceRepo.listArtifacts(scopeKey(tenantId), filter)).map((row) => ({
         ...row,
         source: row.source as EvidenceSource,
       })),
-    listPolicies: (tenantId: string) => evidenceRepo.listPolicies(tenantId),
-    upsertPolicy: (input: Parameters<typeof evidenceRepo.upsertPolicy>[0]) => evidenceRepo.upsertPolicy(input),
-    createExport: (input: Parameters<typeof evidenceRepo.createExport>[0]) => evidenceRepo.createExport(input),
-    getExport: (tenantId: string, exportId: string) => evidenceRepo.getExport(tenantId, exportId),
-    listExports: (tenantId: string) => evidenceRepo.listExports(tenantId),
+    listPolicies: (tenantId: string) => evidenceRepo.listPolicies(scopeKey(tenantId)),
+    upsertPolicy: (input: Parameters<typeof evidenceRepo.upsertPolicy>[0]) => evidenceRepo.upsertPolicy(scoped(input)),
+    createExport: (input: Parameters<typeof evidenceRepo.createExport>[0]) => evidenceRepo.createExport(scoped(input)),
+    getExport: (tenantId: string, exportId: string) => evidenceRepo.getExport(scopeKey(tenantId), exportId),
+    listExports: (tenantId: string) => evidenceRepo.listExports(scopeKey(tenantId)),
   };
   // Policies & POA&M (MASTER_PLAN Phase 9, EPIC-046).
   const policiesPoamRepo = new SqlitePoliciesPoamRepository(db, schemaVersion);
@@ -934,7 +944,6 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   const networkPostureRepo = new SqliteNetworkPostureRepository(db);
   const intuneBaselinesRepo = new SqliteIntuneBaselinesRepository(db);
   const remoteControlRepo = new SqliteRemoteControlRepository(db, schemaVersion);
-  const clientsRepo = new SqliteClientsRepository(db, schemaVersion);
 
   const resolveScopeDisplayName = async (scopeId: string): Promise<string | null> => {
     const client = clientsRepo.getClient(scopeId);
@@ -942,18 +951,14 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     return (await tenantStore.getTenant(scopeId))?.displayName ?? null;
   };
 
-  const resolveClientM365TenantIds = (scopeId: string, frameworkId?: string): string[] => {
-    const client = clientsRepo.getClient(scopeId);
-    if (client) {
-      return clientsRepo.resolveInScopeTenantIds(scopeId, frameworkId);
-    }
-    return [scopeId];
-  };
+  // Client -> in-scope M365 tenants, limited to the tenants the caller may see (T-0998).
+  const resolveClientM365TenantIds = (scopeId: string, frameworkId?: string, caller?: Caller): string[] =>
+    clientScopes.m365TenantIds(scopeId, frameworkId, caller);
 
   const baseCisRuns = createCisRunSource(repo);
   const createClientAwareRunSource = (defaultFrameworkId?: string) => ({
-    listRuns: async (scopeId: string) => {
-      const targetIds = resolveClientM365TenantIds(scopeId, defaultFrameworkId);
+    listRuns: async (scopeId: string, caller?: Caller) => {
+      const targetIds = resolveClientM365TenantIds(scopeId, defaultFrameworkId, caller);
       if (targetIds.length === 0) return [];
       if (targetIds.length === 1) return baseCisRuns.listRuns(targetIds[0]!);
       const lists = await Promise.all(targetIds.map((tid) => baseCisRuns.listRuns(tid)));
@@ -961,8 +966,8 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         .flat()
         .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
     },
-    listFindings: async (scopeId: string, runId: string) => {
-      const targetIds = resolveClientM365TenantIds(scopeId, defaultFrameworkId);
+    listFindings: async (scopeId: string, runId: string, caller?: Caller) => {
+      const targetIds = resolveClientM365TenantIds(scopeId, defaultFrameworkId, caller);
       if (targetIds.length === 0) return [];
       if (targetIds.length === 1) return baseCisRuns.listFindings(targetIds[0]!, runId);
       for (const tid of targetIds) {
@@ -974,41 +979,41 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
   });
   const policiesPoamStoreAdapter = {
     listPolicies: async (tenantId: string) =>
-      (await policiesPoamRepo.listPolicies(tenantId)).map((d) => ({ ...d, state: d.state as PolicyState })),
+      (await policiesPoamRepo.listPolicies(scopeKey(tenantId))).map((d) => ({ ...d, state: d.state as PolicyState })),
     getPolicy: async (tenantId: string, docId: string) => {
-      const d = await policiesPoamRepo.getPolicy(tenantId, docId);
+      const d = await policiesPoamRepo.getPolicy(scopeKey(tenantId), docId);
       return d ? { ...d, state: d.state as PolicyState } : undefined;
     },
     listVersions: (documentId: string) => policiesPoamRepo.listVersions(documentId),
-    countVersionsByDoc: (tenantId: string) => policiesPoamRepo.countVersionsByDoc(tenantId),
+    countVersionsByDoc: (tenantId: string) => policiesPoamRepo.countVersionsByDoc(scopeKey(tenantId)),
     createPolicy: async (input: Parameters<typeof policiesPoamRepo.createPolicy>[0]) => {
-      const d = await policiesPoamRepo.createPolicy(input);
+      const d = await policiesPoamRepo.createPolicy(scoped(input));
       return { ...d, state: d.state as PolicyState };
     },
     updatePolicy: async (input: Parameters<typeof policiesPoamRepo.updatePolicy>[0]) => {
-      const d = await policiesPoamRepo.updatePolicy(input);
+      const d = await policiesPoamRepo.updatePolicy(scoped(input));
       return d ? { ...d, state: d.state as PolicyState } : undefined;
     },
     publishPolicy: async (input: Parameters<typeof policiesPoamRepo.publishPolicy>[0]) => {
-      const res = await policiesPoamRepo.publishPolicy(input);
+      const res = await policiesPoamRepo.publishPolicy(scoped(input));
       return res ? { ...res, document: { ...res.document, state: res.document.state as PolicyState } } : undefined;
     },
     listPoamItems: async (tenantId: string) =>
-      (await policiesPoamRepo.listPoamItems(tenantId)).map((i) => ({
+      (await policiesPoamRepo.listPoamItems(scopeKey(tenantId))).map((i) => ({
         ...i,
         severity: i.severity as PoamSeverity,
         state: i.state as PoamState,
       })),
     getPoamItem: async (tenantId: string, itemId: string) => {
-      const i = await policiesPoamRepo.getPoamItem(tenantId, itemId);
+      const i = await policiesPoamRepo.getPoamItem(scopeKey(tenantId), itemId);
       return i ? { ...i, severity: i.severity as PoamSeverity, state: i.state as PoamState } : undefined;
     },
     createPoamItem: async (input: Parameters<typeof policiesPoamRepo.createPoamItem>[0]) => {
-      const i = await policiesPoamRepo.createPoamItem(input);
+      const i = await policiesPoamRepo.createPoamItem(scoped(input));
       return { ...i, severity: i.severity as PoamSeverity, state: i.state as PoamState };
     },
     updatePoamItem: async (input: Parameters<typeof policiesPoamRepo.updatePoamItem>[0]) => {
-      const i = await policiesPoamRepo.updatePoamItem(input);
+      const i = await policiesPoamRepo.updatePoamItem(scoped(input));
       return i ? { ...i, severity: i.severity as PoamSeverity, state: i.state as PoamState } : undefined;
     },
   };
@@ -1698,49 +1703,53 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     // evidence is merged newest-per-check across the tenant's finished runs; answers persist per tenant.
     ...createSspRoutes({
       store: {
-        getProfile: (tenantId) => sspRepo.getProfile(tenantId),
-        upsertProfile: (profile) => sspRepo.upsertProfile(profile),
+        getProfile: (tenantId) => sspRepo.getProfile(scopeKey(tenantId)),
+        upsertProfile: (profile) => sspRepo.upsertProfile(scoped(profile)),
         listPracticeResponses: async (tenantId) =>
-          (await sspRepo.listPracticeResponses(tenantId)).map((row) => ({
+          (await sspRepo.listPracticeResponses(scopeKey(tenantId))).map((row) => ({
             ...row,
             implementationStatus: row.implementationStatus as SspImplementationStatus,
             responsibility: row.responsibility as SspResponsibility,
           })),
         upsertPracticeResponse: async (response) => {
-          const row = await sspRepo.upsertPracticeResponse({ ...response, evidence: [...response.evidence] });
+          const row = await sspRepo.upsertPracticeResponse(scoped({ ...response, evidence: [...response.evidence] }));
           return {
             ...row,
             implementationStatus: row.implementationStatus as SspImplementationStatus,
             responsibility: row.responsibility as SspResponsibility,
           };
         },
-        deletePracticeResponse: (tenantId, practiceId, actor) => sspRepo.deletePracticeResponse(tenantId, practiceId, actor),
+        deletePracticeResponse: (tenantId, practiceId, actor) =>
+          sspRepo.deletePracticeResponse(scopeKey(tenantId), practiceId, actor),
         listObjectiveResponses: async (tenantId, practiceId) =>
-          (await sspRepo.listObjectiveResponses(tenantId, practiceId)).map((row) => ({
+          (await sspRepo.listObjectiveResponses(scopeKey(tenantId), practiceId)).map((row) => ({
             ...row,
             status: row.status as SspObjectiveStatus,
           })),
         upsertObjectiveResponse: async (response) => {
-          const row = await sspRepo.upsertObjectiveResponse({ ...response, evidence: [...response.evidence] });
+          const row = await sspRepo.upsertObjectiveResponse(scoped({ ...response, evidence: [...response.evidence] }));
           return {
             ...row,
             status: row.status as SspObjectiveStatus,
           };
         },
         deleteObjectiveResponse: (tenantId, objectiveId, actor) =>
-          sspRepo.deleteObjectiveResponse(tenantId, objectiveId, actor),
+          sspRepo.deleteObjectiveResponse(scopeKey(tenantId), objectiveId, actor),
       },
+      // SSP rolls up the CMMC catalog framework; the Client Hub saves its tenant scope
+      // under the same catalog ID (T-0998 / MOCK-12).
       findings: {
-        latestRunId: async (tenantId) => {
-          const targets = resolveClientM365TenantIds(tenantId, "cmmc-2.0-l2");
+        latestRunId: async (tenantId, caller) => {
+          const targets = resolveClientM365TenantIds(tenantId, SSP_FRAMEWORK_ID, caller);
           if (targets.length === 0) return null;
           if (targets.length === 1) return reportRuns.latestRunId(targets[0]!);
-          const allRuns = await createClientAwareRunSource("cmmc-2.0-l2").listRuns(tenantId);
+          const allRuns = await createClientAwareRunSource(SSP_FRAMEWORK_ID).listRuns(tenantId, caller);
           return allRuns[0]?.id ?? null;
         },
-        listFindings: (tenantId, runId) => createClientAwareRunSource("cmmc-2.0-l2").listFindings(tenantId, runId),
+        listFindings: (tenantId, runId, caller) =>
+          createClientAwareRunSource(SSP_FRAMEWORK_ID).listFindings(tenantId, runId, caller),
       },
-      runs: createClientAwareRunSource("cmmc-2.0-l2"),
+      runs: createClientAwareRunSource(SSP_FRAMEWORK_ID),
       practiceChecks: () => loadPracticeCheckMap(),
       checkContext: (checkId) => {
         const info = loadRemediationContextCatalog().get(checkId)?.checkInfo;
@@ -1758,6 +1767,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         };
       },
       tenantName: resolveScopeDisplayName,
+      canAccessScope: clientScopes.canAccess,
       ...caller,
     }),
     // CIS Microsoft 365 benchmark worksheet and report (T-0990). The assessment's
@@ -1786,29 +1796,40 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
     }),
     // Per-client Environment Profile (MASTER_PLAN Phase 4A).
     ...createEnvironmentProfileRoutes({
-      store: environmentProfileRepo,
+      // One profile per client: the tenant page and the Client Hub edit the same record.
+      store: {
+        getProfile: (tenantId) => environmentProfileRepo.getProfile(scopeKey(tenantId)),
+        upsertProfile: (input) => environmentProfileRepo.upsertProfile(scoped(input)),
+      },
+      canAccessScope: clientScopes.canAccess,
       ...caller,
     }),
     // Multi-surface compliance frameworks hub & worksheets (MASTER_PLAN Phase 4A/4B).
     ...createFrameworksRoutes({
       store: {
         listDecisions: async (tenantId, frameworkId) =>
-          (await frameworkDecisionsRepo.listDecisions(tenantId, frameworkId)).map((row) => ({
+          (await frameworkDecisionsRepo.listDecisions(scopeKey(tenantId), frameworkId)).map((row) => ({
             ...row,
             decision: row.decision as FrameworkControlDecision,
           })),
         upsertDecision: async (decision) => {
           const row = await frameworkDecisionsRepo.upsertDecision({
-            ...decision,
+            ...scoped(decision),
             evidence: [...decision.evidence],
             metadata: { ...decision.metadata },
           });
           return { ...row, decision: row.decision as FrameworkControlDecision };
         },
         deleteDecision: (tenantId, frameworkId, controlId, actor) =>
-          frameworkDecisionsRepo.deleteDecision(tenantId, frameworkId, controlId, actor),
+          frameworkDecisionsRepo.deleteDecision(scopeKey(tenantId), frameworkId, controlId, actor),
       },
-      enrolments: frameworkEnrolmentsRepo,
+      enrolments: {
+        listEnrolments: (tenantId) =>
+          frameworkEnrolmentsRepo.listEnrolments(tenantId === undefined ? undefined : scopeKey(tenantId)),
+        upsertEnrolment: (input) => frameworkEnrolmentsRepo.upsertEnrolment(scoped(input)),
+        deleteEnrolment: (tenantId, frameworkId, actor) =>
+          frameworkEnrolmentsRepo.deleteEnrolment(scopeKey(tenantId), frameworkId, actor),
+      },
       listTenants: async () => {
         const clients = clientsRepo.listClients();
         const tenants = await tenantStore.listTenants();
@@ -1826,11 +1847,18 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         const unlinkedTenants = tenants.filter((t) => !linkedTenantIds.has(t.id));
         return [...clientEntries, ...unlinkedTenants];
       },
-      resolveFrameworkTenantIds: (scopeId, frameworkId) => resolveClientM365TenantIds(scopeId, frameworkId),
+      resolveFrameworkTenantIds: (scopeId, frameworkId, scopedCaller) =>
+        resolveClientM365TenantIds(scopeId, frameworkId, scopedCaller),
+      scopeM365Tenants: (scopeId, scopedCaller, frameworkId) =>
+        clientScopes.m365TenantOptions(scopeId, scopedCaller, frameworkId),
+      canAccessScope: clientScopes.canAccess,
       getPolicyFindings: async (tenantId) =>
         publishedPolicyFindings(await policiesPoamStoreAdapter.listPolicies(tenantId)),
-      getDeviceFindings: async (tenantId, frameworkId) => {
-        const devices: FleetDeviceView[] = fleetDevicesRepo.listDevices(tenantId).map((row) => ({
+      getDeviceFindings: async (tenantId, frameworkId, scopedCaller) => {
+        // Devices, agents and network exposures are still keyed by whichever ID enrolled
+        // them (client or linked tenant), so read every key the scope covers.
+        const deviceScopeIds = clientScopes.dataScopeIds(tenantId, scopedCaller);
+        const devices: FleetDeviceView[] = deviceScopeIds.flatMap((sid) => fleetDevicesRepo.listDevices(sid)).map((row) => ({
           ...row,
           kind: row.kind as DeviceKind,
           platform: row.platform as DevicePlatform,
@@ -1843,7 +1871,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
           })),
         }));
         const factFindings = buildDeviceFactFindings(devices);
-        const exposures = networkPostureRepo.listExposureFindings(tenantId);
+        const exposures = deviceScopeIds.flatMap((sid) => networkPostureRepo.listExposureFindings(sid));
         const firmwareRefs = networkPostureRepo.listFirmwareReferences() as FirmwareReferenceRecord[];
         const netEval = evaluateNetworkPosture({
           tenantId,
@@ -1855,7 +1883,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
         // Preserve both on-device (agent/RMM) and Intune baseline findings for the same checkId so
         // buildFrameworkWorksheet() can evaluate dual-source endpoint corroboration (strictest-fails).
         const byCheckAndSource = new Map(factFindings.map((f) => [`${f.checkId}::${f.source}`, f]));
-        const intuneScopeIds = resolveClientM365TenantIds(tenantId, frameworkId);
+        const intuneScopeIds = resolveClientM365TenantIds(tenantId, frameworkId, scopedCaller);
         const intuneDriftRuns = intuneScopeIds.flatMap((tid) => intuneBaselinesRepo.listDriftRuns(tid));
         const intuneExceptions = intuneScopeIds.flatMap((tid) =>
           intuneBaselinesRepo.listExceptions(tid, {
@@ -1879,7 +1907,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       },
       runs: baseCisRuns,
       getEnvironmentProfile: async (tenantId) =>
-        hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(tenantId)),
+        hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(scopeKey(tenantId))),
       catalogs: () => loadAllFrameworkCatalogs(),
       checkContext: (checkId) => {
         const info = loadRemediationContextCatalog().get(checkId)?.checkInfo;
@@ -1906,6 +1934,7 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       runs: createClientAwareRunSource(),
       catalogs: () => loadAllFrameworkCatalogs(),
       tenantName: resolveScopeDisplayName,
+      canAccessScope: clientScopes.canAccess,
       ...caller,
     }),
     // Policies & POA&M (MASTER_PLAN Phase 9, EPIC-046).
@@ -1914,9 +1943,9 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       templates: () => loadPolicyTemplates(),
       catalogs: () => loadAllFrameworkCatalogs(),
       getEnvironmentProfile: async (tenantId) =>
-        hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(tenantId)),
+        hydrateEnvironmentProfile(tenantId, await environmentProfileRepo.getProfile(scopeKey(tenantId))),
       getTenantInfo: async (tenantId) => {
-        const client = clientsRepo.getClient(tenantId);
+        const client = clientsRepo.getClient(scopeKey(tenantId));
         if (client) {
           const primaryLink = client.tenants.find((t) => t.isPrimary) ?? client.tenants[0];
           return {
@@ -1930,23 +1959,24 @@ export function createApp(config: BffConfig, options: CreateAppOptions = {}): Ap
       runs: createClientAwareRunSource(),
       decisions: {
         listDecisions: async (tenantId, frameworkId) =>
-          (await frameworkDecisionsRepo.listDecisions(tenantId, frameworkId)).map((row) => ({
+          (await frameworkDecisionsRepo.listDecisions(scopeKey(tenantId), frameworkId)).map((row) => ({
             ...row,
             decision: row.decision as FrameworkControlDecision,
           })),
         upsertDecision: async (decision) => {
           const row = await frameworkDecisionsRepo.upsertDecision({
-            ...decision,
+            ...scoped(decision),
             evidence: [...decision.evidence],
             metadata: { ...decision.metadata },
           });
           return { ...row, decision: row.decision as FrameworkControlDecision };
         },
         deleteDecision: (tenantId, frameworkId, controlId, actor) =>
-          frameworkDecisionsRepo.deleteDecision(tenantId, frameworkId, controlId, actor),
+          frameworkDecisionsRepo.deleteDecision(scopeKey(tenantId), frameworkId, controlId, actor),
       },
       evidenceStore: evidenceStoreAdapter,
       evidenceBlobs,
+      canAccessScope: clientScopes.canAccess,
       ...caller,
     }),
     // Unified Multi-Surface Fleet Devices, RMM/Network Connections & First-Party Agents (Phases 6/7/8).

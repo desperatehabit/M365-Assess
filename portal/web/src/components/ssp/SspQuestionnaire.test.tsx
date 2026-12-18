@@ -424,3 +424,45 @@ describe("SspQuestionnaire", () => {
     );
   });
 });
+
+describe("SSP questionnaire under a Client scope (T-0998)", () => {
+  it("remediates the client's CUI enclave tenant and never sends the Client ID as a tenant", async () => {
+    const client = "cli_acme";
+    const requests: Array<{ url: string; body: string }> = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, body: typeof init?.body === "string" ? init.body : "" });
+      if (url.startsWith(`/v1/scopes/${client}/m365-tenants`)) {
+        expect(url).toContain("frameworkId=cmmc");
+        return jsonResponse({
+          scopeId: client,
+          kind: "client",
+          clientId: client,
+          tenants: [
+            { tenantId: "tenant-comm", label: "Corporate", displayName: null, defaultDomain: null, role: "commercial", isPrimary: true, isCuiBoundary: false, inComplianceScope: true },
+            { tenantId: "tenant-gcch", label: "Enclave", displayName: null, defaultDomain: null, role: "gcc-high", isPrimary: false, isCuiBoundary: true, inComplianceScope: true },
+          ],
+          defaultTenantId: "tenant-gcch",
+        });
+      }
+      if (url.startsWith(`/v1/tenants/${client}/ssp`)) return jsonResponse({ ...documentView(), tenantId: client });
+      if (url.startsWith("/v1/remediation/plans?")) return jsonResponse({ items: [] });
+      if (url.includes("/remediation-allowlist")) return jsonResponse({ tenantId: "x", checks: [] });
+      return jsonResponse({});
+    });
+
+    render(<SspQuestionnaire tenantId={client} fetcher={fetcher} canPlan canApply canCreateRun enableRemediation />);
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.url === "/v1/remediation/plans?tenantId=tenant-gcch&limit=1")).toBe(true),
+    );
+    expect(screen.getByTestId("ssp-m365-tenant-select")).toBeTruthy();
+    const tenantOnly = requests.filter(
+      (r) => r.url.startsWith("/v1/remediation") || r.url.startsWith("/v1/runs") || r.url.includes("/remediation-"),
+    );
+    for (const r of tenantOnly) {
+      expect(r.url).not.toContain("cli_");
+      expect(r.body).not.toContain("cli_");
+    }
+  });
+});

@@ -2,6 +2,7 @@
 
 import React, { type ReactElement } from "react";
 import Link from "next/link";
+import { environmentProfileHref } from "../lib/scopeTenants";
 import {
   ENDPOINT_MANAGEMENT_LABELS,
   FIREWALL_VENDOR_LABELS,
@@ -17,7 +18,8 @@ export interface EnvironmentProfileChipProps {
 
 /**
  * Compact one-line summary of the tenant's Environment Profile for compliance
- * worksheets, with a direct link to edit the stack in Tenant Settings.
+ * worksheets, with a direct link to edit the stack: the Client Hub for a Client scope,
+ * Tenant Settings for a tenant that belongs to no client (T-0998).
  */
 export function EnvironmentProfileChip({ profile }: EnvironmentProfileChipProps): ReactElement {
   const parts: string[] = [
@@ -69,7 +71,7 @@ export function EnvironmentProfileChip({ profile }: EnvironmentProfileChipProps)
         <span style={{ color: "var(--text-soft)" }}>{parts.join(" · ")}</span>
       </div>
       <Link
-        href={`/tenants/${encodeURIComponent(profile.tenantId)}?tab=environment`}
+        href={environmentProfileHref(profile.tenantId)}
         style={{
           color: "var(--accent-text, var(--accent))",
           fontWeight: 600,
