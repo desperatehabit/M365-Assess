@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-DEVICE-006: Ensure users are restricted from recovering BitLocker keys
+    Remediates ENTRA-DEVICE-006: Users cannot read BitLocker recovery keys for their devices
 .DESCRIPTION
     Stops users from reading the BitLocker recovery keys of devices they own; recovery goes
     through the helpdesk instead.

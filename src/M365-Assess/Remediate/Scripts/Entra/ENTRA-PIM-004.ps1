@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PIM-004: Ensure approval is required for Global Administrator role activation
+    Remediates ENTRA-PIM-004: Activating Global Administrator needs approval
 .DESCRIPTION
     Requires approval from the approvers you choose to activate Global Administrator.
 

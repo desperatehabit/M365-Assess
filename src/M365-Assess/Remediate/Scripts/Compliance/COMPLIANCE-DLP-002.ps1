@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates COMPLIANCE-DLP-002: Ensure DLP policies are enabled for Microsoft Teams
+    Remediates COMPLIANCE-DLP-002: Data loss prevention covers Teams
 .DESCRIPTION
     Creates (or extends) a DLP policy so it covers Teams chat and channel messages.
 

@@ -13,40 +13,40 @@
     "method": "requirement-compliance",
     "requirements": {
       "1": {
-        "label": "Install and Maintain Network Security Controls"
+        "label": "Network security controls are in place and maintained"
       },
       "2": {
-        "label": "Apply Secure Configurations to All System Components"
+        "label": "Systems are configured securely"
       },
       "3": {
-        "label": "Protect Stored Account Data"
+        "label": "Account data at rest is safeguarded"
       },
       "4": {
-        "label": "Protect Cardholder Data with Strong Cryptography During Transmission"
+        "label": "Cardholder data is encrypted in transit over open networks"
       },
       "5": {
-        "label": "Protect All Systems and Networks from Malicious Software"
+        "label": "Systems are protected against malware"
       },
       "6": {
-        "label": "Develop and Maintain Secure Systems and Software"
+        "label": "Systems and software are built and kept secure"
       },
       "7": {
-        "label": "Restrict Access to System Components and Cardholder Data by Business Need to Know"
+        "label": "Access is limited to business need to know"
       },
       "8": {
-        "label": "Identify Users and Authenticate Access to System Components"
+        "label": "Users are identified and authenticated"
       },
       "9": {
-        "label": "Restrict Physical Access to Cardholder Data"
+        "label": "Physical access to cardholder data is limited"
       },
       "10": {
-        "label": "Log and Monitor All Access to System Components and Cardholder Data"
+        "label": "Access to systems and cardholder data is logged and monitored"
       },
       "11": {
-        "label": "Test Security of Systems and Networks Regularly"
+        "label": "Security is tested regularly"
       },
       "12": {
-        "label": "Support Information Security with Organizational Policies and Programs"
+        "label": "Security is supported by policies and programs"
       }
     }
   },
@@ -63,17 +63,18 @@
   "groupBy": "section-prefix",
   "groupLabel": "requirement",
   "groups": {
-    "1": "Network Security Controls",
-    "2": "Secure Configurations",
-    "3": "Protect Stored Account Data",
-    "4": "Protect Cardholder Data in Transit",
-    "5": "Protect Against Malicious Software",
-    "6": "Develop & Maintain Secure Systems",
-    "7": "Restrict Access by Need-to-Know",
-    "8": "Identify Users & Authenticate Access",
-    "9": "Restrict Physical Access",
-    "10": "Log & Monitor All Access",
-    "11": "Test Security Regularly",
-    "12": "Information Security Policy"
-  }
+    "1": "Network security controls",
+    "2": "Secure configuration",
+    "3": "Stored account data",
+    "4": "Cardholder data in transit",
+    "5": "Anti-malware",
+    "6": "Secure systems and software",
+    "7": "Need-to-know access",
+    "8": "User identification and authentication",
+    "9": "Physical access",
+    "10": "Logging and monitoring",
+    "11": "Security testing",
+    "12": "Security policy and program"
+  },
+  "attribution": "PCI DSS requirement numbers are used for mapping only. Requirement names are the project's own short titles, not PCI SSC text. See THIRD-PARTY-LICENSES.md."
 }

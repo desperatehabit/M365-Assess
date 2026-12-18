@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PASSWORD-001: Ensure the 'Password expiration policy' is set to 'Set passwords to never expire'
+    Remediates ENTRA-PASSWORD-001: Password expiry is switched off (never expire)
 .DESCRIPTION
     Sets passwords to never expire on every managed (cloud-authenticated) verified domain.
 

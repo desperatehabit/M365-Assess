@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates POWERBI-GUEST-001: Ensure guest user access is restricted in Power BI
+    Remediates POWERBI-GUEST-001: Power BI guest access is limited
 .DESCRIPTION
     Updates the Fabric tenant setting 'AllowGuestUserToAccessSharedContent' ('Guest users can access Microsoft Fabric') through the Fabric admin API.
     Guest users can no longer access Microsoft Fabric unless the setting is re-enabled for a group.

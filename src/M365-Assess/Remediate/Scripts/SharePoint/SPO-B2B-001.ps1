@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-B2B-001: Ensure SharePoint and OneDrive integration with Azure AD B2B is enabled
+    Remediates SPO-B2B-001: SharePoint and OneDrive use Entra B2B for external users
 .DESCRIPTION
     Turns on SharePoint and OneDrive integration with Entra B2B, so external users get guest
     accounts and Conditional Access applies to them.

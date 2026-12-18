@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-AUTHMETHOD-002: Ensure the email OTP authentication method is disabled
+    Remediates ENTRA-AUTHMETHOD-002: Email one-time passcode sign-in is switched off
 .DESCRIPTION
     Turns off email one-time passcode as an authentication method.
 

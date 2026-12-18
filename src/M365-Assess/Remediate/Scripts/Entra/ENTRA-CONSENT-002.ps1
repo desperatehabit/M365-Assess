@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-CONSENT-002: Ensure the admin consent workflow is enabled
+    Remediates ENTRA-CONSENT-002: Admin consent request workflow is switched on
 .DESCRIPTION
     Turns on the admin consent workflow so users can request apps they cannot consent to.
 

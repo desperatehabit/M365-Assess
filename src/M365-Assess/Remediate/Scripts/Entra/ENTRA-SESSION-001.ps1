@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-SESSION-001: Ensure the option to remain signed in is hidden
+    Remediates ENTRA-SESSION-001: The 'Stay signed in?' prompt is not shown
 .DESCRIPTION
     Hides the "Stay signed in?" prompt on the Microsoft sign-in page (company branding).
 

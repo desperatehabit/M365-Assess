@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-CLIENT-002: Ensure users can't send emails to a channel email address
+    Remediates TEAMS-CLIENT-002: Sending email to Teams channel addresses is blocked
 .DESCRIPTION
     Updates the Global Teams client configuration.
     Users can no longer email a channel address.

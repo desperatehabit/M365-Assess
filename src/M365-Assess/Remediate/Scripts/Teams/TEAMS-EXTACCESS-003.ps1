@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-EXTACCESS-003: Ensure external domains are restricted in the Teams admin center
+    Remediates TEAMS-EXTACCESS-003: Teams external access is limited to allowed domains
 .DESCRIPTION
     Restricts Teams federation (external access) to an allow-list of domains, or turns it off.
 

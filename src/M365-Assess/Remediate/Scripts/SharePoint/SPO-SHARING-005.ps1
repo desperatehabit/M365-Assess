@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-SHARING-005: Ensure guest access to a site or OneDrive will expire automatically
+    Remediates SPO-SHARING-005: Guest access to sites and OneDrive lapses after a set time
 .DESCRIPTION
     Makes guest access to sites and OneDrive expire automatically after 30 days or fewer.
 

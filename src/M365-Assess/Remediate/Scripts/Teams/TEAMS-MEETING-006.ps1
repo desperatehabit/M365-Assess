@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-006: Ensure meeting chat does not allow anonymous users
+    Remediates TEAMS-MEETING-006: Anonymous meeting participants cannot use chat
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Meeting chat stays on for everyone except anonymous users. An existing Disabled value is kept.

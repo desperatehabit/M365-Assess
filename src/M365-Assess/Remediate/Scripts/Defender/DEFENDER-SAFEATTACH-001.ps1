@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-SAFEATTACH-001: Ensure Safe Attachments policy is enabled
+    Remediates DEFENDER-SAFEATTACH-001: Safe Attachments scanning is applied through an active policy
 .DESCRIPTION
     Creates (or updates) a Safe Attachments policy and rule covering every accepted domain, with
     the Block action and optional redirection of detected attachments to a security mailbox.

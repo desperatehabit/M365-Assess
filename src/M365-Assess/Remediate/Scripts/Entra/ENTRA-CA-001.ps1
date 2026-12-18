@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-CA-001: Enable Conditional Access policies to block legacy authentication
+    Remediates ENTRA-CA-001: Conditional Access blocks legacy authentication protocols
 .DESCRIPTION
     Creates a Conditional Access policy that blocks legacy authentication (Exchange ActiveSync
     and other legacy clients) for all users and apps.

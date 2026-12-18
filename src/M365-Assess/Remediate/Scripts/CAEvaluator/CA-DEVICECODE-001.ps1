@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-DEVICECODE-001: Ensure the device code sign-in flow is blocked
+    Remediates CA-DEVICECODE-001: Device code flow sign-ins are blocked
 .DESCRIPTION
     Creates a Conditional Access policy that blocks the device code authentication flow.
 

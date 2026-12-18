@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PIM-003: Ensure 'Access reviews' for privileged roles are configured
+    Remediates ENTRA-PIM-003: Privileged role holders are checked by recurring access reviews
 .DESCRIPTION
     Creates a recurring access review of everyone assigned the privileged roles you list (active
     and PIM eligible), reviewed by the reviewers you name.

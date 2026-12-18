@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-SHAREDMBX-001: Ensure sign-in to shared mailboxes is blocked
+    Remediates EXO-SHAREDMBX-001: Shared mailbox accounts have sign-in blocked
 .DESCRIPTION
     Blocks sign-in (accountEnabled = false) for the Entra user behind every shared mailbox.
     Shared mailboxes are opened through delegated access, so their own sign-in is not needed.

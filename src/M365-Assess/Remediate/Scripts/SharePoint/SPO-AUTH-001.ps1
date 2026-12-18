@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates SPO-AUTH-001: Ensure modern authentication for SharePoint applications is required
+    Remediates SPO-AUTH-001: SharePoint apps must use modern authentication
 .DESCRIPTION
     Blocks apps that do not use modern authentication from SharePoint and OneDrive.
 

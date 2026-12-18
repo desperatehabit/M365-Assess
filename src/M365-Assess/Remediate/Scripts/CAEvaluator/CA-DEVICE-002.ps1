@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-DEVICE-002: Ensure a managed device is required to register security information
+    Remediates CA-DEVICE-002: Registering security info needs a managed device
 .DESCRIPTION
     Creates a Conditional Access policy requiring a compliant or hybrid-joined device to register
     security information (MFA methods, SSPR).

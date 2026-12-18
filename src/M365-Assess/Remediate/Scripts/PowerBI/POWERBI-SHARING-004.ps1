@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates POWERBI-SHARING-004: Ensure enabling of external data sharing is restricted in Power BI
+    Remediates POWERBI-SHARING-004: Power BI external data sharing is limited
 .DESCRIPTION
     Updates the Fabric tenant setting 'EnableDatasetInPlaceSharing' ('Allow specific users to turn on external data sharing') through the Fabric admin API.
     Users can no longer turn on external data sharing for semantic models.

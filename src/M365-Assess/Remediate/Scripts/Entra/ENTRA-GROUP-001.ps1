@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-GROUP-001: Ensure users cannot create security groups
+    Remediates ENTRA-GROUP-001: Security group creation is limited to admins
 .DESCRIPTION
     Stops non-admin users from creating security groups.
 

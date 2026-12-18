@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-ZAP-001: Ensure Zero-hour auto purge for Microsoft Teams is on
+    Remediates DEFENDER-ZAP-001: Teams has zero-hour auto purge switched on
 .DESCRIPTION
     Turns on zero-hour auto purge (ZAP) for Microsoft Teams messages on the Teams protection
     policy (Set-TeamsProtectionPolicy). Get-AtpPolicyForO365 has no ZapEnabled setting.

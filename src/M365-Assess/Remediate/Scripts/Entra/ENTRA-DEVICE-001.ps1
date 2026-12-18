@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-DEVICE-001: Ensure the ability to join devices to Entra is restricted
+    Remediates ENTRA-DEVICE-001: Entra device join is limited to selected users
 .DESCRIPTION
     Limits who can join devices to Microsoft Entra to the groups you choose.
 

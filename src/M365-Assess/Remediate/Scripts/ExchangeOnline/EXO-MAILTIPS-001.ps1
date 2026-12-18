@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-MAILTIPS-001: Ensure MailTips are enabled for end users
+    Remediates EXO-MAILTIPS-001: MailTips are shown to users
 .DESCRIPTION
     Turns on MailTips, including the external-recipient tip and group metrics.
 

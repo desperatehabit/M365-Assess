@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-ORGSETTING-004: Ensure shared bookings pages are restricted to select users
+    Remediates ENTRA-ORGSETTING-004: Only selected staff may use shared Bookings pages
 .DESCRIPTION
     Stops users on the default Outlook on the web policy from creating shared Bookings pages.
     Give approved staff a separate OWA mailbox policy with BookingsMailboxCreationEnabled on.

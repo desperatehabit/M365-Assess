@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-004: Ensure users dialing in can't bypass the lobby
+    Remediates TEAMS-MEETING-004: Dial-in callers wait in the meeting lobby
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Dial-in callers wait in the lobby.

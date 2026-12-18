@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-008: Ensure external meeting chat is off
+    Remediates TEAMS-MEETING-008: Chat in meetings with external participants is switched off
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Chat with untrusted external meeting participants is off.

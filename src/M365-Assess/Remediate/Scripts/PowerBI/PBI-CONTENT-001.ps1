@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates PBI-CONTENT-001: Ensure guest access to content is restricted in Power BI
+    Remediates PBI-CONTENT-001: Power BI guest content access is limited
 .DESCRIPTION
     Updates the Fabric tenant setting 'ElevatedGuestsTenant' ('Guest users can browse and access Fabric content') through the Fabric admin API.
     Guest users can no longer browse Fabric content. Items shared with them directly still open.

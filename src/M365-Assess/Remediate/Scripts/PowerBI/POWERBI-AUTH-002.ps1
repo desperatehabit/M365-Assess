@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates POWERBI-AUTH-002: Ensure access to APIs by Service Principals is restricted in Power BI
+    Remediates POWERBI-AUTH-002: Power BI API access by service principals is limited
 .DESCRIPTION
     Updates the Fabric tenant setting 'ServicePrincipalAccessPermissionAPIs' ('Service principals can call Fabric public APIs') through the Fabric admin API.
     Service principals can no longer call Fabric public APIs unless re-enabled for a group.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-MFA-001: Ensure all member users are 'MFA capable'
+    Remediates ENTRA-MFA-001: Every member user is registered for MFA
 .DESCRIPTION
     Turns on the Microsoft Authenticator registration campaign for all users so every member user becomes MFA capable.
 

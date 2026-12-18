@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates COMPLIANCE-AUDIT-001: Ensure Microsoft 365 audit log search is Enabled
+    Remediates COMPLIANCE-AUDIT-001: Unified audit logging (audit log search) is on
 .DESCRIPTION
     Turns on unified audit log ingestion (audit log search).
 

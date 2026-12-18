@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PIM-005: Ensure approval is required for Privileged Role Administrator activation
+    Remediates ENTRA-PIM-005: Activating Privileged Role Administrator needs approval
 .DESCRIPTION
     Requires approval from the approvers you choose to activate Privileged Role Administrator.
 

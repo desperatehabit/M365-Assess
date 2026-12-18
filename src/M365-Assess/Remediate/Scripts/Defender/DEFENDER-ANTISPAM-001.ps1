@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates DEFENDER-ANTISPAM-001: Ensure Exchange Online Spam Policies are set to notify administrators
+    Remediates DEFENDER-ANTISPAM-001: Outbound spam policy alerts administrators
 .DESCRIPTION
     Applies the settings the anti-spam check looks for to the default inbound policy: BCL
     threshold 6 or lower, spam to Junk or Quarantine, high-confidence spam / phish / phishing to

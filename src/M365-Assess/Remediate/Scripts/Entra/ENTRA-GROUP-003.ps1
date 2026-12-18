@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-GROUP-003: Ensure that only organizationally managed/approved public groups exist
+    Remediates ENTRA-GROUP-003: Only approved, managed groups are public
 .DESCRIPTION
     Gives every ownerless public Microsoft 365 group an owner, or makes those groups private.
 

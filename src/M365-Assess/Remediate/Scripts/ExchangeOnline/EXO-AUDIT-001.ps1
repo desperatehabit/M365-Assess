@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-AUDIT-001: Ensure 'AuditDisabled' organizationally is set to 'False'
+    Remediates EXO-AUDIT-001: Mailbox auditing is on tenant-wide (AuditDisabled = False)
 .DESCRIPTION
     Turns on organization-wide mailbox auditing (AuditDisabled = False).
 

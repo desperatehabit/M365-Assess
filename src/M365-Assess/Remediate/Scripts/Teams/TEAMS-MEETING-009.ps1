@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-009: Ensure meeting recording is off by default
+    Remediates TEAMS-MEETING-009: Meetings are not recorded by default
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Cloud recording is off by default.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-SIGNINRISK-002: Ensure 'sign-in risk' is blocked for medium and high risk
+    Remediates CA-SIGNINRISK-002: Sign-ins at medium or high risk are blocked
 .DESCRIPTION
     Creates a Conditional Access policy acting on medium and high sign-in risk (Identity Protection).
 

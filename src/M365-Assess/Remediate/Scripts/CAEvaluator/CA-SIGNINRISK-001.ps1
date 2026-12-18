@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-SIGNINRISK-001: Enable Identity Protection sign-in risk policies
+    Remediates CA-SIGNINRISK-001: A Conditional Access policy acts on sign-in risk
 .DESCRIPTION
     Creates a Conditional Access policy acting on medium and high sign-in risk (Identity Protection).
 

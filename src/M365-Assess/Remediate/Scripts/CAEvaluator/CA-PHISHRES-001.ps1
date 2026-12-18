@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-PHISHRES-001: Ensure 'Phishing-resistant MFA strength' is required for Administrators
+    Remediates CA-PHISHRES-001: Admins must sign in with phishing-resistant MFA
 .DESCRIPTION
     Creates a Conditional Access policy requiring the built-in phishing-resistant MFA
     authentication strength (FIDO2, Windows Hello for Business, certificate) for administrators.

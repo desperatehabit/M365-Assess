@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-ADMIN-003: Ensure two emergency access accounts have been defined (CIS 1.1.2)
+    Remediates ENTRA-ADMIN-003: Two break-glass (emergency access) accounts are set up (CIS 1.1.2)
 .DESCRIPTION
     Creates standardized cloud-only emergency access (break-glass) accounts on the tenant's
     initial .onmicrosoft.com domain until the tenant has at least two enabled break-glass

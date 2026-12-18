@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates COMPLIANCE-DLP-001: Ensure DLP policies are enabled
+    Remediates COMPLIANCE-DLP-001: Data loss prevention policies are active
 .DESCRIPTION
     Creates a DLP policy across Exchange, SharePoint, OneDrive, and Teams with a rule for the
     sensitive information types you choose.

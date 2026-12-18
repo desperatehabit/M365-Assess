@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-APPS-001: Ensure third party integrated applications are not allowed
+    Remediates ENTRA-APPS-001: Users cannot register third-party integrated apps
 .DESCRIPTION
     Stops non-admin users from registering (integrating) third-party applications.
 

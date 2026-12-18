@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-AUTHMETHOD-004: Ensure system-preferred multifactor authentication is enabled
+    Remediates ENTRA-AUTHMETHOD-004: System-preferred MFA is switched on
 .DESCRIPTION
     Turns on system-preferred MFA, so users are prompted for their strongest registered method.
 

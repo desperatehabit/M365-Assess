@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-002: Ensure anonymous users and dial-in callers can't start a meeting
+    Remediates TEAMS-MEETING-002: Meetings cannot be started by anonymous or dial-in participants
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Anonymous users and dial-in callers can no longer start meetings.

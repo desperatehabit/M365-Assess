@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-FORWARD-001: Ensure all forms of mail forwarding are blocked and/or disabled
+    Remediates EXO-FORWARD-001: Every route for automatic mail forwarding is blocked
 .DESCRIPTION
     Blocks automatic forwarding to external recipients in both places Exchange Online enforces it:
     the Default remote domain and the default outbound anti-spam policy.

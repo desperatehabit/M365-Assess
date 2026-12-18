@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates CA-INTUNE-001: Ensure sign-in frequency for Intune Enrollment is set to 'Every time'
+    Remediates CA-INTUNE-001: Intune enrollment forces a fresh sign-in every time
 .DESCRIPTION
     Creates a Conditional Access policy that requires MFA and a fresh sign-in every time a device is
     enrolled in Intune.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-AUTHMETHOD-003: Ensure Microsoft Authenticator is configured to protect against MFA fatigue
+    Remediates ENTRA-AUTHMETHOD-003: Authenticator push shows number matching and context to stop MFA fatigue
 .DESCRIPTION
     Shows the application name and sign-in location in Microsoft Authenticator push requests
     (number matching is always on), to protect against MFA fatigue.

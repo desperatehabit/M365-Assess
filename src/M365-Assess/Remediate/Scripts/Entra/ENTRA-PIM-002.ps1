@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PIM-002: Ensure 'Access reviews' for Guest Users are configured
+    Remediates ENTRA-PIM-002: Guest access is checked by recurring access reviews
 .DESCRIPTION
     Creates a recurring access review of guest users in every Microsoft 365 group, reviewed by
     the group owners (with fallback reviewers you name). Unreviewed guests are removed.

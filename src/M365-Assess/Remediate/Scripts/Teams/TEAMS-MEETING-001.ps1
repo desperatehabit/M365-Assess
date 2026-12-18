@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-001: Ensure anonymous users can't join a meeting
+    Remediates TEAMS-MEETING-001: Anonymous people cannot join meetings
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Anonymous users can no longer join meetings.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates TEAMS-MEETING-007: Ensure only organizers and co-organizers can present
+    Remediates TEAMS-MEETING-007: Presenting is limited to organizers and co-organizers
 .DESCRIPTION
     Updates the Global Teams meeting policy.
     Only organizers and co-organizers present by default.

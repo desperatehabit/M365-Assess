@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-ADMIN-001: Ensure that between two and four global admins are designated
+    Remediates ENTRA-ADMIN-001: Global Administrator count stays in the two-to-four range
 .DESCRIPTION
     Brings the number of active Global Administrators to between two and four by adding and/or
     removing the accounts you name.

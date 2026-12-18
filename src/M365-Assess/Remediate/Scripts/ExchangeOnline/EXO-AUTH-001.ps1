@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-AUTH-001: Ensure modern authentication for Exchange Online is enabled
+    Remediates EXO-AUTH-001: Exchange Online uses modern authentication
 .DESCRIPTION
     Turns on modern authentication for Exchange Online clients.
 

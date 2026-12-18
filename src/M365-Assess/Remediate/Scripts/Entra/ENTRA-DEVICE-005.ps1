@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-DEVICE-005: Ensure Local Administrator Password Solution is enabled
+    Remediates ENTRA-DEVICE-005: Windows LAPS is switched on in Entra
 .DESCRIPTION
     Turns on Microsoft Entra Local Administrator Password Solution (LAPS).
 

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates COMPLIANCE-LABELS-001: Ensure Information Protection sensitivity label policies are published
+    Remediates COMPLIANCE-LABELS-001: Sensitivity label policies have been published
 .DESCRIPTION
     Publishes existing sensitivity labels to users with a label policy, creating any listed
     labels that do not exist yet (as plain labels with no protection settings).

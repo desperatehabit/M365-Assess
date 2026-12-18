@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-DEVICE-004: Ensure local administrator assignment is limited during Entra join
+    Remediates ENTRA-DEVICE-004: Local admin rights granted at Entra join are limited
 .DESCRIPTION
     Stops the user who joins a device to Microsoft Entra being made a local administrator on it.
 

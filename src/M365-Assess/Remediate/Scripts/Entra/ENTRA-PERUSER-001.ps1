@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PERUSER-001: Ensure 'Per-user MFA' is disabled
+    Remediates ENTRA-PERUSER-001: Legacy per-user MFA is switched off
 .DESCRIPTION
     Turns off legacy per-user MFA (Enabled / Enforced) for every user, leaving MFA to Conditional
     Access.

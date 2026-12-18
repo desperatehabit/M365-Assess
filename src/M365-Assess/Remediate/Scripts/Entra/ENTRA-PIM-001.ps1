@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates ENTRA-PIM-001: Ensure 'Privileged Identity Management' is used to manage roles
+    Remediates ENTRA-PIM-001: Privileged roles are assigned through PIM
 .DESCRIPTION
     Converts permanent active Global Administrator assignments into time-bound PIM eligible
     assignments, keeping your break-glass accounts permanent.

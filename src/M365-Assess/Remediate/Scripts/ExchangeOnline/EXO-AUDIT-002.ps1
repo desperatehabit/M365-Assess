@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates EXO-AUDIT-002: Ensure 'AuditBypassEnabled' is not enabled on mailboxes
+    Remediates EXO-AUDIT-002: No mailbox has AuditBypassEnabled set
 .DESCRIPTION
     Turns off audit bypass for every account that has it, so their mailbox actions are audited.
 

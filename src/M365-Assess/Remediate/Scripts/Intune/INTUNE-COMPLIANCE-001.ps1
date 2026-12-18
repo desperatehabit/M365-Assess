@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remediates INTUNE-COMPLIANCE-001: Ensure devices without a compliance policy are marked 'not compliant'
+    Remediates INTUNE-COMPLIANCE-001: Devices with no compliance policy count as non-compliant
 .DESCRIPTION
     Marks devices with no compliance policy assigned as Not compliant, and sets the compliance
     validity period to 30 days or fewer.
