@@ -138,6 +138,30 @@ export interface IntuneBaselineConflictNote {
 
 export type IntuneBaselineExecutionMode = "tracked" | "live";
 
+/**
+ * How a deployment came to own a live policy (T-1000). `created`: the deploy created it
+ * (possibly alongside a same-name client policy). `overwritten`: the operator chose to
+ * overwrite a pre-existing client policy, whose full state is in `originalSnapshot`.
+ * `unknown`: recorded before origin tracking existed.
+ */
+export type IntuneBaselinePolicyOrigin = "created" | "overwritten" | "unknown";
+
+/** What rollback did to one policy. Overwritten policies are restored, never unassigned or deleted. */
+export type IntuneBaselineRollbackOutcome = "restored" | "unassigned" | "deleted" | "left-in-place" | "failed";
+
+/** The full pre-existing policy captured immediately before an overwrite. */
+export interface IntuneBaselineOriginalPolicySnapshot {
+  readonly graphPolicyId?: string;
+  readonly capturedAt: string;
+  /** Graph policy body as read back, including `settings` for Settings Catalog policies. */
+  readonly body: Record<string, unknown>;
+  /** Graph assignment objects as read back. */
+  readonly assignments: readonly unknown[];
+}
+
+/** The operator's per-policy choice when a baseline policy name matches a live policy. */
+export type IntuneBaselineExistingPolicyAction = "create-alongside" | "overwrite";
+
 export interface IntuneBaselineDeployedPolicyRef {
   readonly policyKey: string;
   readonly name: string;
@@ -145,8 +169,21 @@ export interface IntuneBaselineDeployedPolicyRef {
   readonly graphPolicyId: string | null;
   readonly status: "deployed" | "skipped" | "conflict" | "rolled-back" | "failed";
   readonly actionTaken?: string | null;
+  readonly origin?: IntuneBaselinePolicyOrigin | null;
+  /** The same-name live policy that existed at deploy time, if any. */
+  readonly existingPolicyId?: string | null;
+  readonly originalSnapshot?: IntuneBaselineOriginalPolicySnapshot | null;
+  readonly rollbackOutcome?: IntuneBaselineRollbackOutcome | null;
   readonly assignments?: readonly string[];
   readonly error?: string | null;
+}
+
+/** History that keeps a baseline package from being deleted (T-1000). */
+export interface IntuneBaselinePackageUsage {
+  readonly deployments: number;
+  readonly driftRuns: number;
+  readonly deviceResults: number;
+  readonly exceptions: number;
 }
 
 export interface IntuneBaselinePolicyDiffSetting {

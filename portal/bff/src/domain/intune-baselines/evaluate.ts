@@ -8,6 +8,7 @@ import {
   INTUNE_BASELINE_SOURCE_KINDS,
   type ImportIntuneBaselinePackageInput,
   type IntuneBaselineControlFinding,
+  type IntuneBaselineDeviceSettingState,
   type IntuneBaselineDriftFinding,
   type IntuneBaselineDriftPolicySummary,
   type IntuneBaselineDriftRunRecord,
@@ -226,16 +227,36 @@ export function normalizeBaselinePackageInput(
   };
 }
 
-function matchActiveException(
+/** True when an exception names a device group (by id or, for older rows, only by name). */
+export function isGroupScopedException(exc: Pick<IntuneBaselineExceptionRecord, "groupId" | "groupName">): boolean {
+  return Boolean(exc.groupId?.trim() || exc.groupName?.trim());
+}
+
+/**
+ * Finds the first active exception that waives a finding.
+ *
+ * Group scoping (T-1000 / PLAN-B-16): an exception that names a device group waives only
+ * findings evaluated FOR that group, i.e. a per-device result whose `groupIds` contain the
+ * exception's `groupId`. Tenant-wide policy drift has no group, so a group-scoped exception
+ * never waives it. An exception that names a group only by `groupName` cannot be matched
+ * to a device and therefore waives nothing.
+ */
+export function matchActiveException(
   finding: {
     packageId?: string | null;
     policyKey?: string | null;
     settingKey?: string | null;
     checkId?: string | null;
+    groupIds?: readonly string[] | null;
   },
   activeExceptions: readonly IntuneBaselineExceptionRecord[],
 ): IntuneBaselineExceptionRecord | null {
+  const findingGroups = new Set((finding.groupIds ?? []).map((g) => g.trim().toLowerCase()).filter(Boolean));
   for (const exc of activeExceptions) {
+    if (isGroupScopedException(exc)) {
+      const groupId = exc.groupId?.trim().toLowerCase();
+      if (!groupId || !findingGroups.has(groupId)) continue;
+    }
     if (exc.packageId && finding.packageId && exc.packageId !== finding.packageId) continue;
     const matchesPolicy = !exc.policyKey || (finding.policyKey && exc.policyKey.toLowerCase() === finding.policyKey.toLowerCase());
     const matchesSetting = !exc.settingKey || (finding.settingKey && exc.settingKey.toLowerCase() === finding.settingKey.toLowerCase());
@@ -534,6 +555,42 @@ export function applyExceptionsToTrackDDriftReport(input: {
     findings: adjustedFindings,
     controlFindings,
   };
+}
+
+/**
+ * Applies active exceptions to one device's per-setting results (T-1000 / PLAN-B-16).
+ * `groupIds` are the device's group memberships; group-scoped exceptions waive a failing
+ * setting only when the device is in the named group. Tenant-wide exceptions waive it on
+ * every device. Returns the settings unchanged (same array) when nothing was waived.
+ */
+export function applyExceptionsToDeviceSettings(input: {
+  readonly packageId: string;
+  readonly groupIds?: readonly string[] | null;
+  readonly settings: readonly IntuneBaselineDeviceSettingState[];
+  readonly exceptions: readonly IntuneBaselineExceptionRecord[];
+  readonly nowIso?: string;
+}): { readonly settings: readonly IntuneBaselineDeviceSettingState[]; readonly waived: number } {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const active = input.exceptions.filter((e) => e.revokedAt === null && e.expiresAt > nowIso);
+  if (active.length === 0) return { settings: input.settings, waived: 0 };
+  let waived = 0;
+  const settings = input.settings.map((s) => {
+    if (s.status !== "fail") return s;
+    const exc = matchActiveException(
+      {
+        packageId: input.packageId,
+        policyKey: s.policyKey,
+        settingKey: s.settingKey,
+        checkId: s.checkId,
+        groupIds: input.groupIds ?? [],
+      },
+      active,
+    );
+    if (!exc) return s;
+    waived++;
+    return { ...s, status: "waived" as const };
+  });
+  return waived > 0 ? { settings, waived } : { settings: input.settings, waived: 0 };
 }
 
 function aggregateControlFindings(

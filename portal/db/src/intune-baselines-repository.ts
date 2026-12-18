@@ -17,6 +17,7 @@ import type {
   IntuneBaselineExecutionMode,
   IntuneBaselinePackageDetail,
   IntuneBaselinePackageSummary,
+  IntuneBaselinePackageUsage,
   IntuneBaselinePolicyProvenance,
   IntuneBaselinePolicyRecord,
   IntuneBaselineRingStage,
@@ -210,6 +211,11 @@ export interface CreateBaselinePackageDbInput {
   readonly importedAt: string;
   readonly now?: string;
 }
+
+export type DeleteBaselinePackageResult =
+  | { readonly deleted: true }
+  | { readonly deleted: false; readonly reason: "not-found" }
+  | { readonly deleted: false; readonly reason: "in-use"; readonly usage: IntuneBaselinePackageUsage };
 
 export interface CreateBaselineDeploymentDbInput {
   readonly tenantId: string;
@@ -411,9 +417,39 @@ export class SqliteIntuneBaselinesRepository {
     };
   }
 
-  deletePackage(packageId: string): boolean {
-    const result = this.db.prepare(`DELETE FROM intune_baseline_packages WHERE id = ?`).run(packageId);
-    return result.changes > 0;
+  /** Counts the per-tenant history rows (across ALL tenants) that reference a package. */
+  getPackageUsage(packageId: string): IntuneBaselinePackageUsage {
+    const count = (table: string): number => {
+      const row = this.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE package_id = ?`).get(packageId) as
+        | { n: number }
+        | undefined;
+      return Number(row?.n ?? 0);
+    };
+    return {
+      deployments: count("intune_baseline_deployments"),
+      driftRuns: count("intune_baseline_drift_runs"),
+      deviceResults: count("intune_baseline_device_results"),
+      exceptions: count("intune_baseline_exceptions"),
+    };
+  }
+
+  /**
+   * Deletes a package only when no tenant has history for it (T-1000 / PLAN-B-13). A package
+   * with deployments, drift runs, device results or exceptions is refused rather than
+   * cascading those rows away; migration 0157 enforces the same rule in SQLite.
+   */
+  deletePackage(packageId: string): DeleteBaselinePackageResult {
+    const tx = this.db.transaction((): DeleteBaselinePackageResult => {
+      const exists = this.db.prepare(`SELECT 1 FROM intune_baseline_packages WHERE id = ?`).get(packageId);
+      if (!exists) return { deleted: false, reason: "not-found" };
+      const usage = this.getPackageUsage(packageId);
+      if (usage.deployments + usage.driftRuns + usage.deviceResults + usage.exceptions > 0) {
+        return { deleted: false, reason: "in-use", usage };
+      }
+      const result = this.db.prepare(`DELETE FROM intune_baseline_packages WHERE id = ?`).run(packageId);
+      return result.changes > 0 ? { deleted: true } : { deleted: false, reason: "not-found" };
+    });
+    return tx();
   }
 
   // ---- Staged Ring Deployments (pilot -> broad -> all + rollback) ----

@@ -43,6 +43,7 @@ import {
 import type { EvidenceBlobStore } from "../domain/evidence/storage.js";
 import type { EvidenceStore } from "./evidence.js";
 import {
+  applyExceptionsToDeviceSettings,
   applyExceptionsToTrackDDriftReport,
   buildIntuneBaselineRollupFindings,
   evaluateBaselineDrift,
@@ -151,6 +152,82 @@ function isIsoDateLike(value: string): boolean {
   return !Number.isNaN(Date.parse(value));
 }
 
+/**
+ * Reads the per-policy overwrite choice (T-1000 / PLAN-B-06). Only the listed policyKeys may
+ * overwrite a live policy of the same name; every other match is created alongside it. A blanket
+ * `overwrite: true` is refused so no request can overwrite client policies without naming them.
+ */
+export function parseOverwritePolicyKeys(
+  body: Record<string, unknown>,
+  allowedKeys: readonly string[],
+): string[] {
+  const raw = body["overwritePolicyKeys"];
+  if (body["overwrite"] === true && raw === undefined) {
+    throw invalid(
+      "overwritePolicyKeys",
+      "overwrite needs an explicit per-policy choice: list the policyKeys to overwrite in overwritePolicyKeys (every other existing policy is left unchanged and the baseline policy is created alongside it)",
+    );
+  }
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.some((k) => typeof k !== "string" || !k.trim())) {
+    throw invalid("overwritePolicyKeys", "overwritePolicyKeys must be an array of baseline policyKeys");
+  }
+  const keys = [...new Set((raw as string[]).map((k) => k.trim()))];
+  const allowed = new Set(allowedKeys);
+  const unknown = keys.filter((k) => !allowed.has(k));
+  if (unknown.length > 0) {
+    throw invalid(
+      "overwritePolicyKeys",
+      `overwritePolicyKeys contains policyKeys that are not selected in this package: ${unknown.join(", ")}`,
+    );
+  }
+  return keys;
+}
+
+/**
+ * Keeps each policy's overwrite provenance (origin, the same-name policy it met, and the
+ * pre-overwrite snapshot) when a ring advance or rollback rewrites the policy list. Rollback
+ * relies on the snapshot, so it must never be lost by a worker result that omits it.
+ */
+export function carryOverwriteProvenance(
+  previous: readonly IntuneBaselineDeployedPolicyRef[] | undefined,
+  next: readonly IntuneBaselineDeployedPolicyRef[],
+): IntuneBaselineDeployedPolicyRef[] {
+  const keyOf = (p: IntuneBaselineDeployedPolicyRef): string => `${p.policyKey}|${p.graphPolicyId ?? ""}`;
+  const byKey = new Map((previous ?? []).map((p) => [keyOf(p), p]));
+  return next.map((n) => {
+    const prev = byKey.get(keyOf(n));
+    if (!prev) return n;
+    return {
+      ...n,
+      origin: n.origin ?? prev.origin ?? null,
+      existingPolicyId: n.existingPolicyId ?? prev.existingPolicyId ?? null,
+      originalSnapshot: n.originalSnapshot ?? prev.originalSnapshot ?? null,
+    };
+  });
+}
+
+/** Per-device counts recomputed from settings (used after exceptions waive failing settings). */
+function deviceCounts(settings: readonly IntuneBaselineDeviceSettingState[]): {
+  passCount: number;
+  failCount: number;
+  waivedCount: number;
+  notApplicableCount: number;
+  passRate: number;
+} {
+  const passCount = settings.filter((s) => s.status === "pass").length;
+  const failCount = settings.filter((s) => s.status === "fail" || s.status === "error").length;
+  const waivedCount = settings.filter((s) => s.status === "waived").length;
+  const notApplicableCount = settings.filter((s) => s.status === "not-applicable").length;
+  const denom = passCount + failCount + waivedCount;
+  const passRate = denom > 0 ? Math.round(((passCount + waivedCount) / denom) * 100) : 100;
+  return { passCount, failCount, waivedCount, notApplicableCount, passRate };
+}
+
+function readGroupIds(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((g): g is string => typeof g === "string" && g.trim().length > 0) : [];
+}
+
 export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions): Route[] {
   const now = options.now ?? (() => new Date().toISOString());
 
@@ -194,8 +271,18 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     const caller = requireCaller(options, ctx);
     await authorize(options, caller, INTUNE_BASELINES_PERMISSIONS.manage);
     const packageId = requireParam(ctx, "packageId");
-    const deleted = options.repo.deletePackage(packageId);
-    if (!deleted) {
+    const result = options.repo.deletePackage(packageId);
+    if (!result.deleted && result.reason === "in-use") {
+      // Packages are portal-wide; their history belongs to tenants. Never cascade it away (T-1000).
+      const u = result.usage;
+      throw new AppError(
+        "intune_baselines.package_in_use",
+        `baseline package '${packageId}' cannot be deleted: it has ${u.deployments} deployment(s), ${u.driftRuns} drift run(s), ${u.deviceResults} device result(s) and ${u.exceptions} exception(s) across tenants. That history is kept for rollback and audit.`,
+        409,
+        [{ field: "packageId", reason: "in-use" }],
+      );
+    }
+    if (!result.deleted) {
       throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
     }
     return { status: 204 };
@@ -269,10 +356,13 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     if (!pkg) {
       throw new AppError("intune_baselines.package_not_found", `baseline package '${packageId}' not found`, 404);
     }
-    const overwrite = body["overwrite"] === true;
     const policyKeys = Array.isArray(body["policyKeys"])
       ? (body["policyKeys"] as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
       : undefined;
+    const overwritePolicyKeys = parseOverwritePolicyKeys(
+      body,
+      policyKeys && policyKeys.length > 0 ? policyKeys : pkg.policies.map((p) => p.policyKey),
+    );
 
     if (Array.isArray(body["livePolicies"])) {
       const preview = buildOfflineConflictPreview({
@@ -287,7 +377,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
           body?: Record<string, unknown>;
           assignments?: readonly unknown[];
         }>,
-        overwrite,
+        overwritePolicyKeys,
         policyKeys,
         previewedAt: now(),
       });
@@ -301,7 +391,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
         501,
       );
     }
-    const preview = await options.liveProvider.previewConflicts(tenantId, pkg, { overwrite, policyKeys });
+    const preview = await options.liveProvider.previewConflicts(tenantId, pkg, { overwritePolicyKeys, policyKeys });
     return { status: 200, body: preview };
   }
 
@@ -335,10 +425,10 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     const broadGroupName = optionalString(body, "broadGroupName", 200);
     const note = optionalString(body, "note", 1000);
     const executeLive = body["executeLive"] === true;
-    const overwrite = body["overwrite"] === true;
     const policyIds = Array.isArray(body["policyIds"])
       ? (body["policyIds"] as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
       : pkg.policies.map((p) => p.policyKey);
+    const overwritePolicyKeys = parseOverwritePolicyKeys(body, policyIds);
     const conflictSummary: IntuneBaselineConflictNote[] = Array.isArray(body["conflictSummary"])
       ? [...(body["conflictSummary"] as IntuneBaselineConflictNote[])]
       : [];
@@ -360,7 +450,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
       const exec = await options.liveProvider.deployPilot(tenantId, pkg, {
         pilotGroupId,
         policyKeys: policyIds,
-        overwrite,
+        overwritePolicyKeys,
         actor,
       });
       await archiveExecutionSnapshots({
@@ -381,7 +471,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
       if (deployedCount === 0 && conflictPolicies.length > 0) {
         throw new AppError(
           "intune_baselines.conflict_detected",
-          `Live pilot deploy blocked by ${conflictPolicies.length} existing policy conflict(s): ${conflictPolicies.map((p) => p.name).join(", ")}. Run Preview Conflicts or enable overwrite.`,
+          `Live pilot deploy blocked by ${conflictPolicies.length} existing policy conflict(s): ${conflictPolicies.map((p) => p.name).join(", ")}. Run Preview Conflicts and choose create-alongside or overwrite for each of them.`,
           409,
         );
       }
@@ -500,7 +590,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
           502,
         );
       }
-      updatedPolicies = exec.deployedPolicies;
+      updatedPolicies = carryOverwriteProvenance(existing.deployedPolicies, exec.deployedPolicies);
       lastExecutionAt = exec.executedAt ?? now();
       executionMode = "live";
     }
@@ -580,7 +670,7 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
           502,
         );
       }
-      updatedPolicies = exec.deployedPolicies;
+      updatedPolicies = carryOverwriteProvenance(existing.deployedPolicies, exec.deployedPolicies);
       lastExecutionAt = exec.executedAt ?? now();
     }
 
@@ -642,6 +732,12 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     if (!policyKey && !settingKey && !checkId) {
       throw invalid("checkId", "at least one of policyKey, settingKey, or checkId is required");
     }
+    const groupId = optionalString(body, "groupId", 200);
+    const groupName = optionalString(body, "groupName", 200);
+    if (groupName && !groupId) {
+      // A group-scoped waiver applies only to devices in that group (T-1000), which needs the id.
+      throw invalid("groupId", "groupId (the Entra group object id) is required for a group-scoped exception");
+    }
 
     const saved = options.repo.createException({
       tenantId,
@@ -649,8 +745,8 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
       policyKey,
       settingKey,
       checkId,
-      groupId: optionalString(body, "groupId", 200),
-      groupName: optionalString(body, "groupName", 200),
+      groupId,
+      groupName,
       reason,
       expiresAt,
       actor: caller.userId ?? "system",
@@ -919,9 +1015,29 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
     let devicesCount = 0;
     if (Array.isArray(synced.devices) && synced.devices.length > 0) {
       const deviceRows = synced.devices.map((d) => {
-        const settings: readonly IntuneBaselineDeviceSettingState[] = Array.isArray(d.settings)
-          ? (d.settings as readonly IntuneBaselineDeviceSettingState[])
-          : [];
+        const waiver = applyExceptionsToDeviceSettings({
+          packageId,
+          groupIds: readGroupIds(d.groupIds),
+          settings: Array.isArray(d.settings) ? (d.settings as readonly IntuneBaselineDeviceSettingState[]) : [],
+          exceptions,
+          nowIso: timestamp,
+        });
+        const settings = waiver.settings;
+        if (waiver.waived > 0) {
+          return {
+            tenantId,
+            packageId,
+            deploymentId,
+            deviceId: d.deviceId,
+            deviceName: d.deviceName,
+            userPrincipalName: d.userPrincipalName ?? null,
+            osVersion: d.osVersion ?? null,
+            ...deviceCounts(settings),
+            settings,
+            observedAt: d.observedAt ?? timestamp,
+            now: timestamp,
+          };
+        }
         const passCount = typeof d.passCount === "number" ? d.passCount : settings.filter((s) => s.status === "pass").length;
         const failCount =
           typeof d.failCount === "number"
@@ -1009,6 +1125,11 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
       throw invalid("devices", "devices must be a non-empty array (up to 5000 entries)");
     }
     const timestamp = now();
+    const activeExceptions = options.repo.listExceptions(tenantId, {
+      includeExpired: false,
+      includeRevoked: false,
+      now: timestamp,
+    });
     const mapped = rawDevices.map((raw, idx) => {
       if (!raw || typeof raw !== "object") {
         throw invalid(`devices[${idx}]`, "device entry must be an object");
@@ -1016,9 +1137,29 @@ export function createIntuneBaselinesRoutes(options: IntuneBaselinesRouteOptions
       const d = raw as Record<string, unknown>;
       const deviceId = requireString(d, "deviceId", 200);
       const deviceName = requireString(d, "deviceName", 200);
-      const settings = Array.isArray(d["settings"])
-        ? (d["settings"] as IntuneBaselineDeviceSettingState[])
-        : [];
+      const waiver = applyExceptionsToDeviceSettings({
+        packageId,
+        groupIds: readGroupIds(d["groupIds"]),
+        settings: Array.isArray(d["settings"]) ? (d["settings"] as IntuneBaselineDeviceSettingState[]) : [],
+        exceptions: activeExceptions,
+        nowIso: timestamp,
+      });
+      const settings = waiver.settings;
+      if (waiver.waived > 0) {
+        return {
+          tenantId,
+          packageId,
+          deploymentId,
+          deviceId,
+          deviceName,
+          userPrincipalName: optionalString(d, "userPrincipalName", 300),
+          osVersion: optionalString(d, "osVersion", 120),
+          ...deviceCounts(settings),
+          settings,
+          observedAt: optionalString(d, "observedAt", 64) ?? timestamp,
+          now: timestamp,
+        };
+      }
       const passCount = typeof d["passCount"] === "number"
         ? d["passCount"]
         : settings.filter((s) => s.status === "pass").length;
@@ -1126,13 +1267,14 @@ export const INTUNE_BASELINES_OPENAPI = {
     delete: {
       tags: ["Intune CIS Baselines"],
       operationId: "deleteIntuneBaselinePackage",
-      summary: "Delete an imported Intune baseline package.",
+      summary: "Delete an imported Intune baseline package that no tenant has deployment, drift, device or exception history for.",
       permission: INTUNE_BASELINES_PERMISSIONS.manage,
       security: [{ bearerAuth: [] }],
       parameters: [packageParam],
       responses: {
         "204": { description: "Deleted." },
         "404": { description: "Package not found.", ...errorResponse },
+        "409": { description: "Package has tenant history and is kept.", ...errorResponse },
       },
     },
   },

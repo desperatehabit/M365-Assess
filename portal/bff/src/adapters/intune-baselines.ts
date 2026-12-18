@@ -69,6 +69,8 @@ export interface LiveBaselineDeviceStatusRow {
   readonly passRate?: number;
   readonly settings?: readonly IntuneBaselineDeviceSettingState[];
   readonly observedAt?: string;
+  /** Device group memberships, used to apply group-scoped exceptions (T-1000). */
+  readonly groupIds?: readonly string[];
 }
 
 export interface LiveBaselineDriftSyncResult {
@@ -89,7 +91,7 @@ export interface IntuneBaselinesLiveProvider {
   previewConflicts(
     tenantId: string,
     pkg: IntuneBaselinePackageDetail,
-    options?: { readonly overwrite?: boolean; readonly policyKeys?: readonly string[] },
+    options?: { readonly overwritePolicyKeys?: readonly string[]; readonly policyKeys?: readonly string[] },
   ): Promise<IntuneBaselineConflictPreview>;
 
   deployPilot(
@@ -98,7 +100,8 @@ export interface IntuneBaselinesLiveProvider {
     options: {
       readonly pilotGroupId: string;
       readonly policyKeys?: readonly string[];
-      readonly overwrite?: boolean;
+      /** Per-policy overwrite choice; every other name match is created alongside (T-1000). */
+      readonly overwritePolicyKeys?: readonly string[];
       readonly actor: string;
     },
   ): Promise<LiveBaselineWriteWorkerResult>;
@@ -206,6 +209,35 @@ export function buildBaselineConflictPreview(args: {
 }
 
 /**
+ * The note shown for a baseline policy whose name matches a live policy (T-1000). The default
+ * is create-alongside (info, never blocking); an explicit per-policy overwrite is a warning
+ * that says what will happen to the client's policy and how rollback restores it.
+ */
+export function existingPolicyNote(
+  policyKey: string,
+  liveName: string,
+  liveId: string,
+  overwrite: boolean,
+  assignmentCount: number,
+): IntuneBaselineConflictNote {
+  return overwrite
+    ? {
+        policyKey,
+        settingKey: null,
+        existingPolicyName: liveName,
+        severity: "warning",
+        message: `Live policy '${liveName}' (${liveId}) will be OVERWRITTEN. Its settings and ${assignmentCount} assignment(s) are snapshotted first; it keeps its assignments during the rollout and rollback restores the snapshot.`,
+      }
+    : {
+        policyKey,
+        settingKey: null,
+        existingPolicyName: liveName,
+        severity: "info",
+        message: `Live policy '${liveName}' (${liveId}) already exists and is left unchanged. A new baseline policy with the same name will be created alongside it (choose overwrite for this policy to update it in place).`,
+      };
+}
+
+/**
  * Offline conflict preview fallback when the caller passes inline live policies
  * (useful in unit harnesses and air-gapped dry runs).
  */
@@ -221,7 +253,7 @@ export function buildOfflineConflictPreview(args: {
     readonly body?: Record<string, unknown>;
     readonly assignments?: readonly unknown[];
   }[];
-  readonly overwrite?: boolean;
+  readonly overwritePolicyKeys?: readonly string[];
   readonly policyKeys?: readonly string[];
   readonly previewedAt?: string;
 }): IntuneBaselineConflictPreview {
@@ -232,6 +264,7 @@ export function buildOfflineConflictPreview(args: {
 
   const conflicts: IntuneBaselineConflictNote[] = [];
   const matchedLivePolicies: LiveMatchedPolicyPayload[] = [];
+  const overwrite = new Set(args.overwritePolicyKeys ?? []);
 
   for (const pol of selected) {
     const existing = args.livePolicies.find((lp) => {
@@ -241,15 +274,7 @@ export function buildOfflineConflictPreview(args: {
     if (!existing) continue;
 
     const liveName = (existing.name ?? existing.displayName ?? existing.id).trim();
-    conflicts.push({
-      policyKey: pol.policyKey,
-      settingKey: null,
-      existingPolicyName: liveName,
-      severity: args.overwrite ? "warning" : "conflict",
-      message: args.overwrite
-        ? `Live policy '${liveName}' (${existing.id}) already exists and will be updated (overwrite enabled).`
-        : `Live policy '${liveName}' (${existing.id}) already exists. Enable overwrite or review structural diff before deploying.`,
-    });
+    conflicts.push(existingPolicyNote(pol.policyKey, liveName, existing.id, overwrite.has(pol.policyKey), existing.assignments?.length ?? 0));
     matchedLivePolicies.push({
       policyKey: pol.policyKey,
       baselineName: pol.name,
@@ -299,7 +324,7 @@ export function createIntuneBaselinesProvider(
         action: "preview",
         baselinePackageJson: serializePackageForWorker(pkg),
         ...(options.policyKeys && options.policyKeys.length > 0 ? { policyKeys: options.policyKeys } : {}),
-        overwrite: Boolean(options.overwrite),
+        overwritePolicyKeys: [...(options.overwritePolicyKeys ?? [])],
       });
       return buildBaselineConflictPreview({
         tenantId,
@@ -321,7 +346,7 @@ export function createIntuneBaselinesProvider(
           baselinePackageJson: serializePackageForWorker(pkg),
           pilotGroupId: options.pilotGroupId,
           ...(options.policyKeys && options.policyKeys.length > 0 ? { policyKeys: options.policyKeys } : {}),
-          overwrite: Boolean(options.overwrite),
+          overwritePolicyKeys: [...(options.overwritePolicyKeys ?? [])],
           actor: options.actor,
         },
         { purpose: "operator" },
