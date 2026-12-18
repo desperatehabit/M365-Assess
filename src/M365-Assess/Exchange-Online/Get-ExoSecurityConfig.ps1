@@ -567,46 +567,80 @@ try {
         Add-Setting @settingParams
     }
     else {
-        $enabledAccounts = @()
+        # An account counts as disabled only when Graph positively returned
+        # accountEnabled = false. A failed lookup (missing User.Read.All, throttling,
+        # UPN not found) or a response without accountEnabled is unverified, and any
+        # unverified account turns the result into Review, never Pass (T-1003).
+        $sharedMailboxes = @($sharedMailboxes)
+        $enabledAccounts = [System.Collections.Generic.List[string]]::new()
+        $unverifiedAccounts = [System.Collections.Generic.List[string]]::new()
         foreach ($mbx in $sharedMailboxes) {
+            $accountEnabled = $null
             try {
                 $graphParams = @{
                     Method      = 'GET'
                     Uri         = "/v1.0/users/$($mbx.UserPrincipalName)?`$select=accountEnabled"
-                    ErrorAction = 'SilentlyContinue'
+                    ErrorAction = 'Stop'
                 }
                 $mgUser = Invoke-MgGraphRequest @graphParams
-                if ($mgUser -and $mgUser['accountEnabled'] -eq $true) {
-                    $enabledAccounts += $mbx.UserPrincipalName
+                if ($mgUser -is [System.Collections.IDictionary] -and $mgUser.Contains('accountEnabled')) {
+                    $accountEnabled = $mgUser['accountEnabled']
+                }
+                elseif ($null -ne $mgUser -and $null -ne $mgUser.PSObject.Properties['accountEnabled']) {
+                    $accountEnabled = $mgUser.accountEnabled
                 }
             }
             catch {
                 Write-Verbose "Could not resolve user $($mbx.UserPrincipalName): $_"
             }
+
+            if ($accountEnabled -is [bool] -and $accountEnabled) {
+                $enabledAccounts.Add([string]$mbx.UserPrincipalName)
+            }
+            elseif (-not ($accountEnabled -is [bool])) {
+                $unverifiedAccounts.Add([string]$mbx.UserPrincipalName)
+            }
         }
 
-        if ($enabledAccounts.Count -eq 0) {
-            $settingParams = @{
-                Category         = 'Mailbox Security'
-                Setting          = 'Shared Mailbox Sign-In Blocked'
-                CurrentValue     = "All $($sharedMailboxes.Count) shared mailbox accounts disabled"
-                RecommendedValue = 'All shared mailbox accounts disabled'
-                Status           = 'Pass'
-                CheckId          = 'EXO-SHAREDMBX-001'
-                Remediation      = 'No action needed.'
-            }
-            Add-Setting @settingParams
-        }
-        else {
+        $totalShared = $sharedMailboxes.Count
+        if ($enabledAccounts.Count -gt 0) {
             $upnList = $enabledAccounts -join ', '
+            $currentValue = "$($enabledAccounts.Count)/$totalShared enabled: $upnList"
+            if ($unverifiedAccounts.Count -gt 0) {
+                $currentValue += " ($($unverifiedAccounts.Count) could not be verified)"
+            }
             $settingParams = @{
                 Category         = 'Mailbox Security'
                 Setting          = 'Shared Mailbox Sign-In Blocked'
-                CurrentValue     = "$($enabledAccounts.Count)/$($sharedMailboxes.Count) enabled: $upnList"
+                CurrentValue     = $currentValue
                 RecommendedValue = 'All shared mailbox accounts disabled'
                 Status           = 'Fail'
                 CheckId          = 'EXO-SHAREDMBX-001'
                 Remediation      = 'Block sign-in for shared mailbox accounts: Set-AzureADUser -ObjectId <UPN> -AccountEnabled $false. Entra admin center > Users > select shared mailbox user > Properties > Account enabled > No.'
+            }
+            Add-Setting @settingParams
+        }
+        elseif ($unverifiedAccounts.Count -gt 0) {
+            $settingParams = @{
+                Category         = 'Mailbox Security'
+                Setting          = 'Shared Mailbox Sign-In Blocked'
+                CurrentValue     = "$($unverifiedAccounts.Count) of $totalShared shared mailbox accounts could not be verified (account lookup failed)"
+                RecommendedValue = 'All shared mailbox accounts disabled'
+                Status           = 'Review'
+                CheckId          = 'EXO-SHAREDMBX-001'
+                Remediation      = 'Confirm the assessment identity has User.Read.All, then re-run. Otherwise verify in Entra admin center > Users > select each shared mailbox user > Properties > Account enabled = No.'
+            }
+            Add-Setting @settingParams
+        }
+        else {
+            $settingParams = @{
+                Category         = 'Mailbox Security'
+                Setting          = 'Shared Mailbox Sign-In Blocked'
+                CurrentValue     = "All $totalShared shared mailbox accounts disabled"
+                RecommendedValue = 'All shared mailbox accounts disabled'
+                Status           = 'Pass'
+                CheckId          = 'EXO-SHAREDMBX-001'
+                Remediation      = 'No action needed.'
             }
             Add-Setting @settingParams
         }

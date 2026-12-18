@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { readWriteResult } from "../../lib/apiWrite";
 
 interface TenantVariableItem {
   readonly id: string;
@@ -122,17 +123,19 @@ export default function VariablesPage(): ReactElement {
   const handleAddVariable = async (): Promise<void> => {
     if (!name.trim()) return;
     try {
-      const res = await fetch("/v1/tenant-variables", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          value: val,
-          isSecret,
-          tenantId: null, // global variable
+      await readWriteResult(
+        await fetch("/v1/tenant-variables", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim(),
+            value: val,
+            isSecret,
+            tenantId: null, // global variable
+          }),
         }),
-      });
-      if (!res.ok) throw new Error("Failed to save variable");
+        "Failed to save variable",
+      );
       setShowAddModal(false);
       setName("");
       setVal("");
@@ -146,7 +149,7 @@ export default function VariablesPage(): ReactElement {
   const handleDeleteVariable = async (id: string, varName: string): Promise<void> => {
     if (!confirm(`Delete variable %${varName}%?`)) return;
     try {
-      await fetch(`/v1/tenant-variables/${id}`, { method: "DELETE" });
+      await readWriteResult(await fetch(`/v1/tenant-variables/${id}`, { method: "DELETE" }), "Failed to delete variable");
       await fetchVariables();
     } catch (err) {
       alert(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);

@@ -5,6 +5,9 @@ import {
   createAutomateAdapter,
   createAuvikAdapter,
   createNinjaOneAdapter,
+  evaluateAutomatePatchSummary,
+  evaluateAuvikConfigBackup,
+  evaluateNinjaOnePatches,
   type HttpFetchFn,
 } from "./vendor-adapters.js";
 
@@ -201,5 +204,94 @@ describe("Live RMM & Network HTTP Vendor Adapters (recorded fixture contracts)",
     const res = await adapter.test(makeConn("ninjaone", "https://app.ninjarmm.example", "ref://missing"));
     expect(res.ok).toBe(false);
     expect(res.message).toContain("ref://missing");
+  });
+});
+
+// T-1003 (MOCK-10, MOCK-14): missing or empty RMM data is never a Pass.
+describe("RMM patch and config-backup facts fail closed on missing data", () => {
+  const NOW = "2026-12-09T18:00:00.000Z";
+
+  it("Automate: a patch summary without the patch counts is Review, not Pass", async () => {
+    const store = createInMemoryCredentialStore({
+      "ref://rmm/cwa": JSON.stringify({ clientId: "cwa-cid", username: "svc-api", password: "secret-password" }),
+    });
+    const fetchMock: HttpFetchFn = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/cwa/api/v1/apitoken")) return jsonResp({ AccessToken: "cwa-tok" });
+      if (url.includes("/patchsummary")) return jsonResp({ AntivirusName: "Defender", AntivirusActive: true });
+      return jsonResp({}, 404);
+    });
+    const adapter = createAutomateAdapter({ credentialStore: store, fetchFn: fetchMock, now: () => NOW });
+    const facts = await adapter.getDeviceFacts(makeConn("automate", "https://automate.fabrikam.example", "ref://rmm/cwa"), "501");
+    const patch = facts.find((f) => f.factKind === "os-patch");
+    expect(patch?.status).toBe("review");
+    expect(patch?.summary).not.toMatch(/Patched/);
+  });
+
+  it("Automate: evaluateAutomatePatchSummary covers partial and complete counts", () => {
+    expect(evaluateAutomatePatchSummary({ MissingCriticalPatches: 0 }, NOW).status).toBe("review");
+    expect(evaluateAutomatePatchSummary({ MissingSecurityPatches: 2 }, NOW).status).toBe("fail");
+    expect(evaluateAutomatePatchSummary({ MissingCriticalPatches: "0", MissingSecurityPatches: 0 }, NOW).status).toBe("review");
+    expect(evaluateAutomatePatchSummary(null, NOW).status).toBe("review");
+    expect(evaluateAutomatePatchSummary({ MissingCriticalPatches: 0, MissingSecurityPatches: 0 }, NOW).status).toBe("pass");
+    expect(evaluateAutomatePatchSummary({ MissingCriticalPatches: 1, MissingSecurityPatches: 0 }, NOW).status).toBe("fail");
+  });
+
+  it("NinjaOne: an empty os-patches list is Review, not Pass", async () => {
+    const store = createInMemoryCredentialStore({
+      "ref://rmm/ninja": JSON.stringify({ clientId: "ninja-cid", clientSecret: "ninja-csec" }),
+    });
+    const fetchMock: HttpFetchFn = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/ws/oauth/token")) return jsonResp({ access_token: "tok-123", expires_in: 3600 });
+      if (url.includes("/v2/device/101/os-patches")) return jsonResp([]);
+      return jsonResp({}, 404);
+    });
+    const adapter = createNinjaOneAdapter({ credentialStore: store, fetchFn: fetchMock, now: () => NOW });
+    const facts = await adapter.getDeviceFacts(makeConn("ninjaone", "https://app.ninjarmm.example", "ref://rmm/ninja"), "101");
+    const patch = facts.find((f) => f.factKind === "os-patch");
+    expect(patch?.status).toBe("review");
+    expect(patch?.summary).not.toMatch(/All critical OS patches installed/);
+  });
+
+  it("NinjaOne: evaluateNinjaOnePatches passes only on returned rows with nothing critical pending", () => {
+    expect(evaluateNinjaOnePatches(undefined, NOW).status).toBe("review");
+    expect(evaluateNinjaOnePatches({}, NOW).status).toBe("review");
+    expect(evaluateNinjaOnePatches([{ status: "INSTALLED", severity: "CRITICAL" }], NOW).status).toBe("pass");
+    expect(evaluateNinjaOnePatches([{ status: "APPROVED", severity: "IMPORTANT" }], NOW).status).toBe("fail");
+  });
+
+  it("Auvik: a stale backup is Fail, an unreadable one is Review, a recent one is Pass, none is no fact", async () => {
+    const backups: Record<string, unknown> = {
+      "auv-old": { data: [{ attributes: { backupTime: "2026-09-01T03:00:00.000Z" } }] },
+      "auv-bad": { data: [{ attributes: { backupTime: "not-a-date" } }] },
+      "auv-new": { data: [{ attributes: { backupTime: "2026-10-01T03:00:00.000Z" } }, { attributes: { backupTime: "2026-12-08T03:00:00.000Z" } }] },
+      "auv-none": { data: [] },
+    };
+    const store = createInMemoryCredentialStore({
+      "ref://net/auvik": JSON.stringify({ username: "api@msp.example", apiKey: "auvik-key" }),
+    });
+    const fetchMock: HttpFetchFn = vi.fn(async (input) => {
+      const url = decodeURIComponent(String(input));
+      const match = /filter\[deviceId\]=([\w-]+)/.exec(url);
+      if (url.includes("/v1/inventory/configuration") && match) return jsonResp(backups[match[1]!] ?? {});
+      return jsonResp({}, 404);
+    });
+    const adapter = createAuvikAdapter({ credentialStore: store, fetchFn: fetchMock, now: () => NOW });
+    const conn = makeConn("auvik", "https://auvikapi.us1.my.auvik.example", "ref://net/auvik");
+    const backupOf = async (id: string) =>
+      (await adapter.getNetworkFacts(conn, id)).find((f) => f.factKind === "config-backup");
+
+    expect((await backupOf("auv-old"))?.status).toBe("fail");
+    expect((await backupOf("auv-bad"))?.status).toBe("review");
+    const fresh = await backupOf("auv-new");
+    expect(fresh?.status).toBe("pass");
+    expect(fresh?.observedAt).toBe("2026-12-08T03:00:00.000Z");
+    expect(await backupOf("auv-none")).toBeUndefined();
+  });
+
+  it("Auvik: evaluateAuvikConfigBackup treats a future backup time as unverifiable", () => {
+    expect(evaluateAuvikConfigBackup({ data: [{ attributes: { backupTime: "2027-06-01T00:00:00.000Z" } }] }, NOW)?.status).toBe("review");
+    expect(evaluateAuvikConfigBackup(undefined, NOW)).toBeNull();
   });
 });

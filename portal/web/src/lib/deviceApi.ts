@@ -1,4 +1,5 @@
 // deviceApi.ts — Client API helpers for managed devices (EPIC-018 SPEC.md §3.1, §6; T-0348).
+import { ApiWriteError, readWriteResult } from "./apiWrite";
 
 export interface DeviceItem {
   readonly id: string;
@@ -179,6 +180,26 @@ export interface DeviceActionResult {
   readonly appliedAt: string;
 }
 
+/**
+ * Reads a device action response. The BFF answers HTTP 200 with
+ * `result: "failed"` and the provider's `error` when Graph refused the action
+ * (T-1003), so a 200 alone is not success: both failure shapes throw a
+ * DeviceApiError carrying the server's reason.
+ */
+async function readDeviceActionResult(res: Response): Promise<DeviceActionResult> {
+  try {
+    return await readWriteResult<DeviceActionResult>(res, "Failed to apply device action");
+  } catch (err) {
+    if (err instanceof ApiWriteError) throw new DeviceApiError(err.message, err.status, err.code);
+    throw err;
+  }
+}
+
+/** True when a destructive action was queued for a second approver instead of applied. */
+export function isPendingApproval(result: DeviceActionResult): boolean {
+  return result.state === "pending-approval" || result.result === "pending";
+}
+
 export async function applyDeviceAction(
   tenantId: string,
   deviceId: string,
@@ -194,8 +215,7 @@ export async function applyDeviceAction(
       body: JSON.stringify({ reason }),
     },
   );
-  if (!res.ok) await throwApiError(res, "Failed to apply device action");
-  return res.json() as Promise<DeviceActionResult>;
+  return readDeviceActionResult(res);
 }
 
 export interface DestructiveDeviceActionInput {
@@ -219,8 +239,7 @@ export async function applyDestructiveDeviceAction(
       body: JSON.stringify(input),
     },
   );
-  if (!res.ok) await throwApiError(res, "Failed to apply device action");
-  return res.json() as Promise<DeviceActionResult>;
+  return readDeviceActionResult(res);
 }
 
 export interface BitLockerKey {

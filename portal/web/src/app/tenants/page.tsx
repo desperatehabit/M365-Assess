@@ -2,6 +2,18 @@
 
 import React, { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { TenantTable, type TenantItem } from "../../components/TenantTable";
+import { ApiWriteError, readWriteResult } from "../../lib/apiWrite";
+
+/** The first failing service's reason from a test-connection body (`{ success, services[] }`). */
+function connectionFailureReason(err: unknown): string {
+  if (err instanceof ApiWriteError) {
+    const services = (err.body as { services?: Array<{ service?: string; error?: string | null; connected?: boolean }> } | undefined)
+      ?.services;
+    const failed = services?.find((s) => s.connected === false || (typeof s.error === "string" && s.error !== ""));
+    if (failed) return `${failed.service ?? "service"}: ${failed.error ?? "not connected"}`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
 
 const pageStyle: CSSProperties = {
   padding: "32px",
@@ -47,6 +59,8 @@ export default function TenantsPage(): ReactElement {
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Outcome of the last row action (T-1003): failures are alerts, never silent.
+  const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const fetchTenants = async (): Promise<void> => {
     setLoading(true);
@@ -70,28 +84,34 @@ export default function TenantsPage(): ReactElement {
   }, []);
 
   const handleTestCredential = async (tenant: TenantItem): Promise<void> => {
+    const label = tenant.displayName ?? tenant.id;
     try {
-      const res = await fetch(`/v1/tenants/${tenant.id}/test-connection`, { method: "POST" });
-      if (!res.ok) {
-        throw new Error("Test connection failed");
-      }
-      await fetchTenants();
+      await readWriteResult(
+        await fetch(`/v1/tenants/${tenant.id}/test-connection`, { method: "POST" }),
+        "Test connection failed",
+      );
+      setNotice({ kind: "success", text: `Connection to ${label} succeeded.` });
     } catch (err) {
-      alert(`Test connection failed: ${err instanceof Error ? err.message : String(err)}`);
+      setNotice({ kind: "error", text: `Test connection failed for ${label}: ${connectionFailureReason(err)}` });
     }
+    await fetchTenants();
   };
 
   const handleToggleExclude = async (tenant: TenantItem): Promise<void> => {
     try {
       const excluded = tenant.status !== "excluded";
-      await fetch(`/v1/tenants/${tenant.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ excluded }),
-      });
+      await readWriteResult(
+        await fetch(`/v1/tenants/${tenant.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ excluded }),
+        }),
+        "Failed to update tenant status",
+      );
+      setNotice({ kind: "success", text: `${tenant.displayName ?? tenant.id} ${excluded ? "excluded" : "included"}.` });
       await fetchTenants();
     } catch (err) {
-      alert(`Failed to update tenant status: ${err instanceof Error ? err.message : String(err)}`);
+      setNotice({ kind: "error", text: `Failed to update tenant status: ${err instanceof Error ? err.message : String(err)}` });
     }
   };
 
@@ -100,10 +120,11 @@ export default function TenantsPage(): ReactElement {
       return;
     }
     try {
-      await fetch(`/v1/tenants/${tenant.id}`, { method: "DELETE" });
+      await readWriteResult(await fetch(`/v1/tenants/${tenant.id}`, { method: "DELETE" }), "Failed to delete tenant");
+      setNotice({ kind: "success", text: `Tenant ${tenant.displayName ?? tenant.id} removed.` });
       await fetchTenants();
     } catch (err) {
-      alert(`Failed to delete tenant: ${err instanceof Error ? err.message : String(err)}`);
+      setNotice({ kind: "error", text: `Failed to delete tenant: ${err instanceof Error ? err.message : String(err)}` });
     }
   };
 
@@ -120,6 +141,23 @@ export default function TenantsPage(): ReactElement {
           Add tenant
         </a>
       </div>
+
+      {notice && (
+        <div
+          role={notice.kind === "error" ? "alert" : "status"}
+          data-testid="tenants-notice"
+          style={{
+            padding: "10px 16px",
+            borderRadius: "6px",
+            fontSize: "13px",
+            border: `1px solid ${notice.kind === "error" ? "var(--danger-border)" : "var(--border)"}`,
+            background: notice.kind === "error" ? "var(--danger-soft)" : "var(--bg-elev)",
+            color: notice.kind === "error" ? "var(--danger-text)" : "var(--text-soft)",
+          }}
+        >
+          {notice.text}
+        </div>
+      )}
 
       <TenantTable
         tenants={tenants}

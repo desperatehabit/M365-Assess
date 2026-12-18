@@ -10,6 +10,7 @@ import {
   CustomTestEditor,
   type CustomTestEditorValues,
 } from "../../components/test-packs/CustomTestEditor";
+import { readWriteResult } from "../../lib/apiWrite";
 
 export interface CustomTestRow {
   readonly id: string;
@@ -144,6 +145,16 @@ export default function CustomTestsPage({
   const [editingTest, setEditingTest] = useState<CustomTestRow | null>(null);
   const [viewingVersionsFor, setViewingVersionsFor] = useState<CustomTestRow | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  // A write the server refused (T-1003): shown as an alert, never as a success status.
+  const [writeError, setWriteError] = useState<string | null>(null);
+  const reportSuccess = (message: string) => {
+    setWriteError(null);
+    setStatusMessage(message);
+  };
+  const reportFailure = (prefix: string, err: unknown) => {
+    setStatusMessage(null);
+    setWriteError(`${prefix}: ${err instanceof Error ? err.message : String(err)}`);
+  };
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadTests = useCallback(async () => {
@@ -175,17 +186,21 @@ export default function CustomTestsPage({
       prev.map((t) => (t.id === test.id ? { ...t, enabled: updated } : t)),
     );
     try {
-      await fetcher(`/v1/custom-tests/${encodeURIComponent(test.id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled: updated }),
-      });
-      setStatusMessage(`Test '${test.name}' ${updated ? "enabled" : "disabled"}.`);
-    } catch {
+      await readWriteResult(
+        await fetcher(`/v1/custom-tests/${encodeURIComponent(test.id)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: updated }),
+        }),
+        "Failed to update test",
+      );
+      reportSuccess(`Test '${test.name}' ${updated ? "enabled" : "disabled"}.`);
+    } catch (err) {
       // Revert on error
       setTests((prev) =>
         prev.map((t) => (t.id === test.id ? { ...t, enabled: !updated } : t)),
       );
+      reportFailure(`Failed to ${updated ? "enable" : "disable"} test '${test.name}'`, err);
     }
   };
 
@@ -195,16 +210,20 @@ export default function CustomTestsPage({
       prev.map((t) => (t.id === test.id ? { ...t, alertsEnabled: updated } : t)),
     );
     try {
-      await fetcher(`/v1/custom-tests/${encodeURIComponent(test.id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ alertsEnabled: updated }),
-      });
-      setStatusMessage(`Alerts for '${test.name}' ${updated ? "enabled" : "disabled"}.`);
-    } catch {
+      await readWriteResult(
+        await fetcher(`/v1/custom-tests/${encodeURIComponent(test.id)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ alertsEnabled: updated }),
+        }),
+        "Failed to update alerts",
+      );
+      reportSuccess(`Alerts for '${test.name}' ${updated ? "enabled" : "disabled"}.`);
+    } catch (err) {
       setTests((prev) =>
         prev.map((t) => (t.id === test.id ? { ...t, alertsEnabled: !updated } : t)),
       );
+      reportFailure(`Failed to ${updated ? "enable" : "disable"} alerts for '${test.name}'`, err);
     }
   };
 
@@ -212,11 +231,15 @@ export default function CustomTestsPage({
     if (!window.confirm(`Delete custom test '${test.name}'?`)) return;
     setTests((prev) => prev.filter((t) => t.id !== test.id));
     try {
-      await fetcher(`/v1/custom-tests/${encodeURIComponent(test.id)}`, {
-        method: "DELETE",
-      });
-      setStatusMessage(`Custom test '${test.name}' deleted.`);
-    } catch {
+      await readWriteResult(
+        await fetcher(`/v1/custom-tests/${encodeURIComponent(test.id)}`, {
+          method: "DELETE",
+        }),
+        "Failed to delete test",
+      );
+      reportSuccess(`Custom test '${test.name}' deleted.`);
+    } catch (err) {
+      reportFailure(`Failed to delete custom test '${test.name}'`, err);
       void loadTests();
     }
   };
@@ -225,38 +248,43 @@ export default function CustomTestsPage({
     try {
       if (editingTest) {
         // Append version
-        await fetcher(`/v1/custom-tests/${encodeURIComponent(editingTest.id)}/versions`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            content: values.scriptContent,
-            markdownTemplate: values.markdownTemplate,
-            parameters: values.testParameters,
+        await readWriteResult(
+          await fetcher(`/v1/custom-tests/${encodeURIComponent(editingTest.id)}/versions`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              content: values.scriptContent,
+              markdownTemplate: values.markdownTemplate,
+              parameters: values.testParameters,
+            }),
           }),
-        });
-        setStatusMessage(`Version saved for test '${editingTest.name}'.`);
+          "Failed to save version",
+        );
+        reportSuccess(`Version saved for test '${editingTest.name}'.`);
       } else {
         // Create new test
-        const res = await fetcher("/v1/custom-tests", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            name: values.name,
-            category: values.category,
-            content: values.scriptContent,
-            markdownTemplate: values.markdownTemplate,
-            parameters: values.testParameters,
+        await readWriteResult(
+          await fetcher("/v1/custom-tests", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name: values.name,
+              category: values.category,
+              content: values.scriptContent,
+              markdownTemplate: values.markdownTemplate,
+              parameters: values.testParameters,
+            }),
           }),
-        });
-        if (res.ok) {
-          setStatusMessage(`New test '${values.name}' created.`);
-        }
+          "Failed to create test",
+        );
+        reportSuccess(`New test '${values.name}' created.`);
       }
       setIsEditing(false);
       setEditingTest(null);
       void loadTests();
     } catch (err) {
-      setStatusMessage(`Failed to save test: ${err instanceof Error ? err.message : String(err)}`);
+      // The editor stays open so the author can retry.
+      reportFailure("Failed to save test", err);
     }
   };
 
@@ -296,6 +324,23 @@ export default function CustomTestsPage({
           role="alert"
         >
           {loadError}
+        </div>
+      )}
+
+      {writeError && (
+        <div
+          style={{
+            padding: "10px 16px",
+            borderRadius: "var(--radius)",
+            background: "var(--danger-soft)",
+            border: "1px solid var(--danger-border)",
+            fontSize: "13px",
+            color: "var(--danger-text)",
+          }}
+          role="alert"
+          data-testid="custom-test-write-error"
+        >
+          {writeError}
         </div>
       )}
 
